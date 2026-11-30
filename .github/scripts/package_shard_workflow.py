@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
@@ -10,6 +11,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from zipfile import BadZipFile
 
 from package_shard_campaign import prepare, retry, scope_digest
@@ -222,6 +224,48 @@ def report_attempts(
     raise RunnerError("no producing attempt for package reports: " + ", ".join(sorted(pending)))
 
 
+def collect_reports(repository: str, repository_id: int, run_id: int, head: str,
+                    wanted: set[str], destination: Path) -> None:
+    """Fetch the complete attempt reports by immutable ID from the paginated API."""
+    if not wanted:
+        return
+    artifacts = api(f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100",
+                    collection="artifacts")
+    selected = {}
+    identifiers = set()
+    for artifact in artifacts:
+        name = artifact["name"]
+        if name not in wanted:
+            continue
+        binding = artifact.get("workflow_run") or {}
+        identifier = artifact.get("id")
+        if (
+            name in selected or not positive_id(identifier) or identifier in identifiers
+            or artifact.get("expired") is not False
+            or binding.get("id") != run_id or binding.get("repository_id") != repository_id
+            or binding.get("head_sha") != head
+        ):
+            raise RunnerError(f"invalid package result artifact: {name}")
+        selected[name] = artifact
+        identifiers.add(identifier)
+    if selected.keys() != wanted:
+        raise RunnerError("missing package result artifacts: " + ", ".join(sorted(wanted - selected.keys())))
+    destination.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="package-download-") as directory:
+        archives = Path(directory)
+
+        def restore(item):
+            name, artifact = item
+            download(repository, archives, artifact["id"])
+            path = destination / name
+            path.mkdir()
+            (path / "report.json").write_bytes(archive_entry(archives, artifact, "report.json"))
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for _ in pool.map(restore, sorted(selected.items())):
+                pass
+
+
 def reconcile(args: argparse.Namespace) -> dict:
     plan = load_json_object(args.campaign)
     campaign = plan["campaign"]
@@ -241,6 +285,10 @@ def reconcile(args: argparse.Namespace) -> dict:
     expected = {f"package-results-a{attempt}-{package}" for package, attempt in producing.items()}
     if reused:
         expected.add(f"package-reused-a{args.plan_attempt}")
+    if args.from_actions:
+        collect_reports(campaign["repository"], args.repository_id, args.run_id,
+                        campaign["head_sha"], set(expected) - {f"package-reused-a{args.plan_attempt}"},
+                        args.results)
     actual = {entry.name for entry in args.results.iterdir()}
     if not expected.issubset(actual) or (args.plan_attempt == 1 and args.attempt == 1 and actual != expected):
         raise RunnerError("package report directories differ from campaign: " + ", ".join(sorted(expected ^ actual)))
@@ -282,6 +330,8 @@ def main() -> int:
     final.add_argument("--attempt", type=int, required=True)
     final.add_argument("--plan-attempt", type=int, required=True)
     final.add_argument("--run-id", type=int, required=True)
+    final.add_argument("--from-actions", action="store_true")
+    final.add_argument("--repository-id", type=int)
     final.add_argument("--results", type=Path, required=True)
     final.add_argument("--json", required=True)
     args = parser.parse_args()
