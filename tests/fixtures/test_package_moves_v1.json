@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "issue": 1202,
+  "origin_commit": "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b",
+  "original_caps_sha256": "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6",
+  "expected_caps_sha256": "b4b506797ca0cf1712a35bb49d6a256916acd439c8c8899877cb89f69e35530a",
+  "moves": [
+    {
+      "old_id": "tests.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_exact_eleven_path_grammars_and_all_debate_owners_are_accepted",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_exact_eleven_path_grammars_and_all_debate_owners_are_accepted",
+      "subtest_cap": 14,
+      "source": "tests/test_git_session_checkpoint_classifier.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_classifier.py",
+      "original_file_sha256": "8914791d9d8f7025c21e875eec78a4108eaebc73646cbf2537bdf030ceb425aa",
+      "original_method_ast_sha256": "5df0c69a0f1e4e61a7bab75e1a3f3c8f823dec2464b1f0b239e209ecd4629cfb",
+      "expected_method_ast_sha256": "5df0c69a0f1e4e61a7bab75e1a3f3c8f823dec2464b1f0b239e209ecd4629cfb"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_excluded_cross_session_private_temporary_and_lexical_paths_are_rejected",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_excluded_cross_session_private_temporary_and_lexical_paths_are_rejected",
+      "subtest_cap": 19,
+      "source": "tests/test_git_session_checkpoint_classifier.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_classifier.py",
+      "original_file_sha256": "8914791d9d8f7025c21e875eec78a4108eaebc73646cbf2537bdf030ceb425aa",
+      "original_method_ast_sha256": "2611259c988d418eb132b2e29333a774233bf1fa05304325c7aac7737b59b2b8",
+      "expected_method_ast_sha256": "2611259c988d418eb132b2e29333a774233bf1fa05304325c7aac7737b59b2b8"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_create_update_delete_and_empty_request_invariants_are_exact",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_create_update_delete_and_empty_request_invariants_are_exact",
+      "subtest_cap": 6,
+      "source": "tests/test_git_session_checkpoint_contracts.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_contracts.py",
+      "original_file_sha256": "ccd59e2e1a0e7dd4c9049df62719c0818abf9d703421b72941d5bec9530f5f91",
+      "original_method_ast_sha256": "d9a215e7fdcdf6e30209eafeb2deca4c37d4e6e17c64a8ef4b011aabca6f2482",
+      "expected_method_ast_sha256": "d9a215e7fdcdf6e30209eafeb2deca4c37d4e6e17c64a8ef4b011aabca6f2482"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_exports_enums_shapes_and_facade_absence_are_exact",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_exports_enums_shapes_and_facade_absence_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_checkpoint_contracts.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_contracts.py",
+      "original_file_sha256": "ccd59e2e1a0e7dd4c9049df62719c0818abf9d703421b72941d5bec9530f5f91",
+      "original_method_ast_sha256": "6e47a079cc1c03ded6fc28ec22750a1e0d0db8bc9d1a11faa559ddea320df740",
+      "expected_method_ast_sha256": "6e47a079cc1c03ded6fc28ec22750a1e0d0db8bc9d1a11faa559ddea320df740"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_request_requires_unique_utf8_order_same_session_owner_and_bounds",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_request_requires_unique_utf8_order_same_session_owner_and_bounds",
+      "subtest_cap": 3,
+      "source": "tests/test_git_session_checkpoint_contracts.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_contracts.py",
+      "original_file_sha256": "ccd59e2e1a0e7dd4c9049df62719c0818abf9d703421b72941d5bec9530f5f91",
+      "original_method_ast_sha256": "a15268dac9a7f02aab344b3a9975c1c7240a870c0d70713749d0dcacb851a1c7",
+      "expected_method_ast_sha256": "a15268dac9a7f02aab344b3a9975c1c7240a870c0d70713749d0dcacb851a1c7"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_result_state_matrix_and_content_free_failures_are_closed",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_result_state_matrix_and_content_free_failures_are_closed",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_checkpoint_contracts.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_contracts.py",
+      "original_file_sha256": "ccd59e2e1a0e7dd4c9049df62719c0818abf9d703421b72941d5bec9530f5f91",
+      "original_method_ast_sha256": "f164a81061f70349b5c8df6132f32fa58dc02f27d1a95819d41f9b6642a5b849",
+      "expected_method_ast_sha256": "f164a81061f70349b5c8df6132f32fa58dc02f27d1a95819d41f9b6642a5b849"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_complete_existing_tree_enforces_total_byte_bound",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_complete_existing_tree_enforces_total_byte_bound",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_checkpoint_process.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_process.py",
+      "original_file_sha256": "93cb7563ba9575b59758e1ae263d97cf2f8db45f2b8696ac042e3a4b3bf63f97",
+      "original_method_ast_sha256": "5623f7d5b064564256b9930cc0c5e4186b600e4ba5108f4f6a041543e24e38a8",
+      "expected_method_ast_sha256": "5623f7d5b064564256b9930cc0c5e4186b600e4ba5108f4f6a041543e24e38a8"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_message_commit_payload_and_salted_intent_are_exact_and_bounded",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_message_commit_payload_and_salted_intent_are_exact_and_bounded",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_checkpoint_process.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_process.py",
+      "original_file_sha256": "93cb7563ba9575b59758e1ae263d97cf2f8db45f2b8696ac042e3a4b3bf63f97",
+      "original_method_ast_sha256": "41f0b292f27602a15f7815dab4740805a6ac87360126a101c6771744471c7b5b",
+      "expected_method_ast_sha256": "41f0b292f27602a15f7815dab4740805a6ac87360126a101c6771744471c7b5b"
+    },
+    {
+      "old_id": "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_service_export_and_facade_absence_are_exact",
+      "new_id": "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_service_export_and_facade_absence_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_checkpoint_process.py",
+      "destination": "tests/git/checkpoints/test_git_session_checkpoint_process.py",
+      "original_file_sha256": "93cb7563ba9575b59758e1ae263d97cf2f8db45f2b8696ac042e3a4b3bf63f97",
+      "original_method_ast_sha256": "d08e23e81457acf51b762bc83fcc40379510f2940dfa626d40cdf346deac9a0f",
+      "expected_method_ast_sha256": "d08e23e81457acf51b762bc83fcc40379510f2940dfa626d40cdf346deac9a0f"
+    }
+  ]
+}

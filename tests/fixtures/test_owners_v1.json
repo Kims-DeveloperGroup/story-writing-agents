@@ -4027,56 +4027,56 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_git_session_checkpoint_classifier",
+      "name": "tests.git.checkpoints.test_git_session_checkpoint_classifier",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_git_session_checkpoint_classifier.py"
+        "tests/git/checkpoints/test_git_session_checkpoint_classifier.py"
       ],
       "focused_ids": [
-        "tests.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_exact_eleven_path_grammars_and_all_debate_owners_are_accepted",
-        "tests.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_excluded_cross_session_private_temporary_and_lexical_paths_are_rejected"
+        "tests.git.checkpoints.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_exact_eleven_path_grammars_and_all_debate_owners_are_accepted",
+        "tests.git.checkpoints.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_excluded_cross_session_private_temporary_and_lexical_paths_are_rejected"
       ],
       "affected_ids": [
-        "tests.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_exact_eleven_path_grammars_and_all_debate_owners_are_accepted",
-        "tests.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_excluded_cross_session_private_temporary_and_lexical_paths_are_rejected"
+        "tests.git.checkpoints.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_exact_eleven_path_grammars_and_all_debate_owners_are_accepted",
+        "tests.git.checkpoints.test_git_session_checkpoint_classifier.SessionCheckpointClassifierTests.test_excluded_cross_session_private_temporary_and_lexical_paths_are_rejected"
       ],
       "depends_on": []
     },
     {
-      "name": "tests.test_git_session_checkpoint_contracts",
+      "name": "tests.git.checkpoints.test_git_session_checkpoint_contracts",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_git_session_checkpoint_contracts.py"
+        "tests/git/checkpoints/test_git_session_checkpoint_contracts.py"
       ],
       "focused_ids": [
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_create_update_delete_and_empty_request_invariants_are_exact",
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_exports_enums_shapes_and_facade_absence_are_exact",
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_request_requires_unique_utf8_order_same_session_owner_and_bounds",
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_result_state_matrix_and_content_free_failures_are_closed"
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_create_update_delete_and_empty_request_invariants_are_exact",
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_exports_enums_shapes_and_facade_absence_are_exact",
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_request_requires_unique_utf8_order_same_session_owner_and_bounds",
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_result_state_matrix_and_content_free_failures_are_closed"
       ],
       "affected_ids": [
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_create_update_delete_and_empty_request_invariants_are_exact",
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_exports_enums_shapes_and_facade_absence_are_exact",
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_request_requires_unique_utf8_order_same_session_owner_and_bounds",
-        "tests.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_result_state_matrix_and_content_free_failures_are_closed"
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_create_update_delete_and_empty_request_invariants_are_exact",
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_exports_enums_shapes_and_facade_absence_are_exact",
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_request_requires_unique_utf8_order_same_session_owner_and_bounds",
+        "tests.git.checkpoints.test_git_session_checkpoint_contracts.SessionCheckpointContractTests.test_result_state_matrix_and_content_free_failures_are_closed"
       ],
       "depends_on": []
     },
     {
-      "name": "tests.test_git_session_checkpoint_process",
+      "name": "tests.git.checkpoints.test_git_session_checkpoint_process",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_git_session_checkpoint_process.py"
+        "tests/git/checkpoints/test_git_session_checkpoint_process.py"
       ],
       "focused_ids": [
-        "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_complete_existing_tree_enforces_total_byte_bound",
-        "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_message_commit_payload_and_salted_intent_are_exact_and_bounded",
-        "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_service_export_and_facade_absence_are_exact"
+        "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_complete_existing_tree_enforces_total_byte_bound",
+        "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_message_commit_payload_and_salted_intent_are_exact_and_bounded",
+        "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_service_export_and_facade_absence_are_exact"
       ],
       "affected_ids": [
-        "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_complete_existing_tree_enforces_total_byte_bound",
-        "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_message_commit_payload_and_salted_intent_are_exact_and_bounded",
-        "tests.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_service_export_and_facade_absence_are_exact"
+        "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_complete_existing_tree_enforces_total_byte_bound",
+        "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_message_commit_payload_and_salted_intent_are_exact_and_bounded",
+        "tests.git.checkpoints.test_git_session_checkpoint_process.SessionCheckpointProcessTests.test_service_export_and_facade_absence_are_exact"
       ],
       "depends_on": []
     },

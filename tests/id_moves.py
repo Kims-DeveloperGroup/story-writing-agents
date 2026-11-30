@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import json
+from tests.package_move_receipt import original_package_caps
 from pathlib import Path
 
 RECEIPT_PATH = Path(__file__).parent / "fixtures" / "test_id_moves_v1.json"
@@ -149,6 +150,7 @@ def historical_feedback_caps(current: dict[str, int], *,
       | tuple[dict[str, int], dict[str, int] | None, dict[str, int] | None, dict[str, int] | None]
       | tuple[dict[str, int], dict[str, int] | None, dict[str, int] | None, dict[str, int] | None, dict[str, int] | None]):
     """Restore historical keys and explicitly requested verified checkpoints."""
+    current = original_package_caps(current)
     digest = caps_digest(current)
     ends = [stage[3] for stage in STAGES]
     if digest not in ends:
