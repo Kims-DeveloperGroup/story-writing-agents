@@ -283,7 +283,7 @@ jobs:
             core.setOutput("affected_only", String(affectedOnly));
             core.setOutput("affected_ids", "");
             if (manualMode) {
-              if ((!wholeFrontOnly && !affectedOnly) || run.head_sha !== context.sha) {
+              if ((!wholeFrontOnly && !affectedOnly && !packageManual) || run.head_sha !== context.sha) {
                 core.setFailed("수동 검증 선택 또는 실행 소스 identity가 올바르지 않습니다.");
                 return;
               }
