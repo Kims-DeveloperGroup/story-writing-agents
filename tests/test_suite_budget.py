@@ -12,7 +12,7 @@ from unittest.mock import Mock, call, patch
 
 from tests import suite_budget, suite_policy
 from tests.id_moves import historical_feedback_caps, load_receipt
-from tests.package_move_receipt import ORIGIN_COMMIT
+from tests.package_move_receipt import HISTORICAL_BUDGET_PATH
 from tests.runner import contracts as runner_contracts
 from tests.runner import collection as runner_collection
 from tests.runner import selection as runner_selection
@@ -247,7 +247,7 @@ class SuiteBudgetTests(unittest.TestCase):
             with self.assertRaises(suite_budget.BudgetError):
                 suite_budget.check_monotonic({**hourly, field: value}, base)
 
-        historical_budget = suite_budget.load_base_budget(ORIGIN_COMMIT)
+        historical_budget = suite_budget.load_budget(HISTORICAL_BUDGET_PATH)
         exchange_current = dict(historical_budget, max_test_source_lines=160515)
         narrative_rule_current = dict(exchange_current, max_test_source_lines=160457)
         self.assertIsNone(suite_budget.check_monotonic(exchange_current, narrative_rule_current))

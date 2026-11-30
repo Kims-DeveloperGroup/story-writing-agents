@@ -179,6 +179,7 @@
         "tests/suite_budget.py",
         "tests/suite_policy.py",
         "tests/fixtures/test_budget_v1.json",
+        "tests/fixtures/test_budget_before_package_shards_v1.json",
         "tests/fixtures/test_source_ledger_v1.json",
         "tests/fixtures/test_timing_weights_v1.json",
         "tests/fixtures/test_owners_v1.json",
