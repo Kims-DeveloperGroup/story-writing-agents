@@ -10,6 +10,11 @@ import time
 from pathlib import Path
 
 CASE = "tests.lead.material_codec.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order"
+CODEC_WITNESSES = (
+    ("tests/lead/material_codec/test_selected_task_material_codec.py", CASE),
+    ("tests/test_selected_task_material_codec.py",
+     "tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order"),
+)
 SOURCE_HASH = "daa1df5ee08be5e6fb4b382fd1a117f13908192933967d9b056b7ea45010f174"
 
 
@@ -114,8 +119,10 @@ def main():
     if args.witness != "codec":
         source, original, temporary, case, case_hash = production_fault(root, digest, args.witness)
     else:
-        case = CASE
-        source = root / "tests/lead/material_codec/test_selected_task_material_codec.py"
+        layouts = [(root / path, case_id) for path, case_id in CODEC_WITNESSES if (root / path).is_file()]
+        if len(layouts) != 1:
+            raise RuntimeError("codec witness has no unique approved source path")
+        source, case = layouts[0]
         original = source.read_bytes()
         case_hash = SOURCE_HASH
         if digest(original) != SOURCE_HASH or original.count(b"self.assertEqual(actual, expected)") != 1:
@@ -178,6 +185,10 @@ def main():
 
 
 ACCOUNTING_WITNESSES = (
+    ("tests/test_provider_timeout_recovery.py", "src/story_writing_agents/orchestrator.py",
+     "tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated", "_AccountingContextProvider"),
+    ("tests/test_provider_timeout_recovery.py", "src/story_writing_agents/runtime_resources/provider_call_accounting.py",
+     "tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated", "AccountingContextProvider"),
     ("tests/providers/timeout_recovery/test_provider_timeout_recovery.py",
      "src/story_writing_agents/orchestrator.py",
      "tests.providers.timeout_recovery.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated",
