@@ -11,7 +11,7 @@ from .contracts import CANONICAL_INVENTORY_PATH, CanonicalCollection, RUNNER_NAM
 from .evidence import execution_environment, load_json_object, manifest, required_durations, required_ids, required_report_identity, source_snapshot
 from .execution import TimedTextTestResult, execute
 from .profile import HOSTED_CLEANUP_SECONDS, HOSTED_METHOD_IDS, HOSTED_MIXED_SERIAL_IDS, HOSTED_PROFILE, METHOD_TOKEN_ENV, hosted_launch_order
-from .reporting import run_report
+from .reporting import MAX_SHARD_WALL_SECONDS, package_work_limit, run_report
 from .supervision import launch_method, method_receipt
 
 
@@ -30,7 +30,9 @@ def hosted_options(args) -> dict[str, object] | None:
     profile, deadline = args.hosted_methods, args.hosted_deadline_epoch
     if profile is None and deadline is None:
         return None
-    if (profile != HOSTED_PROFILE or args.command != "run" or not args.shard
+    package = getattr(args, "package_shard", None)
+    if (profile != HOSTED_PROFILE or args.command != "run"
+            or bool(args.shard) == (package is not None)
             or args.id or args.module or args.tier or args.failfast
             or type(args.json) is not str or not args.json):
         raise RunnerError("hosted methods require the audited profile and one full shard")
@@ -45,12 +47,15 @@ def hosted_options(args) -> dict[str, object] | None:
     except (KeyError, TypeError, ValueError, OverflowError) as error:
         raise RunnerError("hosted methods require the original absolute worker deadline") from error
     now = time.time()
+    grant = MAX_SHARD_WALL_SECONDS if package is None else package_work_limit(package)
     if (not all(math.isfinite(value) for value in [deadline, *limits])
-            or not now < deadline <= min(*limits, now + 3600)):
+            or not now < deadline <= min(*limits, now + grant)):
         raise RunnerError("hosted method deadline exceeds the grant or cleanup reserve")
     started = time.monotonic()
     work_deadline = started + (deadline - now)
-    return {"started": work_deadline - 3600, "work_deadline": work_deadline,
+    # Numbered shards receive a fixed 3600s grant. Package cutoffs can be shorter.
+    report_start = work_deadline - grant if package is None else started
+    return {"started": report_start, "work_deadline": work_deadline,
             "deadline": work_deadline + HOSTED_CLEANUP_SECONDS,
             "work_deadline_epoch": deadline, "cleanup_deadline_epoch": deadline + HOSTED_CLEANUP_SECONDS,
             "report_path": args.json, "capacity": hosted_capacity()}
@@ -191,6 +196,8 @@ def hosted_execute(canonical, selected, options, *, slowest, stream):
     for value in previous:
         signal.signal(value, stop)
     work_deadline = options["work_deadline"]
+    is_package = selected.metadata.get("selection", {}).get("package_shard") is not None
+    package_work_seconds = None
     try:
         if time.monotonic() >= work_deadline:
             raise RunnerError("hosted method work grant exhausted before serial traversal")
@@ -259,6 +266,8 @@ def hosted_execute(canonical, selected, options, *, slowest, stream):
             signal.setitimer(signal.ITIMER_REAL, 0)
             for signum in (signal.SIGINT, signal.SIGTERM):
                 signal.signal(signum, signal.SIG_IGN)
+            if is_package:
+                package_work_seconds = max(0.0, time.monotonic() - options["started"])
             # Closing the liveness pipe makes each independent supervisor
             # clean its worker group, even when this parent cannot signal it.
             for process, pipe, config, identifier, directory in active.values():
@@ -279,6 +288,8 @@ def hosted_execute(canonical, selected, options, *, slowest, stream):
                             pass
             active.clear()
     except KeyboardInterrupt:
+        if is_package and package_work_seconds is None:
+            package_work_seconds = max(0.0, time.monotonic() - options["started"])
         errors.append("hosted serial work interrupted or deadline exhausted")
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -317,4 +328,6 @@ def hosted_execute(canonical, selected, options, *, slowest, stream):
     report["execution"] = execution_metadata
     report["environment_valid"] = environment_valid
     report["durations"]["wall_seconds"] = max(0, time.monotonic() - options["started"])
+    if is_package:
+        report["package_work_seconds"] = package_work_seconds
     return report
