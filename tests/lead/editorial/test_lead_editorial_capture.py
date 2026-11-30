@@ -12,6 +12,7 @@ from story_writing_agents.agents import EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR,
 from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents.specialist_routing import AuthoringActivity
 from tests.artifacts import objective_fixture as objectives
+from tests.artifacts import source_only_fixture
 from tests.lead_fixtures import decision_fixture as application
 from tests.lead_fixtures import preparation_data, provider_responses
 from tests.provider_wire_fixture import scenario_input, selection_plan
@@ -39,7 +40,7 @@ class LeadEditorialCaptureTests(RecommendationCase):
             if values.get("stage") == "lead.front":
                 self.assertIs(values["schema_group_protocol"], True)
                 source_front_flags.append(values["schema_group_protocol"])
-                return objectives._SourceOnlyFactory(factory(**values), 'consultation.authoring.content')
+                return source_only_fixture._SourceOnlyFactory(factory(**values), 'consultation.authoring.content')
             return factory(**values)
         def source_enqueue(*responses, **values):
             source_enqueues.append(1)
@@ -53,7 +54,7 @@ class LeadEditorialCaptureTests(RecommendationCase):
         self.assertEqual(len(self.backend.calls) - call_start, 5)
         self.assertFalse(self.backend.calls[call_start].contract.factory.schema_group_protocol)
         self.assertIsNone(self.backend.calls[call_start].contract.schema_group_phase)
-        objectives._assert_source_only_call(self, self.backend.calls[call_start], 'consultation.authoring.content')
+        source_only_fixture._assert_source_only_call(self, self.backend.calls[call_start], 'consultation.authoring.content')
         return result
 
     async def test_only_matching_successful_apply_satisfies_objective(self):

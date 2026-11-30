@@ -241,6 +241,10 @@
       "collaboration.contracts",
       "consensus.runtime_correlation"
     ],
+    "tests/artifacts/source_only_fixture.py": [
+      "artifacts.objectives",
+      "lead.editorial"
+    ],
     "tests/backend_debug_log_fixture.py": [
       "providers.codex_backend",
       "providers.codex_defaults",
@@ -788,6 +792,7 @@
       "agent_context.contracts",
       "agent_context.invocation",
       "artifacts.objectives",
+      "lead.editorial",
       "lead.front",
       "lead_preparation",
       "providers.antigravity_parity",

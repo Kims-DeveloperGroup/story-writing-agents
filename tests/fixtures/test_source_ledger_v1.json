@@ -18,6 +18,7 @@
     "tests/antigravity_streaming_fixture.py",
     "tests/artifacts/objective_fixture.py",
     "tests/artifacts/proposal_fixture.py",
+    "tests/artifacts/source_only_fixture.py",
     "tests/backend_debug_log_fixture.py",
     "tests/backend_lifecycle_diagnostic_fixture.py",
     "tests/bound_context_provider_cases.py",
