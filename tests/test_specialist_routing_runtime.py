@@ -14,7 +14,7 @@ from story_writing_agents.lead_provider_contracts import LeadResultContractOwner
 from tests.provider_wire_fixture import answer as wire_answer, contract_id as wire_contract_id
 
 from functools import partial
-from tests.test_collaboration_events import editorial, editorial_request
+from tests.collaboration.editorial_fixture import editorial, editorial_request
 import asyncio
 import hashlib
 import json

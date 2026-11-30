@@ -12,6 +12,7 @@ from unittest.mock import Mock, call, patch
 
 from tests import suite_budget, suite_policy
 from tests.id_moves import historical_feedback_caps, load_receipt
+from tests.package_move_receipt import ORIGIN_COMMIT
 from tests.runner import contracts as runner_contracts
 from tests.runner import collection as runner_collection
 from tests.runner import selection as runner_selection
@@ -246,7 +247,8 @@ class SuiteBudgetTests(unittest.TestCase):
             with self.assertRaises(suite_budget.BudgetError):
                 suite_budget.check_monotonic({**hourly, field: value}, base)
 
-        exchange_current = dict(suite_budget.load_budget(), max_test_source_lines=160515)
+        historical_budget = suite_budget.load_base_budget(ORIGIN_COMMIT)
+        exchange_current = dict(historical_budget, max_test_source_lines=160515)
         narrative_rule_current = dict(exchange_current, max_test_source_lines=160457)
         self.assertIsNone(suite_budget.check_monotonic(exchange_current, narrative_rule_current))
         self._assert_source_limit_neighbors_rejected(exchange_current, narrative_rule_current)
@@ -643,7 +645,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ):
             self.assertRaises(suite_budget.BudgetError, suite_budget.check_monotonic, dict(task_admission_current, subtest_caps=caps), request_policy_current)
         self.assertRaises(suite_budget.BudgetError, suite_budget.check_monotonic, task_admission_current, dict(request_policy_current, subtest_caps={**request_policy_current["subtest_caps"], matrix_id: 2}))
-        workspace_current = dict(suite_budget.load_budget(), max_test_source_lines=154860, subtest_caps=execution_profiles_current["subtest_caps"])
+        workspace_current = dict(historical_budget, max_test_source_lines=154860, subtest_caps=execution_profiles_current["subtest_caps"])
         artifact_planning_current = dict(workspace_current, max_test_source_lines=154774)
         self.assertEqual(artifact_planning_current["max_test_source_lines"], 154774)
         self.assertIsNone(suite_budget.check_monotonic(artifact_planning_current, task_admission_current))
@@ -661,7 +663,7 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertRaises(suite_budget.BudgetError, suite_budget.check_monotonic, dict(artifact_planning_current, subtest_caps=caps), task_admission_current)
         self.assertRaises(suite_budget.BudgetError, suite_budget.check_monotonic, artifact_planning_current, dict(task_admission_current, subtest_caps={**task_admission_current["subtest_caps"], matrix_id: 2}))
 
-        response_contract_current = dict(suite_budget.load_budget(), max_test_source_lines=155128, subtest_caps=execution_profiles_current["subtest_caps"])
+        response_contract_current = dict(historical_budget, max_test_source_lines=155128, subtest_caps=execution_profiles_current["subtest_caps"])
         self.assertEqual(response_contract_current["max_test_source_lines"], 155128)
         self.assertIsNone(suite_budget.check_monotonic(response_contract_current, artifact_planning_current))
         self.assertRaises(suite_budget.BudgetError, suite_budget.check_monotonic, response_contract_current, dict(artifact_planning_current, max_test_source_lines=154305))

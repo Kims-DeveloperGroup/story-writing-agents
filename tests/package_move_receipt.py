@@ -6,10 +6,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+ORIGIN_COMMIT = "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b"
 RECEIPT_PATH = Path(__file__).parent / "fixtures/test_package_moves_v1.json"
-RECEIPT_DIGEST = "b8fe4b95b533602ab339307c0abe0b3d2e92817f6706aa76fefa3e9f37f98104"
+RECEIPT_DIGEST = "fd2b8db33d8f79d23dc6ead83469266cf9dcd381c8e78febfc759449a97d03f8"
 BASE_CAPS_DIGEST = "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6"
-PACKAGE_CAPS_DIGEST = "bfe9729abc57598459f28ffd7863a96715845e62c1bfbc3948277dc7d6943fcc"
+PACKAGE_CAPS_DIGEST = "d4df2cce2ad8a4a28270a8b98e3540e5e8df356c63128937e68f0d8b41d05762"
 HISTORICAL_SOURCE_LIMIT = 160556
 
 
@@ -28,7 +29,7 @@ def moves() -> tuple[tuple[str, str, int], ...]:
 
 
 def original_package_caps(caps: dict[str, int]) -> dict[str, int]:
-    """Project the package relocation back to the keys used by historical witnesses."""
+    """Reverse the approved, cap-preserving package relocations."""
     changes = moves()
     if not any(new in caps for _, new, _ in changes):
         return caps

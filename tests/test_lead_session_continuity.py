@@ -7,7 +7,7 @@ from tests.provider_wire_fixture import selection_plan
 from story_writing_agents.provider_request_mapping import project_context_payload
 import hashlib
 from story_writing_agents.conversations import encode_collaboration_event
-from tests.test_collaboration_events import editorial, editorial_request
+from tests.collaboration.editorial_fixture import editorial, editorial_request
 from tests.lead_fixtures.preparation_data import (
     current_exploration_outcome as _current_exploration_outcome,
     exploration_outcome as _exploration_outcome,

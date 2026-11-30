@@ -59,7 +59,7 @@ from tests.collaboration_contract_fixture import (
     make_draft,
     store_batch,
 )
-from tests.test_collaboration_events import (
+from tests.collaboration.editorial_fixture import (
     editorial,
     editorial_append,
     editorial_history,

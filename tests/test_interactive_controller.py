@@ -5972,7 +5972,7 @@ class InteractiveLeadAdapterTests(unittest.TestCase):
         from tests.recommendation_fixture import task_assessment
         session = RuntimeSession.__new__(RuntimeSession)
         self.enterContext(mock.patch.object(RuntimeSession, "inspect_document_plans", return_value=()))
-        from tests.test_collaboration_events import editorial, editorial_request
+        from tests.collaboration.editorial_fixture import editorial, editorial_request
         record = editorial.build_editorial_revision(
             editorial_request("editorial_terminal"), session_id="session",
             conversation_id=_UNIQUE_C, event_id="editorial_terminal",

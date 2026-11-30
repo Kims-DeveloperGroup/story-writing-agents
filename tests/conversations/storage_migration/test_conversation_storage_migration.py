@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 from story_writing_agents.conversations.session_context import project_editorial_state
-from tests.test_collaboration_events import scoped_editorial_history
+from tests.collaboration.editorial_fixture import scoped_editorial_history
 
 from tests.conversation_archive_fixture import one_conversation_archive
-from tests.test_collaboration_events import editorial_history
+from tests.collaboration.editorial_fixture import editorial_history
 import ast
 import contextlib
 import json
@@ -271,7 +271,7 @@ class ConversationStorageTransferSurfaceTests(unittest.TestCase):
                 "sqlite",
             },
         )
-        repository = Path(__file__).resolve().parents[1]
+        repository = Path(__file__).resolve().parents[3]
         source = repository / "src"
         script = f"""
 import pathlib

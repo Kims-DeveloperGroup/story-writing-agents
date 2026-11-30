@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 from story_writing_agents import editorial_scope as scopes
-from tests.test_collaboration_events import scoped_editorial_history
+from tests.collaboration.editorial_fixture import scoped_editorial_history
 
 import json
 from story_writing_agents.conversations import project_editorial_state, encode_collaboration_event
-from tests.test_collaboration_events import editorial, editorial_history, editorial_append
+from tests.collaboration.editorial_fixture import editorial, editorial_history, editorial_append
 import hashlib
 import dataclasses
 import inspect
@@ -440,7 +440,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             ArtifactProposalResult, ArtifactProposalState, ArtifactReviewCandidatePayload,
             LeadDecisionResult, LeadOutcomeKind, LeadTurnResult,
         )
-        from tests.test_artifact_proposals import _combined_candidate
+        from tests.artifacts.proposal_fixture import _combined_candidate
 
         proposal = make_proposal()
         turn = LeadTurnResult(SESSION_ID, CONVERSATION_ID, "failed_revision", proposal.step_id,

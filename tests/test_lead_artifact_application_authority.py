@@ -7,7 +7,7 @@ import json
 
 from story_writing_agents.errors import BackendProtocolError
 from story_writing_agents import editorial_scope as scopes
-from tests.test_collaboration_events import editorial, editorial_request
+from tests.collaboration.editorial_fixture import editorial, editorial_request
 
 from story_writing_agents import lead_exploration as exploration
 

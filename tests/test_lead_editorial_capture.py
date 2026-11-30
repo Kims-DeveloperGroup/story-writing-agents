@@ -20,7 +20,7 @@ from tests.recommendation_fixture import (
     recommendation,
     task_assessment,
 )
-from tests.test_collaboration_events import editorial, editorial_request
+from tests.collaboration.editorial_fixture import editorial, editorial_request
 from unittest import mock
 
 

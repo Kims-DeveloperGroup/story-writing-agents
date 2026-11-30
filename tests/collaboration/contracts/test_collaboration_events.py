@@ -32,7 +32,6 @@ from story_writing_agents.agents import (
     LEAD_ORCHESTRATOR,
     PLOT_ARCHITECT,
 )
-from story_writing_agents.artifact_proposals import artifact_review_specialists
 from story_writing_agents.conversations import (
     COLLABORATION_EVENT_SCHEMA_VERSION,
     COLLABORATION_PHYSICAL_CALL_LIMIT,
@@ -41,8 +40,6 @@ from story_writing_agents.conversations import (
     ArtifactProposalState,
     ArtifactReviewDecision,
     ArtifactReviewFailureCode,
-    ArtifactReviewReply,
-    ArtifactReviewedProposal,
     CollaborationActorKind,
     CollaborationAppendError,
     CollaborationAppendFailure,
@@ -128,7 +125,13 @@ from tests.collaboration_contract_fixture import (
     result_batch,
     running_history,
 )
-from tests.test_artifact_proposals import _combined_candidate
+from tests.collaboration.editorial_fixture import (
+    EDITORIAL_TEXT,
+    editorial_history,
+    editorial_request,
+    scoped_editorial_history,
+)
+from tests.collaboration.reviewed_artifact_fixture import _reviewed_artifact_proposal
 from tests.collaboration_contract_fixture import CONVERSATION_ID, SESSION_ID, make_batch, store_batch
 
 
@@ -136,63 +139,6 @@ from tests.provider_response_contract_fixture import (
     canonical_collaboration_json,
     collaboration_group_trace_fixture,
 )
-
-EDITORIAL_TEXT = "선택한 방향\r\nProtect intentional ambiguity.\t "
-EDITORIAL_REASON = "Explicit USER choice; keep the narrator's allegiance unresolved."
-
-
-def editorial_request(request_id, *, kind=editorial.EditorialRecordKind.DIRECTION,
-                      action=editorial.EditorialAction.DIRECTIVE, provenance_refs=()):
-    draft = editorial.EditorialRecordDraft(
-        kind, EDITORIAL_TEXT, EDITORIAL_REASON,
-        alternatives=(editorial.EditorialAlternative('discarded', 'Resolve the allegiance now.', 'USER rejected this explanation.', editorial.EditorialApprovalState.REJECTED),), provenance_refs=provenance_refs)
-    return editorial.EditorialRecordRequest(request_id, action, EDITORIAL_REASON, draft=draft)
-
-
-def editorial_history(kind=editorial.EditorialRecordKind.DIRECTION, provenance_refs=()):
-    record = editorial.build_editorial_revision(editorial_request("memory_fixture", kind=kind, provenance_refs=provenance_refs),
-        session_id=SESSION_ID, conversation_id=CONVERSATION_ID, event_id="memory_record",
-        record_id="editorial_direction", previous=None)
-    draft = make_draft("memory_record", CollaborationEventKind.EDITORIAL_RECORD, USER, LEAD,
-                      events_owner.CollaborationEditorialRecordPayload(record))
-    return store_batch((), make_batch((), "memory_batch", draft))
-
-
-def editorial_append(history, request):
-    previous = history[-1].payload.record
-    event_id = f"memory_revision_{len(history) + 1}"
-    record = editorial.build_editorial_revision(request, session_id=SESSION_ID, conversation_id=CONVERSATION_ID, event_id=event_id, record_id=previous.record_id, previous=previous)
-    draft = make_draft(event_id, CollaborationEventKind.EDITORIAL_RECORD, USER, LEAD,
-                      events_owner.CollaborationEditorialRecordPayload(record))
-    return store_batch(history, make_batch(history, event_id + "_batch", draft))
-
-
-def scoped_editorial_history(history=(), *, relation_kind=editorial.EditorialRelationKind.REPLACE,
-    relation_scope=None):
-    outline = "core_documents/global_outline.md"
-    declared = scopes.EditorialScope(scopes.EditorialScopeKind.KNOWN, targets=(scopes.EditorialScopeTarget(outline), scopes.EditorialScopeTarget('core_documents/character_sheets.md')))
-    for index, scope in enumerate((declared, scopes.EditorialScope.whole(outline),
-                                   scopes.EditorialScope.whole("core_documents/narrative_rules.md"))):
-        draft = replace(editorial_request(f"scoped_fixture_{index}").draft, scope=scope)
-        request = editorial.EditorialRecordRequest.directive(draft, transition_reason='Explicit USER direction.', request_id=f'scoped_request_{index}')
-        refs = ()
-        if index == 1:
-            state = project_editorial_state(SESSION_ID, history)
-            other = history[-1].payload.record.ref
-            refs = state.context_refs((other,))
-            relation = editorial.EditorialRelationDecision(other, relation_kind,
-                           "Named USER relation.", scope=relation_scope)
-            request = replace(request, relation_decisions=(relation,),
-                              expected_editorial_context_digest=state.context_digest((other,)))
-        event_id = f"scoped_event_{index}"
-        record = editorial.build_editorial_revision(request, session_id=SESSION_ID, conversation_id=CONVERSATION_ID, event_id=event_id, record_id=f'scoped_record_{index}', previous=None, context_refs=refs)
-        event = make_draft(event_id, CollaborationEventKind.EDITORIAL_RECORD, USER, LEAD,
-                           events_owner.CollaborationEditorialRecordPayload(record))
-        history = store_batch(history, make_batch(history, event_id + "_batch", event))
-    return history
-
-
-
 
 def _exception_graph(exception: BaseException) -> tuple[BaseException, ...]:
     pending = [exception]
@@ -208,50 +154,6 @@ def _exception_graph(exception: BaseException) -> tuple[BaseException, ...]:
             if linked is not None:
                 pending.append(linked)
     return tuple(observed)
-
-
-def _reviewed_artifact_proposal() -> ArtifactReviewedProposal:
-    from story_writing_agents.review_contracts import FinalReviewEvidence, ReviewTarget, ReviewTargetKind
-    _base, candidate, _projected = _combined_candidate()
-    mandatory = artifact_review_specialists(candidate.mandatory_review_domains)
-    disclosed = artifact_review_specialists(candidate.disclosed_review_domains)
-    # Pure codec fixture; this record is not a Host-issued Apply capability.
-    final_evidence = FinalReviewEvidence(candidate.candidate_id, candidate.candidate_revision,
-        candidate.candidate_digest, "task_a", 1,
-        (ReviewTarget("candidate", ReviewTargetKind.CANDIDATE, candidate.candidate_id, str(candidate.candidate_revision),
-                      candidate.candidate_digest, candidate.candidate_digest, candidate.candidate_digest, True),),
-        DIGEST_A, DIGEST_A, DIGEST_A, disclosed,
-        tuple(f"artifact_reply_{ordinal}" for ordinal in range(1, len(disclosed) + 1)))
-    return ArtifactReviewedProposal.create(
-        proposal_id="reviewed_artifact",
-        proposal_revision=1,
-        candidate=candidate,
-        session_id="session_a",
-        conversation_id="conversation_a",
-        turn_id="turn_a",
-        step_id="step_a",
-        base_tail_sequence=1,
-        reviewed_tail_sequence=2,
-        lead_judgment_event_id="artifact_judgment",
-        synthesis_event_id="artifact_synthesis",
-        consultation_proposal_id="artifact_consultation",
-        consultation_proposal_revision=1,
-        consultation_proposal_digest=DIGEST_A,
-        mandatory_specialist_ids=mandatory,
-        disclosed_specialist_ids=disclosed,
-        reviews=tuple(
-            ArtifactReviewReply(specialist_id=specialist_id, assignment_id=f'assignment_{ordinal}', reply_event_id=f'artifact_reply_{ordinal}', assessment=CollaborationSpecialistAssessment.SUPPORTS)
-            for ordinal, specialist_id in enumerate(disclosed, start=1)
-        ),
-        unresolved_input_ids=(),
-        rationale="The exact specialist set supports the candidate.",
-        user_impact="The proposal remains review-only.",
-        limitations="No Apply, artifact-write, or Git authority is granted.",
-        grounding_evidence_ids=candidate.grounding_evidence_ids,
-        final_review_evidence=final_evidence,
-    )
-
-
 
 
 class CollaborationValueContractTests(unittest.TestCase):
@@ -1441,7 +1343,7 @@ class CollaborationWireContractTests(unittest.TestCase):
             AuthoringIntent, AuthoringActivity, AuthoringScope, ArtifactReviewDomain, AuthoringContribution,
             AuthoringContributionRole, SpecialistAssignmentMode, ReviewBasis,
         )
-        golden = (Path(__file__).parent / "fixtures/authoring_scope_compatibility/ordinary_v1_c20dc40.json").read_bytes()
+        golden = (Path(__file__).parents[2] / "fixtures/authoring_scope_compatibility/ordinary_v1_c20dc40.json").read_bytes()
         self.assertEqual(hashlib.sha256(golden).hexdigest(), "b0f2c20d888222e16addfa05807df63dfb3fe8e0379adddb2d75f137b5c0ca1d")
         frozen = json.loads(golden)
         scope_wire = json.loads(frozen["scope_utf8"])
@@ -1645,7 +1547,7 @@ class CollaborationPackageBoundaryTests(unittest.TestCase):
                 self.assertEqual(tuple(inspect.signature(function).parameters), parameters)
 
     def test_clean_import_orders_have_no_cwd_io_or_dynamic_forwarding(self) -> None:
-        source = Path(__file__).resolve().parents[1] / "src"
+        source = Path(__file__).resolve().parents[3] / "src"
         orders = (
             ("story_writing_agents", "story_writing_agents.conversations"),
             (

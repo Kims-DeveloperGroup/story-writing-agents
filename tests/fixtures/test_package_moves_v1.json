@@ -3,7 +3,7 @@
   "issue": 1202,
   "origin_commit": "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b",
   "original_caps_sha256": "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6",
-  "expected_caps_sha256": "bfe9729abc57598459f28ffd7863a96715845e62c1bfbc3948277dc7d6943fcc",
+  "expected_caps_sha256": "d4df2cce2ad8a4a28270a8b98e3540e5e8df356c63128937e68f0d8b41d05762",
   "moves": [
     {
       "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_finish_and_begin_clear_all_transient_stream_state",
@@ -2156,6 +2156,86 @@
       "expected_method_ast_sha256": "126586a0a2a7107b76f0817202fb45557eb48433977755c68aa176f95f7c2384"
     },
     {
+      "old_id": "tests.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_candidate_codec_is_exact_canonical_and_rejects_every_drift_family",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_candidate_codec_is_exact_canonical_and_rejects_every_drift_family",
+      "subtest_cap": 8,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "bbbc757a5163984a2c87af402637648c81ffebb59110cf046f9bd77c21ef0d1e",
+      "expected_method_ast_sha256": "bbbc757a5163984a2c87af402637648c81ffebb59110cf046f9bd77c21ef0d1e"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_public_surface_is_direct_only_exact_and_clean_importable",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_public_surface_is_direct_only_exact_and_clean_importable",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "8deca93dec6b7dbdb4a29f984efae08fda5616c872dbb0330ac4b57d5b838f2a",
+      "expected_method_ast_sha256": "8deca93dec6b7dbdb4a29f984efae08fda5616c872dbb0330ac4b57d5b838f2a"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactCandidateConstructionTests.test_all_operations_resolve_exact_bytes_digests_and_reviewers",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateConstructionTests.test_all_operations_resolve_exact_bytes_digests_and_reviewers",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "4a0e1a41e6c2f875a7ba6fcf089943383f26cf1af30f787253c2fe023fdbeb9d",
+      "expected_method_ast_sha256": "4a0e1a41e6c2f875a7ba6fcf089943383f26cf1af30f787253c2fe023fdbeb9d"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactCandidateConstructionTests.test_dangling_rename_rejects_while_atomic_repair_and_cycles_are_valid",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateConstructionTests.test_dangling_rename_rejects_while_atomic_repair_and_cycles_are_valid",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "2594f7a50da055fbed53b46932e67c1eec7ae7787184cbfb4d0b12299100b9c3",
+      "expected_method_ast_sha256": "2594f7a50da055fbed53b46932e67c1eec7ae7787184cbfb4d0b12299100b9c3"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactCandidateConstructionTests.test_fixed_core_identity_and_stale_evidence_fail_content_free",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateConstructionTests.test_fixed_core_identity_and_stale_evidence_fail_content_free",
+      "subtest_cap": 2,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "e542ecdc2d5677bff21ed2d242c0f6d36d54248883d414e48f75d6bfc6d6aa5d",
+      "expected_method_ast_sha256": "e542ecdc2d5677bff21ed2d242c0f6d36d54248883d414e48f75d6bfc6d6aa5d"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactCandidateConstructionTests.test_optional_domain_is_disclosed_but_never_silently_added",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateConstructionTests.test_optional_domain_is_disclosed_but_never_silently_added",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "ce3906f81c7687d025a168e9ef143bd595d715294f6a52f71aaf2fbd44a8ef20",
+      "expected_method_ast_sha256": "ce3906f81c7687d025a168e9ef143bd595d715294f6a52f71aaf2fbd44a8ef20"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactIntentContractTests.test_evidence_requires_exact_current_whole_or_line_identity",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactIntentContractTests.test_evidence_requires_exact_current_whole_or_line_identity",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "19f7e09cb697e45951ae647a8fad23135d4796fa2091356989f3bc337ca5dd72",
+      "expected_method_ast_sha256": "19f7e09cb697e45951ae647a8fad23135d4796fa2091356989f3bc337ca5dd72"
+    },
+    {
+      "old_id": "tests.test_artifact_proposals.ArtifactIntentContractTests.test_five_intents_are_strict_frozen_content_hiding_values",
+      "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactIntentContractTests.test_five_intents_are_strict_frozen_content_hiding_values",
+      "subtest_cap": 5,
+      "source": "tests/test_artifact_proposals.py",
+      "destination": "tests/artifacts/proposals/test_artifact_proposals.py",
+      "original_file_sha256": "46ee354a9a36c678e84f345ceeee4807678ed4e7ce4645ef46283ba1bae9a33d",
+      "original_method_ast_sha256": "23f4ba0c01ccad35fd7bb4d2c74500545fd9c91871253c4c909c0a952c64fd69",
+      "expected_method_ast_sha256": "23f4ba0c01ccad35fd7bb4d2c74500545fd9c91871253c4c909c0a952c64fd69"
+    },
+    {
       "old_id": "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_correlation_requires_safe_ids_positive_ordinals_and_attempts",
       "new_id": "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_correlation_requires_safe_ids_positive_ordinals_and_attempts",
       "subtest_cap": 26,
@@ -3484,6 +3564,376 @@
       "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
       "original_method_ast_sha256": "b1ae14e6f0d0bc3cdc59fe4b3ce5204e9ba6eb2748665c4a9b3e81d04e227c38",
       "expected_method_ast_sha256": "b1ae14e6f0d0bc3cdc59fe4b3ce5204e9ba6eb2748665c4a9b3e81d04e227c38"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationAtomicBatchTests.test_all_required_co_batch_families_and_split_rejections",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationAtomicBatchTests.test_all_required_co_batch_families_and_split_rejections",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "abeafa5f1b7365e54c5b9fda10db03e4f12908f969dacb0341de521ffb3e0f42",
+      "expected_method_ast_sha256": "abeafa5f1b7365e54c5b9fda10db03e4f12908f969dacb0341de521ffb3e0f42"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationAtomicBatchTests.test_exact_retry_and_all_fixed_conflicts_are_classified",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationAtomicBatchTests.test_exact_retry_and_all_fixed_conflicts_are_classified",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "eb320fb349db30096121e6ae53f3c6fc0ccdc032f63cebaef8d466778a02f32a",
+      "expected_method_ast_sha256": "eb320fb349db30096121e6ae53f3c6fc0ccdc032f63cebaef8d466778a02f32a"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_assignment_synthesis_step_and_lineage_usage_caps_are_enforced",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_assignment_synthesis_step_and_lineage_usage_caps_are_enforced",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "92c497e0e2583b637dccb1b54b96b7f2e4afcfd0438cbac1ebbae803e75e845c",
+      "expected_method_ast_sha256": "92c497e0e2583b637dccb1b54b96b7f2e4afcfd0438cbac1ebbae803e75e845c"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_first_second_and_third_round_boundaries_use_durable_lineage",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_first_second_and_third_round_boundaries_use_durable_lineage",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "84c36cf8b016f0cab205f60881ee38d7baf140ca6cf425e17238f62c2ad0e8cb",
+      "expected_method_ast_sha256": "84c36cf8b016f0cab205f60881ee38d7baf140ca6cf425e17238f62c2ad0e8cb"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_partial_failure_preserves_sibling_and_prohibits_synthesis",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_partial_failure_preserves_sibling_and_prohibits_synthesis",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "49169263833c8db489ec316d6a004e75c79f376c0571ef3f8f18d00987dead98",
+      "expected_method_ast_sha256": "49169263833c8db489ec316d6a004e75c79f376c0571ef3f8f18d00987dead98"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_twelve_calls_are_accepted_and_possible_thirteenth_is_rejected",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_twelve_calls_are_accepted_and_possible_thirteenth_is_rejected",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "0da14c64cc4bad7e6385fc57d1239f0ff66977a7156c20d0e357836a60f8a3ad",
+      "expected_method_ast_sha256": "0da14c64cc4bad7e6385fc57d1239f0ff66977a7156c20d0e357836a60f8a3ad"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_zero_synthesis_advisory_is_valid_and_submission_is_rejected",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationBudgetAndOutcomeTests.test_zero_synthesis_advisory_is_valid_and_submission_is_rejected",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "6f7a85cf730ef550f2939df3a99b24585b849f6a340a10c0751b0608dcacde06",
+      "expected_method_ast_sha256": "6f7a85cf730ef550f2939df3a99b24585b849f6a340a10c0751b0608dcacde06"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_confirmation_is_exact_tail_single_use_and_free_text_has_no_authority",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_confirmation_is_exact_tail_single_use_and_free_text_has_no_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "42cc33a822be887a14a34fabdd52201262d5dac04f50ec44808fd8f4fee6f17f",
+      "expected_method_ast_sha256": "42cc33a822be887a14a34fabdd52201262d5dac04f50ec44808fd8f4fee6f17f"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_confirmed_restart_requires_fresh_reconfirmation_without_authority",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_confirmed_restart_requires_fresh_reconfirmation_without_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "8ae1bc9c785df24ffc08d49d7b3f6ad9300794c0b9aba264b7742bd4df0eebb9",
+      "expected_method_ast_sha256": "8ae1bc9c785df24ffc08d49d7b3f6ad9300794c0b9aba264b7742bd4df0eebb9"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_failed_read_only_attempt_closes_exactly_once_and_rejects_late_calls",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_failed_read_only_attempt_closes_exactly_once_and_rejects_late_calls",
+      "subtest_cap": 13,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "56365787ddaea09167352531bc5ed6efe57d08657580555eecedeab81b7a4b78",
+      "expected_method_ast_sha256": "56365787ddaea09167352531bc5ed6efe57d08657580555eecedeab81b7a4b78"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_failed_revision_result_cannot_carry_or_revive_confirmation_authority",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_failed_revision_result_cannot_carry_or_revive_confirmation_authority",
+      "subtest_cap": 8,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "9d1c3b15e6e0e75b9559b5d8db9cbfdcdcebd6c710122fc348b107513da930b1",
+      "expected_method_ast_sha256": "bce311905f26da20f51ee01ea578ad5cffb10bf1aca420a28b41acd4c3d3ccae"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_rejected_submitted_lead_projects_retry_and_readable_closure",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_rejected_submitted_lead_projects_retry_and_readable_closure",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "985fc7dd815c72a96338a993a5b60538d102776253ee99aecfa0493c077a4d25",
+      "expected_method_ast_sha256": "985fc7dd815c72a96338a993a5b60538d102776253ee99aecfa0493c077a4d25"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_running_restart_finalizes_known_result_or_enters_unknown_without_replay",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_running_restart_finalizes_known_result_or_enters_unknown_without_replay",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "f06894aa0f3f51da373913080b17dc0046849f7878ecdd03b6285e24d66e0203",
+      "expected_method_ast_sha256": "f06894aa0f3f51da373913080b17dc0046849f7878ecdd03b6285e24d66e0203"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_unmatched_read_only_lead_projects_retry_without_write_authority",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_unmatched_read_only_lead_projects_retry_without_write_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "cb0e91f694e259db74d794e49549cc60f165ed9c814f4c9c69d3db10d385de66",
+      "expected_method_ast_sha256": "cb0e91f694e259db74d794e49549cc60f165ed9c814f4c9c69d3db10d385de66"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationPortAndLegacyIsolationTests.test_schema_v1_values_are_rejected_without_migration_or_union",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationPortAndLegacyIsolationTests.test_schema_v1_values_are_rejected_without_migration_or_union",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "4924b6f3eefec9876d3c0b952c8b525eeac5ae6b31587214fa664d039f0dc871",
+      "expected_method_ast_sha256": "4924b6f3eefec9876d3c0b952c8b525eeac5ae6b31587214fa664d039f0dc871"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationPortAndLegacyIsolationTests.test_unused_store_protocol_has_exact_methods_and_typing",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationPortAndLegacyIsolationTests.test_unused_store_protocol_has_exact_methods_and_typing",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "62910652265ab889e5ee3bd7005082dbe25ce10de2ffc80a29d5140009146c5a",
+      "expected_method_ast_sha256": "62910652265ab889e5ee3bd7005082dbe25ce10de2ffc80a29d5140009146c5a"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationReadableProjectionTests.test_default_context_is_content_free_and_selection_is_bounded_additive",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationReadableProjectionTests.test_default_context_is_content_free_and_selection_is_bounded_additive",
+      "subtest_cap": 2,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "b1d54da6e7d5fc8a97815f4971394bb172fd6c925a511b1205d5f7a909a3bea1",
+      "expected_method_ast_sha256": "b1d54da6e7d5fc8a97815f4971394bb172fd6c925a511b1205d5f7a909a3bea1"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationReadableProjectionTests.test_every_event_projects_once_with_complete_identity_and_closed_fields",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationReadableProjectionTests.test_every_event_projects_once_with_complete_identity_and_closed_fields",
+      "subtest_cap": 23,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "2889f55d8a5a623fb258b2f35247e1b598d351bdc63c252ec895bcfd89fab5e8",
+      "expected_method_ast_sha256": "2889f55d8a5a623fb258b2f35247e1b598d351bdc63c252ec895bcfd89fab5e8"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationReadableProjectionTests.test_readable_projection_rejects_v1_and_every_corrupt_history_shape",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationReadableProjectionTests.test_readable_projection_rejects_v1_and_every_corrupt_history_shape",
+      "subtest_cap": 3,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "91fa161d82596d671c5243b5762ef89e2c8483af142974a39e3c8d870ac6f21f",
+      "expected_method_ast_sha256": "91fa161d82596d671c5243b5762ef89e2c8483af142974a39e3c8d870ac6f21f"
+    },
+    {
+      "old_id": "tests.test_collaboration_context.CollaborationTransitionTests.test_all_legal_and_illegal_transition_pairs_are_exact",
+      "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationTransitionTests.test_all_legal_and_illegal_transition_pairs_are_exact",
+      "subtest_cap": 132,
+      "source": "tests/test_collaboration_context.py",
+      "destination": "tests/collaboration/context/test_collaboration_context.py",
+      "original_file_sha256": "c53b7e2e7d0f14b1efbe4957401ede6c480c60322c84faa073c066f5f3f7468a",
+      "original_method_ast_sha256": "fe3902077c1ee4a65483e95326cd86866bdbba0966acfb822a7e0ca65c78cf1d",
+      "expected_method_ast_sha256": "fe3902077c1ee4a65483e95326cd86866bdbba0966acfb822a7e0ca65c78cf1d"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationPackageBoundaryTests.test_append_receipt_error_and_public_signatures_are_exact",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationPackageBoundaryTests.test_append_receipt_error_and_public_signatures_are_exact",
+      "subtest_cap": 15,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "09c63f15a8137f62ee4d4b7d48f067fcd87a4c334ee9ee308e7a4ecb0690def6",
+      "expected_method_ast_sha256": "09c63f15a8137f62ee4d4b7d48f067fcd87a4c334ee9ee308e7a4ecb0690def6"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationPackageBoundaryTests.test_clean_import_orders_have_no_cwd_io_or_dynamic_forwarding",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationPackageBoundaryTests.test_clean_import_orders_have_no_cwd_io_or_dynamic_forwarding",
+      "subtest_cap": 3,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "d0f01440a3b63780e6e981c5096a017ca6e4d4fbfae47c968b6a03588f7fb324",
+      "expected_method_ast_sha256": "abbe811ab017ef1ca55c517652e9cbb65898608148384c9ae17548fddcf881cb"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationPackageBoundaryTests.test_leaf_and_facade_exports_identity_metadata_pickle_and_root_omission",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationPackageBoundaryTests.test_leaf_and_facade_exports_identity_metadata_pickle_and_root_omission",
+      "subtest_cap": 212,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "c150374adccc09e952bdc7b5efba616f451d123a0c514e98383675c1b3d43227",
+      "expected_method_ast_sha256": "c150374adccc09e952bdc7b5efba616f451d123a0c514e98383675c1b3d43227"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationValueContractTests.test_actor_direction_matrix_is_closed_and_exact",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationValueContractTests.test_actor_direction_matrix_is_closed_and_exact",
+      "subtest_cap": 360,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "65590be4bf67930c05e5b549ec92148138f5d56371122d4c9d2dd9be0ec9b0ac",
+      "expected_method_ast_sha256": "65590be4bf67930c05e5b549ec92148138f5d56371122d4c9d2dd9be0ec9b0ac"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationValueContractTests.test_all_schema_values_have_exact_fields_frozen_slots_and_nested_tuples",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationValueContractTests.test_all_schema_values_have_exact_fields_frozen_slots_and_nested_tuples",
+      "subtest_cap": 22,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "ccbfb100c7da855e43b949b5b12eca24b52ea05d9e87e7c5310d4709426a685e",
+      "expected_method_ast_sha256": "ccbfb100c7da855e43b949b5b12eca24b52ea05d9e87e7c5310d4709426a685e"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationValueContractTests.test_constants_and_closed_enums_are_exact",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationValueContractTests.test_constants_and_closed_enums_are_exact",
+      "subtest_cap": 27,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "e53d97770df02c57db610e540690ca502cdfbe74cf015208ee89db09a8a96e59",
+      "expected_method_ast_sha256": "e53d97770df02c57db610e540690ca502cdfbe74cf015208ee89db09a8a96e59"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationValueContractTests.test_proposal_closure_budget_and_advisory_invariants_fail_closed",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationValueContractTests.test_proposal_closure_budget_and_advisory_invariants_fail_closed",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "874889a8285ba962bbba6ff3b50b0047f8d663319762e0095332584811c6f2d9",
+      "expected_method_ast_sha256": "874889a8285ba962bbba6ff3b50b0047f8d663319762e0095332584811c6f2d9"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationValueContractTests.test_result_value_requires_exact_terminal_facts",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationValueContractTests.test_result_value_requires_exact_terminal_facts",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "e12421af677b1dfe51160dbe7502b3a78c3c50e3dba89eeed6e5bc619e238068",
+      "expected_method_ast_sha256": "e12421af677b1dfe51160dbe7502b3a78c3c50e3dba89eeed6e5bc619e238068"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationValueContractTests.test_visible_text_uses_strict_utf8_byte_bounds_and_contains_no_metadata",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationValueContractTests.test_visible_text_uses_strict_utf8_byte_bounds_and_contains_no_metadata",
+      "subtest_cap": 3,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "5869591fdbd59741ecfa8f5d9b56fb487f05d0e167af6eddf39d017066ad393f",
+      "expected_method_ast_sha256": "5869591fdbd59741ecfa8f5d9b56fb487f05d0e167af6eddf39d017066ad393f"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_artifact_public_decoders_clear_content_from_exception_graphs",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_artifact_public_decoders_clear_content_from_exception_graphs",
+      "subtest_cap": 7,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "35b013e11d7fd8f3774052aa02afcab2c4923fadcfb5991046a5a534734a2d73",
+      "expected_method_ast_sha256": "35b013e11d7fd8f3774052aa02afcab2c4923fadcfb5991046a5a534734a2d73"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_duplicate_extra_missing_nonfinite_and_noncanonical_json_are_rejected",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_duplicate_extra_missing_nonfinite_and_noncanonical_json_are_rejected",
+      "subtest_cap": 11,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "d72c37e764849b39c4732234307778490dab663dc9eb20d34ad61ce17349ec9b",
+      "expected_method_ast_sha256": "d72c37e764849b39c4732234307778490dab663dc9eb20d34ad61ce17349ec9b"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_every_proposal_dimension_and_order_changes_the_digest",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_every_proposal_dimension_and_order_changes_the_digest",
+      "subtest_cap": 22,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "c285c967b62d7196dbf5ef2636781dee1b1df529352bd9cb9d81eda4c44df212",
+      "expected_method_ast_sha256": "c285c967b62d7196dbf5ef2636781dee1b1df529352bd9cb9d81eda4c44df212"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_failure_closure_codes_round_trip_with_null_only_for_unsubmitted_request",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_failure_closure_codes_round_trip_with_null_only_for_unsubmitted_request",
+      "subtest_cap": 32,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "0ca24b11d109a902f33df1b819bd4cef1d52b2d72841f667db76640686fb74b4",
+      "expected_method_ast_sha256": "0ca24b11d109a902f33df1b819bd4cef1d52b2d72841f667db76640686fb74b4"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_generic_execution_result_event_still_decodes_exactly",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_generic_execution_result_event_still_decodes_exactly",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "00725b058c50f85e2f0c85820b664cf9bb85ae5155244277c303c7aa55fa97dd",
+      "expected_method_ast_sha256": "00725b058c50f85e2f0c85820b664cf9bb85ae5155244277c303c7aa55fa97dd"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_provider_result_rejected_failure_payload_round_trips_exactly",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_provider_result_rejected_failure_payload_round_trips_exactly",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "01394befd7ac30f9183fe93884a07727ee0088e8f1f20680546505670982d696",
+      "expected_method_ast_sha256": "01394befd7ac30f9183fe93884a07727ee0088e8f1f20680546505670982d696"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_unicode_is_not_normalized_and_tampered_digest_is_rejected",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_unicode_is_not_normalized_and_tampered_digest_is_rejected",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "65c9c762448e63eff09fa7f25bf349db0828f7d86a166e5f50f7721780bfc135",
+      "expected_method_ast_sha256": "47f164fa4703da2fe27272130d77b39f6127ff07d0b681cf3fb3b03adf8996d5"
+    },
+    {
+      "old_id": "tests.test_collaboration_events.CollaborationWireContractTests.test_validation_message_correlation_round_trips_and_old_message_decodes",
+      "new_id": "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_validation_message_correlation_round_trips_and_old_message_decodes",
+      "subtest_cap": 2,
+      "source": "tests/test_collaboration_events.py",
+      "destination": "tests/collaboration/contracts/test_collaboration_events.py",
+      "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
+      "original_method_ast_sha256": "8e7f74b296aa71d7aae30d00a0a01971c327125e47e0cca695dc62c47ac56a25",
+      "expected_method_ast_sha256": "8e7f74b296aa71d7aae30d00a0a01971c327125e47e0cca695dc62c47ac56a25"
     },
     {
       "old_id": "tests.test_consensus_material_store.ConsensusMaterialStoreTests.test_candidate_locator_and_cleanup_never_touch_canonical_artifacts",
@@ -5333,6 +5783,226 @@
       "expected_method_ast_sha256": "65eba17844273647c9ec3c9a9e662ff009789d35fd6c7ab53a239c4a47e49227"
     },
     {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferCheckpointTests.test_changed_source_replaces_safe_checkpoint_but_blocked_plan_preserves_it",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferCheckpointTests.test_changed_source_replaces_safe_checkpoint_but_blocked_plan_preserves_it",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "eb5720d83acdf9f72b48bcf00b183bf92b177492209757b20393f50193c7d421",
+      "expected_method_ast_sha256": "eb5720d83acdf9f72b48bcf00b183bf92b177492209757b20393f50193c7d421"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferCheckpointTests.test_malformed_duplicate_version_progress_and_bounded_checkpoints_fail_closed",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferCheckpointTests.test_malformed_duplicate_version_progress_and_bounded_checkpoints_fail_closed",
+      "subtest_cap": 15,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "eaf5a921bbb192a54871455ee7d87b8b444b4d48f3dde22c2bbde60031d2ad69",
+      "expected_method_ast_sha256": "eaf5a921bbb192a54871455ee7d87b8b444b4d48f3dde22c2bbde60031d2ad69"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferCheckpointTests.test_symlink_and_hardlink_checkpoints_are_rejected_and_preserved",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferCheckpointTests.test_symlink_and_hardlink_checkpoints_are_rejected_and_preserved",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "e37ad503703b6832fc9f98908d7ca0cfbe07c2d3a7546a06a0193cc8388648a0",
+      "expected_method_ast_sha256": "e37ad503703b6832fc9f98908d7ca0cfbe07c2d3a7546a06a0193cc8388648a0"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferCoordinationTests.test_caller_root_mutation_cannot_redirect_any_transfer_io",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferCoordinationTests.test_caller_root_mutation_cannot_redirect_any_transfer_io",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "b171c9b11764d7d1f54146df545c8b235a42786211844d308c6efe1eb0df4651",
+      "expected_method_ast_sha256": "b171c9b11764d7d1f54146df545c8b235a42786211844d308c6efe1eb0df4651"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferCoordinationTests.test_outer_lease_excludes_supported_writer_through_final_parity",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferCoordinationTests.test_outer_lease_excludes_supported_writer_through_final_parity",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "9ccc87f0f11581cbf3fe884b245e4e150e74a3d9ba51c2efd02170a06b960ebe",
+      "expected_method_ast_sha256": "9ccc87f0f11581cbf3fe884b245e4e150e74a3d9ba51c2efd02170a06b960ebe"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferCoordinationTests.test_wrong_root_lease_fails_before_activation_composition_or_io",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferCoordinationTests.test_wrong_root_lease_fails_before_activation_composition_or_io",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "49629b7e476c81f040e98b1bf37c722567489c007bfe97a60d05684eaad5e191",
+      "expected_method_ast_sha256": "49629b7e476c81f040e98b1bf37c722567489c007bfe97a60d05684eaad5e191"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_both_directions_preserve_exact_canonical_fields_and_retained_checkpoint",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_both_directions_preserve_exact_canonical_fields_and_retained_checkpoint",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "72e1742709efcdc11da899f635e7ec43e85328349664d71622cd4adc649ea991",
+      "expected_method_ast_sha256": "72e1742709efcdc11da899f635e7ec43e85328349664d71622cd4adc649ea991"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_checkpoint_write_failures_leave_complete_retryable_filesystem_records",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_checkpoint_write_failures_leave_complete_retryable_filesystem_records",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "e9a1b6f8c74b5c2b0b1d4468c2ec0a6b17ebc91af7937fc43081bf4a2c4d4851",
+      "expected_method_ast_sha256": "e9a1b6f8c74b5c2b0b1d4468c2ec0a6b17ebc91af7937fc43081bf4a2c4d4851"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_filesystem_to_sqlite_control_interrupt_rolls_back_and_retries_exactly",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_filesystem_to_sqlite_control_interrupt_rolls_back_and_retries_exactly",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "56fbff12f395afd88b13c02ca82245dacd6672337084b3fb60d0a5405f381d66",
+      "expected_method_ast_sha256": "56fbff12f395afd88b13c02ca82245dacd6672337084b3fb60d0a5405f381d66"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_filesystem_to_sqlite_operational_failure_rolls_back_one_transaction",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_filesystem_to_sqlite_operational_failure_rolls_back_one_transaction",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "a1bf8dbf2eedbd343ede54c9fb338661fad813c4a17758ff36d4bd17c1294297",
+      "expected_method_ast_sha256": "a1bf8dbf2eedbd343ede54c9fb338661fad813c4a17758ff36d4bd17c1294297"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_fts_is_excluded_from_sqlite_source_transfer_and_reports",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_fts_is_excluded_from_sqlite_source_transfer_and_reports",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "cfc4a134a774e168813e1b7666adcb4f87ff5e34eae90ea3cff6cade8ddc91a5",
+      "expected_method_ast_sha256": "cfc4a134a774e168813e1b7666adcb4f87ff5e34eae90ea3cff6cade8ddc91a5"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_source_change_after_destination_commit_is_reported_without_checkpoint",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_source_change_after_destination_commit_is_reported_without_checkpoint",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "1d0ce6fe46ace4c64be695f7566e521d2a1f66b9080966cf168574d2acdf1942",
+      "expected_method_ast_sha256": "1d0ce6fe46ace4c64be695f7566e521d2a1f66b9080966cf168574d2acdf1942"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_sqlite_to_filesystem_control_interrupt_keeps_prefix_and_resumes_exactly",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_sqlite_to_filesystem_control_interrupt_keeps_prefix_and_resumes_exactly",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "ed19c017942f2611a1b6786f2c692d725590b140d3921f903ce641bd6fb6c4e5",
+      "expected_method_ast_sha256": "ed19c017942f2611a1b6786f2c692d725590b140d3921f903ce641bd6fb6c4e5"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_verify_ignores_malformed_checkpoint_and_reports_mismatch_as_exit_one",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferExecutionTests.test_verify_ignores_malformed_checkpoint_and_reports_mismatch_as_exit_one",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "840e5bf8ae2848ccea93b8e9226d7f15c2576079f8827701cef8742acd0331f2",
+      "expected_method_ast_sha256": "840e5bf8ae2848ccea93b8e9226d7f15c2576079f8827701cef8742acd0331f2"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_any_legacy_source_or_destination_rejects_before_transfer_mutation",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_any_legacy_source_or_destination_rejects_before_transfer_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "32dbc9444d3bfdf584c8e6fd59110d001a61ef1df9ff2fffb69bcfe681ea4abd",
+      "expected_method_ast_sha256": "32dbc9444d3bfdf584c8e6fd59110d001a61ef1df9ff2fffb69bcfe681ea4abd"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_destination_only_blocks_actual_transfer_without_any_mutation",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_destination_only_blocks_actual_transfer_without_any_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "d4455c8449af71a1f5311ee1f7693d704a290fdc0009ac3dd508e17c9843819f",
+      "expected_method_ast_sha256": "d4455c8449af71a1f5311ee1f7693d704a290fdc0009ac3dd508e17c9843819f"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_dry_run_classifies_create_identical_conflict_and_destination_only",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_dry_run_classifies_create_identical_conflict_and_destination_only",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "931733de2ab4bfc4d5ec05e441c80f7b4941c87d89ee0a285889075f6b910560",
+      "expected_method_ast_sha256": "931733de2ab4bfc4d5ec05e441c80f7b4941c87d89ee0a285889075f6b910560"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_empty_create_and_identical_plans_are_deterministic_both_directions",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_empty_create_and_identical_plans_are_deterministic_both_directions",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "a3ff2bb7c88b9c98a5efbedfb613080e4d0c9097f330c9a82a9c0a37b823d3f6",
+      "expected_method_ast_sha256": "a3ff2bb7c88b9c98a5efbedfb613080e4d0c9097f330c9a82a9c0a37b823d3f6"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_mixed_valid_and_sqlite_unsupported_records_block_every_create",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_mixed_valid_and_sqlite_unsupported_records_block_every_create",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "6e4cd113209b7bc8401c413a2cb75599925648ae8af290dbd227137cd5547d2f",
+      "expected_method_ast_sha256": "6e4cd113209b7bc8401c413a2cb75599925648ae8af290dbd227137cd5547d2f"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_preconditions_fail_without_provisioning_or_authoritative_mutation",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferPlanningTests.test_preconditions_fail_without_provisioning_or_authoritative_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "39dda9d40523443badb65b0095c7f73d7deb1a525e837cb5ce2745424c37a132",
+      "expected_method_ast_sha256": "39dda9d40523443badb65b0095c7f73d7deb1a525e837cb5ce2745424c37a132"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferSurfaceTests.test_direct_surface_report_and_facades_are_exact",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferSurfaceTests.test_direct_surface_report_and_facades_are_exact",
+      "subtest_cap": 7,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "b936193e827903669b0ca44ef9e5d3ee1504f3b20e12007f9a5bbc67793508c3",
+      "expected_method_ast_sha256": "b936193e827903669b0ca44ef9e5d3ee1504f3b20e12007f9a5bbc67793508c3"
+    },
+    {
+      "old_id": "tests.test_conversation_storage_migration.ConversationStorageTransferSurfaceTests.test_imports_are_lazy_dependency_exact_and_io_free",
+      "new_id": "tests.conversations.storage_migration.test_conversation_storage_migration.ConversationStorageTransferSurfaceTests.test_imports_are_lazy_dependency_exact_and_io_free",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_storage_migration.py",
+      "destination": "tests/conversations/storage_migration/test_conversation_storage_migration.py",
+      "original_file_sha256": "e4922b62ebe9ba8b0fc786786af5a26213db2227518508b9a0eaf2a94a678670",
+      "original_method_ast_sha256": "f549f1c9551f7c23367692cbb3b41597e8ad869a1990868fe508a617742b8666",
+      "expected_method_ast_sha256": "4442ba84a93f77eb84f593d041ea7b530cbf57a1f41e138325e3ac7abcf07d77"
+    },
+    {
       "old_id": "tests.test_conversation_storage_migration_cli.ConversationStorageTransferCliTests.test_authorized_workspace_exits_zero_one_two_and_accepts_fresh_reopen",
       "new_id": "tests.conversations.storage.test_conversation_storage_migration_cli.ConversationStorageTransferCliTests.test_authorized_workspace_exits_zero_one_two_and_accepts_fresh_reopen",
       "subtest_cap": 0,
@@ -6421,6 +7091,136 @@
       "original_file_sha256": "9eebbfbad33c1df52438d41eec23381f2b103784c2bd433b067786eb62daa5e3",
       "original_method_ast_sha256": "ec51b217c60adf9708bd873ed65e93a506130275f9b3c2d1dd1f030c4974701a",
       "expected_method_ast_sha256": "ec51b217c60adf9708bd873ed65e93a506130275f9b3c2d1dd1f030c4974701a"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveCompositionTests.test_composition_is_io_free_direct_and_v2_owned",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveCompositionTests.test_composition_is_io_free_direct_and_v2_owned",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "c4d03167b4a49291fff4cb6aac753e286eed90064311a3c9f563671444610386",
+      "expected_method_ast_sha256": "c4d03167b4a49291fff4cb6aac753e286eed90064311a3c9f563671444610386"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveCompositionTests.test_empty_export_and_missing_root_are_distinct",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveCompositionTests.test_empty_export_and_missing_root_are_distinct",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "7de7753b26198710ebad695b58ad74ef163c59db246e4b6aa52387b2c954cac4",
+      "expected_method_ast_sha256": "7de7753b26198710ebad695b58ad74ef163c59db246e4b6aa52387b2c954cac4"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveCompositionTests.test_topology_and_lease_pin_all_io_to_one_root",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveCompositionTests.test_topology_and_lease_pin_all_io_to_one_root",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "83f45108a0d8fde58e0975119a1c2bf3d8455801b8159e7108bedb3c6026df44",
+      "expected_method_ast_sha256": "83f45108a0d8fde58e0975119a1c2bf3d8455801b8159e7108bedb3c6026df44"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveLegacyAndSecurityTests.test_any_legacy_transcript_rejects_source_and_destination_without_mutation",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveLegacyAndSecurityTests.test_any_legacy_transcript_rejects_source_and_destination_without_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "ed3cb02e72aeb8cc720e2e4116c627dced9968dba561e72e8afe916c99c255f0",
+      "expected_method_ast_sha256": "ed3cb02e72aeb8cc720e2e4116c627dced9968dba561e72e8afe916c99c255f0"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveLegacyAndSecurityTests.test_inventory_file_and_logical_bounds_fail_before_write",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveLegacyAndSecurityTests.test_inventory_file_and_logical_bounds_fail_before_write",
+      "subtest_cap": 3,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "bcd3f4d7d00accdf527774a8abc755c3d5e9d07cbecbdd8601ad1090d78ff0c4",
+      "expected_method_ast_sha256": "bcd3f4d7d00accdf527774a8abc755c3d5e9d07cbecbdd8601ad1090d78ff0c4"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveLegacyAndSecurityTests.test_orphan_unsafe_and_symlinked_history_fail_closed",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveLegacyAndSecurityTests.test_orphan_unsafe_and_symlinked_history_fail_closed",
+      "subtest_cap": 2,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "47458e2223e3d6a97b6ead840e75f92dcacdd93c7308051ad2236d977e49cd29",
+      "expected_method_ast_sha256": "47458e2223e3d6a97b6ead840e75f92dcacdd93c7308051ad2236d977e49cd29"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_callback_failure_leaves_only_complete_record_and_retry_finishes",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_callback_failure_leaves_only_complete_record_and_retry_finishes",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "b6cb6e4eba684c26be6978aa8d02d9bfbb1de14767a18a5480beaf164b898e29",
+      "expected_method_ast_sha256": "b6cb6e4eba684c26be6978aa8d02d9bfbb1de14767a18a5480beaf164b898e29"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_frozen_v1_transcript_sentinel_is_rejected_without_a_public_writer",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_frozen_v1_transcript_sentinel_is_rejected_without_a_public_writer",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "ddb7d0b7df1c7043b1e6ae5f5af2f7b6c43e949372a83e40a48dfb6e1891bae7",
+      "expected_method_ast_sha256": "ddb7d0b7df1c7043b1e6ae5f5af2f7b6c43e949372a83e40a48dfb6e1891bae7"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_history_write_failure_leaves_metadata_only_residue_and_retries",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_history_write_failure_leaves_metadata_only_residue_and_retries",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "6882a1fc91d532eaee97d2073d4f240ae51bdef6ee2e4be4d439acf13f6e5aaf",
+      "expected_method_ast_sha256": "6882a1fc91d532eaee97d2073d4f240ae51bdef6ee2e4be4d439acf13f6e5aaf"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_preflight_conflict_and_install_collision_never_overwrite",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRecoveryTests.test_preflight_conflict_and_install_collision_never_overwrite",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "29d953f5da69127981b09f8d7e7b8b1b101d62da156dcc37bd0ff7734761c5e4",
+      "expected_method_ast_sha256": "29d953f5da69127981b09f8d7e7b8b1b101d62da156dcc37bd0ff7734761c5e4"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRoundTripTests.test_real_layout_round_trip_is_byte_and_codec_exact",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRoundTripTests.test_real_layout_round_trip_is_byte_and_codec_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "67c30f97d6a3acf24ec917e7dff84795d90e9ce476a7e86a9813f76c43668edd",
+      "expected_method_ast_sha256": "67c30f97d6a3acf24ec917e7dff84795d90e9ce476a7e86a9813f76c43668edd"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRoundTripTests.test_source_change_between_double_scans_is_detected",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRoundTripTests.test_source_change_between_double_scans_is_detected",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "9203b72a71e69a4b987adac22af02fbb274161855fc4bcd3431aed018c1aa67a",
+      "expected_method_ast_sha256": "9203b72a71e69a4b987adac22af02fbb274161855fc4bcd3431aed018c1aa67a"
+    },
+    {
+      "old_id": "tests.test_filesystem_conversation_archive.FilesystemConversationArchiveRoundTripTests.test_unrelated_complete_records_and_private_lock_state_are_preserved",
+      "new_id": "tests.conversations.archive.test_filesystem_conversation_archive.FilesystemConversationArchiveRoundTripTests.test_unrelated_complete_records_and_private_lock_state_are_preserved",
+      "subtest_cap": 0,
+      "source": "tests/test_filesystem_conversation_archive.py",
+      "destination": "tests/conversations/archive/test_filesystem_conversation_archive.py",
+      "original_file_sha256": "ce154c57513d6eb83edd5d88808faaf3f75bc27b55a3313f0f2cbf81b930e7a5",
+      "original_method_ast_sha256": "6cf3d154e82022a917d563987ac1bb237f03200d29cc9c0ba5677831603bc4c7",
+      "expected_method_ast_sha256": "6cf3d154e82022a917d563987ac1bb237f03200d29cc9c0ba5677831603bc4c7"
     },
     {
       "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_capability_inventory_and_exact_public_exports_are_content_free",

@@ -7,7 +7,7 @@ from tests.provider_wire_fixture import fixture_schema_node, indexed_response, l
 from tests.provider_wire_fixture import lead_fixture_bound_scope
 import hashlib
 from story_writing_agents import core_document_readiness as core_readiness
-from tests.test_collaboration_events import editorial, editorial_request
+from tests.collaboration.editorial_fixture import editorial, editorial_request
 
 from story_writing_agents.lead_provider_contracts import PremiseDecisionConstraints, LeadExplorationConstraints
 import asyncio

@@ -42,7 +42,7 @@ from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.consensus import provider_reply_mapping
 from story_writing_agents.reply_trace import ReplyTrace, ReplyTraceOrigin
 
-from tests.test_collaboration_events import _reviewed_artifact_proposal
+from tests.collaboration.reviewed_artifact_fixture import _reviewed_artifact_proposal
 
 
 _INPUT = artifact_material_handle("manuscript/part-01/source.md", hashlib.sha256(
