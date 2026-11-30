@@ -128,6 +128,7 @@ from story_writing_agents.workspace import (
 )
 
 from tests.collaboration_contract_fixture import STEP_ID, contract_batches, make_proposal, measured_batch, make_batch, make_draft, store_batch, RUNTIME, USER, LEAD
+from tests import controller_lead_adapter_fixture as terminal_fixtures
 from tests.controller_runtime_fixture import ControllerTestCase, ScriptedTerminalCallbacks
 from story_writing_agents.core_document_readiness import CoreDocumentReadinessNeeded
 from tests.interactive_controller_settings_projection_contract import (
@@ -5644,10 +5645,10 @@ class ControllerConversationCommandTests(ControllerTestCase):
         controller._attached_session_id = case.session_id
         controller._focused_conversation = case.runtime.conversation_storage_services.catalog.get(
                                             case.session_id, owner)
-        commit = InteractiveLeadAdapterTests._commit
-        controller._picker_input = InteractiveLeadAdapterTests._Picker(commit(source), commit(idea.idea_id),
+        commit = terminal_fixtures._commit
+        controller._picker_input = terminal_fixtures._Picker(commit(source), commit(idea.idea_id),
                               commit("partial"), commit("authoring"), ControlOutcome(ControlOutcomeKind.CANCEL))
-        controller._prompt_input = InteractiveLeadAdapterTests._Prompt(commit("8:23"), commit("core_documents/global_outline.md"))
+        controller._prompt_input = terminal_fixtures._Prompt(commit("8:23"), commit("core_documents/global_outline.md"))
         controller._confirmation_input = SimpleNamespace(read_confirmation=controller._picker_input.read_picker, read_revision=controller._prompt_input.read_prompt)
         self.assertFalse(controller._dispatch_session_lobby_action(
                          controller_core_module.parse_interactive_line("/adopt"), "/adopt"))
@@ -5751,56 +5752,7 @@ class InteractiveLeadAdapterTests(unittest.TestCase):
         self.enterContext(mock.patch.object(RuntimeSession, "inspect_core_document_readiness",
             return_value=CoreDocumentReadinessNeeded(("No current whole-book assessment.",))))
 
-    class _Progress:
-        def __init__(self) -> None:
-            self.begins: list[tuple[object, ...]] = []
-            self.observed: list[object] = []
-            self.context_observed: list[object] = []
-        def begin(self, requests: tuple[object, ...] = ()) -> None: self.begins.append(requests)
-        def observe(self, event: object) -> None: self.observed.append(event)
-        def observe_context(self, event: object) -> None: self.context_observed.append(event)
-        def finish(self) -> str: return "00:00:00"
-        async def run(self, operation: object) -> object:
-            return await operation  # type: ignore[misc]
-
-    class _Picker:
-        def __init__(self, *outcomes: ControlOutcome) -> None:
-            self.outcomes, self.calls, self.options = list(outcomes), [], []
-
-        def read_picker(self, *_args: object, **_kwargs: object) -> ControlOutcome:
-            self.calls.append(_args)
-            self.options.append(_kwargs)
-            return self.outcomes.pop(0)
-
-    class _Prompt:
-        def __init__(self, *outcomes: ControlOutcome) -> None:
-            self.outcomes, self.calls = list(outcomes), []
-
-        def read_prompt(self, *_args: object, **_kwargs: object) -> ControlOutcome:
-            self.calls.append((_args, _kwargs))
-            return self.outcomes.pop(0)
-
-    class _Output:
-        def __init__(self) -> None:
-            self.components: list[object] = []
-            self.submissions: list[tuple[object, ...]] = []
-            self.active_scope: object | None = None
-
-        def write_component(self, component: object) -> None:
-            self.components.append(component)
-
-        @contextmanager
-        def submission(self, session_id, conversation_id, user):
-            self.submissions.append((session_id, conversation_id, user))
-            previous, self.active_scope = self.active_scope, self.submissions[-1]
-            self.write_component(user)
-            try:
-                yield
-            finally:
-                self.active_scope = previous
-
-    @staticmethod
-    def _commit(text: str) -> ControlOutcome: return ControlOutcome(ControlOutcomeKind.COMMIT, text=text)
+    from tests.controller_lead_adapter_fixture import _Output, _Picker, _Progress, _Prompt, _commit
 
     @staticmethod
     def _raw(value_type: type[object], **values: object) -> object:
@@ -6156,8 +6108,8 @@ class InteractiveLeadAdapterTests(unittest.TestCase):
                 self.assertEqual(adapter.task(task_conversation), outcome is ControlOutcomeKind.EOF)
                 self.assertEqual(tuple(decisions), before)
             from story_writing_agents import document_plan as documents
-            from tests.lead_preparation import test_response_rules as document_fixtures
-            plan = document_fixtures.SpecialistRoutingTests._document_plan_fixture()
+            from tests.lead_preparation.document_plan_fixture import _document_plan_fixture
+            plan = _document_plan_fixture()
             observed_candidate = documents.DocumentCandidateRef("ui_candidate_event", "ui_outline_candidate", 1, documents.document_value_digest("Displayed exact candidate"))
             plan_rows = tuple(documents.DocumentNodeView(node.node_id,
                 documents.DocumentNodeState.COMPLETE if index == 0 else documents.DocumentNodeState.READY if index == 1 else documents.DocumentNodeState.BLOCKED,

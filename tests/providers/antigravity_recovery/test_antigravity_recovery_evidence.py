@@ -26,7 +26,7 @@ class AntigravityRecoveryEvidenceTests(unittest.TestCase):
         self.adapter = AntigravityAdapter(executable='unused', timeout_seconds=1, state_root=self.root, explicit_model=None, explicit_effort=None)
         self.provider = self.root / 'provider'
         self.provider.mkdir()
-        fixtures = Path(__file__).parent / 'fixtures/antigravity_recovered_finish'
+        fixtures = Path(__file__).parents[2] / 'fixtures/antigravity_recovered_finish'
         self.terminal = json.loads((fixtures / 'terminal.json').read_text())
         self.prompt = (fixtures / 'request.json').read_text()
         self.steps = [json.loads(line) for line in (fixtures / 'transcript.jsonl').read_text().splitlines()]

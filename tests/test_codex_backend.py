@@ -45,7 +45,7 @@ from story_writing_agents.provider_error_artifacts import PROVIDER_ERROR_ARTIFAC
 from story_writing_agents.provider_process import ProcessRequest, run_process, stop_process
 from story_writing_agents.models import StoryFocusedContextMode
 from story_writing_agents.agent_context.request_compaction import compact_context_payload
-from tests.test_agent_context_accounting import _shared_context_payload
+from tests.agent_context.payload_fixture import _shared_context_payload
 from tests.provider_wire_fixture import assert_guidance, direct_reply
 from tests.codex_native_process_fixture import CodexNativeProcessFixture, _context_window, _conversation_pair, _fresh_literal_object_side_effect, _tree_snapshot
 from tests.helpers import initialized_workspace, pristine_initialized_workspace

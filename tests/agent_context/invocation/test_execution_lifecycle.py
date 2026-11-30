@@ -15,7 +15,7 @@ from story_writing_agents.lead_provider_contracts import LeadContractError
 from story_writing_agents.lead_preparation import outcome_decoding
 from story_writing_agents.lead_preparation.response_rules import lead_front_result_contract
 from story_writing_agents.specialist_routing import AuthoringActivity, AuthoringScope
-from tests.test_agent_context_accounting import _shared_context_payload
+from tests.agent_context.payload_fixture import _shared_context_payload
 from tests.lead_fixtures.material_values import (
     expanded_context_payload as _expanded_context_payload,
 )

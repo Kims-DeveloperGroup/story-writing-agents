@@ -172,7 +172,7 @@ class AntigravityDefinitionStagingTests(AntigravityAdapterFixture, unittest.Isol
 
     def test_contextual_binding_shared_semantics_and_vendor_constraints_are_exact(self):
         specialist = PromptAssembler(self.workspace, backend_overrides={PLOT_ARCHITECT: "antigravity"}).build_contextual_definition(session_id="definition_session", agent_id=PLOT_ARCHITECT)
-        lead = replace(specialist, fingerprint="0" * 64, system_prompt_file=PromptFileReference.from_path(Path(__file__).resolve().parents[1] / "config/agents/lead_orchestrator/AGENTS.md"), behavior_policy_components=(), runtime_behavior_policy=b"")
+        lead = replace(specialist, fingerprint="0" * 64, system_prompt_file=PromptFileReference.from_path(Path(__file__).resolve().parents[3] / "config/agents/lead_orchestrator/AGENTS.md"), behavior_policy_components=(), runtime_behavior_policy=b"")
         for definition in (specialist, lead):
             self.assertIs(definition.provider_managed_context, True)
             self.assertEqual(definition.context_document_files, ())

@@ -21,7 +21,7 @@ from story_writing_agents.workspace import Workspace
 from tests.agent_exchange_capture_fixture import (
     _EXCHANGE_ID, _RecordingStore, _begin, _decoded, _invocation, _result, _started_capture,
 )
-from tests.test_agent_context_accounting import _property_count, _shared_context_payload
+from tests.agent_context.payload_fixture import _property_count, _shared_context_payload
 
 
 class AgentExchangeCaptureContractTests(unittest.TestCase):

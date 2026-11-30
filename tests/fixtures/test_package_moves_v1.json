@@ -3,7 +3,7 @@
   "issue": 1202,
   "origin_commit": "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b",
   "original_caps_sha256": "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6",
-  "expected_caps_sha256": "2984a0771e87c77aa51671c4bad83fa00111fa8ca009cfe8f08e93c8da88855c",
+  "expected_caps_sha256": "840f210897ef5774a275e12ecec24458e2b081c53932829970cd69d52dedd6af",
   "moves": [
     {
       "old_id": "tests.test_adapter_streaming.AdapterStreamingTests.test_antigravity_adapter_surfaces_provider_stderr_on_non_zero_returncode",
@@ -1746,6 +1746,96 @@
       "expected_method_ast_sha256": "67a803f721957774adf8bd8303a6aa116c8013545a1c195b16dad30ed6d0b9a6"
     },
     {
+      "old_id": "tests.test_antigravity_command.AntigravityCommandTests.test_capability_cleanup_failure_preserves_result_and_active_exception",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_command.AntigravityCommandTests.test_capability_cleanup_failure_preserves_result_and_active_exception",
+      "subtest_cap": 5,
+      "source": "tests/test_antigravity_command.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_command.py",
+      "original_file_sha256": "febe7dd20e6bc3b8e92530dece95c9378a3fdca62976739dee6945683c09a45c",
+      "original_method_ast_sha256": "927791538d5b452ed7ce4d33f5e4b70617099547401381fe572ae92dbe610a4e",
+      "expected_method_ast_sha256": "927791538d5b452ed7ce4d33f5e4b70617099547401381fe572ae92dbe610a4e"
+    },
+    {
+      "old_id": "tests.test_antigravity_command.AntigravityCommandTests.test_capability_cleanup_process_control_propagates_exactly",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_command.AntigravityCommandTests.test_capability_cleanup_process_control_propagates_exactly",
+      "subtest_cap": 3,
+      "source": "tests/test_antigravity_command.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_command.py",
+      "original_file_sha256": "febe7dd20e6bc3b8e92530dece95c9378a3fdca62976739dee6945683c09a45c",
+      "original_method_ast_sha256": "d9e28ea8dfaabf55f18794121b1ac01919172a4d5a5bbd745c12b42cc9d81954",
+      "expected_method_ast_sha256": "d9e28ea8dfaabf55f18794121b1ac01919172a4d5a5bbd745c12b42cc9d81954"
+    },
+    {
+      "old_id": "tests.test_antigravity_command.AntigravityCommandTests.test_capability_probe_is_bounded_isolated_and_requires_public_flags",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_command.AntigravityCommandTests.test_capability_probe_is_bounded_isolated_and_requires_public_flags",
+      "subtest_cap": 21,
+      "source": "tests/test_antigravity_command.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_command.py",
+      "original_file_sha256": "febe7dd20e6bc3b8e92530dece95c9378a3fdca62976739dee6945683c09a45c",
+      "original_method_ast_sha256": "29e9ce4061ff7e0bad9315ddb19689efa416874a505687feeb2e202cdfcdf37e",
+      "expected_method_ast_sha256": "29e9ce4061ff7e0bad9315ddb19689efa416874a505687feeb2e202cdfcdf37e"
+    },
+    {
+      "old_id": "tests.test_antigravity_command.AntigravityCommandTests.test_command_stdin_paths_and_fresh_resume_results_are_exact",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_command.AntigravityCommandTests.test_command_stdin_paths_and_fresh_resume_results_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_command.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_command.py",
+      "original_file_sha256": "febe7dd20e6bc3b8e92530dece95c9378a3fdca62976739dee6945683c09a45c",
+      "original_method_ast_sha256": "dbc1c370f64462c0378b3520c3b8bbe4ed38bd06a11e640779c408babefedf9b",
+      "expected_method_ast_sha256": "dbc1c370f64462c0378b3520c3b8bbe4ed38bd06a11e640779c408babefedf9b"
+    },
+    {
+      "old_id": "tests.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_binding_is_stable_isolated_and_uses_private_custom_agent",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_binding_is_stable_isolated_and_uses_private_custom_agent",
+      "subtest_cap": 3,
+      "source": "tests/test_antigravity_definition_staging.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_definition_staging.py",
+      "original_file_sha256": "b9709180fbad4936780bc0efc1a900124e4d16a5dedb6bee2c9b1ae959a2b2b3",
+      "original_method_ast_sha256": "37e0400ea129839a1c98c141a47ec3f17d49519b6a3b4870240fd6aa821cba67",
+      "expected_method_ast_sha256": "37e0400ea129839a1c98c141a47ec3f17d49519b6a3b4870240fd6aa821cba67"
+    },
+    {
+      "old_id": "tests.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_contextual_binding_shared_semantics_and_vendor_constraints_are_exact",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_contextual_binding_shared_semantics_and_vendor_constraints_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_definition_staging.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_definition_staging.py",
+      "original_file_sha256": "b9709180fbad4936780bc0efc1a900124e4d16a5dedb6bee2c9b1ae959a2b2b3",
+      "original_method_ast_sha256": "c73a9f64a764f7ac4d1567c026c1de44c6ac2a91114a11ea7218c85e7bcc8c1e",
+      "expected_method_ast_sha256": "30ccd23ebaa366cf2b53fc5a2cc0650710b4127e746550e410ae4f94131643bc"
+    },
+    {
+      "old_id": "tests.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_definition_chain_rejects_links_and_non_directories",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_definition_chain_rejects_links_and_non_directories",
+      "subtest_cap": 3,
+      "source": "tests/test_antigravity_definition_staging.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_definition_staging.py",
+      "original_file_sha256": "b9709180fbad4936780bc0efc1a900124e4d16a5dedb6bee2c9b1ae959a2b2b3",
+      "original_method_ast_sha256": "f8559395b21f4c460e2cd22129a04acc3df344723e342262c2591b96027181cf",
+      "expected_method_ast_sha256": "f8559395b21f4c460e2cd22129a04acc3df344723e342262c2591b96027181cf"
+    },
+    {
+      "old_id": "tests.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_mode_failures_are_best_effort_but_controls_propagate",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_definition_staging.AntigravityDefinitionStagingTests.test_mode_failures_are_best_effort_but_controls_propagate",
+      "subtest_cap": 10,
+      "source": "tests/test_antigravity_definition_staging.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_definition_staging.py",
+      "original_file_sha256": "b9709180fbad4936780bc0efc1a900124e4d16a5dedb6bee2c9b1ae959a2b2b3",
+      "original_method_ast_sha256": "85f8ab8402d481f00d2822157b200cd93a965c6fe0abba6f4918884dd3a41fb7",
+      "expected_method_ast_sha256": "85f8ab8402d481f00d2822157b200cd93a965c6fe0abba6f4918884dd3a41fb7"
+    },
+    {
+      "old_id": "tests.test_antigravity_invocation_options.AntigravityInvocationOptionsTests.test_model_effort_precedence_and_backend_projection_are_immutable",
+      "new_id": "tests.providers.antigravity_startup.test_antigravity_invocation_options.AntigravityInvocationOptionsTests.test_model_effort_precedence_and_backend_projection_are_immutable",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_invocation_options.py",
+      "destination": "tests/providers/antigravity_startup/test_antigravity_invocation_options.py",
+      "original_file_sha256": "a507bd25f9988a0f2fdbfd4509396c43b98fbdef449dfb5799891983d94fac06",
+      "original_method_ast_sha256": "afd16d3e2b1803b0de3324c3d610e6ac48c45911d371e4493eae37d38c436fc3",
+      "expected_method_ast_sha256": "afd16d3e2b1803b0de3324c3d610e6ac48c45911d371e4493eae37d38c436fc3"
+    },
+    {
       "old_id": "tests.test_antigravity_parity.AntigravityParityTests.test_all_phases_direct_and_retrieval_conversation_are_correlated",
       "new_id": "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_all_phases_direct_and_retrieval_conversation_are_correlated",
       "subtest_cap": 0,
@@ -1944,6 +2034,366 @@
       "original_file_sha256": "b99a735e06a9655b9674f8b966a88a286ad35c63695efff7204e9eb711df0f76",
       "original_method_ast_sha256": "4058bfd556032f1ef6c1280d5f91f253e96b0e1440e2859974d5231ddd8fc4c8",
       "expected_method_ast_sha256": "4058bfd556032f1ef6c1280d5f91f253e96b0e1440e2859974d5231ddd8fc4c8"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_captured_shape_and_clean_current_finish_recover",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_captured_shape_and_clean_current_finish_recover",
+      "subtest_cap": 2,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "3d637a60ca8d74ce2a415828034ee69d6bd3da1ffbcac0a86eafe677fc523493",
+      "expected_method_ast_sha256": "3d637a60ca8d74ce2a415828034ee69d6bd3da1ffbcac0a86eafe677fc523493"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_incomplete_ambiguous_nonmonotonic_and_forged_native_steps_reject",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_incomplete_ambiguous_nonmonotonic_and_forged_native_steps_reject",
+      "subtest_cap": 17,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "56efa3675373636383f62eb16489c6c12e84b83ef767532f52592596d9548f45",
+      "expected_method_ast_sha256": "56efa3675373636383f62eb16489c6c12e84b83ef767532f52592596d9548f45"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_missing_preexisting_wrong_request_or_replaced_directory_reject",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_missing_preexisting_wrong_request_or_replaced_directory_reject",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "aad9fa65a8ec403da995f7a3c80352caeb33677d99a0b1a93eea8f3db8d2d8a7",
+      "expected_method_ast_sha256": "aad9fa65a8ec403da995f7a3c80352caeb33677d99a0b1a93eea8f3db8d2d8a7"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_reordered_finish_arguments_match_but_scalar_types_do_not",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_reordered_finish_arguments_match_but_scalar_types_do_not",
+      "subtest_cap": 4,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "7284bcd279b98da9b519633b5c0828158a650a6ffc2efbbbd1a5f52e333b98f2",
+      "expected_method_ast_sha256": "7284bcd279b98da9b519633b5c0828158a650a6ffc2efbbbd1a5f52e333b98f2"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_resume_requires_unchanged_prefix_and_new_matching_request",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_resume_requires_unchanged_prefix_and_new_matching_request",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "e923fd4297c677c927f7e6ef25a16554d024c1ca6f2d82dc0f92a8bc29965f6c",
+      "expected_method_ast_sha256": "e923fd4297c677c927f7e6ef25a16554d024c1ca6f2d82dc0f92a8bc29965f6c"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_status_identity_schema_and_diagnostic_requirements_remain_strict",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_status_identity_schema_and_diagnostic_requirements_remain_strict",
+      "subtest_cap": 6,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "bcd56e9afdd4f0f021c112af3d5cf7342c82d46c5c8fbb1b8e18d2aabe4275c6",
+      "expected_method_ast_sha256": "bcd56e9afdd4f0f021c112af3d5cf7342c82d46c5c8fbb1b8e18d2aabe4275c6"
+    },
+    {
+      "old_id": "tests.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_unsafe_native_paths_and_bounded_trace_reject",
+      "new_id": "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence.AntigravityRecoveryEvidenceTests.test_unsafe_native_paths_and_bounded_trace_reject",
+      "subtest_cap": 7,
+      "source": "tests/test_antigravity_recovery_evidence.py",
+      "destination": "tests/providers/antigravity_recovery/test_antigravity_recovery_evidence.py",
+      "original_file_sha256": "b8993a0ef91bfdad4182c50f4d8d547878b1b3f55ad67d873111a7227309d572",
+      "original_method_ast_sha256": "e2fef688c7975dd17a8ec47fa5754fa53d71733687439aabcdd47b5894dfe461",
+      "expected_method_ast_sha256": "e2fef688c7975dd17a8ec47fa5754fa53d71733687439aabcdd47b5894dfe461"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_extracts_status_and_error_from_legacy_terminal_shape",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_extracts_status_and_error_from_legacy_terminal_shape",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "c6172cf3ddb1a44255ea46f327241ce2f29ef3115232079fae21bc6b34e94a6b",
+      "expected_method_ast_sha256": "c6172cf3ddb1a44255ea46f327241ce2f29ef3115232079fae21bc6b34e94a6b"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_generic_untyped_text_delta_ignored_without_agent_response_shape",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_generic_untyped_text_delta_ignored_without_agent_response_shape",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "d1c9dbe3e938a95b2d1228b04ccbdb8f35a77e6768ff298ca372253454d201fc",
+      "expected_method_ast_sha256": "d1c9dbe3e938a95b2d1228b04ccbdb8f35a77e6768ff298ca372253454d201fc"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_legacy_text_delta_fails_closed_on_non_string_payload",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_legacy_text_delta_fails_closed_on_non_string_payload",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "ea154e25cf8ccd830294a95a7dd2ee38647872cefb5554ba25bdf4fcc576d4ab",
+      "expected_method_ast_sha256": "ea154e25cf8ccd830294a95a7dd2ee38647872cefb5554ba25bdf4fcc576d4ab"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_recognizes_authentication_failure_with_streaming_preamble",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_recognizes_authentication_failure_with_streaming_preamble",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "eb71547578845f979804030a8bb75fe34db8319d06bebeae6cf6af1ef5b2822c",
+      "expected_method_ast_sha256": "eb71547578845f979804030a8bb75fe34db8319d06bebeae6cf6af1ef5b2822c"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_recognizes_wrapped_authentication_error",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_recognizes_wrapped_authentication_error",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "faa9ab29a34cfe44cffd0e41f34d17504c381ee30cc3b121c19ea0961b73412b",
+      "expected_method_ast_sha256": "faa9ab29a34cfe44cffd0e41f34d17504c381ee30cc3b121c19ea0961b73412b"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_replays_stdout_when_no_streaming_callbacks_delivered",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_replays_stdout_when_no_streaming_callbacks_delivered",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "834681a60e3a16276b7ea9f54fb4ae106e03037546bce2d4fb4b10a0ce0f94b7",
+      "expected_method_ast_sha256": "834681a60e3a16276b7ea9f54fb4ae106e03037546bce2d4fb4b10a0ce0f94b7"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_running_status_notice_emits_status_and_is_not_captured_as_terminal",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_running_status_notice_emits_status_and_is_not_captured_as_terminal",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "32ab5484fa0ed434f61ef8b5eb61d91ab4b9d8e4341c31a85312e7bc7b671f00",
+      "expected_method_ast_sha256": "32ab5484fa0ed434f61ef8b5eb61d91ab4b9d8e4341c31a85312e7bc7b671f00"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_sanitizes_stdout_in_streamed_response_diagnostic",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_sanitizes_stdout_in_streamed_response_diagnostic",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "e055c36b8f99db7244cc3c18eb15ac9742df1545e3e537b57649edcd40ba1823",
+      "expected_method_ast_sha256": "e055c36b8f99db7244cc3c18eb15ac9742df1545e3e537b57649edcd40ba1823"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_streams_events_and_parses_stream_json",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_streams_events_and_parses_stream_json",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "60ef0f13a3a93a06492e2e008f9953a73f046c8adfed1c6efb221826619b7e2e",
+      "expected_method_ast_sha256": "60ef0f13a3a93a06492e2e008f9953a73f046c8adfed1c6efb221826619b7e2e"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_streams_native_step_update_and_init_events",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_streams_native_step_update_and_init_events",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "d9eddd8d33c3280d5f91547cf9009df2818c741b676d0901a792a57775ac1dba",
+      "expected_method_ast_sha256": "d9eddd8d33c3280d5f91547cf9009df2818c741b676d0901a792a57775ac1dba"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_surfaces_provider_error_on_non_zero_returncode",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_surfaces_provider_error_on_non_zero_returncode",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "5db2ce917e413d61128b6261a0479fde674e149e009987d46a179dec1a190561",
+      "expected_method_ast_sha256": "5db2ce917e413d61128b6261a0479fde674e149e009987d46a179dec1a190561"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_thought_step_never_emits_text_delta_and_non_agent_response_steps_ignored",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_thought_step_never_emits_text_delta_and_non_agent_response_steps_ignored",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "3c3eb0aff8fa12623b22377939b5af4c05bfb37aea859d53f150fb28a43718b1",
+      "expected_method_ast_sha256": "3c3eb0aff8fa12623b22377939b5af4c05bfb37aea859d53f150fb28a43718b1"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_unwraps_event_alias_result_envelope",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_unwraps_event_alias_result_envelope",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "7866efd640c5eb701118b2d5455bbf4a26d4cb21ffc1fa6c7e5b8150ac12869c",
+      "expected_method_ast_sha256": "7866efd640c5eb701118b2d5455bbf4a26d4cb21ffc1fa6c7e5b8150ac12869c"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_unwraps_result_envelope_with_whitespace_discriminator",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_unwraps_result_envelope_with_whitespace_discriminator",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "272afd28e0bdfb05eed051f916c1d7a712b8f529ef643ba3959acbea7c4232b2",
+      "expected_method_ast_sha256": "272afd28e0bdfb05eed051f916c1d7a712b8f529ef643ba3959acbea7c4232b2"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_stream_extracts_validated_string_message_and_avoids_dict_leak",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_stream_extracts_validated_string_message_and_avoids_dict_leak",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_delivery.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_delivery.py",
+      "original_file_sha256": "3e1fcc9610ab3a464c3ded7d5f0578db62b1ea45f2df11e9c6aa040df159c32d",
+      "original_method_ast_sha256": "fa850c87a665210fdb80cacff229266390c6d338ae4a0cf59ddcdfed1bca9f0d",
+      "expected_method_ast_sha256": "fa850c87a665210fdb80cacff229266390c6d338ae4a0cf59ddcdfed1bca9f0d"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_fails_closed_when_stream_contains_invalid_line_before_auth_terminal",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_fails_closed_when_stream_contains_invalid_line_before_auth_terminal",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "4469a1f8dd11219ae9145a1edf54a6face7038d507b2e4507ea44394c195c38a",
+      "expected_method_ast_sha256": "4469a1f8dd11219ae9145a1edf54a6face7038d507b2e4507ea44394c195c38a"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_conflicting_event_discriminators",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_conflicting_event_discriminators",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "427ccf07a73f1ae294d2979d597c9617d411e33d892a04bbafa436f775856a28",
+      "expected_method_ast_sha256": "427ccf07a73f1ae294d2979d597c9617d411e33d892a04bbafa436f775856a28"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_duplicate_field_in_stream_line",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_duplicate_field_in_stream_line",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "d56eb2e2f3fdcf45f5cc80d9809a8c216bcca67e111e7e9cf80d1f75f2641dcb",
+      "expected_method_ast_sha256": "d56eb2e2f3fdcf45f5cc80d9809a8c216bcca67e111e7e9cf80d1f75f2641dcb"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_explicit_null_event_discriminator_with_running_status",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_explicit_null_event_discriminator_with_running_status",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "b3cd9a04444db91915871b1447b38d3e29e1972c6235026d325a269f490da476",
+      "expected_method_ast_sha256": "b3cd9a04444db91915871b1447b38d3e29e1972c6235026d325a269f490da476"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_explicit_null_type_discriminator",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_explicit_null_type_discriminator",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "5e88a3e4117759d88b5048e119b965baf2c007a0482371cb52db438822e5f848",
+      "expected_method_ast_sha256": "5e88a3e4117759d88b5048e119b965baf2c007a0482371cb52db438822e5f848"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_invalid_line_before_terminal_result",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_invalid_line_before_terminal_result",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "1b5749b6415b5715bc19730c80791574323bf60b62dfb01c0e477dd7777b3c06",
+      "expected_method_ast_sha256": "1b5749b6415b5715bc19730c80791574323bf60b62dfb01c0e477dd7777b3c06"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_multiple_terminal_results_in_stream",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_multiple_terminal_results_in_stream",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "efcbe201fb68d2c43ae5eab81a59e32eb0e441b2bb39ada5383619ffafb84f0d",
+      "expected_method_ast_sha256": "efcbe201fb68d2c43ae5eab81a59e32eb0e441b2bb39ada5383619ffafb84f0d"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_nan_or_infinity_in_stream_line",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_nan_or_infinity_in_stream_line",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "b54109cc5ef11c7492c410dda1d9be06257054d16bb8b365ccfedc38815c8287",
+      "expected_method_ast_sha256": "b54109cc5ef11c7492c410dda1d9be06257054d16bb8b365ccfedc38815c8287"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_one_null_discriminator_when_other_present",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_one_null_discriminator_when_other_present",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "3fbdf8c87e0dd5aebb4cc6694bfd438e14d9b38c1a52258cbc029cb8b81ac2d8",
+      "expected_method_ast_sha256": "3fbdf8c87e0dd5aebb4cc6694bfd438e14d9b38c1a52258cbc029cb8b81ac2d8"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_recursion_error_in_stream_line",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_recursion_error_in_stream_line",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "ade3d550700d100079293e1f34b69b338b457cbc4921eab7794e527fecfca96b",
+      "expected_method_ast_sha256": "ade3d550700d100079293e1f34b69b338b457cbc4921eab7794e527fecfca96b"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_trailing_data_after_terminal_result",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_trailing_data_after_terminal_result",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "0bdedce71bac3338937af818dcbda29bf6a1e1ab8b2243c5457606638cb1b610",
+      "expected_method_ast_sha256": "0bdedce71bac3338937af818dcbda29bf6a1e1ab8b2243c5457606638cb1b610"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_unknown_event_type_carrying_status_running",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_unknown_event_type_carrying_status_running",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "6a109aab2810e4ec445a0c9bb4f475089fb17d1156ac6db29d92fa931b931d3f",
+      "expected_method_ast_sha256": "6a109aab2810e4ec445a0c9bb4f475089fb17d1156ac6db29d92fa931b931d3f"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_unknown_event_type_carrying_structured_output",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_rejects_unknown_event_type_carrying_structured_output",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "a5223eb8b4fdd306c45f9b41b08644db5654ed6d5c36322badaf2846eee605ed",
+      "expected_method_ast_sha256": "a5223eb8b4fdd306c45f9b41b08644db5654ed6d5c36322badaf2846eee605ed"
+    },
+    {
+      "old_id": "tests.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_strictly_rejects_duplicate_fields_in_streamed_result",
+      "new_id": "tests.providers.antigravity_streaming.test_antigravity_stream_validation.AntigravityStreamValidationTests.test_antigravity_adapter_strictly_rejects_duplicate_fields_in_streamed_result",
+      "subtest_cap": 0,
+      "source": "tests/test_antigravity_stream_validation.py",
+      "destination": "tests/providers/antigravity_streaming/test_antigravity_stream_validation.py",
+      "original_file_sha256": "f236c2242f080f8a0208f8dc2646196211dc0e05e310ca6f2acc3cf0d2555dc1",
+      "original_method_ast_sha256": "c15421d5605dcdb1d835532cacd5ac4f0158ffa85d7300b0f0d2d54bcba0e4ac",
+      "expected_method_ast_sha256": "c15421d5605dcdb1d835532cacd5ac4f0158ffa85d7300b0f0d2d54bcba0e4ac"
     },
     {
       "old_id": "tests.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_clean_direct_and_facade_imports_need_no_optional_collaborator",
@@ -2714,6 +3164,110 @@
       "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
       "original_method_ast_sha256": "09266a77fd6f6bb502b72ae484465d4b1be966a1d9e1d2ec6076b8bbee615eeb",
       "expected_method_ast_sha256": "09266a77fd6f6bb502b72ae484465d4b1be966a1d9e1d2ec6076b8bbee615eeb"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "44d15c8ac6944039100c440f290b979312349859bd30c06afc9ad51d27521e1c",
+      "expected_method_ast_sha256": "44d15c8ac6944039100c440f290b979312349859bd30c06afc9ad51d27521e1c",
+      "definition_source": "tests/lead_preparation/test_artifact_candidate_revisions.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_candidate_revisions.py",
+      "original_definition_file_sha256": "4c4035eee7ff9968b622a84645a07aa2e569d99e7c723aa3ddb81289ab359050"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "121680264735e8b725b9733583e5ec8dad4897683b5fef16f7cf7ab1dea664ca",
+      "expected_method_ast_sha256": "121680264735e8b725b9733583e5ec8dad4897683b5fef16f7cf7ab1dea664ca",
+      "definition_source": "tests/lead_preparation/test_artifact_candidate_creation.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_candidate_creation.py",
+      "original_definition_file_sha256": "78166f672a8ac1fec6a5a2de1b7afe2121215539e5cda7e37de6f0273a636f74"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
+      "subtest_cap": 6,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "7c995878ca8d2b8675f59106a1e3feaed49c3659b9d6398dbd53f81db5ce5298",
+      "expected_method_ast_sha256": "7c995878ca8d2b8675f59106a1e3feaed49c3659b9d6398dbd53f81db5ce5298",
+      "definition_source": "tests/lead_preparation/test_artifact_review_recovery.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_review_recovery.py",
+      "original_definition_file_sha256": "e69f155c638416027f5e0d43337886161810037066766fdc350cd6dce12a420d"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_ordinary_discussion_captures_current_state_without_specialists",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_ordinary_discussion_captures_current_state_without_specialists",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "833f6c6c22412acff568f1c169c960ed0bf78de0f9fd113d3c1f1ca009442a76",
+      "expected_method_ast_sha256": "833f6c6c22412acff568f1c169c960ed0bf78de0f9fd113d3c1f1ca009442a76",
+      "definition_source": "tests/lead_preparation/test_artifact_authority_boundaries.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_authority_boundaries.py",
+      "original_definition_file_sha256": "de974bde3e8e6bdfaaba429411430c43bc23f149643fe834e9c1427fb99d0569"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_provider_authority_fields_fall_back_without_candidate",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_provider_authority_fields_fall_back_without_candidate",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "2578aa5538b58df263a9630e69466cc42c36549a40a6ba1ba8be0913b2eab55c",
+      "expected_method_ast_sha256": "2578aa5538b58df263a9630e69466cc42c36549a40a6ba1ba8be0913b2eab55c",
+      "definition_source": "tests/lead_preparation/test_artifact_authority_boundaries.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_authority_boundaries.py",
+      "original_definition_file_sha256": "de974bde3e8e6bdfaaba429411430c43bc23f149643fe834e9c1427fb99d0569"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_revised_artifact_intent_replaces_candidate_in_the_same_step",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_revised_artifact_intent_replaces_candidate_in_the_same_step",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "6d9db1d542c48295b94357cc728aa9512bca74aa8b4f9d1f4c1156785a823812",
+      "expected_method_ast_sha256": "6d9db1d542c48295b94357cc728aa9512bca74aa8b4f9d1f4c1156785a823812",
+      "definition_source": "tests/lead_preparation/test_artifact_candidate_revisions.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_candidate_revisions.py",
+      "original_definition_file_sha256": "4c4035eee7ff9968b622a84645a07aa2e569d99e7c723aa3ddb81289ab359050"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_search_read_answer_can_add_an_artifact_candidate",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_search_read_answer_can_add_an_artifact_candidate",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "5b6af6dd335577c03612116c953eb7ec2541bdf01a3aa77786c1d441ff999d02",
+      "expected_method_ast_sha256": "5b6af6dd335577c03612116c953eb7ec2541bdf01a3aa77786c1d441ff999d02",
+      "definition_source": "tests/lead_preparation/test_artifact_candidate_creation.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_candidate_creation.py",
+      "original_definition_file_sha256": "78166f672a8ac1fec6a5a2de1b7afe2121215539e5cda7e37de6f0273a636f74"
+    },
+    {
+      "old_id": "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_stale_confirmation_and_revision_require_fresh_authority",
+      "new_id": "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_stale_confirmation_and_revision_require_fresh_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_proposal_orchestration.py",
+      "destination": "tests/artifacts/proposal_workflow/test_artifact_proposal_orchestration.py",
+      "original_file_sha256": "1665f7f7e72023598b004b981c7375230d96b12261cc6df3482599713f3d485d",
+      "original_method_ast_sha256": "95ce9cff1db117255d51007131162c94c5eddfd59fe4b2d0ebc68df2e82a1220",
+      "expected_method_ast_sha256": "95ce9cff1db117255d51007131162c94c5eddfd59fe4b2d0ebc68df2e82a1220",
+      "definition_source": "tests/lead_preparation/test_artifact_candidate_revisions.py",
+      "definition_destination": "tests/lead_preparation/test_artifact_candidate_revisions.py",
+      "original_definition_file_sha256": "4c4035eee7ff9968b622a84645a07aa2e569d99e7c723aa3ddb81289ab359050"
     },
     {
       "old_id": "tests.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_candidate_codec_is_exact_canonical_and_rejects_every_drift_family",
@@ -4126,6 +4680,326 @@
       "expected_method_ast_sha256": "b1ae14e6f0d0bc3cdc59fe4b3ce5204e9ba6eb2748665c4a9b3e81d04e227c38"
     },
     {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_extract_stream_text_ignores_non_string_values",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_extract_stream_text_ignores_non_string_values",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "c14265c28eec21a4e106b089622d70fd1942e6a8eabadeac5674d68f7a09d295",
+      "expected_method_ast_sha256": "c14265c28eec21a4e106b089622d70fd1942e6a8eabadeac5674d68f7a09d295"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_handles_id_less_items_independently",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_handles_id_less_items_independently",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "5c10587ad3417570aa344ec13db3b4c32552ce4d967a26bb3b6edaa05b778aa1",
+      "expected_method_ast_sha256": "5c10587ad3417570aa344ec13db3b4c32552ce4d967a26bb3b6edaa05b778aa1"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_handles_structured_reasoning_and_cumulative_deltas",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_handles_structured_reasoning_and_cumulative_deltas",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "829ab9c75bf44faf9138a03a1c3397a02650e3ad15435f4494b471261f986be8",
+      "expected_method_ast_sha256": "829ab9c75bf44faf9138a03a1c3397a02650e3ad15435f4494b471261f986be8"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_item_completed_retires_state_on_conflicting_descriptor",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_item_completed_retires_state_on_conflicting_descriptor",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "d35c091a19ca2aa2986bda745dad979cdf51357530ec66514d09334fded9ad05",
+      "expected_method_ast_sha256": "d35c091a19ca2aa2986bda745dad979cdf51357530ec66514d09334fded9ad05"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_item_delta_derives_nested_type_and_fails_closed_on_unknown",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_item_delta_derives_nested_type_and_fails_closed_on_unknown",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "2827a4f223b64c389faf58773f18516ffea95f35b781b4fa5bd80d9efaad6c7a",
+      "expected_method_ast_sha256": "2827a4f223b64c389faf58773f18516ffea95f35b781b4fa5bd80d9efaad6c7a"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_conflicting_or_mismatched_item_type_on_delta",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_conflicting_or_mismatched_item_type_on_delta",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "8a96a0bcfd6e47cb4c7fc0b2d725e6df509c8c5d8b739e8127733ceb15a0bf83",
+      "expected_method_ast_sha256": "8a96a0bcfd6e47cb4c7fc0b2d725e6df509c8c5d8b739e8127733ceb15a0bf83"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_conflicting_top_level_and_nested_descriptors",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_conflicting_top_level_and_nested_descriptors",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "7e0f560b85ae208efac650cc51c916365429a072237fb555ae8b672f3ccf9d01",
+      "expected_method_ast_sha256": "7e0f560b85ae208efac650cc51c916365429a072237fb555ae8b672f3ccf9d01"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_duplicate_keys_and_nonfinite_values_in_stream",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_duplicate_keys_and_nonfinite_values_in_stream",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "db4e9f991265c0157ddb1f0e05cbb332c5cf66078715352306b4bb7aef1c39d6",
+      "expected_method_ast_sha256": "db4e9f991265c0157ddb1f0e05cbb332c5cf66078715352306b4bb7aef1c39d6"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_explicit_null_or_non_string_item_type_on_delta",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_explicit_null_or_non_string_item_type_on_delta",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "d99bf05feaf3624f6236d88c36c45345052c8ea6b155a461799845610c54d532",
+      "expected_method_ast_sha256": "d99bf05feaf3624f6236d88c36c45345052c8ea6b155a461799845610c54d532"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_invalid_utf8_in_stream_line",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_invalid_utf8_in_stream_line",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "bcdc839f854bd3134ea41b651e442ec711589312ca7d8f637cafde553c72bff8",
+      "expected_method_ast_sha256": "bcdc839f854bd3134ea41b651e442ec711589312ca7d8f637cafde553c72bff8"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_resurrected_completed_item_id_with_explicit_type",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_rejects_resurrected_completed_item_id_with_explicit_type",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "0a4e82ba179b64e06e76d30f27ab241c6777affcef237c01538af70f5ed1735e",
+      "expected_method_ast_sha256": "0a4e82ba179b64e06e76d30f27ab241c6777affcef237c01538af70f5ed1735e"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_retires_both_candidate_ids_on_conflicting_id_descriptor",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_retires_both_candidate_ids_on_conflicting_id_descriptor",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "36ad10eddebfa6aea6582d0f023888ac562f680f0b0990e85bfe3f4d3155aadc",
+      "expected_method_ast_sha256": "36ad10eddebfa6aea6582d0f023888ac562f680f0b0990e85bfe3f4d3155aadc"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_retires_top_level_id_on_item_completed_with_missing_nested_item",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_retires_top_level_id_on_item_completed_with_missing_nested_item",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "4761a34439d1010fadb2dbdac06c2ebe45ecfb8fec8ccaa8a02cda8a1e77e19d",
+      "expected_method_ast_sha256": "4761a34439d1010fadb2dbdac06c2ebe45ecfb8fec8ccaa8a02cda8a1e77e19d"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_item_delta_and_avoids_completed_replay",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_item_delta_and_avoids_completed_replay",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "94f0b0a014bbf8e3679260b69f946883db1dd9c6393ae22c882fa6075f9a7b9c",
+      "expected_method_ast_sha256": "94f0b0a014bbf8e3679260b69f946883db1dd9c6393ae22c882fa6075f9a7b9c"
+    },
+    {
+      "old_id": "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_status_reasoning_and_message_events",
+      "new_id": "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_status_reasoning_and_message_events",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_adapter_streaming.py",
+      "destination": "tests/providers/codex_streaming/test_codex_adapter_streaming.py",
+      "original_file_sha256": "1cfcb076309c6c987a95c181c2ae056fde7e506790811465ae7d77a35655cbaa",
+      "original_method_ast_sha256": "d47d4367829f19aba60b145f7b4362be1489633747ad2c96f03f40ad1b18f50e",
+      "expected_method_ast_sha256": "d47d4367829f19aba60b145f7b4362be1489633747ad2c96f03f40ad1b18f50e"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_agent_model_and_reasoning_argv_are_exact",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_agent_model_and_reasoning_argv_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "90d034f30e5ca08f6b1c7c9d9131c7707c6cd78fc88658bda390a6cebc2bc9c8",
+      "expected_method_ast_sha256": "90d034f30e5ca08f6b1c7c9d9131c7707c6cd78fc88658bda390a6cebc2bc9c8"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_agent_model_and_reasoning_precedence_uses_immutable_snapshot",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_agent_model_and_reasoning_precedence_uses_immutable_snapshot",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "46059f606adf7116d58280a25642ba25efb2c9ae12a6387e172cbdf0234a4261",
+      "expected_method_ast_sha256": "46059f606adf7116d58280a25642ba25efb2c9ae12a6387e172cbdf0234a4261"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "51a1a352a37d631fd0f8cdb129645f0a5796070879d55cb377c5235166ffed39",
+      "expected_method_ast_sha256": "51a1a352a37d631fd0f8cdb129645f0a5796070879d55cb377c5235166ffed39"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_constructor_validation_diagnostics_are_fixed_and_provider_safe",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_constructor_validation_diagnostics_are_fixed_and_provider_safe",
+      "subtest_cap": 3,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "fc9fc4bfcf558f9ef0d42c71427b6add0e1da4a0de8fbceedf918b99392e887a",
+      "expected_method_ast_sha256": "fc9fc4bfcf558f9ef0d42c71427b6add0e1da4a0de8fbceedf918b99392e887a"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "2c4391e54f111e659464cd60804d475d80f87dd838b6ca4271f26b9dc6079183",
+      "expected_method_ast_sha256": "2c4391e54f111e659464cd60804d475d80f87dd838b6ca4271f26b9dc6079183"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_explicit_model_validation_retains_exact_value_error",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_explicit_model_validation_retains_exact_value_error",
+      "subtest_cap": 9,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "42b53e92aef78ca3ec7c6fd59442a0b4e1eb72db059713a127303a513a78650b",
+      "expected_method_ast_sha256": "42b53e92aef78ca3ec7c6fd59442a0b4e1eb72db059713a127303a513a78650b"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_full_persisted_schema_precedes_explicit_model_validation",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_full_persisted_schema_precedes_explicit_model_validation",
+      "subtest_cap": 3,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "26efe7bb360cbb554d5b63e667cc9483445906655595a3a67f2f3605b2bb226e",
+      "expected_method_ast_sha256": "26efe7bb360cbb554d5b63e667cc9483445906655595a3a67f2f3605b2bb226e"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_model_precedence_and_explicit_none_are_exact",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_model_precedence_and_explicit_none_are_exact",
+      "subtest_cap": 4,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "a38684d385b75dc9369ca0c311f1524b1aae3c60e08715b8583311840f818f81",
+      "expected_method_ast_sha256": "a38684d385b75dc9369ca0c311f1524b1aae3c60e08715b8583311840f818f81"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_optional_model_and_reasoning_argv_are_exact_for_fresh_and_resume",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_optional_model_and_reasoning_argv_are_exact_for_fresh_and_resume",
+      "subtest_cap": 8,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "5052facd8d15939513fe79f74a0409b558d8cb4781a7898ac39fe95fb0adf92c",
+      "expected_method_ast_sha256": "5052facd8d15939513fe79f74a0409b558d8cb4781a7898ac39fe95fb0adf92c"
+    },
+    {
+      "old_id": "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_startup_logs_four_exact_active_execution_profile_snapshots",
+      "new_id": "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_startup_logs_four_exact_active_execution_profile_snapshots",
+      "subtest_cap": 4,
+      "source": "tests/test_codex_backend_defaults.py",
+      "destination": "tests/providers/codex_defaults/test_codex_backend_defaults.py",
+      "original_file_sha256": "14383840e55e13c22379c653924dd41659c131513387c19218100b1a3f26d17e",
+      "original_method_ast_sha256": "54cee69bcfe877d325050185e53af063e7ea91c8b9d1d649a7e8261aa4fd203e",
+      "expected_method_ast_sha256": "54cee69bcfe877d325050185e53af063e7ea91c8b9d1d649a7e8261aa4fd203e"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_binding_stages_isolated_agents_and_turn_omits_static_prompt",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_binding_stages_isolated_agents_and_turn_omits_static_prompt",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "68fd1142b7ce6c043529aba7c8c73b23ba80cf2fb96192003c69d87018e34a76",
+      "expected_method_ast_sha256": "68fd1142b7ce6c043529aba7c8c73b23ba80cf2fb96192003c69d87018e34a76"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_cancellation_terminates_the_codex_process",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_cancellation_terminates_the_codex_process",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "e8aabae581ace88a34f569cec7d6e3d855d02cfbcac6230d5657dd12dd25dbbc",
+      "expected_method_ast_sha256": "e8aabae581ace88a34f569cec7d6e3d855d02cfbcac6230d5657dd12dd25dbbc"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_projects_exact_payload_schema_and_no_artifacts",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_projects_exact_payload_schema_and_no_artifacts",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "471014c809fa68d8330aa35e0c01956aadc6bf5491a6a27ee0d92e9f3911adef",
+      "expected_method_ast_sha256": "471014c809fa68d8330aa35e0c01956aadc6bf5491a6a27ee0d92e9f3911adef"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_provider_failures_taint_without_story_mutation",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_provider_failures_taint_without_story_mutation",
+      "subtest_cap": 3,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "853f7155fe1ca85fd56ec75b0532b4b6a7a1e52e9e9b4f26d22a351d0fa961a9",
+      "expected_method_ast_sha256": "853f7155fe1ca85fd56ec75b0532b4b6a7a1e52e9e9b4f26d22a351d0fa961a9"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_missing_executable_nonzero_and_malformed_output_fail_cleanly",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_missing_executable_nonzero_and_malformed_output_fail_cleanly",
+      "subtest_cap": 3,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "dd013e196736e91f65fee6f97e047760936c2f2ad7829d69129f23e6e3429f02",
+      "expected_method_ast_sha256": "dd013e196736e91f65fee6f97e047760936c2f2ad7829d69129f23e6e3429f02"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_native_mismatched_thread_is_ambiguous_without_replay_proof",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_native_mismatched_thread_is_ambiguous_without_replay_proof",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "23ee89db28c30061eb0f7972fa0e739576a2a79d745297cd09a729f23ad62389",
+      "expected_method_ast_sha256": "23ee89db28c30061eb0f7972fa0e739576a2a79d745297cd09a729f23ad62389"
+    },
+    {
+      "old_id": "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_timeout_terminates_the_codex_process",
+      "new_id": "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_timeout_terminates_the_codex_process",
+      "subtest_cap": 0,
+      "source": "tests/test_codex_invocation_files.py",
+      "destination": "tests/providers/codex_invocation/test_codex_invocation_files.py",
+      "original_file_sha256": "aab8edfcb2007b796587b142f7b200d877f940af95a2b01e2e33e67af1f89c29",
+      "original_method_ast_sha256": "7a706d6f5cf5ed76e79f7bf2ebbc9817f08d1c1bbcbe6aa1d303755a60a6f938",
+      "expected_method_ast_sha256": "7a706d6f5cf5ed76e79f7bf2ebbc9817f08d1c1bbcbe6aa1d303755a60a6f938"
+    },
+    {
       "old_id": "tests.test_collaboration_context.CollaborationAtomicBatchTests.test_all_required_co_batch_families_and_split_rejections",
       "new_id": "tests.collaboration.context.test_collaboration_context.CollaborationAtomicBatchTests.test_all_required_co_batch_families_and_split_rejections",
       "subtest_cap": 0,
@@ -4494,6 +5368,16 @@
       "original_file_sha256": "db2409b9b5014432e8e096168b7ad297d687cae11acc0caaaa9bc5e2662e4ea1",
       "original_method_ast_sha256": "8e7f74b296aa71d7aae30d00a0a01971c327125e47e0cca695dc62c47ac56a25",
       "expected_method_ast_sha256": "8e7f74b296aa71d7aae30d00a0a01971c327125e47e0cca695dc62c47ac56a25"
+    },
+    {
+      "old_id": "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
+      "new_id": "tests.collaboration.history.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
+      "subtest_cap": 0,
+      "source": "tests/test_collaboration_history_projection.py",
+      "destination": "tests/collaboration/history/test_collaboration_history_projection.py",
+      "original_file_sha256": "b46e091369d985c46536e39cb7c8c8937c4e6b1de98290a0976f3dbfa2f0dc65",
+      "original_method_ast_sha256": "5bd2289ebbb48da84cd59d35acb87edbeda9319f85cacf42497220bc2ad7f672",
+      "expected_method_ast_sha256": "5bd2289ebbb48da84cd59d35acb87edbeda9319f85cacf42497220bc2ad7f672"
     },
     {
       "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
@@ -6473,6 +7357,36 @@
       "expected_method_ast_sha256": "2a55d29484aeb3e0f780a315c215db5a8f24e13d7c9cadce9f513d879bc1981c"
     },
     {
+      "old_id": "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_non_string_kind_reports_exact_type_and_common_issues",
+      "new_id": "tests.conversations.retrieval_wire.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_non_string_kind_reports_exact_type_and_common_issues",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_retrieval_wire.py",
+      "destination": "tests/conversations/retrieval_wire/test_conversation_retrieval_wire.py",
+      "original_file_sha256": "9679c09a2c2decdc704030b459deb81ace5376a6ea6284166cf26e3c1fb4942c",
+      "original_method_ast_sha256": "0373edd8a935c17ad8a8e6f17217c965d35142529b58199c929d0488a1b7e718",
+      "expected_method_ast_sha256": "0373edd8a935c17ad8a8e6f17217c965d35142529b58199c929d0488a1b7e718"
+    },
+    {
+      "old_id": "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_rag_context_is_first_call_only_and_reference_authoritative",
+      "new_id": "tests.conversations.retrieval_wire.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_rag_context_is_first_call_only_and_reference_authoritative",
+      "subtest_cap": 2,
+      "source": "tests/test_conversation_retrieval_wire.py",
+      "destination": "tests/conversations/retrieval_wire/test_conversation_retrieval_wire.py",
+      "original_file_sha256": "9679c09a2c2decdc704030b459deb81ace5376a6ea6284166cf26e3c1fb4942c",
+      "original_method_ast_sha256": "ce6006a7c48d16e2f83cd8182eaeacbec4796ed8cc15a6b93c54c92f6915a158",
+      "expected_method_ast_sha256": "ce6006a7c48d16e2f83cd8182eaeacbec4796ed8cc15a6b93c54c92f6915a158"
+    },
+    {
+      "old_id": "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_schema_uses_supported_strict_object_subset",
+      "new_id": "tests.conversations.retrieval_wire.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_schema_uses_supported_strict_object_subset",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_retrieval_wire.py",
+      "destination": "tests/conversations/retrieval_wire/test_conversation_retrieval_wire.py",
+      "original_file_sha256": "9679c09a2c2decdc704030b459deb81ace5376a6ea6284166cf26e3c1fb4942c",
+      "original_method_ast_sha256": "49ccb6ee867dd134882243d9d3eaa12bac1bb2dd6bd3e30e1730ec6f913a5be4",
+      "expected_method_ast_sha256": "49ccb6ee867dd134882243d9d3eaa12bac1bb2dd6bd3e30e1730ec6f913a5be4"
+    },
+    {
       "old_id": "tests.test_conversation_runtime.ConversationResultContractTests.test_exact_frozen_slotted_result_with_optional_reference_identity",
       "new_id": "tests.conversations.runtime.test_conversation_runtime.ConversationResultContractTests.test_exact_frozen_slotted_result_with_optional_reference_identity",
       "subtest_cap": 0,
@@ -7731,6 +8645,36 @@
       "original_file_sha256": "1d68a750e8e698c539cebce9a16f979c43b37340c40507688f399d3ab6ef063e",
       "original_method_ast_sha256": "bc4431df1b916843e5aaeb3137eda761693a79dac1d347914b4f0d9f6f3c4e07",
       "expected_method_ast_sha256": "bc4431df1b916843e5aaeb3137eda761693a79dac1d347914b4f0d9f6f3c4e07"
+    },
+    {
+      "old_id": "tests.test_current_lead_evidence.CurrentLeadEvidenceTests.test_empty_core_status_evidence_requires_selected_fresh_zero_byte_source",
+      "new_id": "tests.lead.evidence_context.test_current_lead_evidence.CurrentLeadEvidenceTests.test_empty_core_status_evidence_requires_selected_fresh_zero_byte_source",
+      "subtest_cap": 6,
+      "source": "tests/test_current_lead_evidence.py",
+      "destination": "tests/lead/evidence_context/test_current_lead_evidence.py",
+      "original_file_sha256": "b86389ac6d41b4800f86c3c25e9c53b0f2ebad55c8eec8b0bbfb28ec350081be",
+      "original_method_ast_sha256": "26f8bf5dd8ede66537acfee88998869ceb15966ab24218bf7e2960d7489d19d4",
+      "expected_method_ast_sha256": "d631d202685703e8d84a5d63b4b7405bd67873c6470f6434ee2c2bc4ec0b0e14"
+    },
+    {
+      "old_id": "tests.test_current_lead_evidence.CurrentLeadEvidenceTests.test_read_evidence_translates_whole_content_and_range_boundary_digests",
+      "new_id": "tests.lead.evidence_context.test_current_lead_evidence.CurrentLeadEvidenceTests.test_read_evidence_translates_whole_content_and_range_boundary_digests",
+      "subtest_cap": 2,
+      "source": "tests/test_current_lead_evidence.py",
+      "destination": "tests/lead/evidence_context/test_current_lead_evidence.py",
+      "original_file_sha256": "b86389ac6d41b4800f86c3c25e9c53b0f2ebad55c8eec8b0bbfb28ec350081be",
+      "original_method_ast_sha256": "f874a439dea8f27497e97d654eb6a6a375986da3711f35fd250564784cf3d1e8",
+      "expected_method_ast_sha256": "b7fd117d65a5c9d5fff32ee4eccd652e68f0de1002a03edf88dd9161cabc78b8"
+    },
+    {
+      "old_id": "tests.test_current_lead_inputs.CurrentLeadInputsTests.test_reviewed_history_transfers_with_filesystem_sqlite_parity",
+      "new_id": "tests.lead.evidence_context.test_current_lead_inputs.CurrentLeadInputsTests.test_reviewed_history_transfers_with_filesystem_sqlite_parity",
+      "subtest_cap": 0,
+      "source": "tests/test_current_lead_inputs.py",
+      "destination": "tests/lead/evidence_context/test_current_lead_inputs.py",
+      "original_file_sha256": "aaef507dc727e5f411f0ce0614bcb981a1d5e3d425bd5c07aa526acd16cd1e7f",
+      "original_method_ast_sha256": "3143093c9a119b172a8d8d00a7954b72e9bd60f9eff7be9bca2837f0816717e2",
+      "expected_method_ast_sha256": "3143093c9a119b172a8d8d00a7954b72e9bd60f9eff7be9bca2837f0816717e2"
     },
     {
       "old_id": "tests.test_debug_log.DebugLogContractTests.test_absent_traceback_and_unsafe_type_names_are_bounded",
@@ -9581,6 +10525,16 @@
       "original_file_sha256": "8467a76968d31dd6b7b264e3a75f7f65b7faa213fdb409ce9a56e0d00a650f1b",
       "original_method_ast_sha256": "2b0ca642a23247148e0bc9db53c7ecd515c99906c5c60992db2e74ed1a66fc82",
       "expected_method_ast_sha256": "2b0ca642a23247148e0bc9db53c7ecd515c99906c5c60992db2e74ed1a66fc82"
+    },
+    {
+      "old_id": "tests.test_historical_material_workflow.HistoricalMaterialWorkflowTests.test_prior_draft_and_rejected_response_remain_input_only_in_new_task",
+      "new_id": "tests.integration.historical_material.test_historical_material_workflow.HistoricalMaterialWorkflowTests.test_prior_draft_and_rejected_response_remain_input_only_in_new_task",
+      "subtest_cap": 0,
+      "source": "tests/test_historical_material_workflow.py",
+      "destination": "tests/integration/historical_material/test_historical_material_workflow.py",
+      "original_file_sha256": "1ff9907a180e90cd01eefbc687fa8d5b9f6362d5b909e4f0a7e4ba16f173d507",
+      "original_method_ast_sha256": "73456d98115a3ff5c7abc63f29d6d09137aa7ea5a882f080764f42de1b4186b5",
+      "expected_method_ast_sha256": "17739547e9d4d43872b9407730de296bd7f0db2ee6de146f56923fc2d98aed53"
     },
     {
       "old_id": "tests.test_interactive_commands.InteractiveCompletionRetirementTests.test_internal_completion_value_is_strict_and_not_public",
@@ -12526,6 +13480,116 @@
       "expected_method_ast_sha256": "970c202556fab8ac02746630da0f1f37a33942c79891d99db0df3856d281f470"
     },
     {
+      "old_id": "tests.test_lead_editorial_capture.LeadEditorialCaptureTests.test_only_matching_successful_apply_satisfies_objective",
+      "new_id": "tests.lead.editorial.test_lead_editorial_capture.LeadEditorialCaptureTests.test_only_matching_successful_apply_satisfies_objective",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_editorial_capture.py",
+      "destination": "tests/lead/editorial/test_lead_editorial_capture.py",
+      "original_file_sha256": "8b8eb3b0216bf5637f8da7ed536e4b4cbf864fd244857e10127dd9490ae7f970",
+      "original_method_ast_sha256": "61f5e49b8e8b33300e655b8582daf9a06f1ba14d5188ff5628cfaa6edb10a240",
+      "expected_method_ast_sha256": "61f5e49b8e8b33300e655b8582daf9a06f1ba14d5188ff5628cfaa6edb10a240"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_durable_zero_hit_history_contains_no_search_or_source_content",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_durable_zero_hit_history_contains_no_search_or_source_content",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "9d6b4cce11b69e24a07980c7a4fc33dfc4ca900b0232ec611fc44e42bc3e04eb",
+      "expected_method_ast_sha256": "9d6b4cce11b69e24a07980c7a4fc33dfc4ca900b0232ec611fc44e42bc3e04eb"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_empty_whole_is_evidence_but_missing_and_invalid_range_fail",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_empty_whole_is_evidence_but_missing_and_invalid_range_fail",
+      "subtest_cap": 2,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "1f420fdc02dfc648beeb1fa488e1b56634a0f620e681615ce20652cb9b5419f6",
+      "expected_method_ast_sha256": "1f420fdc02dfc648beeb1fa488e1b56634a0f620e681615ce20652cb9b5419f6"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_failure_correlation_and_post_closure_calls_fail_closed",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_failure_correlation_and_post_closure_calls_fail_closed",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "ca54e3222138650f6224a9877c97c90d12c7531328ca1515fdd40cbe8575c76f",
+      "expected_method_ast_sha256": "ca54e3222138650f6224a9877c97c90d12c7531328ca1515fdd40cbe8575c76f"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_mixed_zero_hit_survives_self_appended_history_without_mutation",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_mixed_zero_hit_survives_self_appended_history_without_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "0a3beededeb10dcc5417d80bc8441e373650d2c5e196108ec3d9d8407a4a874a",
+      "expected_method_ast_sha256": "0a3beededeb10dcc5417d80bc8441e373650d2c5e196108ec3d9d8407a4a874a"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_unknown_duplicate_reordered_and_prior_turn_ids_fail_once",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_unknown_duplicate_reordered_and_prior_turn_ids_fail_once",
+      "subtest_cap": 3,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "912921e07500f5be8063cf3ea3f8e3ed63be31750ebd48bf695cfe15cf7e8174",
+      "expected_method_ast_sha256": "912921e07500f5be8063cf3ea3f8e3ed63be31750ebd48bf695cfe15cf7e8174"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_unread_and_truncated_search_fall_back_while_reads_attach_locally",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_unread_and_truncated_search_fall_back_while_reads_attach_locally",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "dafb158f7a25769e07f3b2b49f6168fc05b2b616e163d9bdbda0335a63c04dfd",
+      "expected_method_ast_sha256": "dafb158f7a25769e07f3b2b49f6168fc05b2b616e163d9bdbda0335a63c04dfd"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_validation_failure_closes_once_and_restart_uses_fresh_turn",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_validation_failure_closes_once_and_restart_uses_fresh_turn",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "28af9fe51ec5f910a0910cbbd36f6e0193a061b866318b9089ee357bd9d63490",
+      "expected_method_ast_sha256": "28af9fe51ec5f910a0910cbbd36f6e0193a061b866318b9089ee357bd9d63490"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_whole_and_range_conflict_bind_proposal_and_detect_drift",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_whole_and_range_conflict_bind_proposal_and_detect_drift",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "ca9ac6f135f89f06c7e380b053f45b63a9c1f4cf2ffbd797d1ecb588f998afef",
+      "expected_method_ast_sha256": "ca9ac6f135f89f06c7e380b053f45b63a9c1f4cf2ffbd797d1ecb588f998afef"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_zero_hit_source_drift_blocks_confirmation_before_specialists",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_zero_hit_source_drift_blocks_confirmation_before_specialists",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "5d91ae060dd8c5f96bd8d40290818c39dce2d66dd3ee3dd08db5522bbbc5d63c",
+      "expected_method_ast_sha256": "5d91ae060dd8c5f96bd8d40290818c39dce2d66dd3ee3dd08db5522bbbc5d63c"
+    },
+    {
+      "old_id": "tests.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_zero_hits_and_scoped_status_evidence_are_derived_locally",
+      "new_id": "tests.lead.evidence_context.test_lead_evidence_grounding.RuntimeLeadEvidenceGroundingTests.test_zero_hits_and_scoped_status_evidence_are_derived_locally",
+      "subtest_cap": 3,
+      "source": "tests/test_lead_evidence_grounding.py",
+      "destination": "tests/lead/evidence_context/test_lead_evidence_grounding.py",
+      "original_file_sha256": "f7765a6b68b933f3e0c1e793f8236da44785ba9776eaa58294ccfccf30bd4997",
+      "original_method_ast_sha256": "da355f0d7e49bd496c74b40a9d06b4d3cc896c74a116922ea97c61a43009b69a",
+      "expected_method_ast_sha256": "da355f0d7e49bd496c74b40a9d06b4d3cc896c74a116922ea97c61a43009b69a"
+    },
+    {
       "old_id": "tests.test_lead_evidence_matrix.DurableLeadEvidenceMatrixTests.test_all_sixty_scope_status_kind_cells_are_closed_and_exact",
       "new_id": "tests.lead.evidence.test_lead_evidence_matrix.DurableLeadEvidenceMatrixTests.test_all_sixty_scope_status_kind_cells_are_closed_and_exact",
       "subtest_cap": 60,
@@ -12544,6 +13608,36 @@
       "original_file_sha256": "ea0dfadb5801c6fdd31211cba02868efb72837a95f7e706bb3acd166cb744dfd",
       "original_method_ast_sha256": "7183aa362b1c37a74d9d9f0041cab0da3dd15bb4e633584d2aaf4a2af8b4944e",
       "expected_method_ast_sha256": "7183aa362b1c37a74d9d9f0041cab0da3dd15bb4e633584d2aaf4a2af8b4944e"
+    },
+    {
+      "old_id": "tests.test_lead_recommendations.LeadRecommendationRecoveryTests.test_missing_corrupt_or_unresolved_origin_accounting_never_authorizes_retry",
+      "new_id": "tests.lead.recommendations.test_lead_recommendations.LeadRecommendationRecoveryTests.test_missing_corrupt_or_unresolved_origin_accounting_never_authorizes_retry",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_recommendations.py",
+      "destination": "tests/lead/recommendations/test_lead_recommendations.py",
+      "original_file_sha256": "99bfea33645931fe900dba278581f06de7adb0be250bd5a1134a975404da2c36",
+      "original_method_ast_sha256": "fd6e9f66893a4b34e06e4af545123fb0162044ca1a8b6801915fe5e0295280c5",
+      "expected_method_ast_sha256": "fd6e9f66893a4b34e06e4af545123fb0162044ca1a8b6801915fe5e0295280c5"
+    },
+    {
+      "old_id": "tests.test_lead_review_material_validation.LeadReviewMaterialValidationTests.test_review_rejects_empty_reference_but_accepts_explicit_user_candidate",
+      "new_id": "tests.lead.review_material.test_lead_review_material_validation.LeadReviewMaterialValidationTests.test_review_rejects_empty_reference_but_accepts_explicit_user_candidate",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_review_material_validation.py",
+      "destination": "tests/lead/review_material/test_lead_review_material_validation.py",
+      "original_file_sha256": "89de44757e5961a939aba0a55a7c58732b42b3b289f6f587db2fcf10041603d7",
+      "original_method_ast_sha256": "110bc7b4713bea49324cfdd3b62345f80676d15575420a20390b8abfebf170cd",
+      "expected_method_ast_sha256": "110bc7b4713bea49324cfdd3b62345f80676d15575420a20390b8abfebf170cd"
+    },
+    {
+      "old_id": "tests.test_lead_session_continuity.LeadSessionContinuityTests.test_confirmed_plan_survives_three_followups_and_conversation_switch",
+      "new_id": "tests.lead.continuity.test_lead_session_continuity.LeadSessionContinuityTests.test_confirmed_plan_survives_three_followups_and_conversation_switch",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_session_continuity.py",
+      "destination": "tests/lead/continuity/test_lead_session_continuity.py",
+      "original_file_sha256": "e91c49572acd3343cccd2736f9d60d595844c5bd3685bbc041e06bdf70729590",
+      "original_method_ast_sha256": "53b8aa6b8f6f806ee485b78a64975b9f74f027f851d704d4e00e90ca19817e61",
+      "expected_method_ast_sha256": "53b8aa6b8f6f806ee485b78a64975b9f74f027f851d704d4e00e90ca19817e61"
     },
     {
       "old_id": "tests.test_prompts.PromptAssemblerTests.test_agent_request_optional_context_is_last_and_forwarded_canonically",
@@ -13724,6 +14818,86 @@
       "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
       "original_method_ast_sha256": "e0005420305bda830e0a2eb405d0d12ed3de56a786e3caba520f031898194c4d",
       "expected_method_ast_sha256": "e0005420305bda830e0a2eb405d0d12ed3de56a786e3caba520f031898194c4d"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_action_values_and_decisions_are_closed_exact_and_immutable",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_action_values_and_decisions_are_closed_exact_and_immutable",
+      "subtest_cap": 21,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "6ec58b6a5ce15aa0f2183c9841bb90b2cd03890b8db49f2c7a37d8b90e334869",
+      "expected_method_ast_sha256": "6ec58b6a5ce15aa0f2183c9841bb90b2cd03890b8db49f2c7a37d8b90e334869"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_confirm_origin_v2_and_continuing_v1_preserve_exact_wire_facts",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_confirm_origin_v2_and_continuing_v1_preserve_exact_wire_facts",
+      "subtest_cap": 0,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "cae0423d590285af63c74b747c1d969b5b2e20e2e215f56fc7c312210622a36b",
+      "expected_method_ast_sha256": "cae0423d590285af63c74b747c1d969b5b2e20e2e215f56fc7c312210622a36b"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
+      "subtest_cap": 0,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "28d47372b235ba960dc1ee1b2579249f84ce50f2f4c7e150dddb86fb0fd95dd6",
+      "expected_method_ast_sha256": "28d47372b235ba960dc1ee1b2579249f84ce50f2f4c7e150dddb86fb0fd95dd6"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_history_rejects_foreign_origin_tail_and_nonatomic_action_batches",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_history_rejects_foreign_origin_tail_and_nonatomic_action_batches",
+      "subtest_cap": 12,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "c68e41d4b8d0819e99fe9ee54a6243ad134f62187a61ac2b3d4070a76849d739",
+      "expected_method_ast_sha256": "c68e41d4b8d0819e99fe9ee54a6243ad134f62187a61ac2b3d4070a76849d739"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_legacy_judgments_synthesis_and_runtime_notices_never_gain_action_authority",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_legacy_judgments_synthesis_and_runtime_notices_never_gain_action_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "ba0fcda48f95c43acfe07ff7f8cf27fef8d0978f35c441bea11792599d957a15",
+      "expected_method_ast_sha256": "ba0fcda48f95c43acfe07ff7f8cf27fef8d0978f35c441bea11792599d957a15"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_readable_and_session_context_expose_exact_origin_without_private_authority",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_readable_and_session_context_expose_exact_origin_without_private_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "834c7bf522ec926e41c2c383273c24c1b80f39d1027022e2534a18684cbbc0e9",
+      "expected_method_ast_sha256": "834c7bf522ec926e41c2c383273c24c1b80f39d1027022e2534a18684cbbc0e9"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_recommendation_and_objective_v2_round_trip_through_both_stores_and_archive",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_recommendation_and_objective_v2_round_trip_through_both_stores_and_archive",
+      "subtest_cap": 0,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "4c3d50e9a333e7e4c0a2232b4a848289d50e53ff4707d2dbeb9d6c642fc6e737",
+      "expected_method_ast_sha256": "4c3d50e9a333e7e4c0a2232b4a848289d50e53ff4707d2dbeb9d6c642fc6e737"
+    },
+    {
+      "old_id": "tests.test_recommendation_actions.RecommendationActionContractTests.test_scoped_request_digest_and_legacy_absent_scope_remain_distinct",
+      "new_id": "tests.lead.recommendation_actions.test_recommendation_actions.RecommendationActionContractTests.test_scoped_request_digest_and_legacy_absent_scope_remain_distinct",
+      "subtest_cap": 0,
+      "source": "tests/test_recommendation_actions.py",
+      "destination": "tests/lead/recommendation_actions/test_recommendation_actions.py",
+      "original_file_sha256": "b2ce48de815299748283782a098ce6f7e5630520a873c9616329fafed295055c",
+      "original_method_ast_sha256": "98e64304f74afa9062612666ef209d95e8998713579a44c69bfb370aaf7a1221",
+      "expected_method_ast_sha256": "98e64304f74afa9062612666ef209d95e8998713579a44c69bfb370aaf7a1221"
     },
     {
       "old_id": "tests.test_reply_trace.ReplyTraceContractTests.test_content_and_false_action_claims_are_rejected",

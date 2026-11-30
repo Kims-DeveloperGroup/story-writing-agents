@@ -747,11 +747,11 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertRaises(suite_budget.BudgetError, suite_budget.check_monotonic, rules_current, dict(combined_current, subtest_caps={**combined_current["subtest_caps"], matrix_id: 2}))
 
 
-        from tests.test_antigravity_command import AntigravityCommandTests
-        from tests.test_antigravity_invocation_options import AntigravityInvocationOptionsTests
-        from tests.test_antigravity_stream_delivery import AntigravityStreamDeliveryTests
-        from tests.test_antigravity_stream_validation import AntigravityStreamValidationTests
-        from tests.test_antigravity_definition_staging import AntigravityDefinitionStagingTests
+        from tests.providers.antigravity_startup.test_antigravity_command import AntigravityCommandTests
+        from tests.providers.antigravity_startup.test_antigravity_invocation_options import AntigravityInvocationOptionsTests
+        from tests.providers.antigravity_streaming.test_antigravity_stream_delivery import AntigravityStreamDeliveryTests
+        from tests.providers.antigravity_streaming.test_antigravity_stream_validation import AntigravityStreamValidationTests
+        from tests.providers.antigravity_startup.test_antigravity_definition_staging import AntigravityDefinitionStagingTests
         self.assertEqual(AntigravityDefinitionStagingTests.test_binding_is_stable_isolated_and_uses_private_custom_agent.__module__, AntigravityDefinitionStagingTests.__module__)
         self.assertEqual(AntigravityCommandTests.test_command_stdin_paths_and_fresh_resume_results_are_exact.__module__, AntigravityCommandTests.__module__)
         self.assertEqual(AntigravityInvocationOptionsTests.test_model_effort_precedence_and_backend_projection_are_immutable.__module__, AntigravityInvocationOptionsTests.__module__)
@@ -946,7 +946,7 @@ class SuiteBudgetTests(unittest.TestCase):
                                              (suite_policy.ISOLATED_TEST_ID,))
         serial, scheduled = runner_hosted.hosted_partition(canonical, isolated)
         self.assertEqual((serial.ids, scheduled), ((), (suite_policy.ISOLATED_TEST_ID,)))
-        launch_digest = 'sha256:b28660e270d3d3fb0adef2e69ceb5dd9389dc80cd1d4ed877cc203874ee4ced0'
+        launch_digest = 'sha256:cb98b6784ae459f2246f5ea484ac7dcc12538fc7c33d7dc35f39447fbab87380'
         self.assertEqual(runner_evidence.manifest(runner_profile.hosted_launch_order(ids))["digest"], launch_digest)
         self.assertEqual(runner_profile.hosted_launch_order(ids[::-1]), runner_profile.hosted_launch_order(ids))
         self.assertEqual(runner_profile.hosted_launch_order((ids[-1], ids[0])), (ids[0], ids[-1]))
@@ -955,23 +955,25 @@ class SuiteBudgetTests(unittest.TestCase):
         real = runner_execution.source_collection_for(self) or runner_collection.discover_canonical()
         package_ids = {old: new for old, new, _ in package_moves()}
         historical_ids = {new: old for old, new in package_ids.items()}
+        def current_id(identifier):
+            return package_ids.get(identifier, identifier)
         from tests.runner.impact import load_owners, prepare_owners, select_impact
         from tests.runner.owner_map import rebuilt_edges
-        moved_defaults = runner_selection.select(real, modules=["tests.test_codex_backend_defaults"])
-        self.assertEqual(moved_defaults.ids, tuple(sorted(move["new_id"] for move in defaults_moves)))
+        moved_defaults = runner_selection.select(real, modules=["tests.providers.codex_defaults.test_codex_backend_defaults"])
+        self.assertEqual(moved_defaults.ids, tuple(sorted(current_id(move["new_id"]) for move in defaults_moves)))
         self.assertTrue(all(move["old_id"] not in real.ids for move in defaults_moves))
-        self.assertTrue(all(type(case).__bases__ == (unittest.TestCase,) and type(case).__module__ == "tests.test_codex_backend_defaults" for case in moved_defaults.tests))
-        selected_defaults = select_impact(real, paths=("tests/test_codex_backend_defaults.py",))
-        self.assertEqual(selected_defaults["focused_manifest"]["ordered_ids"], ["tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults"])
+        self.assertTrue(all(type(case).__bases__ == (unittest.TestCase,) and type(case).__module__ == "tests.providers.codex_defaults.test_codex_backend_defaults" for case in moved_defaults.tests))
+        selected_defaults = select_impact(real, paths=("tests/providers/codex_defaults/test_codex_backend_defaults.py",))
+        self.assertEqual(selected_defaults["focused_manifest"]["ordered_ids"], ["tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults"])
         self.assertEqual(selected_defaults["affected_manifest"]["ordered_ids"], list(moved_defaults.ids))
-        moved_wire = runner_selection.select(real, modules=["tests.test_conversation_retrieval_wire"])
-        self.assertEqual(moved_wire.ids, tuple(sorted(move["new_id"] for move in wire_moves)))
+        moved_wire = runner_selection.select(real, modules=["tests.conversations.retrieval_wire.test_conversation_retrieval_wire"])
+        self.assertEqual(moved_wire.ids, tuple(sorted(current_id(move["new_id"]) for move in wire_moves)))
         self.assertTrue(all(move["old_id"] not in real.ids for move in wire_moves))
-        self.assertTrue(all(type(case).__bases__ == (unittest.TestCase,) and type(case).__module__ == "tests.test_conversation_retrieval_wire" for case in moved_wire.tests))
-        selected_wire = select_impact(real, paths=("tests/test_conversation_retrieval_wire.py",))
-        self.assertEqual(selected_wire["focused_manifest"]["ordered_ids"], [next(move["new_id"] for move in wire_moves if move["old_id"].endswith(".test_retrieval_schema_uses_supported_strict_object_subset"))])
+        self.assertTrue(all(type(case).__bases__ == (unittest.TestCase,) and type(case).__module__ == "tests.conversations.retrieval_wire.test_conversation_retrieval_wire" for case in moved_wire.tests))
+        selected_wire = select_impact(real, paths=("tests/conversations/retrieval_wire/test_conversation_retrieval_wire.py",))
+        self.assertEqual(selected_wire["focused_manifest"]["ordered_ids"], [next(current_id(move["new_id"]) for move in wire_moves if move["old_id"].endswith(".test_retrieval_schema_uses_supported_strict_object_subset"))])
         self.assertEqual(selected_wire["affected_manifest"]["ordered_ids"], list(moved_wire.ids))
-        moved_streaming = runner_selection.select(real, modules=["tests.test_codex_adapter_streaming"])
+        moved_streaming = runner_selection.select(real, modules=["tests.providers.codex_streaming.test_codex_adapter_streaming"])
         schema_module = "tests.test_antigravity_native_output_schema"
         schema_definitions = runner_selection.select(real, modules=[schema_module])
         runner_selection.validate_definition_modules(schema_definitions, [schema_module])
@@ -1047,9 +1049,9 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(set(actual_alias_edges[legacy_name]), declared_alias_edges)
 
         retained_streaming = runner_selection.select(real, modules=["tests.providers.adapter_streaming.test_adapter_streaming"])
-        self.assertEqual(moved_streaming.ids, tuple(sorted(move["new_id"] for move in stream_moves)))
+        self.assertEqual(moved_streaming.ids, tuple(sorted(current_id(move["new_id"]) for move in stream_moves)))
         self.assertEqual(len(retained_streaming.ids), 3)
-        antigravity_stream_ids = sorted(move["new_id"] for move in antigravity_stream_moves)
+        antigravity_stream_ids = sorted(current_id(move["new_id"]) for move in antigravity_stream_moves)
         self.assertTrue(all(move["old_id"] not in real.ids for move in antigravity_stream_moves))
         self.assertEqual(len(antigravity_stream_ids), 29)
         for case_type, count in ((AntigravityStreamValidationTests, 14), (AntigravityStreamDeliveryTests, 15)):
@@ -1218,11 +1220,11 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(
             codex_affected,
             [
-                "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_status_reasoning_and_message_events",
+                "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_status_reasoning_and_message_events",
                 "tests.test_codex_backend.CodexBackendTestCase.test_contextual_physical_calls_use_canonical_payload_and_distinct_restartable_thread",
                 "tests.test_codex_backend.CodexBackendTestCase.test_structured_decode_failures_taint_existing_thread_once",
-                "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_missing_executable_nonzero_and_malformed_output_fail_cleanly",
-                "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_native_mismatched_thread_is_ambiguous_without_replay_proof",
+                "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_missing_executable_nonzero_and_malformed_output_fail_cleanly",
+                "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_native_mismatched_thread_is_ambiguous_without_replay_proof",
                 "tests.test_provider_auth_recovery.AuthClassificationTests.test_codex_completed_failures_keep_diagnostics_and_accounting",
                 "tests.test_provider_auth_recovery.AuthClassificationTests.test_codex_completed_turn_with_historical_401_remains_success",
                 "tests.test_provider_auth_recovery.AuthClassificationTests.test_duplicate_nonfinite_and_invalid_native_fields_do_not_create_auth_authority",
@@ -1239,7 +1241,7 @@ class SuiteBudgetTests(unittest.TestCase):
             profile_observations["focused_manifest"]["ordered_ids"],
             [
                 "tests.test_codex_backend.CodexBackendTestCase.test_hot_same_provider_profile_applies_now_and_reuses_thread",
-                "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
+                "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
             ],
         )
         profile_affected = profile_observations["affected_manifest"]["ordered_ids"]
@@ -1248,8 +1250,8 @@ class SuiteBudgetTests(unittest.TestCase):
             [
                 "tests.test_codex_backend.CodexBackendTestCase.test_a_to_b_to_a_route_generation_never_resumes_old_a_threads_after_restart",
                 "tests.test_codex_backend.CodexBackendTestCase.test_hot_same_provider_profile_applies_now_and_reuses_thread",
-                "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
-                "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_startup_logs_four_exact_active_execution_profile_snapshots",
+                "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
+                "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_startup_logs_four_exact_active_execution_profile_snapshots",
                 "tests.test_interactive_controller.ControllerContractTests.test_agents_and_status_ignore_message_detail_preference",
                 "tests.test_interactive_controller.ControllerSettingsTests.test_agent_and_field_choices_show_effective_current_and_pending_values",
                 "tests.test_interactive_controller.ControllerSettingsTests.test_antigravity_settings_edit_active_fields_and_preserve_codex",
@@ -1297,8 +1299,8 @@ class SuiteBudgetTests(unittest.TestCase):
         )
         self.assertIsNone(startup_options["fallback_reason"])
         self.assertEqual(startup_options["focused_manifest"]["ordered_ids"], [
-            "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_constructor_validation_diagnostics_are_fixed_and_provider_safe",
-            "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
+            "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_constructor_validation_diagnostics_are_fixed_and_provider_safe",
+            "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
         ])
         startup_affected = startup_options["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(startup_affected), 8)
@@ -1309,7 +1311,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertIsNone(antigravity_outcome["fallback_reason"])
         self.assertEqual(antigravity_outcome["focused_manifest"]["ordered_ids"], [
             "tests.test_antigravity_adapter.AntigravityAdapterTests.test_partial_timeout_rejects_incomplete_envelopes_and_preserves_failure_facts",
-            "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_recognizes_authentication_failure_with_streaming_preamble",
+            "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_recognizes_authentication_failure_with_streaming_preamble",
         ])
         outcome_affected = antigravity_outcome["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(outcome_affected), 16)
@@ -1350,7 +1352,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(sum(profile_observations_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in bound_context_affected), 10)
         physical_context = select_impact(real, paths=("src/story_writing_agents/provider_context_invocation.py",))
         self.assertEqual(physical_context["focused_manifest"]["ordered_ids"], [
-            "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_projects_exact_payload_schema_and_no_artifacts",
+            "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_projects_exact_payload_schema_and_no_artifacts",
         ])
         physical_affected = physical_context["affected_manifest"]["ordered_ids"]
         self.assertEqual(physical_affected, bound_context_affected)
@@ -1413,10 +1415,10 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(routing_definition_impact["affected_manifest"]["ordered_ids"], list(bound_definition_ids))
 
         self.assertTrue(all(move["old_id"] not in real.ids for move in stream_moves))
-        self.assertTrue(all(type(case).__bases__ == (unittest.IsolatedAsyncioTestCase,) and type(case).__module__ == "tests.test_codex_adapter_streaming" for case in moved_streaming.tests))
+        self.assertTrue(all(type(case).__bases__ == (unittest.IsolatedAsyncioTestCase,) and type(case).__module__ == "tests.providers.codex_streaming.test_codex_adapter_streaming" for case in moved_streaming.tests))
         for path, expected in (
             ("tests/providers/adapter_streaming/test_adapter_streaming.py", list(retained_streaming.ids)),
-            ("tests/test_codex_adapter_streaming.py", list(moved_streaming.ids)),
+            ("tests/providers/codex_streaming/test_codex_adapter_streaming.py", list(moved_streaming.ids)),
         ):
             selected = select_impact(real, paths=(path,))
             self.assertEqual(selected["focused_manifest"]["ordered_ids"], expected)
@@ -1431,22 +1433,22 @@ class SuiteBudgetTests(unittest.TestCase):
         agy_fixture = select_impact(real, paths=("tests/antigravity_streaming_fixture.py",))
         self.assertEqual(agy_fixture["focused_manifest"]["ordered_ids"], agy_fixture_ids)
         self.assertEqual(agy_fixture["affected_manifest"]["ordered_ids"], agy_fixture_ids)
-        moved_invocation = runner_selection.select(real, modules=["tests.test_codex_invocation_files"])
+        moved_invocation = runner_selection.select(real, modules=["tests.providers.codex_invocation.test_codex_invocation_files"])
         retained_codex = runner_selection.select(real, modules=["tests.test_codex_backend"])
-        self.assertEqual(moved_invocation.ids, tuple(sorted(move["new_id"] for move in invocation_moves)))
+        self.assertEqual(moved_invocation.ids, tuple(sorted(current_id(move["new_id"]) for move in invocation_moves)))
         self.assertEqual(len(retained_codex.ids), 86)
         self.assertTrue(all(move["old_id"] not in real.ids for move in invocation_moves))
         for case in moved_invocation.tests:
             fixture, async_case = type(case).__bases__
             self.assertEqual(fixture.__module__, "tests.codex_native_process_fixture")
             self.assertIs(async_case, unittest.IsolatedAsyncioTestCase)
-            self.assertEqual(type(case).__module__, "tests.test_codex_invocation_files")
+            self.assertEqual(type(case).__module__, "tests.providers.codex_invocation.test_codex_invocation_files")
             self.assertEqual(getattr(case, case._testMethodName).__module__, type(case).__module__)
         invocation_ids = list(moved_invocation.ids)
         shared_fixture_ids = sorted((*retained_codex.ids, *invocation_ids, *runner_selection.selected_ids(real, modules=["tests.test_suite_budget"])))
         process_peer = "tests.providers.streaming_process.test_provider_process_streaming.TestProviderProcessStreaming.test_non_streaming_runs_normally"
-        native_cases = "tests.test_codex_invocation_files.CodexInvocationFilesTests."
-        defaults_cases = "tests.test_codex_backend_defaults.CodexBackendDefaultsTests."
+        native_cases = "tests.providers.codex_invocation.test_codex_invocation_files.CodexInvocationFilesTests."
+        defaults_cases = "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests."
         backend_cases = "tests.test_codex_backend.CodexBackendTestCase."
         preflight_focused = sorted((
             native_cases + "test_binding_stages_isolated_agents_and_turn_omits_static_prompt",
@@ -1464,7 +1466,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ))
         for path, focused, affected in (
             ("src/story_writing_agents/codex_command_preflight.py", preflight_focused, preflight_affected),
-            ("tests/test_codex_invocation_files.py", invocation_ids, invocation_ids),
+            ("tests/providers/codex_invocation/test_codex_invocation_files.py", invocation_ids, invocation_ids),
             ("src/story_writing_agents/codex_invocation_files.py", invocation_ids, sorted((*invocation_ids, process_peer))),
             ("tests/codex_native_process_fixture.py", shared_fixture_ids, shared_fixture_ids),
         ):
@@ -1560,7 +1562,7 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(marker.read_text(), "retained")
 
         from tests.runner import impact as definition_impact
-        artifact_class = "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests."
+        artifact_class = "tests.artifacts.proposal_workflow.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests."
         definition_groups_1047 = {
             "tests.lead_preparation.test_artifact_candidate_creation": (
                 artifact_class + 'test_incomplete_core_workflow_is_reviewed_only_after_confirmation',
@@ -1596,9 +1598,9 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(selected.ids, tuple(value for value in real.ids if value in expected_ids))
             definition_selections[module] = selected
         runner_selection.validate_definition_modules(real, tuple(definition_groups_1047))
-        recovery_module = "tests.test_antigravity_recovery_evidence"
+        recovery_module = "tests.providers.antigravity_recovery.test_antigravity_recovery_evidence"
         recovery_selection = runner_selection.select(real, modules=[recovery_module])
-        recovery_ids = sorted(move["new_id"] for move in native_recovery_moves)
+        recovery_ids = sorted(current_id(move["new_id"]) for move in native_recovery_moves)
         self.assertEqual(recovery_selection.ids, tuple(recovery_ids))
         self.assertTrue(all(move["old_id"] not in real.ids for move in native_recovery_moves))
         self.assertTrue(all(type(case).__module__ == recovery_module
@@ -1606,15 +1608,15 @@ class SuiteBudgetTests(unittest.TestCase):
                             for case in recovery_selection.tests))
         recovery_paths = select_impact(real, paths=("src/story_writing_agents/antigravity_native_recovery.py",))
         self.assertEqual(recovery_paths["focused_manifest"]["ordered_ids"], recovery_ids)
-        recovery_caller = "tests.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_sanitizes_stdout_in_streamed_response_diagnostic"
+        recovery_caller = "tests.providers.antigravity_streaming.test_antigravity_stream_delivery.AntigravityStreamDeliveryTests.test_antigravity_adapter_sanitizes_stdout_in_streamed_response_diagnostic"
         self.assertEqual(recovery_paths["affected_manifest"]["count"], 12)
         self.assertIn(recovery_caller, recovery_paths["affected_manifest"]["ordered_ids"])
         recovery_fixture = select_impact(real, paths=("tests/fixtures/antigravity_recovered_finish/terminal.json",))
         self.assertEqual(recovery_fixture["focused_manifest"]["count"], 10)
         self.assertTrue(set(recovery_ids) <= set(recovery_fixture["affected_manifest"]["ordered_ids"]))
-        staging_module = "tests.test_antigravity_definition_staging"
+        staging_module = "tests.providers.antigravity_startup.test_antigravity_definition_staging"
         staging = runner_selection.select(real, modules=[staging_module])
-        staging_ids = sorted(move["new_id"] for move in staging_moves)
+        staging_ids = sorted(current_id(move["new_id"]) for move in staging_moves)
         self.assertEqual(staging.ids, tuple(staging_ids))
         self.assertTrue(all(move["old_id"] not in real.ids for move in staging_moves))
         self.assertTrue(all(type(case).__module__ == staging_module
@@ -1637,18 +1639,18 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         self.assertEqual(directory_selection["affected_manifest"]["count"], 7)
         self.assertTrue(all(move["old_id"] not in real.ids for move in antigravity_command_moves))
-        command_module = "tests.test_antigravity_command"
-        options_module = "tests.test_antigravity_invocation_options"
+        command_module = "tests.providers.antigravity_startup.test_antigravity_command"
+        options_module = "tests.providers.antigravity_startup.test_antigravity_invocation_options"
         runner_selection.validate_definition_modules(real, (command_module, options_module))
         antigravity_cap_map = antigravity_stream_current["subtest_caps"]
         for module, count, cap, affected_count, affected_cap in (
             (command_module, 4, 29, 8, 35),
             (options_module, 1, 0, 3, 0),
         ):
-            moved_ids = tuple(sorted(move["new_id"] for move in antigravity_command_moves if move["new_id"].startswith(f"{module}.")))
+            moved_ids = tuple(sorted(current_id(move["new_id"]) for move in antigravity_command_moves if current_id(move["new_id"]).startswith(f"{module}.")))
             self.assertEqual(runner_selection.select(real, modules=[module]).ids, moved_ids)
             self.assertEqual((len(moved_ids), sum(antigravity_cap_map[test_id] for test_id in moved_ids)), (count, cap))
-            selected = select_impact(real, paths=(f"src/story_writing_agents/{module.removeprefix('tests.test_')}.py",))
+            selected = select_impact(real, paths=(f"src/story_writing_agents/{module.rsplit('.', 1)[-1].removeprefix('test_')}.py",))
             self.assertEqual(selected["focused_manifest"]["ordered_ids"], list(moved_ids))
             affected_ids = selected["affected_manifest"]["ordered_ids"]
             self.assertEqual((len(affected_ids), sum(antigravity_cap_map[test_id] for test_id in affected_ids)), (affected_count, affected_cap))

@@ -59,7 +59,7 @@ from tests.antigravity_adapter_fixture import (
 )
 from tests.helpers import live_provider_execution_workspace, pristine_initialized_workspace
 from story_writing_agents.agent_context.request_compaction import compact_context_payload
-from tests.test_agent_context_accounting import _shared_context_payload
+from tests.agent_context.payload_fixture import _shared_context_payload
 from tests.test_antigravity_response_decoding import AntigravityResponseDecodingCases
 from tests.test_antigravity_native_output_schema import (
     AntigravitySchemaRenderingCases,

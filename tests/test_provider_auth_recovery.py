@@ -39,7 +39,7 @@ from story_writing_agents.provider_process import ProcessResult
 from story_writing_agents.workspace.session_artifact_binding import compose_session_artifact_binding
 from story_writing_agents.workspace.session_resources import provision_session_resources
 
-from tests import test_interactive_controller as interactive_controller_tests
+from tests import controller_lead_adapter_fixture as terminal_fixtures
 from tests.lead_fixtures import preparation_data, provider_responses, runtime_setup
 from story_writing_agents.conversations import LeadOutcomeKind, CollaborationNextAction
 from tests.lead_fixtures.provider_responses import specialist_assignments as _assignments
@@ -1037,7 +1037,6 @@ class InteractiveRecoveryTests(unittest.TestCase):
     def adapter(self, recover=None):
         runner = asyncio.Runner()
         self.addCleanup(runner.close)
-        terminal_fixtures = interactive_controller_tests.InteractiveLeadAdapterTests
         output = terminal_fixtures._Output()
         session = RuntimeSession.__new__(RuntimeSession)
         session.session_id = "session"
