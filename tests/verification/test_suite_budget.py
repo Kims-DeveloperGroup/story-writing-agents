@@ -1129,11 +1129,11 @@ class SuiteBudgetTests(unittest.TestCase):
             real, paths=("src/story_writing_agents/provider_configuration_activation.py",), scope="affected", catalogue=owners,
         )
         self.assertIsNone(configuration_activation["fallback_reason"])
-        self.assertEqual(configuration_activation["focused_manifest"]["ordered_ids"], [
+        self.assertEqual(configuration_activation["focused_manifest"]["ordered_ids"], sorted([
             "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_hot_same_provider_profile_applies_now_and_reuses_thread",
             "tests.interactive.controller.test_interactive_controller.ControllerSettingsTests.test_antigravity_settings_edit_active_fields_and_preserve_codex",
             "tests.interactive.controller.test_interactive_controller.ControllerSettingsTests.test_hot_save_preflight_quiescence_restore_and_recovery_are_truthful",
-        ])
+        ]))
         activation_ids = configuration_activation["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(activation_ids), 10)
         self.assertEqual(sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in activation_ids), 11)
