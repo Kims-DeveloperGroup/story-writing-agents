@@ -992,10 +992,11 @@
         "tests.providers.antigravity_adapter.test_antigravity_adapter.AntigravitySchemaRenderingTests.test_safe_integer_edges_and_original_constraint_equivalence"
       ],
       "depends_on": [
+        "agent-context.payload-fixture",
         "tests.antigravity-native-output-schema-literal",
         "tests.antigravity_adapter_fixture",
-        "tests.agent_context.accounting.test_agent_context_accounting",
-        "tests.test_antigravity_native_output_schema"
+        "tests.test_antigravity_native_output_schema",
+        "tests.test_antigravity_response_decoding"
       ]
     },
     {
@@ -2183,21 +2184,22 @@
         "tests.verification.test_suite_budget.SuiteBudgetTests.test_subtest_expansion_and_incomplete_shards_fail"
       ],
       "depends_on": [
+        "agent-context.payload-fixture",
+        "agent-exchanges.viewer-fixture",
         "backend-debug-log-fixture",
         "codex-native-process-fixture",
         "context-execution-fixture",
         "conversation-retrieval-wire-fixture",
         "lead-fixtures.material-values",
         "lead-fixtures.preparation-data",
+        "lead-fixtures.specialist-routing",
         "tests.adapter-generation-definitions",
         "tests.binding-call-lifetime-definitions",
         "tests.bound_context_provider_cases",
-        "tests.agent_context.accounting.test_agent_context_accounting",
-        "tests.agent_exchanges.viewer.test_agent_exchange_viewer",
         "tests.test_backend_reply_decoding",
         "tests.test_bound_agent_conversation_contracts",
-        "tests.test_provider_invocation_routing",
-        "tests.lead.specialist_routing.test_specialist_routing_runtime"
+        "tests.test_codex_event_decoding",
+        "tests.test_provider_invocation_routing"
       ]
     },
     {

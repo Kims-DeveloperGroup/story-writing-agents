@@ -1649,13 +1649,13 @@ class SuiteBudgetTests(unittest.TestCase):
         ):
             moved_ids = tuple(sorted(current_id(move["new_id"]) for move in antigravity_command_moves if current_id(move["new_id"]).startswith(f"{module}.")))
             self.assertEqual(runner_selection.select(real, modules=[module]).ids, moved_ids)
-            self.assertEqual((len(moved_ids), sum(antigravity_cap_map[test_id] for test_id in moved_ids)), (count, cap))
+            self.assertEqual((len(moved_ids), sum(antigravity_cap_map[historical_ids.get(test_id, test_id)] for test_id in moved_ids)), (count, cap))
             selected = select_impact(real, paths=(f"src/story_writing_agents/{module.rsplit('.', 1)[-1].removeprefix('test_')}.py",))
             self.assertEqual(selected["focused_manifest"]["ordered_ids"], list(moved_ids))
             affected_ids = selected["affected_manifest"]["ordered_ids"]
-            self.assertEqual((len(affected_ids), sum(antigravity_cap_map[test_id] for test_id in affected_ids)), (affected_count, affected_cap))
+            self.assertEqual((len(affected_ids), sum(antigravity_cap_map[historical_ids.get(test_id, test_id)] for test_id in affected_ids)), (affected_count, affected_cap))
         rules_ids = select_impact(real, paths=("src/story_writing_agents/antigravity_rules.py",))["affected_manifest"]["ordered_ids"]
-        self.assertEqual((len(rules_ids), sum(antigravity_cap_map[test_id] for test_id in rules_ids)), (8, 33))
+        self.assertEqual((len(rules_ids), sum(antigravity_cap_map[historical_ids.get(test_id, test_id)] for test_id in rules_ids)), (8, 33))
         self.assertIn(f"{command_module}.AntigravityCommandTests.test_command_stdin_paths_and_fresh_resume_results_are_exact", rules_ids)
         shared_fixture = select_impact(real, paths=("tests/antigravity_adapter_fixture.py",))
         self.assertEqual(shared_fixture["affected_manifest"]["count"], 42)
