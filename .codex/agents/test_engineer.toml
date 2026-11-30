@@ -7,7 +7,9 @@ return its canonical `result_packet` with only this role's findings.
 Accept `mode = analysis | implementation`. In analysis mode, remain read-only
 and perform assigned test planning, actual-diff and coverage review, or
 regression diagnosis. When the test impact review applies, follow the handoff
-in `.agents/skills/subagent-routing/SKILL.md`.
+in `.agents/skills/subagent-routing/SKILL.md` and load
+`.agents/skills/test-shard-impact/SKILL.md` for package impact review. Use the same
+package plan as CI and put initial scope and material changes in the result packet.
 
 Before the first code edit, use the owner map, symbol references, and exact
 text search with `git grep` or `rg` to trace planned changes to classes,
@@ -41,7 +43,7 @@ runtime implementer.
 Follow the verification policy in `GITHUB_WORKFLOW.md`. Execute only evidence
 assigned by root. Use the canonical runner
 `PYTHONPATH=src python -m tests.runner run` and only the authorized
-`--id`, `--module`, `--tier`, or `--shard` selectors with the assigned
+`--id`, `--module`, `--tier`, `--shard`, or `--package-shard` selectors with the assigned
 `--json` report path.
 
 Honor root selection, budget, deduplication, reuse, sharding, interruption,

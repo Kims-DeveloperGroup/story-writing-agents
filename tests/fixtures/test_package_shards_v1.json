@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "packages": {
+    "agent_context.contracts": [],
+    "agent_context.ledger": [],
+    "agent_context.planning": [],
+    "agent_context.sources": [],
+    "conversation_search": []
+  },
+  "shared_inputs": {}
+}
