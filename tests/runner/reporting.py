@@ -111,6 +111,101 @@ def write_human_report(report: dict[str, object], stream: TextIO) -> None:
         )
 
 
+MAX_SHARD_WALL_SECONDS = 3600
+MAX_FULL_WALL_SECONDS = 18000
+
+
+def package_work_limit(package: str) -> int:
+    return MAX_SHARD_WALL_SECONDS if package == "lead.front" else 1800
+
+
+def validate_terminal_report(report: dict[str, object], path: str) -> None:
+    if (type(report.get("schema_version")) is not int or report.get("schema_version") != SCHEMA_VERSION
+            or report.get("runner") != RUNNER_NAME
+            or report.get("kind") != "run_result" or report.get("outcome") not in {"success", "failure"}):
+        raise RunnerError(f"{path!r} is not a current terminal canonical run report")
+
+
+def validate_shard_records(report: dict[str, object], shard: str) -> dict[str, float]:
+    allowed = {"passed", "skipped", "failed", "error", "expected_failure", "unexpected_success"}
+    counters = ("selected", "started", "completed", "passed", "failures", "errors", "skipped",
+                "expected_failures", "unexpected_successes", "interrupted")
+    durations = required_durations(report)
+    totals = required_dict(report, "totals")
+    if any(type(totals.get(key)) is not int or totals[key] < 0 for key in counters):
+        raise RunnerError(f"shard {shard} has invalid totals")
+    selected = totals["selected"]
+    if (selected <= 0 or totals["started"] != selected or totals["completed"] != selected
+            or totals["interrupted"] != 0 or report.get("unexecuted_ids") != []):
+        raise RunnerError(f"shard {shard} is incomplete")
+    selection_ids = required_ids(report, "selection_manifest")
+    records = report.get("tests")
+    if type(records) is not list or any(type(row) is not dict for row in records):
+        raise RunnerError(f"shard {shard} has invalid test records")
+    if len(records) != selected or tuple(row.get("canonical_id") for row in records) != selection_ids:
+        raise RunnerError(f"shard {shard} records do not match its selection")
+    for row in records:
+        duration = row.get("duration_seconds")
+        count = row.get("subtest_count")
+        if (row.get("status") not in allowed or type(count) is not int or count < 0
+                or type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
+            raise RunnerError(f"shard {shard} has an invalid terminal test record")
+    statuses = [row["status"] for row in records]
+    if totals["passed"] != statuses.count("passed"):
+        raise RunnerError(f"shard {shard} pass totals disagree with records")
+    for status, key in (("skipped", "skipped"), ("failed", "failures"), ("error", "errors"),
+                        ("expected_failure", "expected_failures"), ("unexpected_success", "unexpected_successes")):
+        if totals[key] < statuses.count(status):
+            raise RunnerError(f"shard {shard} outcome totals disagree with records")
+    details = report.get("details")
+    if type(details) is not list or any(type(item) is not dict for item in details):
+        raise RunnerError(f"shard {shard} details are invalid")
+    if any(item.get("canonical_id") not in selection_ids for item in details):
+        raise RunnerError(f"shard {shard} details refer to unselected tests")
+    for key, kinds in (("failures", {"failure", "subtest_failure"}),
+                       ("errors", {"error", "subtest_error"}), ("skipped", {"skip"}),
+                       ("expected_failures", {"expected_failure"}),
+                       ("unexpected_successes", {"unexpected_success"})):
+        if totals[key] != sum(item.get("kind") in kinds for item in details):
+            raise RunnerError(f"shard {shard} totals disagree with outcome details")
+    if not math.isclose(durations["cumulative_test_seconds"],
+                        sum(row["duration_seconds"] for row in records), rel_tol=1e-12, abs_tol=1e-9):
+        raise RunnerError(f"shard {shard} cumulative duration disagrees with records")
+    for row in records:
+        if row["status"] == "skipped" and not any(
+            item.get("canonical_id") == row["canonical_id"] and item.get("kind") == "skip"
+            and type(item.get("reason")) is str and item["reason"] for item in details
+        ):
+            raise RunnerError(f"shard {shard} skipped record has no attributable reason")
+    successful = (all(status in {"passed", "skipped"} for status in statuses)
+                  and not any(totals[key] for key in ("failures", "errors", "expected_failures", "unexpected_successes")))
+    if (report["outcome"] == "success") != successful:
+        raise RunnerError(f"shard {shard} outcome disagrees with records")
+    return durations
+
+
+def frozen_subtest_caps() -> dict[str, int]:
+    inventory = load_json_object(str(CANONICAL_INVENTORY_PATH)).get("subtest_caps")
+    if (type(inventory) is not dict or not inventory
+            or any(type(identifier) is not str or not identifier
+                   or type(cap) is not int or cap < 0
+                   for identifier, cap in inventory.items())):
+        raise RunnerError("current frozen canonical inventory is invalid")
+    return inventory
+
+
+def verify_report_source(source: dict[str, object], paths: Sequence[str]) -> None:
+    root = Path(__file__).resolve().parents[2]
+    try:
+        current = snapshot(root, exclude=tuple(paths))
+    except LocalCIError as error:
+        raise RunnerError(f"cannot verify reconciliation source: {error}") from error
+    if (source["checkout_sha"] != current["checkout_sha"]
+            or source["checkout_tree"] != current["checkout_tree"]
+            or source["before_digest"] != current["digest"]):
+        raise RunnerError("shard source differs from the current checkout inputs")
+
+
 def reconcile_reports(paths: Sequence[str]) -> dict[str, object]:
     """Validate the complete current five-report contract and retain its records."""
     identities = tuple(f"{index}/{suite_policy.SHARD_COUNT}" for index in range(1, suite_policy.SHARD_COUNT + 1))
@@ -119,73 +214,17 @@ def reconcile_reports(paths: Sequence[str]) -> dict[str, object]:
     by_shard: dict[str, dict[str, object]] = {}
     durations_by_shard: dict[str, dict[str, float]] = {}
     bindings = []
-    allowed = {"passed", "skipped", "failed", "error", "expected_failure", "unexpected_success"}
-    counters = ("selected", "started", "completed", "passed", "failures", "errors", "skipped",
-                "expected_failures", "unexpected_successes", "interrupted")
     for path in paths:
         report = load_json_object(path)
         if "collection_provenance" in report:
             validate_collection_provenance(report.get("collection_provenance"), require_fresh=True)
-        if (type(report.get("schema_version")) is not int or report.get("schema_version") != SCHEMA_VERSION
-                or report.get("runner") != RUNNER_NAME
-                or report.get("kind") != "run_result" or report.get("outcome") not in {"success", "failure"}):
-            raise RunnerError(f"{path!r} is not a current terminal canonical run report")
+        validate_terminal_report(report, path)
         selection = required_dict(report, "selection")
         shard = selection.get("shard")
         if shard not in identities or shard in by_shard or selection.get("tiers") != []:
             raise RunnerError("reports must have complementary unique five-shard identities")
         bindings.append(required_report_identity(report))
-        durations = required_durations(report)
-        totals = required_dict(report, "totals")
-        if any(type(totals.get(key)) is not int or totals[key] < 0 for key in counters):
-            raise RunnerError(f"shard {shard} has invalid totals")
-        selected = totals["selected"]
-        if (selected <= 0 or totals["started"] != selected or totals["completed"] != selected
-                or totals["interrupted"] != 0 or report.get("unexecuted_ids") != []):
-            raise RunnerError(f"shard {shard} is incomplete")
-        selection_ids = required_ids(report, "selection_manifest")
-        records = report.get("tests")
-        if type(records) is not list or any(type(row) is not dict for row in records):
-            raise RunnerError(f"shard {shard} has invalid test records")
-        if len(records) != selected or tuple(row.get("canonical_id") for row in records) != selection_ids:
-            raise RunnerError(f"shard {shard} records do not match its selection")
-        for row in records:
-            duration = row.get("duration_seconds")
-            count = row.get("subtest_count")
-            if (row.get("status") not in allowed or type(count) is not int or count < 0
-                    or type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
-                raise RunnerError(f"shard {shard} has an invalid terminal test record")
-        statuses = [row["status"] for row in records]
-        if totals["passed"] != statuses.count("passed"):
-            raise RunnerError(f"shard {shard} pass totals disagree with records")
-        for status, key in (("skipped", "skipped"), ("failed", "failures"), ("error", "errors"),
-                            ("expected_failure", "expected_failures"), ("unexpected_success", "unexpected_successes")):
-            if totals[key] < statuses.count(status):
-                raise RunnerError(f"shard {shard} outcome totals disagree with records")
-        details = report.get("details")
-        if type(details) is not list or any(type(item) is not dict for item in details):
-            raise RunnerError(f"shard {shard} details are invalid")
-        if any(item.get("canonical_id") not in selection_ids for item in details):
-            raise RunnerError(f"shard {shard} details refer to unselected tests")
-        for key, kinds in (("failures", {"failure", "subtest_failure"}),
-                           ("errors", {"error", "subtest_error"}), ("skipped", {"skip"}),
-                           ("expected_failures", {"expected_failure"}),
-                           ("unexpected_successes", {"unexpected_success"})):
-            if totals[key] != sum(item.get("kind") in kinds for item in details):
-                raise RunnerError(f"shard {shard} totals disagree with outcome details")
-        if not math.isclose(durations["cumulative_test_seconds"],
-                            sum(row["duration_seconds"] for row in records), rel_tol=1e-12, abs_tol=1e-9):
-            raise RunnerError(f"shard {shard} cumulative duration disagrees with records")
-        for row in records:
-            if row["status"] == "skipped" and not any(
-                item.get("canonical_id") == row["canonical_id"] and item.get("kind") == "skip"
-                and type(item.get("reason")) is str and item["reason"] for item in details
-            ):
-                raise RunnerError(f"shard {shard} skipped record has no attributable reason")
-        successful = (all(status in {"passed", "skipped"} for status in statuses)
-                      and not any(totals[key] for key in ("failures", "errors", "expected_failures", "unexpected_successes")))
-        if (report["outcome"] == "success") != successful:
-            raise RunnerError(f"shard {shard} outcome disagrees with records")
+        durations = validate_shard_records(report, shard)
         by_shard[shard] = report
         durations_by_shard[shard] = durations
     if any(binding != bindings[0] for binding in bindings[1:]):
@@ -197,12 +236,7 @@ def reconcile_reports(paths: Sequence[str]) -> dict[str, object]:
     first = by_shard[identities[0]]
     canonical = required_dict(first, "canonical_manifest")
     canonical_ids = required_ids(first, "canonical_manifest")
-    inventory = load_json_object(str(CANONICAL_INVENTORY_PATH)).get("subtest_caps")
-    if (type(inventory) is not dict or not inventory
-            or any(type(identifier) is not str or not identifier
-                   or type(cap) is not int or cap < 0
-                   for identifier, cap in inventory.items())):
-        raise RunnerError("current frozen canonical inventory is invalid")
+    inventory = frozen_subtest_caps()
     if canonical_ids != tuple(sorted(inventory)):
         raise RunnerError("shard canonical inventory differs from the current frozen inventory")
     policy = required_dict(first, "suite_policy")
@@ -217,15 +251,7 @@ def reconcile_reports(paths: Sequence[str]) -> dict[str, object]:
     if json.dumps(policy, sort_keys=True) != json.dumps(suite_policy_metadata(weights, plan), sort_keys=True):
         raise RunnerError("shard policy differs from the current deterministic five-partition plan")
     source = bindings[0][0]
-    root = Path(__file__).resolve().parents[2]
-    try:
-        current = snapshot(root, exclude=tuple(paths))
-    except LocalCIError as error:
-        raise RunnerError(f"cannot verify reconciliation source: {error}") from error
-    if (source["checkout_sha"] != current["checkout_sha"]
-            or source["checkout_tree"] != current["checkout_tree"]
-            or source["before_digest"] != current["digest"]):
-        raise RunnerError("shard source differs from the current checkout inputs")
+    verify_report_source(source, paths)
     seen: set[str] = set()
     record_map: dict[str, dict[str, object]] = {}
     summaries = []
