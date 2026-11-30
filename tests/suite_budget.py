@@ -111,7 +111,7 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
     from tests.package_move_receipt import matches_package_transition
 
     try:
-        if matches_package_transition(current, base, source_limit=160620):
+        if matches_package_transition(current, base, source_limit=160672):
             return
     except ValueError as error:
         raise BudgetError(str(error)) from error

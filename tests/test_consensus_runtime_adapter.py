@@ -3,7 +3,7 @@
 from __future__ import annotations
 from story_writing_agents.specialist_routing import AuthoringIntent
 import hashlib
-from tests.test_consensus_projection import (
+from tests.consensus.projection_fixture import (
     AuthoringTarget, _qualify_readiness_fixture_port,
     _ADMISSION_BRIEF, _FIXTURE_DRAFT, _FIXTURE_RULING, _FIXTURE_TEXTS, _UNIT_DIRECTION,
     _USER_ASSESSMENT, _MATERIAL_ASSESSMENT, _RULING_ASSESSMENT, _unit_basis,
@@ -38,7 +38,7 @@ from story_writing_agents.consensus.execution import ConsensusPhaseOutputKind
 from story_writing_agents.consensus.serialization import ConsensusRuntimeOutcomeUnknown
 
 
-from tests.test_consensus_projection import _phase_decision
+from tests.consensus.projection_fixture import _phase_decision
 
 _PROMPT = hashlib.sha256(_ADMISSION_BRIEF.encode()).hexdigest()
 _DRAFT = hashlib.sha256(_FIXTURE_DRAFT.encode()).hexdigest()

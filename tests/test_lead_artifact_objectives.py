@@ -12,7 +12,7 @@ from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents import conversations as c
 from story_writing_agents.agents import PLOT_ARCHITECT
 from story_writing_agents.core_document_readiness import AuthoringTarget
-from tests import test_artifact_objectives as objectives
+from tests.artifacts import objective_fixture as objectives
 from tests.lead_fixtures import artifact_review as artifact
 from tests.lead_fixtures import preparation_data, provider_responses
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, EXECUTION_SPECIALIST

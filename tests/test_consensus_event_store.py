@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from story_writing_agents.specialist_routing import AuthoringIntent
-from tests.test_consensus_projection import (
+from tests.consensus.projection_fixture import (
     AuthoringTarget, _qualify_readiness_fixture_port,
     _ADMISSION_BRIEF, _FIXTURE_DRAFT, _FIXTURE_RULING, _FIXTURE_TEXTS, _UNIT_DIRECTION,
     _USER_ASSESSMENT, _MATERIAL_ASSESSMENT, _RULING_ASSESSMENT, _unit_basis,
@@ -44,7 +44,7 @@ from story_writing_agents.consensus.event_store import (
 from story_writing_agents.consensus.execution import ConsensusPhaseOutputKind
 from story_writing_agents.consensus.serialization import serialize_consensus_workflow
 
-from tests.test_consensus_projection import _phase_decision
+from tests.consensus.projection_fixture import _phase_decision
 
 from tests.test_consensus_runtime_adapter import _runtime_decision
 from tests.helpers import pristine_initialized_workspace

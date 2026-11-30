@@ -30,8 +30,8 @@ from tests.collaboration_contract_fixture import (
     contract_batches, measured_batch,
 )
 from tests.test_interactive_terminal_composer import _capability
-from tests.test_lead_artifact_application_authority import _application_decision
-from tests.test_lead_story_commit_authority import _commit_decision
+from tests.lead_fixtures.decision_fixture import _application_decision
+from tests.lead_fixtures.decision_fixture import _commit_decision
 from story_writing_agents.conversations import (
     ArtifactReviewDecision,
     ArtifactReviewSynthesisPayload,

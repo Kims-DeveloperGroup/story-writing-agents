@@ -2338,7 +2338,7 @@ class CapabilityAndDriverFoundationTests(unittest.TestCase):
         self.assertIs(RawTerminalDriver, terminal_facade.RawTerminalDriver)
 
         source_path = (
-            Path(__file__).resolve().parents[1]
+            Path(__file__).resolve().parents[3]
             / "src"
             / "story_writing_agents"
             / "interactive_line_editor.py"
@@ -3247,7 +3247,7 @@ class StartupPresentationFoundationTests(unittest.TestCase):
 
 class PackageBoundaryFoundationTests(unittest.TestCase):
     def test_package_import_graph_is_exact_acyclic_and_clean(self) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         package_root = repository_root / "src" / "story_writing_agents"
         terminal_root = package_root / "interactive_terminal"
         from story_writing_agents.interactive_terminal._ansi import strip_decorative_sgr as strip_owned

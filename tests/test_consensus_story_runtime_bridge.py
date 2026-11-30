@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from story_writing_agents.core_document_readiness import AuthoringTarget, CoreDocumentReadinessNeeded
-from tests.test_consensus_projection import (
+from tests.consensus.projection_fixture import (
     _ADMISSION_BRIEF, _FIXTURE_DRAFT, _USER_ASSESSMENT, _MATERIAL_ASSESSMENT, _RULING_ASSESSMENT,
 )
 

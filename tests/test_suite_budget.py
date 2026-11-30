@@ -12,7 +12,7 @@ from unittest.mock import Mock, call, patch
 
 from tests import suite_budget, suite_policy
 from tests.id_moves import historical_feedback_caps, load_receipt
-from tests.package_move_receipt import HISTORICAL_BUDGET_PATH
+from tests.package_move_receipt import HISTORICAL_BUDGET_PATH, moves as package_moves
 from tests.runner import contracts as runner_contracts
 from tests.runner import collection as runner_collection
 from tests.runner import selection as runner_selection
@@ -1317,8 +1317,8 @@ class SuiteBudgetTests(unittest.TestCase):
         )
         self.assertIsNone(workspace_authority["fallback_reason"])
         self.assertEqual(workspace_authority["focused_manifest"]["ordered_ids"], [
-            "tests.test_antigravity_parity.AntigravityParityTests.test_contextual_thread_bootstrap_delta_restart_and_scope_isolation_match_codex",
-            "tests.test_antigravity_parity.AntigravityParityTests.test_retrieval_failure_after_observation_taints_and_restarts",
+            "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_contextual_thread_bootstrap_delta_restart_and_scope_isolation_match_codex",
+            "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_retrieval_failure_after_observation_taints_and_restarts",
         ])
         workspace_affected = workspace_authority["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(workspace_affected), 7)
@@ -1362,7 +1362,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(sum(reference_read_current["subtest_caps"][cid] for cid in reference_read_ids), 22)
         structured_impact = select_impact(real, paths=("src/story_writing_agents/provider_structured_invocation.py",))
         self.assertEqual(structured_impact["focused_manifest"]["ordered_ids"], [
-            "tests.test_antigravity_parity.AntigravityParityTests.test_schema_failure_repairs_then_falls_back_with_runtime_identity",
+            "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_schema_failure_repairs_then_falls_back_with_runtime_identity",
             "tests.test_codex_backend.CodexBackendTestCase.test_provider_invocation_error_preserves_adapter_cause_and_taint",
         ])
         structured_ids = structured_impact["affected_manifest"]["ordered_ids"]
@@ -1442,7 +1442,7 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(getattr(case, case._testMethodName).__module__, type(case).__module__)
         invocation_ids = list(moved_invocation.ids)
         shared_fixture_ids = sorted((*retained_codex.ids, *invocation_ids, *runner_selection.selected_ids(real, modules=["tests.test_suite_budget"])))
-        process_peer = "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_non_streaming_runs_normally"
+        process_peer = "tests.providers.streaming_process.test_provider_process_streaming.TestProviderProcessStreaming.test_non_streaming_runs_normally"
         native_cases = "tests.test_codex_invocation_files.CodexInvocationFilesTests."
         defaults_cases = "tests.test_codex_backend_defaults.CodexBackendDefaultsTests."
         backend_cases = "tests.test_codex_backend.CodexBackendTestCase."
@@ -1470,16 +1470,17 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(selected["focused_manifest"]["ordered_ids"], focused)
             self.assertEqual(selected["affected_manifest"]["ordered_ids"], affected)
         self.assertTrue(all(move["old_id"] not in real.ids for move in exchange_finalization_moves))
+        package_ids = {old: new for old, new, _ in package_moves()}
         for module, count in (
             ("test_agent_exchange_capture_lifecycle", 6),
             ("test_agent_exchange_provider_diagnostics", 7),
         ):
-            moved = runner_selection.select(real, modules=[f"tests.{module}"])
-            expected = sorted(move["new_id"] for move in exchange_finalization_moves
+            moved = runner_selection.select(real, modules=[f"tests.agent_exchanges.capture.{module}"])
+            expected = sorted(package_ids[move["new_id"]] for move in exchange_finalization_moves
                               if move["destination"] == f"tests/{module}.py")
             self.assertEqual(len(expected), count)
             self.assertEqual(moved.ids, tuple(expected))
-            selected = select_impact(real, paths=(f"tests/{module}.py",))
+            selected = select_impact(real, paths=(f"tests/agent_exchanges/capture/{module}.py",))
             self.assertEqual(selected["focused_manifest"]["ordered_ids"], expected)
             self.assertEqual(selected["affected_manifest"]["ordered_ids"], expected)
         definitions = (

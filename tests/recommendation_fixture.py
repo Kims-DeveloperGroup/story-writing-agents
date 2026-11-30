@@ -12,7 +12,7 @@ from story_writing_agents.agents import PLOT_ARCHITECT
 from tests.lead_fixtures import preparation_data, provider_responses
 from story_writing_agents.agents import LEAD_ORCHESTRATOR
 from tests.lead_fixtures import artifact_review as artifact
-from tests.test_artifact_objectives import DRAFT, OUTLINE, ObjectiveCase, digest, rewrite_history
+from tests.artifacts.objective_fixture import DRAFT, OUTLINE, ObjectiveCase, digest, rewrite_history
 
 
 

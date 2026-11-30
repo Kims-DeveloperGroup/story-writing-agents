@@ -767,7 +767,7 @@ class ProviderCatalogServiceTests(unittest.TestCase):
             ]
         )
 
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(repository_root / "src")
         environment["PYTHONDONTWRITEBYTECODE"] = "1"

@@ -301,7 +301,7 @@ class SQLiteBoundaryAndCompositionTests(unittest.TestCase):
                 self.assertFalse(hasattr(story_writing_agents, name))
 
     def test_optional_modules_import_lazily_without_io_or_sqlite_loading(self) -> None:
-        repository = Path(__file__).resolve().parents[1]
+        repository = Path(__file__).resolve().parents[3]
         source = repository / "src"
         script = f"""
 import pathlib

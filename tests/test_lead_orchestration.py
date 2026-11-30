@@ -3540,7 +3540,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
         diagnostics = tuple(part for event in self.history(exploration_conversation) if type(event.payload) is CollaborationMessagePayload and (event.payload.validation_invocation_id, event.payload.validation_call_id) == (calls[0].invocation_id, calls[0].call_id) for part in event.payload.validation_details)
         self.assertEqual(explored.validation_details, diagnostics)
 
-        from tests.test_artifact_objectives import ObjectiveCase, OUTLINE
+        from tests.artifacts.objective_fixture import ObjectiveCase, OUTLINE
         from story_writing_agents import conversations as collaboration
         case = ObjectiveCase()
         case.addCleanup = self.addCleanup

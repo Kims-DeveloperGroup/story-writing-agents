@@ -32,7 +32,6 @@ from story_writing_agents.conversations import (
     CollaborationConfirmationDecision,
     CollaborationNextAction,
     CollaborationSideEffect,
-    StoryCommitDecisionRequest,
     StoryCommitNextAction,
     StoryCommitOutcomeKind,
     StoryCommitRequestPayload,
@@ -62,6 +61,7 @@ from tests.lead_fixtures.artifact_review import (
     _artifact_synthesis_outcome,
     _reference_ids,
 )
+from tests.lead_fixtures.decision_fixture import _commit_decision
 from tests.lead_fixtures.runtime_setup import LeadOrchestrationTestCase
 from tests.lead_fixtures.provider_responses import LeadBackend as _LeadBackend
 from tests.lead_fixtures.preparation_data import (
@@ -69,28 +69,6 @@ from tests.lead_fixtures.preparation_data import (
     lead_specialist_outcome,
     lead_fixture_authoring_scope,
 )
-
-
-def _commit_decision(
-    applied: object,
-    kind: StoryCommitDecision,
-    *,
-    confirmation_id: str = "commit_confirmation",
-    revision_request: str | None = None,
-) -> StoryCommitDecisionRequest:
-    request = applied.commit_request  # type: ignore[attr-defined]
-    assert request is not None
-    reviewed = applied.request.reviewed_proposal  # type: ignore[attr-defined]
-    return StoryCommitDecisionRequest(
-        session_id=reviewed.session_id, conversation_id=reviewed.conversation_id,
-        step_id=reviewed.step_id,
-        confirmation_request_id=request.confirmation_request_id,
-        application_result_event_id=request.application_result_event_id,
-        candidate_id=request.candidate.candidate_id, request_digest=request.request_digest,
-        confirmation_id=confirmation_id,
-        kind=kind,
-        revision_request=revision_request,
-    )
 
 
 def _application_replay(applied: object) -> ArtifactApplicationDecision:

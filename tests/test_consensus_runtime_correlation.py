@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from story_writing_agents.specialist_routing import AuthoringIntent
-from tests.test_consensus_projection import (
+from tests.consensus.projection_fixture import (
     AuthoringTarget, _qualify_readiness_fixture_port,
     _ADMISSION_BRIEF, _FIXTURE_DRAFT, _FIXTURE_RULING, _FIXTURE_TEXTS, _UNIT_DIRECTION,
     _USER_ASSESSMENT, _MATERIAL_ASSESSMENT, _RULING_ASSESSMENT, _unit_basis,

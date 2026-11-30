@@ -20,7 +20,7 @@ from story_writing_agents import StoryRuntime
 from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.conversations import (
     CollaborationSpecialistAssessment,
-    ArtifactApplicationDecision, ArtifactApplicationDecisionKind,
+    ArtifactApplicationDecisionKind,
     ArtifactApplicationNextAction, ArtifactApplicationOutcomeKind,
     ArtifactApplicationResultPayload, CollaborationConfirmationDecision, CollaborationNextAction,
     CollaborationSideEffect, StoryCommitDecisionRequest, StoryCommitNextAction,
@@ -61,6 +61,7 @@ from tests.lead_fixtures.preparation_data import (
     lead_confirmation_decision, lead_fixture_authoring_scope, lead_specialist_outcome, live_material, scoped_proposal,
 )
 from tests.known_result_finalization_fixture import seed_narrative_rule_impact, seed_reviewed_artifact
+from tests.lead_fixtures.decision_fixture import _application_decision
 from tests.lead_fixtures.runtime_setup import LeadOrchestrationTestCase
 from tests.lead_fixtures.provider_responses import LeadBackend as _LeadBackend
 from tests.provider_wire_fixture import (
@@ -73,34 +74,6 @@ _PART_OUTLINES = "core_documents/part_outlines.md"
 _CHARACTERS = "core_documents/character_sheets.md"
 _OPENING = "manuscript/part-01/opening.md"
 _REVISED_RULE = "Use restrained close-third narration.\n"
-
-
-def _application_decision(
-    turn: object,
-    kind: ArtifactApplicationDecisionKind,
-    *,
-    revision_request: str | None = None,
-) -> ArtifactApplicationDecision:
-    request = turn.artifact_application_request  # type: ignore[attr-defined]
-    assert request is not None, (turn.kind, turn.message, turn.validation_details)  # type: ignore[attr-defined]
-    reviewed = request.reviewed_proposal
-    application = request.application_request
-    return ArtifactApplicationDecision(
-        session_id=turn.session_id,  # type: ignore[attr-defined]
-        conversation_id=turn.conversation_id,  # type: ignore[attr-defined]
-        step_id=turn.step_id,  # type: ignore[attr-defined]
-        confirmation_request_id=request.confirmation_request_id,
-        reviewed_proposal_id=reviewed.proposal_id,
-        reviewed_proposal_revision=reviewed.proposal_revision,
-        reviewed_proposal_digest=reviewed.proposal_digest,
-        candidate_id=application.candidate_id,
-        candidate_revision=application.candidate_revision,
-        candidate_digest=application.candidate_digest,
-        application_id=application.application_id,
-        application_request_digest=request.application_request_digest,
-        kind=kind,
-        revision_request=revision_request,
-    )
 
 
 def _scoped_current_review(roles, paths, domains):

@@ -8,7 +8,7 @@ from story_writing_agents import StoryRuntime, conversations as c
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.core_document_readiness import AuthoringTarget
 from story_writing_agents.specialist_routing import ArtifactReviewDomain
-from tests import test_artifact_objectives as objectives
+from tests.artifacts import objective_fixture as objectives
 from tests.lead_fixtures import artifact_review as artifact, preparation_data
 from tests.provider_wire_fixture import scenario_input, selection_plan
 from tests.recommendation_fixture import (

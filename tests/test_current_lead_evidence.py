@@ -22,7 +22,7 @@ class CurrentLeadEvidenceTests(ArtifactReviewFixture, LeadOrchestrationTestCase)
         from story_writing_agents import BackendProtocolError
         from dataclasses import replace
         from story_writing_agents import conversations as c
-        from tests import test_artifact_objectives as objectives
+        from tests.artifacts import objective_fixture as objectives
         case = objectives.ObjectiveCase()
         case.setUp()
         # Adopt synchronous cleanup from this setup-only async fixture.
@@ -73,7 +73,7 @@ class CurrentLeadEvidenceTests(ArtifactReviewFixture, LeadOrchestrationTestCase)
         from story_writing_agents.agent_context.sources.writing_artifact import WritingArtifactSourceAdapter
         from story_writing_agents.agent_context.manifest import ContextSubjectKind
         from story_writing_agents.orchestrator import CONTEXT_SOURCE_POLICY
-        from tests import test_artifact_objectives as objectives
+        from tests.artifacts import objective_fixture as objectives
         text = "첫째 beat\r\nneedle 민\r\n마지막 beat\n"
         self.workspace.path(ARTIFACT_FIXTURE_OUTLINE_PATH).write_bytes(text.encode("utf-8"))
         conversation_id = self.conversation("Genuine READ evidence")

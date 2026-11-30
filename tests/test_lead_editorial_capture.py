@@ -11,7 +11,8 @@ from story_writing_agents import StoryRuntime, conversations as c, editorial_sco
 from story_writing_agents.agents import EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents.specialist_routing import AuthoringActivity
-from tests import test_lead_artifact_application_authority as application, test_artifact_objectives as objectives
+from tests.artifacts import objective_fixture as objectives
+from tests.lead_fixtures import decision_fixture as application
 from tests.lead_fixtures import preparation_data, provider_responses
 from tests.provider_wire_fixture import scenario_input, selection_plan
 from tests.recommendation_fixture import (

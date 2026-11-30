@@ -8,9 +8,9 @@ from pathlib import Path
 
 HISTORICAL_BUDGET_PATH = Path(__file__).parent / "fixtures/test_budget_before_package_shards_v1.json"
 RECEIPT_PATH = Path(__file__).parent / "fixtures/test_package_moves_v1.json"
-RECEIPT_DIGEST = "fd2b8db33d8f79d23dc6ead83469266cf9dcd381c8e78febfc759449a97d03f8"
+RECEIPT_DIGEST = "408b669755af4028a1b2299fcc9591d9971eba8bf96765b99cd16b3bf4064961"
 BASE_CAPS_DIGEST = "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6"
-PACKAGE_CAPS_DIGEST = "d4df2cce2ad8a4a28270a8b98e3540e5e8df356c63128937e68f0d8b41d05762"
+PACKAGE_CAPS_DIGEST = "78294731056361d598e79ac59f0401d2f25a8f4add4a34cb39df16fb46fa6e54"
 HISTORICAL_SOURCE_LIMIT = 160556
 
 

@@ -138,7 +138,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         self.assertIsNone(result.turn.artifact_application_request)
         synthesis = next(e.payload for e in self.history(conversation) if type(e.payload) is c.CollaborationLeadSynthesisPayload)
         self.assertEqual(synthesis.unresolved_input_ids, ())
-        from tests.test_lead_artifact_application_authority import _application_decision
+        from tests.lead_fixtures.decision_fixture import _application_decision
         response = artifact_review_outcome(
             operations=lambda call, material, *, input_payload: [{"kind": "replace", "evidence_id": artifact_evidence_status_id(input_payload, OUTLINE), "new_text": "Synthetic reviewed outline.\n"}],
             evidence_status="empty", evidence_ids=lambda call, material, *, input_payload: [artifact_evidence_status_id(input_payload, OUTLINE)],
@@ -351,8 +351,8 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         self.assertTrue(all(agent == LEAD_ORCHESTRATOR for agent, _ in self.backend.call_records))
 
 
-        from tests.test_lead_artifact_application_authority import _application_decision
-        from tests.test_lead_story_commit_authority import _commit_decision
+        from tests.lead_fixtures.decision_fixture import _application_decision
+        from tests.lead_fixtures.decision_fixture import _commit_decision
         subprocess.run(['git', 'add', '--', 'core_documents', 'manuscript'], cwd=self.workspace.root, check=True)
         subprocess.run(['git', 'commit', '-m', 'Seed lead commit test fixtures'], cwd=self.workspace.root, check=True, stdout=subprocess.DEVNULL)
         conversation = self.conversation()
@@ -1041,8 +1041,8 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
     async def test_draft_integrates_exact_all_role_review_apply_and_storage_parity(self):
         subprocess.run(['git', 'add', '--', 'core_documents', 'manuscript'], cwd=self.workspace.root, check=True)
         subprocess.run(['git', 'commit', '-m', 'Seed lead commit test fixtures'], cwd=self.workspace.root, check=True, stdout=subprocess.DEVNULL)
-        from tests.test_lead_artifact_application_authority import _application_decision
-        from tests.test_lead_story_commit_authority import _commit_decision, StoryCommitDecision
+        from tests.lead_fixtures.decision_fixture import _application_decision
+        from tests.lead_fixtures.decision_fixture import _commit_decision, StoryCommitDecision
         from story_writing_agents.conversation_storage import (
             WorkspaceConversationStorageMutationCoordinator,
             ConversationStorageBackend,
@@ -1420,7 +1420,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         expected_readiness_refs = tuple(readiness_snapshot.readiness_ref(row) for row in readiness_snapshot.readiness_heads())
         conversation=self.conversation()
         assessment = asdict(_fixture_assessment())
-        from tests.test_lead_artifact_application_authority import _application_decision
+        from tests.lead_fixtures.decision_fixture import _application_decision
         before = self.artifact_bytes()
         path = "manuscript/part-01/revised-candidate.md"
         def two_owners(value, material):

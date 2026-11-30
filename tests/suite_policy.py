@@ -28,17 +28,17 @@ class SuitePolicyError(ValueError):
 
 
 FAST_TEST_IDS = (
-    "tests.test_agent_context_actions.ActionValueTests."
+    "tests.agent_context.actions.test_agent_context_actions.ActionValueTests."
     "test_source_authority_boundary_matrix_and_exact_digest_bytes",
-    "tests.test_reply_trace.ReplyTraceContractTests."
+    "tests.observability.reply_trace.test_reply_trace.ReplyTraceContractTests."
     "test_exact_round_trip_contains_labels_only",
     "tests.test_lead_orchestration.LeadDecisionAuthorityTests."
     "test_mismatch_reject_revise_and_free_text_are_non_authorizing",
-    "tests.test_writing_artifacts.ArtifactGrammarTests."
+    "tests.artifacts.writing.test_writing_artifacts.ArtifactGrammarTests."
     "test_required_output_grammar_has_no_root_or_compatibility_form",
-    "tests.test_writing_artifacts.SecureStorageTests."
+    "tests.artifacts.writing.test_writing_artifacts.SecureStorageTests."
     "test_storage_rejects_traversal_symlink_hardlink_and_nonregular_files",
-    "tests.test_provider_catalog.ProviderCatalogProjectionTests."
+    "tests.providers.catalog.test_provider_catalog.ProviderCatalogProjectionTests."
     "test_codex_parser_rejects_non_strict_json_shapes_and_duplicates",
     "tests.test_provider_auth.ProviderAuthProcessContractTests."
     "test_constructor_and_provider_validation_are_pre_process",
@@ -46,7 +46,7 @@ FAST_TEST_IDS = (
     "test_process_stop_escalates_from_terminate_to_kill",
     "tests.cli.operations.test_public_api_and_cli.CliTests."
     "test_module_help_lists_public_commands",
-    "tests.test_interactive_terminal_foundation.CapabilityAndDriverFoundationTests."
+    "tests.terminal.foundation.test_interactive_terminal_foundation.CapabilityAndDriverFoundationTests."
     "test_capable_advisory_progress_orders_frames_and_serializes_writes",
 )
 
