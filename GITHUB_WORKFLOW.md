@@ -336,16 +336,16 @@ billing/quota, disabled execution, or an infrastructure outage, the root records
 and runs the applicable CI commands locally without another confirmation. Use the canonical
 [local CI procedure](.agents/skills/github-task-lifecycle/references/local-ci-fallback.md):
 
-pin base/head and the checkout tree, use the locked Python 3.11 environment, select every lane
-from the current workflow, and retain commands, exit codes, exact test IDs, artifacts, and
-platform limits. Static-only changes run all static steps; runtime/test changes also run the
-fast tier, affected runtime tests, all five full shards, reconciliation, and frozen-budget checks.
+pin base/head and checkout tree, use the locked Python 3.11 environment, and
+retain commands, exact selections, exit codes, artifacts and platform limits.
+Run the applicable static, package or numeric lanes and their reconciliation.
+Run the complete package campaign before integration when package validation applies.
 
-Independent local task threads use the host-wide `tests.local_ci` coordinator.
-It admits four executing top-level test processes across native and Lima
-workers, with five complementary full shards per campaign. Isolated campaigns drain and reserve
-the host for timing evidence and run their full shards sequentially by default;
-shared campaigns permit at most four of the five full shards concurrently. `--full-concurrency 1`, `2`, `3`, or `4` overrides that choice; campaign metadata records the resolved value.
+The host-wide `tests.local_ci` coordinator admits up to four executing top-level
+test processes across Native and Lima. Isolated campaigns reserve the host and run
+one shard at a time by default. Shared campaigns permit up to four jobs.
+The `--full-concurrency` option accepts 1, 2, 3 or 4, and campaign metadata records
+the selected value.
 Queue wait and uncertain-worker quarantine remain visible in durable job state.
 An actual validation failure must be diagnosed and fixed; switching execution locations does
 not erase it. Unknown failure causes are not an established outage.
@@ -421,22 +421,18 @@ verification and final diff inspection, not an automatic fresh review cycle.
 
 ## Verification Policy
 
-The canonical suite follows [TEST_POLICY.md](TEST_POLICY.md). Runtime-code
-changes, including runtime agent definitions under `config/agents/`, require
-current-head fast CI and affected tests selected with exact `--module` or `--id`
-selectors. Record selected IDs, command, result, and head SHA in the PR. CI
-runs all five complete shards and the frozen inventory/time budget for runtime or
-test changes. Update a retained representative case when changed behavior
-lacks coverage within the frozen limits. Test-only changes also require this
-full CI gate. Documentation,
-templates, skills, development-agent configuration, and module-index-only
-changes need static validation and diff review. An absent, cancelled, stale,
-incomplete, or over-budget check is not a pass. Evidence names source/head
-SHA, commands, failures, skips, gaps, and assessment.
+The canonical suite follows [TEST_POLICY.md](TEST_POLICY.md). Root records the
+test engineer's reviewed current-head package scope and the results. Scoped runtime
+diagnostics may use exact `--module` or `--id` selectors. Before integration of
+runtime or test changes, require successful exhaustive package reconciliation with
+the frozen inventory, source and suite timing budgets on the current pinned
+validation tree. Existing numeric validation remains available for the authorized
+wall-time exception. Other changes need static validation and diff review.
 
-Confirmed Actions non-execution uses the equivalent local CI procedure above. Its complete
-passing evidence is a separate local result; it does not convert a failed hosted check to a
-pass, reduce selected coverage or budgets, or waive enforced protection and approvals.
+An absent, cancelled, stale, incomplete, or over-budget check is not a pass.
+Evidence names the source, command, observed result and any gaps. Confirmed Actions
+non-execution uses the [local CI fallback](#actions-non-execution-fallback).
+Enforced protection and approvals remain applicable.
 
 ## Templates and Records
 

@@ -123,11 +123,13 @@ def admitted_worker() -> bool:
 
 def submit(checkout: Path, arguments: list[str], *, python: str, task: str,
            executor: str = "native", guest_checkout: str | None = None,
-           reservation: str | None = None, ci_identity: bool = False) -> str:
+           reservation: str | None = None, ci_identity: bool = False,
+           pinned_source: dict | None = None) -> str:
     positions = [index + 1 for index, value in enumerate(arguments[:-1]) if value == "--json"]
     excluded = [str((checkout / arguments[positions[-1]]).resolve())] if positions and arguments[positions[-1]] != "-" else []
+    source = pinned_source if pinned_source is not None else snapshot(checkout, exclude=tuple(excluded))
     request = {"action": "submit", "owner": owner(), "task": task,
-               "checkout": str(checkout), "source": snapshot(checkout, exclude=tuple(excluded)), "args": arguments,
+               "checkout": str(checkout), "source": source, "args": arguments,
                "python": python, "executor": executor, "guest_checkout": guest_checkout or str(checkout),
                "reservation": reservation, "reservation_token": _OWNERSHIP.get(reservation),
                "ci_identity": ci_identity, "excluded_outputs": excluded}
@@ -202,13 +204,20 @@ def classify(checkout: Path, base: str, head: str, labels: list[str]) -> dict:
 import fs from "node:fs";
 const input = JSON.parse(fs.readFileSync(0, "utf8"));
 const output = {};
-const summary = {addHeading(){return this}, addTable(){return this}, async write(){}};
-const context = {eventName: "pull_request", sha: input.checkout,
-  repo: {owner: "local", repo: "validation"}, payload: {pull_request: {
+const summary = {addHeading(){return this}, addRaw(){return this}, addTable(){return this}, async write(){}};
+process.env.GITHUB_RUN_ATTEMPT = "1";
+const context = {eventName: "pull_request", sha: input.checkout, runId: 1,
+  repo: {owner: "local", repo: "validation"}, payload: {action: "synchronize", pull_request: {
     number: 0, base: {sha: input.base}, head: {sha: input.head},
     labels: input.labels.map(name => ({name}))}}};
-const github = {paginate: async () => input.files, rest: {pulls: {listFiles(){}}}};
-const core = {summary, setOutput(name, value){output[name] = value}};
+const github = {paginate: async () => input.files, rest: {
+  actions: {async getWorkflowRun(){return {data: {
+    id: 1, run_attempt: 1, created_at: new Date().toISOString(),
+    head_sha: input.checkout, workflow_id: 1,
+  }}}},
+  pulls: {listFiles(){}},
+}};
+const core = {summary, setOutput(name, value){output[name] = value}, setFailed(message){throw Error(message)}};
 await new (Object.getPrototypeOf(async function(){}).constructor)("context", "github", "core", input.script)(context, github, core);
 process.stdout.write(JSON.stringify(output));
 '''
@@ -224,6 +233,46 @@ process.stdout.write(JSON.stringify(output));
     result["changed_paths"] = sorted({path for item in files for path in item.values()})
     result["labels"] = labels
     return result
+
+
+def prepare_package_campaign(path: Path, checkout: Path, python: str, base: str,
+                             head: str, original: dict) -> dict:
+    from tests.runner.evidence import load_json_object
+
+    plan = load_json_object(str(path))
+    campaign = plan.get("campaign")
+    analysis = plan.get("analysis")
+    if not isinstance(campaign, dict) or not isinstance(analysis, dict):
+        raise LocalCIError("package campaign requires the complete prepare output")
+    repository, pr = campaign.get("repository"), campaign.get("pr")
+    if not isinstance(repository, str) or type(pr) is not int:
+        raise LocalCIError("invalid package campaign repository or pull request number")
+    if (campaign.get("base_sha"), campaign.get("head_sha"), campaign.get("checkout_sha"),
+            campaign.get("checkout_tree")) != (base, head, original["checkout_sha"], original["checkout_tree"]):
+        raise LocalCIError("package campaign differs from the pinned checkout, base or head")
+    mode = "full" if campaign.get("selection") == "full" else "auto"
+    if campaign.get("selection") == "affected" and analysis.get("mode") == "review":
+        mode = "review"
+    command = [python, str(checkout / ".github/scripts/package_shard_campaign.py"),
+               "--base", base, "--head", head, "--checkout", original["checkout_sha"],
+               "--repository", repository, "--pr", str(pr), "--mode", mode, "--json", "-"]
+    if mode == "review":
+        packages = campaign.get("packages")
+        digest = campaign.get("analysis_digest")
+        if (not isinstance(packages, list) or any(not isinstance(package, str) for package in packages)
+                or not isinstance(digest, str)):
+            raise LocalCIError("invalid reviewed package campaign")
+        command.extend(["--analysis-digest", digest,
+                        *[f"--approved={package}" for package in packages]])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join((".", "src")), "PYTHONDONTWRITEBYTECODE": "1"}
+    completed = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
+    if completed.returncode:
+        raise LocalCIError("cannot validate pinned package campaign: " + completed.stderr.strip())
+    if json.loads(completed.stdout) != plan:
+        raise LocalCIError("package campaign differs from the canonical preparation result")
+    if campaign["selection"] == "review_required":
+        raise LocalCIError("package campaign requires an approved review selection")
+    return plan
 
 
 def campaign(args: argparse.Namespace) -> int:
@@ -242,7 +291,8 @@ def campaign(args: argparse.Namespace) -> int:
         if value != resolved:
             raise LocalCIError(f"{name} must be a full pinned commit SHA")
         subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", value, "HEAD"], check=True)
-    if git(checkout, "rev-parse", "HEAD") != args.head_sha:
+    package_path = getattr(args, "package_campaign", None)
+    if package_path is None and git(checkout, "rev-parse", "HEAD") != args.head_sha:
         raise LocalCIError("campaign checkout HEAD must equal the pinned head SHA exactly")
     original = snapshot(checkout)
     if original["porcelain"]:
@@ -251,9 +301,22 @@ def campaign(args: argparse.Namespace) -> int:
     version = subprocess.check_output([python, "--version"], text=True).strip()
     if not version.startswith("Python 3.11."):
         raise LocalCIError("campaigns require the locked Python 3.11 environment")
-    selection = classify(checkout, args.base_sha, args.head_sha, args.label)
-    if any(path.startswith("src/") and path.endswith(".py") for path in selection["changed_paths"]) and not (args.id or args.module):
-        raise LocalCIError("runtime-code changes require explicit affected --id or --module selectors")
+    package_scope = None
+    if package_path is None:
+        selection = classify(checkout, args.base_sha, args.head_sha, args.label)
+        if selection.get("package_mode"):
+            raise LocalCIError("pinned workflow requires a prepared --package-campaign")
+        if any(path.startswith("src/") and path.endswith(".py") for path in selection["changed_paths"]) and not (args.id or args.module):
+            raise LocalCIError("runtime-code changes require explicit affected --id or --module selectors")
+    else:
+        if args.id or args.module:
+            raise LocalCIError("package campaigns cannot be combined with --id or --module")
+        package_plan = prepare_package_campaign(Path(package_path), checkout, python,
+                                                args.base_sha, args.head_sha, original)
+        package_scope = package_plan["campaign"]
+        selection = {"runtime": "true" if package_scope["packages"] else "false",
+                     "full": "true" if package_scope["selection"] == "full" else "false"}
+        write_json(report / "package-campaign.json", package_plan, exclusive=True)
     full_concurrency = getattr(args, "full_concurrency", None)
     if full_concurrency is None:
         full_concurrency = 1 if args.timing_mode == "isolated" else 4
@@ -266,6 +329,9 @@ def campaign(args: argparse.Namespace) -> int:
     guest_spec = {"id": uuid.uuid4().hex, "guest_checkout": args.guest_checkout or str(checkout),
                   "executor": args.executor, "source": original,
                   "base_sha": args.base_sha, "head_sha": args.head_sha, "ci_identity": True}
+    if package_scope is not None:
+        metadata["package_campaign"] = package_scope
+        guest_spec["package_campaign"] = package_scope
     submitted: list[str] = []
     reservation = None
     code = 0
@@ -309,7 +375,7 @@ def campaign(args: argparse.Namespace) -> int:
                                   "stdout": completed.stdout, "stderr": completed.stderr,
                                   "execution_seconds": time.time() - started})
         code |= int(completed.returncode != 0)
-        if selection["runtime"] == "true":
+        if package_scope is None and selection["runtime"] == "true":
             selections = [("fast", ["--tier", "fast"])]
             affected = [value for option, values in (("--id", args.id), ("--module", args.module))
                         for item in values for value in (option, item)]
@@ -323,22 +389,34 @@ def campaign(args: argparse.Namespace) -> int:
                 result = wait_job(identifier)
                 metadata["jobs"].append(result)
                 code |= int(result.get("exit_code", 2) != 0)
-        if selection["full"] == "true":
+        if (package_scope is not None and package_scope["packages"]) or selection["full"] == "true":
+            from tests.local_ci_worker import finalization_steps, shard_names
+
+            names = shard_names(package_scope)
+            selectors = (
+                tuple(("--shard", f"{index}/5") for index in range(1, 6)) if package_scope is None
+                else tuple(("--package-shard", package) for package in package_scope["packages"])
+            )
+            pinned = {"pinned_source": original} if package_scope is not None else {}
+            phase_name = "full" if package_scope is None else "package"
             full_started = time.monotonic()
-            identifiers: list[str] = []
-            active: dict[str, int] = {}
-            full_results: dict[int, dict] = {}
-            next_index = 1
+            identifiers: dict[str, str] = {}
+            active: dict[str, str] = {}
+            full_results: dict[str, dict] = {}
+            pending = iter(zip(names, selectors))
+            current_shard = next(pending, None)
             outstanding_peak = 0
-            while active or next_index <= 5:
-                while next_index <= 5 and len(active) < full_concurrency:
-                    identifier = submit(checkout, ["run", "--shard", f"{next_index}/5", "--json", str(report / f"full-{next_index}.json")],
-                                        python=python, task=args.task + f":full-{next_index}", executor=args.executor,
-                                        guest_checkout=args.guest_checkout, reservation=reservation, ci_identity=True)
-                    identifiers.append(identifier)
+            while active or current_shard is not None:
+                while current_shard is not None and len(active) < full_concurrency:
+                    name, selector = current_shard
+                    identifier = submit(checkout, ["run", *selector, "--json", str(report / (name + ".json"))],
+                                        python=python, task=args.task + ":" + name, executor=args.executor,
+                                        guest_checkout=args.guest_checkout, reservation=reservation,
+                                        ci_identity=True, **pinned)
+                    identifiers[name] = identifier
                     submitted.append(identifier)
-                    active[identifier] = next_index
-                    next_index += 1
+                    active[identifier] = name
+                    current_shard = next(pending, None)
                     outstanding_peak = max(outstanding_peak, len(active))
                 ready = []
                 for identifier in active:
@@ -361,20 +439,22 @@ def campaign(args: argparse.Namespace) -> int:
                 for _, delta in sorted([(start, 1) for start, _ in intervals] + [(finish, -1) for _, finish in intervals]):
                     running += delta
                     peak = max(peak, running)
-            metadata["full_phase"] = {
+            metadata[phase_name + "_phase"] = {
                 "elapsed_seconds": time.monotonic() - full_started,
-                "shard_count": 5, "resolved_concurrency": full_concurrency,
+                "shard_count": len(names), "resolved_concurrency": full_concurrency,
                 "outstanding_jobs_peak": outstanding_peak,
                 "worker_peak_from_terminal_intervals": peak,
-                "queue_wait_seconds": {f"full-{index}": full_results[index].get("queue_wait_seconds") for index in range(1, 6)},
-                "terminal_states": {f"full-{index}": full_results[index].get("state") for index in range(1, 6)},
+                "queue_wait_seconds": {name: full_results[name].get("queue_wait_seconds") for name in names},
+                "terminal_states": {name: full_results[name].get("state") for name in names},
             }
-            write_json(report / "full-exit-status.json", {
-                f"full-{index}": rpc({"action": "get", "id": identifier}).get("worker_exit_code")
-                for index, identifier in enumerate(identifiers, 1)}, exclusive=True)
+            write_json(report / (phase_name + "-exit-status.json"), {
+                name: rpc({"action": "get", "id": identifier}).get("worker_exit_code")
+                for name, identifier in identifiers.items()}, exclusive=True)
             if args.executor != "native":
-                guest_spec["reports"] = {name: base64.b64encode((report / name).read_bytes()).decode("ascii")
-                                         for name in ("full-1.json", "full-2.json", "full-3.json", "full-4.json", "full-5.json")}
+                guest_spec["reports"] = {
+                    name + ".json": base64.b64encode((report / (name + ".json")).read_bytes()).decode("ascii")
+                    for name in names
+                }
                 command = lima_command(guest_spec, "finalize-guest", "-")
                 completed = subprocess.run(command, input=json.dumps(guest_spec), capture_output=True, text=True)
                 if completed.returncode:
@@ -383,15 +463,11 @@ def campaign(args: argparse.Namespace) -> int:
                 metadata["steps"].extend(value["steps"])
                 code |= int(not value["source_valid"] or any(step["exit_code"] for step in value["steps"]))
                 if value.get("reconciliation"):
-                    with open(report / "full-reconciled.json", "xb") as target:
+                    with open(report / (phase_name + "-reconciled.json"), "xb") as target:
                         os.chmod(target.name, 0o600)
                         target.write(base64.b64decode(value["reconciliation"], validate=True))
-            for phase, arguments in (() if args.executor != "native" else (
-                ("reconcile", ["-m", "tests.runner", "reconcile", *[str(report / f"full-{index}.json") for index in range(1, 6)],
-                               "--json", str(report / "full-reconciled.json")]),
-                ("budget", ["-m", "tests.suite_budget", "--base-ref", args.base_sha,
-                            *[value for index in range(1, 6) for value in ("--report", str(report / f"full-{index}.json"))]]),
-            )):
+            for phase, arguments in (() if args.executor != "native" else
+                                     finalization_steps(report, args.base_sha, package_scope)):
                 command = [python, *arguments]
                 from tests.local_ci_worker import test_environment
                 completed = subprocess.run(command, cwd=checkout, env=test_environment({"ci_identity": True}), capture_output=True, text=True, umask=0o077)
@@ -430,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
         run.add_argument("--" + selector, action="append", default=[])
     run.add_argument("--executor", default="native")
     run.add_argument("--guest-checkout")
+    run.add_argument("--package-campaign", help="pinned prepare JSON from package_shard_campaign.py")
     run.add_argument("--timing-mode", choices=("shared", "isolated"), default="shared")
     run.add_argument("--full-concurrency", choices=(1, 2, 3, 4), type=int,
                      help="full shard processes per campaign (default: shared 4, isolated 1)")

@@ -22,7 +22,7 @@ not grant additional stage or GitHub mutation authority.
    If classification is uncertain or the diff is incomplete, run all lanes.
 4. Current static-only selection covers documentation, templates, skills, development-agent
    configuration, and module-index-only changes. Runtime/dependency paths, tests, test policy,
-   the validation workflow, or `test:full` also select fast and all five full shards. Runtime-code
+   the validation workflow, or `test:full` select the pinned package campaign. Runtime-code
    changes additionally need affected exact modules/IDs. Re-read classification if it changes;
    this list does not replace the workflow as the command/selection source.
 5. Record dirty content with hashes during implementation. Before integration, require evidence
@@ -63,8 +63,16 @@ chmod 700 "$ci_report_dir"
 
 ## Execute the pinned workflow through the host queue
 
+Supply the current prepared package plan JSON with `--package-campaign` to select
+its packages on the host queue and carry the same scope into Native and Lima.
+Use the current validation checkout plus the accepted base and original PR head SHAs.
+For full evidence, prepare the JSON with `.github/scripts/package_shard_campaign.py`
+using `--mode full`, the repository, PR number, and immutable source inputs.
+The numeric path below supports historical workflows and explicit numeric validation.
+
+
 Use the host coordinator from a clean checkout with pinned base/head SHAs. The
-campaign head must exactly equal checkout HEAD. For a disposable prospective
+numeric campaign head must exactly equal checkout HEAD. For a disposable prospective
 merge checkout, pin its temporary merge commit as the campaign head and retain
 the original PR head separately in evidence. The coordinator
 reads the workflow's actual classifier, including old and new paths and supplied

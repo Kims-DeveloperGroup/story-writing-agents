@@ -484,21 +484,36 @@ assertion은 유지한다. 승인된 hosted affected job은 기존 외부 timeou
 
 ### Canonical CI
 
-For Ready PR runtime/test/dependency changes, run the fast tier and all five full
-shards. Draft pushes run static validation only; exact affected runtime evidence
-is requested explicitly through the existing manual route. `test:full` overrides
-Draft mode. A Draft notice is not runtime evidence or integration readiness.
+Ready PR의 운영 코드·테스트·의존성 변경은 검증 트리에서 패키지 영향 계획을 만든다.
+기존 실행 테스트 파일에서 소유권과 의존 입력이 보존되는 변경은 해당 말단만 실행한다.
+공용 입력, 운영 코드, 불분명한 변경은 `test-shard-plan`에 직접 소유·확인된 공유 소비자·검토 사유를 남긴다.
+test engineer가 후보 및 변경된 근거를 검토하고 root가 실행 패키지를 승인한다.
+Draft는 기본적으로 정적 검증을 실행한다. 순수 문서 변경과 PR 메타데이터의 기존 처리 방식은 유지한다.
 
-Pure documentation-only Ready or complete merge-group changes remain static.
-Ready base/unknown edits and test-policy label events expand conservatively.
-Body/title and unrelated-label events use isolated metadata notices; they neither
-cancel source validation nor overwrite the full runtime/reconciliation check names.
+병합 전에는 현재 PR의 고정 검증 트리에 대해 `test:full` 전수 실행과 성공한
+`package-reconciled` 증빙을 확인한다. 실행 패키지는 정규 목록 2,544개를 한 번씩
+수집한다. 일반 패키지의 작업 상한은 1,800초이며 `lead.front`는 기존 단일 전체 Front
+사례를 3,600초 한도로 독립 실행한다. 공통 샤드 실행 상한 3,600초, 전체 실행 시간 합산
+상한 18,000초, 4코어 ARM64·Python 3.11.18과 기존 hosted worker 프로필을 적용한다.
+설정, 정리, 결과 업로드 및 취소 처리에는 기존 75분 공통 기한을 적용한다.
+명시적으로 승인한 기존 `test:wall-time-exception`은 기록된 숫자 샤드 경로에 적용한다.
+일반 부분 실행, 미실행 검토 대기, 실패 또는 누락 리포트는 전수 통과 근거가 될 수 없다.
 
-Before Ready, runtime work requires its affected exact IDs/modules. Final delivery
-retains complete, disjoint full reports, source/environment identity, per-ID caps,
-source cost, timing, budget and cleanup gates. Failure, cancellation, interruption
-or an unexecuted selection is not pass. Historical timing weights are estimates.
+### Actions의 패키지 선택과 재시도
 
+수동 `affected-packages`는 같은 저장소의 PR 브랜치에서 실행한다. `pr_number` 및
+`test-shard-plan`의 `plan_digest`와 승인 패키지를 JSON으로 담은
+`package_approval`을 제출한다. 예시는 다음과 같다.
+
+```json
+{"analysis_digest": "sha256:<plan_digest>", "packages": ["agent_context.contracts", "agent_context.invocation"]}
+```
+
+수동 `retry`는 같은 PR 브랜치에서 `pr_number`, 직전 캠페인의 `retry_run_id`와
+`retry_run_attempt`를 받는다. 현재 base, PR head, merge checkout, tree와 원본 계획을
+대조한다. 해당 캠페인의 공식 성공 리포트를 검증해서 보존하고 미완료 패키지만 실행한다.
+한 패키지에 시도가 여러 번 있으면 가장 최근 시도의 증빙을 확인한다. 입력이 바뀌면
+현재 PR에서 영향 계획부터 다시 생성한다.
 
 ### Actions의 지정 영향 검증
 

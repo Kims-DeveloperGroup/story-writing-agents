@@ -12,7 +12,7 @@ on:
         required: true
         type: choice
         default: whole-front
-        options: [whole-front, affected]
+        options: [whole-front, affected, affected-packages, retry]
       test_ids:
         description: affected 선택 시 실행할 정규 테스트 ID를 한 줄에 하나씩 입력
         required: false
@@ -39,6 +39,20 @@ on:
         type: boolean
         default: false
 
+      pr_number:
+        description: Package validation target pull request on its own branch
+        type: number
+      package_approval:
+        description: Reviewed analysis digest and package list as JSON
+        type: string
+      retry_run_id:
+        description: Previous package campaign run to reuse
+        type: number
+      retry_run_attempt:
+        description: Exact previous run attempt
+        type: number
+        default: 1
+
 permissions:
   contents: read
   pull-requests: read
@@ -48,7 +62,7 @@ env:
 
 concurrency:
   # Metadata events cannot cancel source validation; unknown edits still classify conservatively.
-  group: ${{ github.event_name == 'pull_request' && ((github.event.action == 'edited' && !github.event.changes.base) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && !startsWith(github.event.label.name, 'test:'))) && format('{0}-metadata-{1}', github.workflow, github.run_id) || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.event.merge_group.head_ref || github.ref) }}
+  group: ${{ github.event_name == 'pull_request' && ((github.event.action == 'edited' && !github.event.changes.base) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && !startsWith(github.event.label.name, 'test:'))) && format('{0}-metadata-{1}', github.workflow, github.run_id) || (github.event_name == 'workflow_dispatch' && (inputs.validation_scope == 'affected-packages' || inputs.validation_scope == 'retry') && format('{0}-package-dispatch-{1}', github.workflow, github.run_id)) || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.event.merge_group.head_ref || github.ref) }}
   cancel-in-progress: true
 
 jobs:
@@ -104,19 +118,28 @@ jobs:
               let complete;
               let peersTerminal = false;
                 try {
+                  let count;
+                const jobs = [];
+                for (let number = 1; number <= 3; number++) {
                   const {data: page} = await github.rest.actions.listJobsForWorkflowRunAttempt({
-                    ...parameters(), attempt_number: attempt, per_page: 100,
+                    ...parameters(), attempt_number: attempt, per_page: 100, page: number,
                   });
-                  if (!Number.isSafeInteger(page.total_count) || page.total_count > 100 ||
-                      !Array.isArray(page.jobs) || page.total_count !== page.jobs.length) {
-                    throw new Error("Cannot establish the complete validation job list.");
+                  count ??= page.total_count;
+                  if (!Number.isSafeInteger(count) || count > 300 || count !== page.total_count || !Array.isArray(page.jobs)) {
+                    throw new Error("Cannot establish a complete validation job list.");
                   }
-                  // A marker covers downstream jobs absent from an earlier API snapshot.
+                  jobs.push(...page.jobs);
+                  if (jobs.length >= count) break;
+                }
+                if (jobs.length !== count || new Set(jobs.map(job => job.id)).size !== count) {
+                  throw new Error("Incomplete or changed validation job pages.");
+                }
+                // A marker covers downstream jobs absent from an earlier API snapshot.
                   const terminalNames = ["Validation jobs complete", "Development partial validation notice", "Metadata-only validation notice", "Manual partial validation notice"];
               // A job cancelled before needs resolve retains its exact name expression.
               terminalNames.push("needs.classify.outputs.metadata_only == 'true' && 'Metadata-only validation notice' || needs.classify.outputs.development_only == 'true' && 'Development partial validation notice' || needs.classify.outputs.manual_mode == 'true' && 'Manual partial validation notice' || 'Validation jobs complete'");
-                  complete = page.jobs.find(job => terminalNames.includes(job.name));
-                peersTerminal = page.jobs.every(job =>
+                  complete = jobs.find(job => terminalNames.includes(job.name));
+                peersTerminal = jobs.every(job =>
                   job.name === "Enforce 75-minute workflow limit" || job.status === "completed");
                 } catch (error) {
                   // Job-list failures cannot prevent cancellation at the deadline.
@@ -149,7 +172,7 @@ jobs:
 
   validation-complete:
     name: ${{ needs.classify.outputs.metadata_only == 'true' && 'Metadata-only validation notice' || needs.classify.outputs.development_only == 'true' && 'Development partial validation notice' || needs.classify.outputs.manual_mode == 'true' && 'Manual partial validation notice' || 'Validation jobs complete' }}
-    needs: [classify, static, fast, full, whole-front, reconcile-full]
+    needs: [classify, static, fast, full, whole-front, reconcile-full, package-plan, package-runtime, package-reconcile]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -162,12 +185,17 @@ jobs:
           AFFECTED_ONLY: ${{ needs.classify.outputs.affected_only }}
           DEVELOPMENT_ONLY: ${{ needs.classify.outputs.development_only }}
           METADATA_ONLY: ${{ needs.classify.outputs.metadata_only }}
+          PACKAGE_SELECTION: ${{ needs.package-plan.outputs.selection }}
         run: |
           echo "Validation jobs are terminal; their individual results remain authoritative."
           if [[ "$METADATA_ONLY" == "true" ]]; then
             echo "Metadata-only no-op: no static/runtime validation or complete-suite evidence was produced." | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$DEVELOPMENT_ONLY" == "true" ]]; then
             echo "Development partial validation: static checks only; no runtime or complete-suite evidence. Use manual affected validation for exact IDs." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$PACKAGE_SELECTION" == "review_required" ]]; then
+            echo "Package scope requires test-engineer review. Download test-shard-plan." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$PACKAGE_SELECTION" == "affected" ]]; then
+            echo "Affected package validation checked the selected packages." | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$AFFECTED_ONLY" == "true" ]]; then
             echo "부분 검증 범위는 지정 영향 테스트이며 전체 테스트 통과 증거가 아닙니다." | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$WHOLE_FRONT_ONLY" == "true" ]]; then
@@ -197,6 +225,9 @@ jobs:
       base_sha: ${{ steps.paths.outputs.base_sha }}
       head_sha: ${{ steps.paths.outputs.head_sha }}
       checkout_sha: ${{ steps.paths.outputs.checkout_sha }}
+      package_mode: ${{ steps.paths.outputs.package_mode }}
+      package_pr: ${{ steps.paths.outputs.package_pr }}
+      workflow_id: ${{ steps.paths.outputs.workflow_id }}
     steps:
       - name: Classify paths and select runtime evidence
         id: paths
@@ -205,6 +236,9 @@ jobs:
         env:
           VALIDATION_SCOPE: ${{ inputs.validation_scope }}
           REQUESTED_TEST_IDS: ${{ inputs.test_ids }}
+          PACKAGE_PR: ${{ inputs.pr_number }}
+          PACKAGE_APPROVAL: ${{ inputs.package_approval }}
+          RETRY_RUN_ID: ${{ inputs.retry_run_id }}
           OBSERVE_GC: ${{ inputs.observe_gc }}
           PROFILE_SELECTION: ${{ inputs.profile_selection }}
           COMPARE_FEEDBACK_BASELINE: ${{ inputs.compare_feedback_baseline }}
@@ -222,6 +256,7 @@ jobs:
             }
             const deadline = Math.floor(created / 1000) + 75 * 60;
             core.setOutput("test_run_deadline", String(deadline));
+            core.setOutput("workflow_id", run.workflow_id);
             if (Date.now() >= deadline * 1000) {
               core.setFailed("Shared workflow deadline exhausted before classification.");
               return;
@@ -230,6 +265,7 @@ jobs:
             const scope = process.env.VALIDATION_SCOPE;
             const wholeFrontOnly = manualMode && scope === "whole-front";
             const affectedOnly = manualMode && scope === "affected";
+            const packageManual = manualMode && ["affected-packages", "retry"].includes(scope);
             if (process.env.OBSERVE_GC === "true" && !affectedOnly) {
               core.setFailed("GC 관측은 수동 affected 선택에서만 허용합니다.");
               return;
@@ -247,12 +283,50 @@ jobs:
             core.setOutput("affected_only", String(affectedOnly));
             core.setOutput("affected_ids", "");
             if (manualMode) {
-              if ((!wholeFrontOnly && !affectedOnly) || run.head_sha !== context.sha) {
+              if ((!wholeFrontOnly && !affectedOnly && !packageManual) || run.head_sha !== context.sha) {
                 core.setFailed("수동 검증 선택 또는 실행 소스 identity가 올바르지 않습니다.");
                 return;
               }
               let affectedIds = "";
               const requestedIds = process.env.REQUESTED_TEST_IDS || "";
+              if (packageManual) {
+                const number = Number(process.env.PACKAGE_PR);
+                const request = {owner, repo, pull_number: number, request: {signal: AbortSignal.timeout(5000)}};
+                const approved = process.env.PACKAGE_APPROVAL || "";
+                const origin = Number(process.env.RETRY_RUN_ID);
+                if (!Number.isSafeInteger(number) || number < 1 || requestedIds ||
+                    (scope === "affected-packages" && (!approved || origin)) ||
+                    (scope === "retry" && (approved || !Number.isSafeInteger(origin) || origin < 1))) {
+                  throw new Error("invalid package dispatch inputs");
+                }
+                const {data: pr} = await github.rest.pulls.get(request);
+                if (pr.state !== "open" || pr.head.repo?.id !== context.payload.repository.id ||
+                    pr.head.sha !== context.sha || context.ref !== `refs/heads/${pr.head.ref}` ||
+                    pr.base.repo?.id !== context.payload.repository.id || pr.mergeable !== true) {
+                  throw new Error("dispatch must use the current mergeable same-repository pull request branch");
+                }
+                const {data: ref} = await github.rest.git.getRef({
+                  owner, repo, ref: `pull/${number}/merge`, request: {signal: AbortSignal.timeout(5000)},
+                });
+                const {data: current} = await github.rest.pulls.get(request);
+                if (current.state !== "open" || current.mergeable !== true || current.head.sha !== pr.head.sha ||
+                    current.base.sha !== pr.base.sha || current.merge_commit_sha !== ref.object.sha ||
+                    pr.merge_commit_sha !== ref.object.sha) {
+                  throw new Error("pull request merge checkout changed during selection");
+                }
+                core.setOutput("base_sha", pr.base.sha);
+                core.setOutput("head_sha", pr.head.sha);
+                core.setOutput("checkout_sha", ref.object.sha);
+                core.setOutput("package_pr", number);
+                core.setOutput("package_mode", scope === "retry" ? "retry" : "review");
+                core.setOutput("runtime", "false");
+                core.setOutput("full", "false");
+                return;
+              }
+              if (Number(process.env.PACKAGE_PR) || Number(process.env.RETRY_RUN_ID) || process.env.PACKAGE_APPROVAL) {
+                throw new Error("package inputs require a package validation scope");
+              }
+
               if (affectedOnly) {
                 const normalized = requestedIds.replace(/\r\n/g, "\n").replace(/\n$/, "");
                 const ids = normalized.split("\n");
@@ -360,7 +434,7 @@ jobs:
               path === "vendor/generic-rag" ||
               path === "vendor/jsonl-viewer";
             const runtimePaths = truncated || paths.some(isRuntime);
-            const isTest = path => path.startsWith("tests/") ||
+            const isTest = path => path.startsWith("tests/") || path.startsWith(".github/scripts/package_shard_") ||
               path === ".github/workflows/pr-validation.yml" || path === "TEST_POLICY.md";
             const testPaths = truncated || paths.some(isTest);
             const fullRequested = labels.includes("test:full");
@@ -369,8 +443,16 @@ jobs:
             // Known metadata returned above. Other policy/edit events invalidate prior evidence.
             const sourceActions = ["opened", "synchronize", "reopened", "ready_for_review"];
             const eventRequiresFull = context.eventName === "pull_request" && !sourceActions.includes(action);
-            const runtime = !developmentOnly && (runtimePaths || testPaths || fullRequested || eventRequiresFull);
-            const full = runtime;
+            const requestedRuntime = !developmentOnly && (runtimePaths || testPaths || fullRequested || eventRequiresFull);
+            const legacyFull = requestedRuntime && wallTimeException;
+            const packageMode = !requestedRuntime || legacyFull ? "" :
+              (fullRequested || eventRequiresFull || context.eventName === "merge_group" || truncated ? "full" : "auto");
+            if (packageMode) {
+              core.setOutput("package_mode", packageMode);
+              core.setOutput("package_pr", context.payload.pull_request?.number || 0);
+            }
+            const runtime = legacyFull;
+            const full = legacyFull;
             core.setOutput("development_only", String(developmentOnly));
             core.setOutput("runtime", String(runtime));
             core.setOutput("policy_only", String(!runtimePaths && !testPaths));
@@ -386,7 +468,8 @@ jobs:
               .addTable([
                 [{data: "Runtime paths", header: true}, String(runtimePaths)],
                 [{data: "Policy/config only", header: true}, String(!runtimePaths)],
-                [{data: "Run runtime lanes", header: true}, String(runtime)],
+                [{data: "Run numeric runtime lanes", header: true}, String(runtime)],
+                [{data: "Package validation", header: true}, packageMode || "none"],
                 [{data: "Event policy requires full", header: true}, String(eventRequiresFull)],
                 [{data: "Full suite", header: true}, String(full)],
                 [{data: "Wall-time exception", header: true}, String(wallTimeException)],
@@ -1164,4 +1247,217 @@ jobs:
         with:
           name: runtime-full-reconciled
           path: ${{ runner.temp }}/full-reconciled.json
+          if-no-files-found: warn
+
+  package-plan:
+    name: Plan package validation
+    needs: classify
+    if: needs.classify.outputs.package_mode != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      scheduled: ${{ steps.plan.outputs.scheduled }}
+      reused: ${{ steps.plan.outputs.reused }}
+      selected: ${{ steps.plan.outputs.selected }}
+      selection: ${{ steps.plan.outputs.selection }}
+      attempt: ${{ steps.plan.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          ref: ${{ needs.classify.outputs.checkout_sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.RUNTIME_TEST_PYTHON_VERSION }}
+      - name: Prepare pinned package campaign
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.classify.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.classify.outputs.head_sha }}
+          CHECKOUT: ${{ needs.classify.outputs.checkout_sha }}
+          MODE: ${{ needs.classify.outputs.package_mode }}
+          PR: ${{ needs.classify.outputs.package_pr }}
+          WORKFLOW_ID: ${{ needs.classify.outputs.workflow_id }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+          APPROVAL: ${{ inputs.package_approval }}
+          ORIGIN_RUN: ${{ inputs.retry_run_id }}
+          ORIGIN_ATTEMPT: ${{ inputs.retry_run_attempt }}
+        run: |
+          PYTHONPATH=.:src python .github/scripts/package_shard_workflow.py prepare \
+            --base "$BASE" --head "$HEAD_SHA" --checkout "$CHECKOUT" --repository "$GITHUB_REPOSITORY" \
+            --mode "$MODE" --pr "$PR" --run-id "$GITHUB_RUN_ID" --repository-id "$REPOSITORY_ID" \
+            --workflow-id "$WORKFLOW_ID" --approval "$APPROVAL" --origin-run "${ORIGIN_RUN:-0}" \
+            --origin-attempt "${ORIGIN_ATTEMPT:-0}" --directory "$RUNNER_TEMP/package-campaign"
+          jq '.analysis' "$RUNNER_TEMP/package-campaign/campaign.json" > "$RUNNER_TEMP/test-shard-plan.json"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-shard-plan
+          overwrite: true
+          path: ${{ runner.temp }}/test-shard-plan.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-campaign-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package-campaign/campaign.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.reused != '0'
+        with:
+          name: package-reused-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package-campaign/reused/*.json
+          if-no-files-found: error
+
+  package-runtime:
+    name: Runtime package ${{ matrix.package }}
+    needs: [classify, package-plan]
+    if: needs.package-plan.outputs.scheduled != '' && needs.package-plan.outputs.scheduled != '0'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.package-plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      TEST_RUN_DEADLINE: ${{ needs.classify.outputs.test_run_deadline }}
+      TEST_PACKAGE: ${{ matrix.package }}
+    steps:
+      - name: Record shared package deadline
+        run: |
+          [[ "$TEST_RUN_DEADLINE" =~ ^[0-9]+$ ]] || exit 2
+          (( TEST_RUN_DEADLINE > $(date +%s) )) || exit 124
+          echo "TEST_JOB_DEADLINE=$TEST_RUN_DEADLINE" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          ref: ${{ needs.classify.outputs.checkout_sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.RUNTIME_TEST_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: '0.12.17'
+      - name: Install locked runtime test dependencies
+        run: uv sync --locked --all-extras --python "$RUNTIME_TEST_PYTHON_VERSION" --no-progress
+      - name: Verify runtime package environment
+        run: |
+          git config --global user.name "Story Tests"
+          git config --global user.email "story-tests@example.invalid"
+          .venv/bin/python - <<'PY'
+          import gc, json, os, platform, sys
+          from pathlib import Path
+
+          data = {"package": os.environ["TEST_PACKAGE"], "architecture": platform.machine(),
+                  "system": platform.system(), "python": platform.python_version(),
+                  "cpus": sorted(os.sched_getaffinity(0)), "gc_enabled": gc.isenabled(),
+                  "gc_threshold": list(gc.get_threshold()), "gc_callbacks": len(gc.callbacks)}
+          path = Path(os.environ["RUNNER_TEMP"]) / "package-hardware.json"
+          path.write_text(json.dumps(data, sort_keys=True) + "\n")
+          if not (data["architecture"] == "aarch64" and data["system"] == "Linux"
+                  and data["python"] == os.environ["RUNTIME_TEST_PYTHON_VERSION"]
+                  and len(data["cpus"]) == 4 and data["gc_enabled"]
+                  and data["gc_threshold"] == [700, 10, 10] and not data["gc_callbacks"]
+                  and sys.getprofile() is None):
+              raise SystemExit("Unexpected hosted package runtime environment")
+          PY
+      - name: Execute one package
+        run: |
+          if [[ "$TEST_PACKAGE" == "lead.front" ]]; then seconds=3600; else seconds=1800; fi
+          work_deadline="$(.venv/bin/python - "$seconds" <<'PY'
+          import os, sys, time
+          deadline = time.time() + int(sys.argv[1])
+          if deadline > min(int(os.environ["TEST_JOB_DEADLINE"]), int(os.environ["TEST_RUN_DEADLINE"])) - 450:
+              sys.exit("Insufficient shared time for package work and cleanup")
+          print(deadline)
+          PY
+          )"
+          timeout --signal=INT --kill-after=30s "${seconds}s" env PYTHONPATH=src \
+            .venv/bin/python -m tests.runner run --package-shard "$TEST_PACKAGE" \
+            --hosted-methods audited-163-v11 --hosted-deadline-epoch "$work_deadline" \
+            --json "$RUNNER_TEMP/report.json" 2>&1 | tee "$RUNNER_TEMP/package-runtime.log"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: package-results-a${{ github.run_attempt }}-${{ matrix.package }}
+          path: ${{ runner.temp }}/report.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: package-logs-a${{ github.run_attempt }}-${{ matrix.package }}
+          path: |
+            ${{ runner.temp }}/package-hardware.json
+            ${{ runner.temp }}/package-runtime.log
+          if-no-files-found: warn
+
+  package-reconcile:
+    name: Reconcile package campaign
+    needs: [classify, package-plan, package-runtime]
+    if: ${{ !cancelled() && needs.package-plan.result == 'success' && needs.package-plan.outputs.selected != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          ref: ${{ needs.classify.outputs.checkout_sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.RUNTIME_TEST_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: '0.12.17'
+      - name: Install locked dependencies for independent collection
+        run: uv sync --locked --all-extras --python "$RUNTIME_TEST_PYTHON_VERSION" --no-progress
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-campaign-a${{ needs.package-plan.outputs.attempt }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/package-plan
+      - uses: actions/download-artifact@v4
+        if: needs.package-plan.outputs.reused != '0'
+        with:
+          name: package-reused-a${{ needs.package-plan.outputs.attempt }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/package-results/package-reused-a${{ needs.package-plan.outputs.attempt }}
+      - name: Verify selected package results and frozen budget
+        env:
+          BASE_SHA: ${{ needs.classify.outputs.base_sha }}
+          PLAN_ATTEMPT: ${{ needs.package-plan.outputs.attempt }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_RESULT: ${{ needs.package-runtime.result }}
+          SCHEDULED: ${{ needs.package-plan.outputs.scheduled }}
+        run: |
+          if [[ "$RUNTIME_RESULT" != "success" && ( "$RUNTIME_RESULT" != "skipped" || "$SCHEDULED" != "0" ) ]]; then
+            echo "The runtime matrix did not complete successfully."
+            exit 1
+          fi
+          PYTHONPATH=.:src .venv/bin/python .github/scripts/package_shard_workflow.py reconcile \
+            --campaign "$RUNNER_TEMP/package-plan/campaign.json" --base "$BASE_SHA" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --plan-attempt "$PLAN_ATTEMPT" --run-id "$GITHUB_RUN_ID" \
+            --from-actions --repository-id "$REPOSITORY_ID" --results "$RUNNER_TEMP/package-results" \
+            --json "$RUNNER_TEMP/package-reconciled.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: package-reconciled-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package-reconciled.json
           if-no-files-found: warn
