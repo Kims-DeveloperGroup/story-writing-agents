@@ -44,7 +44,7 @@ FAST_TEST_IDS = (
     "test_constructor_and_provider_validation_are_pre_process",
     "tests.test_codex_backend.CodexBackendTestCase."
     "test_process_stop_escalates_from_terminate_to_kill",
-    "tests.test_public_api_and_cli.CliTests."
+    "tests.cli.operations.test_public_api_and_cli.CliTests."
     "test_module_help_lists_public_commands",
     "tests.test_interactive_terminal_foundation.CapabilityAndDriverFoundationTests."
     "test_capable_advisory_progress_orders_frames_and_serializes_writes",

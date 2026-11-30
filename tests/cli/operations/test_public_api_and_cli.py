@@ -93,7 +93,7 @@ from tests.helpers import (
 from tests.sqlite_conversation_storage_fixture import database_path, provision
 
 
-from tests.test_smoke_cli import editorial_action, editorial_fixture
+from tests.cli.operations.test_smoke_cli import editorial_action, editorial_fixture
 
 def _cli_new_patch(attribute, value):
     return mock.patch.object(cli_module, attribute, value)
@@ -433,7 +433,7 @@ class PackagingTests(unittest.TestCase):
     def test_console_script_aliases_map_to_the_same_exact_main_function(
         self,
     ) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         with (repository_root / "pyproject.toml").open("rb") as handle:
             project = tomllib.load(handle)["project"]
 
@@ -1151,7 +1151,7 @@ class CliTests(unittest.TestCase):
         self.addCleanup(self.auth_service_patcher.stop)
 
     def test_module_help_lists_public_commands(self) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         existing_pythonpath = environment.get("PYTHONPATH")
         source_path = str(repository_root / "src")
@@ -1276,7 +1276,7 @@ class CliTests(unittest.TestCase):
                 parser.parse_args(["--workspace", "/not-a-bare-option"])
         self.assertEqual(raised.exception.code, 2)
 
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         source_path = str(repository_root / "src")
         environment["PYTHONPATH"] = source_path
@@ -1578,7 +1578,7 @@ class CliTests(unittest.TestCase):
                 self.assertFalse(root.exists())
 
     def test_module_non_tty_entry_is_exact_and_does_not_touch_cwd(self) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(repository_root / "src")
         environment["PYTHONDONTWRITEBYTECODE"] = "1"

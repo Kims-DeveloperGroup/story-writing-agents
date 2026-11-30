@@ -2472,7 +2472,7 @@ class TerminalBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         source_path = (
-            Path(__file__).resolve().parents[1]
+            Path(__file__).resolve().parents[3]
             / "src"
             / "story_writing_agents"
             / "interactive_terminal"
@@ -2586,7 +2586,7 @@ class TerminalBoundaryTests(unittest.TestCase):
     def test_direct_module_import_is_clean_isolated_and_not_facade_exported(
         self,
     ) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         source_path = str(repository_root / "src")
         existing_pythonpath = environment.get("PYTHONPATH")

@@ -101,7 +101,7 @@ def execution_artifacts(workspace: Workspace) -> tuple[str, ...]:
 
 
 def editorial_run(*arguments, input_text=None):
-    tool = Path(__file__).resolve().parents[1] / "tools" / "evaluate_lead_editorial.py"
+    tool = Path(__file__).resolve().parents[3] / "tools" / "evaluate_lead_editorial.py"
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as standard_input:
         standard_input.write(input_text or "")
         standard_input.seek(0)
@@ -121,7 +121,7 @@ def editorial_action(command, dataset, captures, *, packet=None, reviews=None, o
 
 
 def editorial_fixture(case, bundle="lead-editorial-offline-example"):
-    dataset = Path(__file__).resolve().parents[1] / "docs" / "evaluations" / "lead-editorial-cases.json"
+    dataset = Path(__file__).resolve().parents[3] / "docs" / "evaluations" / "lead-editorial-cases.json"
     scratch = Path(case.enterContext(tempfile.TemporaryDirectory()))
     captures = shutil.copytree(dataset.parent / bundle, scratch / "captures")
     packet = scratch / "prepared"
@@ -386,7 +386,7 @@ class SmokeHelpAndTemporaryTests(unittest.TestCase):
         self.assertTrue(case["disagreements"]["preferences"])
         self.assertEqual(case["disagreements"]["axes"], {axis: len({r["paired_deltas"][axis] for r in case["reviews"]}) > 1 for axis in axes})
 
-        bundle = Path(__file__).parent / "fixtures" / "lead_editorial_comparison"
+        bundle = Path(__file__).parents[2] / "fixtures" / "lead_editorial_comparison"
         dataset, captures, packet_dir = editorial_fixture(self, bundle)
         compared = editorial_action(
             "compare", dataset, captures / "captures.json", packet=packet_dir / "review-packet.json",

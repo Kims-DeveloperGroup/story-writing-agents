@@ -58,7 +58,7 @@ else:
     _POSIX_PTY_SKIP_REASON = ""
 
 
-_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _SOURCE_ROOT = _REPOSITORY_ROOT / "src"
 _SESSION_DIRECTORY = "agent_states/orchestrator_state/provider_sessions"
 _PROCESS_DEADLINE_SECONDS = 25.0
@@ -871,7 +871,7 @@ def _durable_tree_without_access(root: Path) -> dict[str, bytes]:
     }
 
 
-_WIRE_FIXTURE_SOURCE = Path(__file__).with_name("provider_wire_fixture.py").read_text().replace("from __future__ import annotations\n", "") + "\nwire_response = response\n"
+_WIRE_FIXTURE_SOURCE = (Path(__file__).parents[2] / "provider_wire_fixture.py").read_text().replace("from __future__ import annotations\n", "") + "\nwire_response = response\n"
 _FAKE_CODEX = _FAKE_CODEX.replace("import fcntl\n", "import fcntl\n" + _WIRE_FIXTURE_SOURCE, 1)
 _FAKE_AGY = _FAKE_AGY.replace("import json\n", "import json\n" + _WIRE_FIXTURE_SOURCE, 1)
 
