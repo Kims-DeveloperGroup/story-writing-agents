@@ -43,7 +43,7 @@ from story_writing_agents.writing_artifacts import (
 )
 from story_writing_agents.writing_artifacts.repository import WritingArtifactRepository
 
-from tests.test_git_session_resources import GitSessionResourceGitTestCase
+from tests.git.session_resource_fixture import GitSessionResourceGitTestCase
 
 
 def sha(content: bytes) -> str:

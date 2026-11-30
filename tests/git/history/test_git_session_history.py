@@ -45,7 +45,7 @@ from story_writing_agents.workspace.session_resources import provision_session_r
 from story_writing_agents.workspace.schema import canonical_initializer_scaffold
 
 from tests.git_contract_fixture import exception_graph
-from tests.test_git_session_resources import GitSessionResourceGitTestCase
+from tests.git.session_resource_fixture import GitSessionResourceGitTestCase
 
 
 _OPERATION_ID = "a" * 32

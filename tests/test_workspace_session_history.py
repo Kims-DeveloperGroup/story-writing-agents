@@ -32,7 +32,7 @@ from story_writing_agents.session_recovery.transition_assessment import (
     SessionTransitionScope,
 )
 
-from tests.test_git_session_resources import GitSessionResourceGitTestCase
+from tests.git.session_resource_fixture import GitSessionResourceGitTestCase
 from tests.test_session_recovery_contracts import _has_cycle, _module_graph
 
 

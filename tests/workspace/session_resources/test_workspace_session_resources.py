@@ -34,7 +34,7 @@ from story_writing_agents.workspace.session_resources import (
 from story_writing_agents.writing_artifacts.repository import WritingArtifactRepository
 from story_writing_agents.writing_artifacts import repository as repository_module
 
-from tests.test_git_session_resources import GitSessionResourceGitTestCase
+from tests.git.session_resource_fixture import GitSessionResourceGitTestCase
 
 
 class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):

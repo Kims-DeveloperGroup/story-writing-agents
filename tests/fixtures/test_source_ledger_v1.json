@@ -22,6 +22,7 @@
     "tests/conversation_rag/store_fixture.py",
     "tests/conversation_retrieval_wire_fixture.py",
     "tests/feedback_probe.py",
+    "tests/git/session_resource_fixture.py",
     "tests/id_moves.py",
     "tests/interactive_controller_settings_projection_contract.py",
     "tests/known_result_finalization_fixture.py",
@@ -667,7 +668,7 @@
         }
       ],
       "legacy_unresolved_lines": 1550,
-      "counting": "Approved1021 only raw89/support289=+378,151686→152064. New module description1row reallocated to actual required import. Final rendered counter required; no old assertion/helper/docstring or legacy credit.",
+      "counting": "Approved1021 only raw89/support289=+378,151686\u2192152064. New module description1row reallocated to actual required import. Final rendered counter required; no old assertion/helper/docstring or legacy credit.",
       "approved_source_delta": 378,
       "planned_raw_delta": 89,
       "planned_support_delta": 289,
@@ -695,7 +696,7 @@
         }
       ],
       "legacy_unresolved_lines": 1550,
-      "counting": "User-approved1027 only raw65/support9=+74,152064→152138: raw148806+support1782+legacy1550. Generic suite_budget.py16ordinary rows outside fee disclosed; no assertion/scenario moved there.",
+      "counting": "User-approved1027 only raw65/support9=+74,152064\u2192152138: raw148806+support1782+legacy1550. Generic suite_budget.py16ordinary rows outside fee disclosed; no assertion/scenario moved there.",
       "approved_source_delta": 74,
       "planned_raw_delta": 65,
       "planned_support_delta": 9,
@@ -986,7 +987,7 @@
           ]
         }
       ],
-      "counting": "Move each of1469 original ordinary body rows once; +426 extraction/retarget +15 existing BudgetCase rows +4 necessary consumer import-restoration rows =+445,152220→152665. Correction batch restores accounting mixed-import binding,9 actual peer namespace targets and1 actual type ForwardRef; no scenarios/assertions removed, legacy1550 unchanged. Existing generic helper11 and generic consumer5 rows remain outside frozen charge scope and are disclosed.",
+      "counting": "Move each of1469 original ordinary body rows once; +426 extraction/retarget +15 existing BudgetCase rows +4 necessary consumer import-restoration rows =+445,152220\u2192152665. Correction batch restores accounting mixed-import binding,9 actual peer namespace targets and1 actual type ForwardRef; no scenarios/assertions removed, legacy1550 unchanged. Existing generic helper11 and generic consumer5 rows remain outside frozen charge scope and are disclosed.",
       "approved_source_delta": 445,
       "planned_raw_delta": -1195,
       "planned_support_delta": 1640,
@@ -1018,7 +1019,7 @@
       "planned_raw_delta": 62,
       "planned_support_delta": 0,
       "legacy_unresolved_lines": 1550,
-      "counting": "Source-only152665→152727(+62): Candidate same-Case adapter32 + existing RAG graph/packaging14 + existing BudgetCase16. Nine count readers update literals only. Generic suite_budget guard11 physical rows outside frozen charge scope disclosed; legacy1550 and all receipts/profile/weights unchanged.",
+      "counting": "Source-only152665\u2192152727(+62): Candidate same-Case adapter32 + existing RAG graph/packaging14 + existing BudgetCase16. Nine count readers update literals only. Generic suite_budget guard11 physical rows outside frozen charge scope disclosed; legacy1550 and all receipts/profile/weights unchanged.",
       "expected_caps_sha256": "d72ded85920beccddd24ee08ca2be40c8963d0832366ce07d211f67684033335",
       "generic_execution_tool_rows_disclosed": 11
     },
@@ -1049,7 +1050,7 @@
       "planned_raw_delta": 84,
       "planned_support_delta": 3,
       "legacy_unresolved_lines": 1550,
-      "counting": "152727→152814(+87): normal domain header20 + actual4call adapter12 + newowner graph26 + existing2incoming-set expansion6 + packaging1 + existingBudgetCase19 + counted id_moves support3. Nine reader numeric literals change0 rows. Generic combined source+closed2-ID guard16 physical rows outside frozen charge, disclosed. No new Case/scenario/subTest; global weight pool conserved through existing canonical quotient/remainder rule.",
+      "counting": "152727\u2192152814(+87): normal domain header20 + actual4call adapter12 + newowner graph26 + existing2incoming-set expansion6 + packaging1 + existingBudgetCase19 + counted id_moves support3. Nine reader numeric literals change0 rows. Generic combined source+closed2-ID guard16 physical rows outside frozen charge, disclosed. No new Case/scenario/subTest; global weight pool conserved through existing canonical quotient/remainder rule.",
       "expected_caps_sha256": "c2a287a57fa759f2c1b984c2a3aedf171aa8a08f1ef8032fbd09180079b3fc34",
       "generic_execution_tool_rows_disclosed": 16
     },
@@ -1255,7 +1256,7 @@
       "legacy_unresolved_lines": 1550,
       "expected_caps_sha256": "3cd5c7be219e190fb30850d45c7c60603211b66de3cdc12c3ffe3c5dd37718d2",
       "generic_execution_tool_rows_disclosed": 16,
-      "counting": "Final coherent actual counter raw147717+support4674+retained legacy1550=153941; base153829 delta112(raw+109/support+3). Test-role owned changes contribute93(raw+90/support+3); Root-owned existing BudgetCase adds19 charged rows. Root generic suite_budget guard16ordinary/physical rows remain outside the frozen charge. Original2methods and exclusive57producer rows transfer raw→raw once net0, no Recommendation797/799 recharge. Root-owned budget3files are observed, not edited by this test role."
+      "counting": "Final coherent actual counter raw147717+support4674+retained legacy1550=153941; base153829 delta112(raw+109/support+3). Test-role owned changes contribute93(raw+90/support+3); Root-owned existing BudgetCase adds19 charged rows. Root generic suite_budget guard16ordinary/physical rows remain outside the frozen charge. Original2methods and exclusive57producer rows transfer raw\u2192raw once net0, no Recommendation797/799 recharge. Root-owned budget3files are observed, not edited by this test role."
     },
     {
       "issue": 1045,
@@ -1803,7 +1804,7 @@
         "existing_RAG_API_graph_packaging": 26,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw149448→149478, support4689, 1550 legacy. Existing Case/subTest/worker limits retained."
+      "counting": "raw149448\u2192149478, support4689, 1550 legacy. Existing Case/subTest/worker limits retained."
     },
     {
       "issue": 1064,
@@ -1830,7 +1831,7 @@
         "existing_RAG_API_graph_packaging": 31,
         "existing_BudgetCase_registration_alias_and_exact_source_pair": 19
       },
-      "counting": "raw149478→149546, support4689, 1550 legacy. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw149478\u2192149546, support4689, 1550 legacy. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1067,
@@ -1865,7 +1866,7 @@
         "same_case_direct_public_API": 0,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw149546→149603, support4689, 1550 legacy. Existing Case/subTest/time/worker limits retained."
+      "counting": "raw149546\u2192149603, support4689, 1550 legacy. Existing Case/subTest/time/worker limits retained."
     },
     {
       "issue": 1069,
@@ -1899,7 +1900,7 @@
         "existing_selected_API_graph_packaging_and_guard_rebinding": 23,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149603→149630, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149603\u2192149630, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1071,
@@ -1933,7 +1934,7 @@
         "existing_selected_API_graph_packaging_and_liveness_rebinding": 41,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149630→149675, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149630\u2192149675, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1073,
@@ -1975,7 +1976,7 @@
         "existing_selected_API_graph_packaging_and_write_rebinding": 42,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149675→149721, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149675\u2192149721, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1075,
@@ -2009,7 +2010,7 @@
         "existing_selected_API_graph_packaging": 45,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149721→149770, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149721\u2192149770, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1077,
@@ -2047,7 +2048,7 @@
         "existing_close_patch_API_graph_packaging": 33,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149770→149807, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149770\u2192149807, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1079,
@@ -2085,7 +2086,7 @@
         "existing_replay_drift_patch_API_graph_packaging": 36,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149807→149847, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149807\u2192149847, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1081,
@@ -2127,7 +2128,7 @@
         "existing_manifest_thread_seams_API_graph_packaging": 42,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149847→149893, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149847\u2192149893, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1083,
@@ -2161,7 +2162,7 @@
         "existing_session_transition_API_graph_packaging": 38,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149893→149935, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149893\u2192149935, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1085,
@@ -2199,7 +2200,7 @@
         "existing_execution_profile_API_graph_packaging": 29,
         "existing_BudgetCase_strict_source_pair": 4
       },
-      "counting": "raw 149935→149968, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
+      "counting": "raw 149935\u2192149968, support 4689, legacy 1550. Existing Case/subTest/time/worker unchanged."
     },
     {
       "issue": 1087,
@@ -2233,7 +2234,7 @@
         "registered_id_move_guard": 3,
         "existing_budget_case_assertions": 26
       },
-      "counting": "Raw 149968→150005 + registered 4689→4719 + legacy 1550. Existing 10 Cases moved 1:1, count/cap/timing/worker frozen."
+      "counting": "Raw 149968\u2192150005 + registered 4689\u21924719 + legacy 1550. Existing 10 Cases moved 1:1, count/cap/timing/worker frozen."
     },
     {
       "issue": 1089,
@@ -2312,7 +2313,7 @@
         "registered_wire_value_fixture": 50,
         "registered_id_move_guard": 3
       },
-      "counting": "Raw 150005→150047 + registered 4719→4772 + legacy 1550. Existing 3 Cases moved 1:1, count/cap/individual weight shares/time/worker frozen."
+      "counting": "Raw 150005\u2192150047 + registered 4719\u21924772 + legacy 1550. Existing 3 Cases moved 1:1, count/cap/individual weight shares/time/worker frozen."
     },
     {
       "issue": 1091,

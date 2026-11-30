@@ -112,14 +112,16 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
         HISTORICAL_SOURCE_LIMIT, matches_package_transition, original_package_caps,
     )
 
+    checked_current, checked_base = current, base
     try:
-        if matches_package_transition(current, base, source_limit=160558):
+        if matches_package_transition(current, base, source_limit=160567):
             return
-        if max(current["max_test_source_lines"], base["max_test_source_lines"]) <= HISTORICAL_SOURCE_LIMIT:
-            baseline_caps = original_package_caps(base["subtest_caps"])
-            if baseline_caps is not base["subtest_caps"]:
-                current = {**current, "subtest_caps": original_package_caps(current["subtest_caps"])}
-                base = {**base, "subtest_caps": baseline_caps}
+        if (
+            base["max_test_source_lines"] < HISTORICAL_SOURCE_LIMIT
+            and current["max_test_source_lines"] <= HISTORICAL_SOURCE_LIMIT
+        ):
+            current = {**current, "subtest_caps": original_package_caps(current["subtest_caps"])}
+            base = {**base, "subtest_caps": original_package_caps(base["subtest_caps"])}
     except ValueError as error:
         raise BudgetError(str(error)) from error
     time_fields = ("max_sequential_wall_seconds", "max_shard_wall_seconds")
@@ -588,6 +590,7 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
         ):
             return
         raise BudgetError("increased max_test_source_lines")
+    current, base = checked_current, checked_base
     try:
         base_caps = remap_base_caps(current["subtest_caps"], base["subtest_caps"])
     except ValueError as error:

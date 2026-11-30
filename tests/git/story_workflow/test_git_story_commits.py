@@ -57,7 +57,7 @@ from story_writing_agents.writing_artifacts import (
 )
 from story_writing_agents.writing_artifacts.repository import WritingArtifactRepository
 
-from tests.test_git_story_commit_candidates import (
+from tests.git.story_workflow.test_git_story_commit_candidates import (
     StoryCommitGitTestCase,
     manifest,
     sha,

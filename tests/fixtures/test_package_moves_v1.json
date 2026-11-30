@@ -3,7 +3,7 @@
   "issue": 1202,
   "origin_commit": "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b",
   "original_caps_sha256": "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6",
-  "expected_caps_sha256": "332e9b555c53081b7ead401d71f16d8a04b83b323358727a3b687e0dd020a13f",
+  "expected_caps_sha256": "9fd39bd2b5443f33927b9782a5c3d478bb94655f59a5d36d3b2575950baa90e8",
   "moves": [
     {
       "old_id": "tests.test_agent_context_conformance.AgentContextConformanceTests.test_production_has_no_benchmark_fixture_import_or_switch",
@@ -4663,6 +4663,16 @@
       "expected_method_ast_sha256": "d1089ad59a9fa87c3866a4ab3165211a69a9812ba9765b595f9a7f25fd7555ec"
     },
     {
+      "old_id": "tests.test_git_session_checkpoints.SessionCheckpointGitTests.test_sha1_create_update_delete_have_exact_metadata_and_preserve_every_nonref_invariant",
+      "new_id": "tests.git.story_workflow.test_git_session_checkpoints.SessionCheckpointGitTests.test_sha1_create_update_delete_have_exact_metadata_and_preserve_every_nonref_invariant",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_checkpoints.py",
+      "destination": "tests/git/story_workflow/test_git_session_checkpoints.py",
+      "original_file_sha256": "52bfc21225ffb237a7a09035939500e4d518f984ef6494219f9873e681ab0f81",
+      "original_method_ast_sha256": "c200fb357a19809ce44beffd8828f1f93889d81cff244946f319a21b57043f29",
+      "expected_method_ast_sha256": "c200fb357a19809ce44beffd8828f1f93889d81cff244946f319a21b57043f29"
+    },
+    {
       "old_id": "tests.test_git_session_contracts.GitSessionContractTests.test_contracts_are_frozen_slotted_and_deeply_revalidated",
       "new_id": "tests.git.resources.test_git_session_contracts.GitSessionContractTests.test_contracts_are_frozen_slotted_and_deeply_revalidated",
       "subtest_cap": 4,
@@ -4731,6 +4741,26 @@
       "original_file_sha256": "e727016b36d842d13d007d92e101e90d64f7a482694fe3b544e3d0d3b4ab79d5",
       "original_method_ast_sha256": "7f1fef1e518c3c1ac9a796d7c24ce15394ac5588ed037579886c2f2d3e2b0bdf",
       "expected_method_ast_sha256": "7f1fef1e518c3c1ac9a796d7c24ce15394ac5588ed037579886c2f2d3e2b0bdf"
+    },
+    {
+      "old_id": "tests.test_git_session_history.GitSessionHistorySafetyTests.test_commit_checkpoint_transitions_restart_and_inventory_are_exact",
+      "new_id": "tests.git.history.test_git_session_history.GitSessionHistorySafetyTests.test_commit_checkpoint_transitions_restart_and_inventory_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_history.py",
+      "destination": "tests/git/history/test_git_session_history.py",
+      "original_file_sha256": "8eaa86d5152b9c41833bc8dc2ed4a7c9c320fb8afb63e1e8508629615228a931",
+      "original_method_ast_sha256": "a98d6872858217535fce71159a18b07ba5fecc781a71333db3d339f5ae9115e3",
+      "expected_method_ast_sha256": "a98d6872858217535fce71159a18b07ba5fecc781a71333db3d339f5ae9115e3"
+    },
+    {
+      "old_id": "tests.test_git_session_history.GitSessionHistorySafetyTests.test_snapshot_fails_closed_on_drift_corruption_and_preserves_lease",
+      "new_id": "tests.git.history.test_git_session_history.GitSessionHistorySafetyTests.test_snapshot_fails_closed_on_drift_corruption_and_preserves_lease",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_history.py",
+      "destination": "tests/git/history/test_git_session_history.py",
+      "original_file_sha256": "8eaa86d5152b9c41833bc8dc2ed4a7c9c320fb8afb63e1e8508629615228a931",
+      "original_method_ast_sha256": "79d96f14244487da570d46af87882993420a03da164f676df198a12d03014f03",
+      "expected_method_ast_sha256": "79d96f14244487da570d46af87882993420a03da164f676df198a12d03014f03"
     },
     {
       "old_id": "tests.test_git_session_history_contracts.GitSessionHistoryContractTests.test_candidate_paths_and_impact_boundary_require_unique_utf8_order",
@@ -4803,6 +4833,66 @@
       "expected_method_ast_sha256": "3f5a4492e9bcc5c9e35e090f1d563348c64fed0a4c0567d79e34414e3d94f131"
     },
     {
+      "old_id": "tests.test_git_session_resources.GitSessionResourceLifecycleTests.test_create_reopen_and_inventory_are_exact_and_root_invariant",
+      "new_id": "tests.git.resources.test_git_session_resources.GitSessionResourceLifecycleTests.test_create_reopen_and_inventory_are_exact_and_root_invariant",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_resources.py",
+      "destination": "tests/git/resources/test_git_session_resources.py",
+      "original_file_sha256": "c1ff67c25dd4f321880eaaa917aa7a9dac34de73405952a47eeadc9a836a25d4",
+      "original_method_ast_sha256": "6e56192d5e0bc0c31b1785cdd0e6998e2860f6200496befdacc8af7f97b53be1",
+      "expected_method_ast_sha256": "6e56192d5e0bc0c31b1785cdd0e6998e2860f6200496befdacc8af7f97b53be1"
+    },
+    {
+      "old_id": "tests.test_git_session_resources.GitSessionResourceRestartTests.test_internal_ref_prefix_resumes_branch_and_worktree_in_order",
+      "new_id": "tests.git.resources.test_git_session_resources.GitSessionResourceRestartTests.test_internal_ref_prefix_resumes_branch_and_worktree_in_order",
+      "subtest_cap": 0,
+      "source": "tests/test_git_session_resources.py",
+      "destination": "tests/git/resources/test_git_session_resources.py",
+      "original_file_sha256": "c1ff67c25dd4f321880eaaa917aa7a9dac34de73405952a47eeadc9a836a25d4",
+      "original_method_ast_sha256": "0af77a8280239c230df604809ac5239313542627a0a6ecd5bc3464abafe598ce",
+      "expected_method_ast_sha256": "0af77a8280239c230df604809ac5239313542627a0a6ecd5bc3464abafe598ce"
+    },
+    {
+      "old_id": "tests.test_git_session_resources.GitSessionResourceSafetyTests.test_preexisting_file_and_symlink_siblings_are_preserved_before_mutation",
+      "new_id": "tests.git.resources.test_git_session_resources.GitSessionResourceSafetyTests.test_preexisting_file_and_symlink_siblings_are_preserved_before_mutation",
+      "subtest_cap": 2,
+      "source": "tests/test_git_session_resources.py",
+      "destination": "tests/git/resources/test_git_session_resources.py",
+      "original_file_sha256": "c1ff67c25dd4f321880eaaa917aa7a9dac34de73405952a47eeadc9a836a25d4",
+      "original_method_ast_sha256": "21f69de2061c154c4d04bbe14102208b45f42d54b07f7777036f1adc891330c5",
+      "expected_method_ast_sha256": "21f69de2061c154c4d04bbe14102208b45f42d54b07f7777036f1adc891330c5"
+    },
+    {
+      "old_id": "tests.test_git_story_commit_candidates.StoryCommitCandidateContractTests.test_all_application_operations_map_to_exact_canonical_path_effects",
+      "new_id": "tests.git.story_workflow.test_git_story_commit_candidates.StoryCommitCandidateContractTests.test_all_application_operations_map_to_exact_canonical_path_effects",
+      "subtest_cap": 5,
+      "source": "tests/test_git_story_commit_candidates.py",
+      "destination": "tests/git/story_workflow/test_git_story_commit_candidates.py",
+      "original_file_sha256": "3dbf720708d7d39ca1aca37bcd0a3ea0e9beb291181f8c564f9b5aaa51a9e7e7",
+      "original_method_ast_sha256": "89c63501c02125c71015cb1337a075fbc9f60a3ce418c365de7030838f1ece0b",
+      "expected_method_ast_sha256": "89c63501c02125c71015cb1337a075fbc9f60a3ce418c365de7030838f1ece0b"
+    },
+    {
+      "old_id": "tests.test_git_story_commit_candidates.StoryCommitCandidateContractTests.test_exports_and_facade_absence_are_exact",
+      "new_id": "tests.git.story_workflow.test_git_story_commit_candidates.StoryCommitCandidateContractTests.test_exports_and_facade_absence_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_git_story_commit_candidates.py",
+      "destination": "tests/git/story_workflow/test_git_story_commit_candidates.py",
+      "original_file_sha256": "3dbf720708d7d39ca1aca37bcd0a3ea0e9beb291181f8c564f9b5aaa51a9e7e7",
+      "original_method_ast_sha256": "db11ead4644ba5b0942642a4d2e5683ab53008ccb6c02b4c1b3c419db2f41873",
+      "expected_method_ast_sha256": "db11ead4644ba5b0942642a4d2e5683ab53008ccb6c02b4c1b3c419db2f41873"
+    },
+    {
+      "old_id": "tests.test_git_story_commit_candidates.StoryCommitCandidateIntegrationTests.test_prepare_is_git_read_only_durable_and_restart_loadable",
+      "new_id": "tests.git.story_workflow.test_git_story_commit_candidates.StoryCommitCandidateIntegrationTests.test_prepare_is_git_read_only_durable_and_restart_loadable",
+      "subtest_cap": 0,
+      "source": "tests/test_git_story_commit_candidates.py",
+      "destination": "tests/git/story_workflow/test_git_story_commit_candidates.py",
+      "original_file_sha256": "3dbf720708d7d39ca1aca37bcd0a3ea0e9beb291181f8c564f9b5aaa51a9e7e7",
+      "original_method_ast_sha256": "36d37f73e880ee4fa91831c014ebde86a2187f1dda0455c8dd80adfeb5a4b941",
+      "expected_method_ast_sha256": "36d37f73e880ee4fa91831c014ebde86a2187f1dda0455c8dd80adfeb5a4b941"
+    },
+    {
       "old_id": "tests.test_git_story_commit_contracts.StoryCommitContractTests.test_candidate_requires_canonical_unique_paths_and_impact_order",
       "new_id": "tests.git.story_commit_contracts.test_git_story_commit_contracts.StoryCommitContractTests.test_candidate_requires_canonical_unique_paths_and_impact_order",
       "subtest_cap": 4,
@@ -4851,6 +4941,16 @@
       "original_file_sha256": "4047cec9728cae49992e5643196e295bc4f9f37a81b0c0445cb44422fb010105",
       "original_method_ast_sha256": "b0db404e57418bcfeef21ea3f9d565c1c817bf55a66ce951ae7edfadf9874379",
       "expected_method_ast_sha256": "b0db404e57418bcfeef21ea3f9d565c1c817bf55a66ce951ae7edfadf9874379"
+    },
+    {
+      "old_id": "tests.test_git_story_commits.StoryCommitServiceTests.test_only_exact_commit_decision_authorizes_and_confirmation_cannot_replay",
+      "new_id": "tests.git.story_workflow.test_git_story_commits.StoryCommitServiceTests.test_only_exact_commit_decision_authorizes_and_confirmation_cannot_replay",
+      "subtest_cap": 2,
+      "source": "tests/test_git_story_commits.py",
+      "destination": "tests/git/story_workflow/test_git_story_commits.py",
+      "original_file_sha256": "8467a76968d31dd6b7b264e3a75f7f65b7faa213fdb409ce9a56e0d00a650f1b",
+      "original_method_ast_sha256": "2b0ca642a23247148e0bc9db53c7ecd515c99906c5c60992db2e74ed1a66fc82",
+      "expected_method_ast_sha256": "2b0ca642a23247148e0bc9db53c7ecd515c99906c5c60992db2e74ed1a66fc82"
     },
     {
       "old_id": "tests.test_interactive_commands.InteractiveCompletionRetirementTests.test_internal_completion_value_is_strict_and_not_public",
@@ -7311,6 +7411,86 @@
       "original_file_sha256": "7b261f7b6da9fb110284861f9a37b2e29fe0ff56e027afdcf83f54bf9637a7d6",
       "original_method_ast_sha256": "3fbc1067e81999af75982b23d20dc26432807aba890e7e82c94af43d222184b5",
       "expected_method_ast_sha256": "3fbc1067e81999af75982b23d20dc26432807aba890e7e82c94af43d222184b5"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_exact_session_workspace_activates_without_relaxing_linked_worktrees",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_exact_session_workspace_activates_without_relaxing_linked_worktrees",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "013e46a9abd8c208a067e8da76a8d9e873c29b9df539c3236e4b26f742e4a922",
+      "expected_method_ast_sha256": "013e46a9abd8c208a067e8da76a8d9e873c29b9df539c3236e4b26f742e4a922"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_internal_wrapper_surface_is_typed_and_public_facades_do_not_expand",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_internal_wrapper_surface_is_typed_and_public_facades_do_not_expand",
+      "subtest_cap": 4,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "3e339c0d8feaa945277c540e1f5156ec7293419d5a800ec2f142ae8ba1142383",
+      "expected_method_ast_sha256": "3e339c0d8feaa945277c540e1f5156ec7293419d5a800ec2f142ae8ba1142383"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_main_and_session_discovery_return_nearest_typed_identity",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_main_and_session_discovery_return_nearest_typed_identity",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "87efa3a32256479701f39d79a1697273017ea67ffdd9088f9b2a7c52e0338ffe",
+      "expected_method_ast_sha256": "87efa3a32256479701f39d79a1697273017ea67ffdd9088f9b2a7c52e0338ffe"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "b264b1335e772832b4e8ceffa2cd9d487022ed5eb87ccb86a993a550567a0334",
+      "expected_method_ast_sha256": "b264b1335e772832b4e8ceffa2cd9d487022ed5eb87ccb86a993a550567a0334"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_multiple_exact_sessions_are_sorted_and_main_remains_ready",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_multiple_exact_sessions_are_sorted_and_main_remains_ready",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "b9b4ba041c9cb3cdec270075deef846820b2c3431e5c353f50b0399892371084",
+      "expected_method_ast_sha256": "b9b4ba041c9cb3cdec270075deef846820b2c3431e5c353f50b0399892371084"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_missing_required_configuration_is_recovery",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_missing_required_configuration_is_recovery",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "48b5a8695c5569e13b4aef8ce37cf739bd45f36c4701ca179aadc8a8d4196d2e",
+      "expected_method_ast_sha256": "48b5a8695c5569e13b4aef8ce37cf739bd45f36c4701ca179aadc8a8d4196d2e"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_staged_unknown_is_recovery_without_mutation",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_staged_unknown_is_recovery_without_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "e490c0be65c8dd7a15fc42f06c70d207045bdf1353e66e7cee1f84d25e80dfc9",
+      "expected_method_ast_sha256": "e490c0be65c8dd7a15fc42f06c70d207045bdf1353e66e7cee1f84d25e80dfc9"
+    },
+    {
+      "old_id": "tests.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_treats_unknown_provider_tree_as_opaque",
+      "new_id": "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_treats_unknown_provider_tree_as_opaque",
+      "subtest_cap": 0,
+      "source": "tests/test_workspace_session_resources.py",
+      "destination": "tests/workspace/session_resources/test_workspace_session_resources.py",
+      "original_file_sha256": "ae1dfd09a3bae60362e85f5c8ab8cfcd2003c179d0984ef7cd0dec435a4f985f",
+      "original_method_ast_sha256": "ff6dfaa13c6bc425efebc20900ae5fc5567b004f28fc49751617bd47c3424628",
+      "expected_method_ast_sha256": "ff6dfaa13c6bc425efebc20900ae5fc5567b004f28fc49751617bd47c3424628"
     },
     {
       "old_id": "tests.test_workspace_v2_initialization.WorkspaceV2InitializationCapabilityTests.test_missing_descriptor_capabilities_fail_before_mutation",
