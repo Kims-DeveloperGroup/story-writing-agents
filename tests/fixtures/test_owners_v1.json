@@ -995,8 +995,7 @@
         "agent-context.payload-fixture",
         "tests.antigravity-native-output-schema-literal",
         "tests.antigravity_adapter_fixture",
-        "tests.test_antigravity_native_output_schema",
-        "tests.test_antigravity_response_decoding"
+        "tests.test_antigravity_native_output_schema"
       ]
     },
     {
@@ -1080,8 +1079,8 @@
         "tests.providers.antigravity_adapter.test_antigravity_adapter.AntigravityAdapterTests.test_unrendered_or_mismatched_echo_retains_completed_failure_bytes"
       ],
       "depends_on": [
-        "tests.antigravity_adapter_fixture",
-        "tests.agent_context.accounting.test_agent_context_accounting"
+        "agent-context.payload-fixture",
+        "tests.antigravity_adapter_fixture"
       ]
     },
     {
@@ -2198,7 +2197,6 @@
         "tests.bound_context_provider_cases",
         "tests.test_backend_reply_decoding",
         "tests.test_bound_agent_conversation_contracts",
-        "tests.test_codex_event_decoding",
         "tests.test_provider_invocation_routing"
       ]
     },
