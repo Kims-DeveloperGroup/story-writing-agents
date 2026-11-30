@@ -69,10 +69,10 @@ from tests.lead_fixtures.artifact_review import (
 
 
 
-from tests.lead_preparation.test_artifact_candidate_creation import ArtifactCandidateCreationDefinitions
-from tests.lead_preparation.test_artifact_candidate_revisions import ArtifactCandidateRevisionDefinitions
-from tests.lead_preparation.test_artifact_authority_boundaries import ArtifactAuthorityBoundaryDefinitions
-from tests.lead_preparation.test_artifact_review_recovery import ArtifactReviewRecoveryDefinitions
+from tests.lead_fixtures.test_artifact_candidate_creation import ArtifactCandidateCreationDefinitions
+from tests.lead_fixtures.test_artifact_candidate_revisions import ArtifactCandidateRevisionDefinitions
+from tests.lead_fixtures.test_artifact_authority_boundaries import ArtifactAuthorityBoundaryDefinitions
+from tests.lead_fixtures.test_artifact_review_recovery import ArtifactReviewRecoveryDefinitions
 from tests.lead_fixtures.artifact_review import (
     ARTIFACT_FIXTURE_INDEX_PATH as _INDEX,
     ARTIFACT_FIXTURE_SECOND_PATH as _SECOND,

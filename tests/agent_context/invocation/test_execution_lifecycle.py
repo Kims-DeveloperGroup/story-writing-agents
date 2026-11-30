@@ -25,7 +25,7 @@ from story_writing_agents.agent_context.invocation import context_execution as o
 from story_writing_agents.agent_context.ledger import record_values as owner_record_values
 from story_writing_agents.agent_context.sources import capture_values as owner_capture_values
 from story_writing_agents.agent_context.sources import writing_artifact as owner_writing_artifact
-from tests.agent_context.invocation import execution_fixture as fixture_execution_fixture
+from tests.agent_context.fixtures import execution_fixture as fixture_execution_fixture
 
 
 class ContextExecutionLifecycleTests(fixture_execution_fixture.ContextExecutionTestCase):

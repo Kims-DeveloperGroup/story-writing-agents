@@ -40,9 +40,9 @@ FAST_TEST_IDS = (
     "test_storage_rejects_traversal_symlink_hardlink_and_nonregular_files",
     "tests.providers.catalog.test_provider_catalog.ProviderCatalogProjectionTests."
     "test_codex_parser_rejects_non_strict_json_shapes_and_duplicates",
-    "tests.test_provider_auth.ProviderAuthProcessContractTests."
+    "tests.providers.auth.test_provider_auth.ProviderAuthProcessContractTests."
     "test_constructor_and_provider_validation_are_pre_process",
-    "tests.test_codex_backend.CodexBackendTestCase."
+    "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase."
     "test_process_stop_escalates_from_terminate_to_kill",
     "tests.cli.operations.test_public_api_and_cli.CliTests."
     "test_module_help_lists_public_commands",

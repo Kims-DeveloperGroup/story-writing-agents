@@ -11,7 +11,7 @@ from story_writing_agents.agent_context.contracts import call_offers as ctx_call
 from story_writing_agents.agent_context.invocation import delivery as ctx_delivery, provider as ctx_provider
 from story_writing_agents.agent_context.invocation import context_execution as owner_context_execution
 from story_writing_agents.agent_context.ledger import record_values as owner_record_values
-from tests.agent_context.invocation import execution_fixture as fixture_execution_fixture
+from tests.agent_context.fixtures import execution_fixture as fixture_execution_fixture
 
 
 class ContextExecutionFailureTests(fixture_execution_fixture.ContextExecutionTestCase):

@@ -215,7 +215,7 @@ def source_closure():
     root = Path(__file__).resolve().parents[1]
     paths = list((root / 'src/story_writing_agents').rglob('*.py'))
     paths += [p for p in (root / 'config').rglob('*') if p.is_file()]
-    paths += [Path(__file__).resolve(), root / 'tests/test_antigravity_live_conversations.py',
+    paths += [Path(__file__).resolve(), root / 'tests/providers/antigravity_live/test_antigravity_live_conversations.py',
               root / 'tests/fixtures/antigravity_live_cases.json']
     return {p.relative_to(root).as_posix(): digest(p.read_bytes()) for p in sorted(paths)}
 

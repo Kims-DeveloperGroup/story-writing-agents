@@ -25,7 +25,7 @@ from tests.lead_preparation.schema_choice_factory_contract import (
 
 
 class SpecialistRoutingTests(unittest.TestCase):
-    from tests.lead_preparation.document_plan_fixture import _document_plan_fixture
+    from tests.lead_fixtures.document_plan_fixture import _document_plan_fixture
 
     def scope(self, **changes):
         values = dict(activity=Activity.DRAFT, target_paths=(), domains=(Domain.PLOT_STRUCTURE,), interpretation="Draft a synthetic causally ordered outline.", task_id="task_a", task_revision=1)
@@ -842,7 +842,7 @@ class SpecialistRoutingTests(unittest.TestCase):
         from story_writing_agents.lead_provider_contracts import LeadProviderConstraints
         from story_writing_agents.lead_preparation.call_rule_factory import OrchestrationLeadCallFactory
         from tests.test_provider_schema_spec import check_schema
-        from tests import test_document_plan_views as document_fixture
+        from tests.lead_fixtures import document_runtime_fixture as document_fixture
         from tests.lead_fixtures import preparation_data, provider_responses
         from story_writing_agents.agents import LEAD_ORCHESTRATOR
         facts = LeadProviderConstraints(input_ids=("user_input",), task_revisions=((task.task_id, task.task_revision),))

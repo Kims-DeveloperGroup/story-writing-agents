@@ -261,7 +261,7 @@ jobs:
                   core.setFailed("영향 테스트 ID는 중복·빈 줄 없이 한 줄에 하나의 정규 ID여야 합니다.");
                   return;
                 }
-                if (process.env.COMPARE_FEEDBACK_BASELINE === "true" && !ids.includes("tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order")) {
+                if (process.env.COMPARE_FEEDBACK_BASELINE === "true" && !ids.includes("tests.lead.material_codec.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order")) {
                   core.setFailed("피드백 비교에는 기존 codec 사례의 정확한 ID가 필요합니다."); return;
                 }
                 affectedIds = ids.join("\n");
@@ -706,7 +706,7 @@ jobs:
         run: |
           case "$FEEDBACK_WITNESS" in
             codec)
-              witness_ids=('tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order')
+              witness_ids=('tests.lead.material_codec.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order')
               ;;
             source-snapshot)
               witness_ids=(
@@ -715,7 +715,7 @@ jobs:
               )
               ;;
             provider-call-ordinal)
-              witness_ids=('tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated')
+              witness_ids=('tests.providers.timeout_recovery.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated')
               ;;
             successor-selection)
               witness_ids=(
@@ -1026,7 +1026,7 @@ jobs:
             echo "Insufficient shared time for policy checks and the complete whole-front hour." >&2
             exit 124
           fi
-          timeout --signal=INT --kill-after=30s "${policy_seconds}s" env PYTHONPATH=src .venv/bin/python -m tests.runner run --module tests.test_suite_budget --json "$RUNNER_TEMP/whole-front-policy.json" 2>&1 | tee "$RUNNER_TEMP/whole-front-policy.log"
+          timeout --signal=INT --kill-after=30s "${policy_seconds}s" env PYTHONPATH=src .venv/bin/python -m tests.runner run --module tests.verification.test_suite_budget --json "$RUNNER_TEMP/whole-front-policy.json" 2>&1 | tee "$RUNNER_TEMP/whole-front-policy.log"
           policy_statuses=("${PIPESTATUS[@]}")
           policy_status=${policy_statuses[0]}
           if (( policy_status == 0 && policy_statuses[1] != 0 )); then policy_status=${policy_statuses[1]}; fi

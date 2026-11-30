@@ -13,7 +13,7 @@ from tests.provider_wire_fixture import assert_schema_descriptions
 from tests.test_provider_schema_spec import check_schema
 from story_writing_agents.agent_context.contracts import action_schema as ctx_action_schema, bound_call as ctx_bound_call, call_offers as ctx_call_offers, context_values as ctx_context_values, errors as ctx_errors, session as ctx_session
 from story_writing_agents.agent_context.payload import actions as ctx_actions
-from tests.agent_context.invocation import session_fixture as fixture_session_fixture
+from tests.agent_context.fixtures import session_fixture as fixture_session_fixture
 
 
 class CompactWireDecoderTests(unittest.TestCase):

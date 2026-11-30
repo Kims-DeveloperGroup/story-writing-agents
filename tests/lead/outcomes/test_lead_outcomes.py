@@ -49,7 +49,7 @@ from story_writing_agents.agent_context.invocation import provider as ctx_provid
 from tests.lead_fixtures.runtime_setup import (
     LeadOrchestrationTestCase,
 )
-from tests.lead_preparation.test_ordinary_turn_outcomes import OrdinaryLeadTurnOutcomeCases
+from tests.lead_fixtures.test_ordinary_turn_outcomes import OrdinaryLeadTurnOutcomeCases
 from tests.lead_fixtures.preparation_data import (
     LEAD_FIXTURE_READINESS_DOCUMENTS,
     READINESS_USER as _READINESS_USER,
@@ -429,7 +429,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
 
     async def test_front_schema_rejection_is_repaired_once(self) -> None:
         from story_writing_agents.lead_schema_groups import LeadGroupPhase
-        from tests.agent_context.invocation.execution_fixture import make_group_control as _group_control
+        from tests.agent_context.fixtures.execution_fixture import make_group_control as _group_control
         def select(group):
             return ((0, LeadGroupPhase.SELECT, _group_control(group)),)
         conversation_id = self.conversation("Repair schema")
@@ -614,7 +614,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
 
         from dataclasses import replace
         from story_writing_agents.agent_context.invocation.context_execution import AgentContextService
-        from tests.agent_context.invocation.execution_fixture import make_group_control as _group_control
+        from tests.agent_context.fixtures.execution_fixture import make_group_control as _group_control
         original_factory = call_rule_factory.lead_call_contract_factory
         def grouped_factory(*args, **kwargs):
             return replace(original_factory(*args, **kwargs), schema_group_protocol=True)
@@ -757,7 +757,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
     async def test_direct_scope_is_required_and_substantive_outcomes_cannot_bypass_routing(
         self,
     ) -> None:
-        from tests.agent_context.invocation.execution_fixture import make_group_control as _group_control
+        from tests.agent_context.fixtures.execution_fixture import make_group_control as _group_control
         defaults = json.loads(self.control_workspace.path("config/system_defaults.json").read_text(encoding="utf-8"))
         overrides = json.loads(self.control_workspace.path("config/agent_configs.json").read_text(encoding="utf-8"))
         self.assertEqual(defaults["language"], "KO")

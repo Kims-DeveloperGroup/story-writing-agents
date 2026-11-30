@@ -75,7 +75,7 @@ from tests.lead_fixtures.preparation_data import (
 
 
 from tests.lead_fixtures.specialist_routing import SpecialistRoutingRuntimeCase, ADMISSION_BRIEF as _ADMISSION_BRIEF, ROSTER, _ADOPTION_DIRECTION
-from tests.lead_preparation.test_specialist_advisory_scope import SpecialistAdvisoryScopeCases
+from tests.lead_fixtures.test_specialist_advisory_scope import SpecialistAdvisoryScopeCases
 
 CHARACTER = "core_documents/character_sheets.md"
 _OPENING_PATH = "manuscript/part-01/opening.md"

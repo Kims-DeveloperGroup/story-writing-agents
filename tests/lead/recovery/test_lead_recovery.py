@@ -1042,7 +1042,7 @@ class LeadRecoveryAndAccountingTests(LeadOrchestrationTestCase):
         from story_writing_agents.agent_context.invocation.context_execution import AgentContextService
         from story_writing_agents.agent_context.invocation.provider import context_provider_failure_facts
         from story_writing_agents.lead_schema_groups import LeadGroupPhase
-        from tests.agent_context.invocation.execution_fixture import make_group_control as _group_control
+        from tests.agent_context.fixtures.execution_fixture import make_group_control as _group_control
         original_factory = call_rule_factory.lead_call_contract_factory
         def grouped_factory(*args, **kwargs):
             return replace(original_factory(*args, **kwargs), schema_group_protocol=True)

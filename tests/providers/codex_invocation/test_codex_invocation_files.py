@@ -263,7 +263,7 @@ class CodexInvocationFilesTests(CodexNativeProcessFixture, unittest.IsolatedAsyn
             LeadContractError)
         OrchestrationLeadCallFactory = call_rule_factory.OrchestrationLeadCallFactory
         from tests.provider_wire_fixture import lead_fixture_response, lead_fixture_result
-        from tests.agent_context.invocation.execution_fixture import make_material as _material, make_materials as _materials
+        from tests.agent_context.fixtures.execution_fixture import make_material as _material, make_materials as _materials
 
         service = AgentContextService(self.workspace)
         storage = compose_filesystem_conversation_storage(self.workspace)
