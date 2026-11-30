@@ -1264,10 +1264,12 @@ jobs:
       reused: ${{ steps.plan.outputs.reused }}
       selected: ${{ steps.plan.outputs.selected }}
       selection: ${{ steps.plan.outputs.selection }}
+      attempt: ${{ steps.plan.outputs.attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          submodules: recursive
           ref: ${{ needs.classify.outputs.checkout_sha }}
       - uses: actions/setup-python@v5
         with:
@@ -1293,6 +1295,7 @@ jobs:
             --workflow-id "$WORKFLOW_ID" --approval "$APPROVAL" --origin-run "${ORIGIN_RUN:-0}" \
             --origin-attempt "${ORIGIN_ATTEMPT:-0}" --directory "$RUNNER_TEMP/package-campaign"
           jq '.analysis' "$RUNNER_TEMP/package-campaign/campaign.json" > "$RUNNER_TEMP/test-shard-plan.json"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: test-shard-plan
@@ -1419,25 +1422,33 @@ jobs:
         run: uv sync --locked --all-extras --python "$RUNTIME_TEST_PYTHON_VERSION" --no-progress
       - uses: actions/download-artifact@v4
         with:
-          name: package-campaign-a${{ github.run_attempt }}
+          name: package-campaign-a${{ needs.package-plan.outputs.attempt }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           path: ${{ runner.temp }}/package-plan
       - uses: actions/download-artifact@v4
         if: needs.package-plan.outputs.scheduled != '0'
         with:
-          pattern: package-results-a${{ github.run_attempt }}-*
+          pattern: package-results-a*-*
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           path: ${{ runner.temp }}/package-results
       - uses: actions/download-artifact@v4
         if: needs.package-plan.outputs.reused != '0'
         with:
-          name: package-reused-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/package-results/package-reused-a${{ github.run_attempt }}
+          name: package-reused-a${{ needs.package-plan.outputs.attempt }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/package-results/package-reused-a${{ needs.package-plan.outputs.attempt }}
       - name: Verify selected package results and frozen budget
         env:
           BASE_SHA: ${{ needs.classify.outputs.base_sha }}
+          PLAN_ATTEMPT: ${{ needs.package-plan.outputs.attempt }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           PYTHONPATH=.:src .venv/bin/python .github/scripts/package_shard_workflow.py reconcile \
             --campaign "$RUNNER_TEMP/package-plan/campaign.json" --base "$BASE_SHA" \
-            --attempt "$GITHUB_RUN_ATTEMPT" --results "$RUNNER_TEMP/package-results" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --plan-attempt "$PLAN_ATTEMPT" --run-id "$GITHUB_RUN_ID" --results "$RUNNER_TEMP/package-results" \
             --json "$RUNNER_TEMP/package-reconciled.json"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

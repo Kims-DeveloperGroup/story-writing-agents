@@ -13,7 +13,7 @@ from zipfile import BadZipFile
 
 from package_shard_campaign import prepare, retry, scope_digest
 from package_shard_evidence import (
-    archive_entry, newest_reports, positive_id, select_sources, verify_sources,
+    JOB_PREFIX, archive_entry, newest_reports, positive_id, select_sources, verify_sources,
 )
 from tests.runner.contracts import RunnerError
 from tests.runner.evidence import load_json_object, write_json
@@ -145,6 +145,44 @@ def preparation(args: argparse.Namespace) -> dict:
     }
 
 
+def report_attempts(
+    campaign: dict, packages: list[str], plan_attempt: int, attempt: int, run_id: int,
+) -> dict[str, int]:
+    if plan_attempt < 1 or attempt < plan_attempt:
+        raise RunnerError("invalid package campaign producing attempt")
+    if plan_attempt == attempt or not packages:
+        return dict.fromkeys(packages, attempt)
+    pending = set(packages)
+    producing = {}
+    for number in range(attempt, plan_attempt - 1, -1):
+        jobs = api(
+            f"repos/{campaign['repository']}/actions/runs/{run_id}/attempts/{number}/jobs?per_page=100",
+            collection="jobs",
+        )
+        seen = set()
+        for job in jobs:
+            name = job["name"]
+            package = name.removeprefix(JOB_PREFIX)
+            if not name.startswith(JOB_PREFIX) or package not in packages:
+                continue
+            if package in seen:
+                raise RunnerError(f"duplicate package job in producing attempt: {package}")
+            seen.add(package)
+            if package not in pending:
+                continue
+            if (
+                job.get("run_id") != run_id or job.get("run_attempt") != number
+                or job.get("head_sha") != campaign["head_sha"]
+                or job.get("status") != "completed" or job.get("conclusion") != "success"
+            ):
+                raise RunnerError(f"latest package job is not successful: {package}")
+            producing[package] = number
+            pending.remove(package)
+        if not pending:
+            return producing
+    raise RunnerError("no producing attempt for package reports: " + ", ".join(sorted(pending)))
+
+
 def reconcile(args: argparse.Namespace) -> dict:
     plan = load_json_object(args.campaign)
     campaign = plan["campaign"]
@@ -160,21 +198,22 @@ def reconcile(args: argparse.Namespace) -> dict:
         or git(ROOT, "rev-parse", "HEAD").decode().strip() != campaign["checkout_sha"]
     ):
         raise RunnerError("package reports do not match the current campaign")
-    expected = {f"package-results-a{args.attempt}-{package}" for package in matrix}
-    actual = {entry.name for entry in args.results.iterdir()}
+    producing = report_attempts(campaign, matrix, args.plan_attempt, args.attempt, args.run_id)
+    expected = {f"package-results-a{attempt}-{package}" for package, attempt in producing.items()}
     if reused:
-        expected.add(f"package-reused-a{args.attempt}")
-    if actual != expected:
+        expected.add(f"package-reused-a{args.plan_attempt}")
+    actual = {entry.name for entry in args.results.iterdir()}
+    if not expected.issubset(actual) or (args.plan_attempt == 1 and args.attempt == 1 and actual != expected):
         raise RunnerError("package report directories differ from campaign: " + ", ".join(sorted(expected ^ actual)))
 
     paths = []
     for package in packages:
         if package in reused:
-            path = args.results / f"package-reused-a{args.attempt}" / f"{package}.json"
+            path = args.results / f"package-reused-a{args.plan_attempt}" / f"{package}.json"
             if sha256(path.read_bytes()).hexdigest() != reused[package]:
                 raise RunnerError(f"reused package report changed: {package}")
         else:
-            path = args.results / f"package-results-a{args.attempt}-{package}" / "report.json"
+            path = args.results / f"package-results-a{producing[package]}-{package}" / "report.json"
         paths.append(str(path))
     full = campaign["selection"] == "full"
     result = reconcile_package_reports(paths, packages=packages, full=full)
@@ -202,6 +241,8 @@ def main() -> int:
     final.add_argument("--campaign", required=True)
     final.add_argument("--base", required=True)
     final.add_argument("--attempt", type=int, required=True)
+    final.add_argument("--plan-attempt", type=int, required=True)
+    final.add_argument("--run-id", type=int, required=True)
     final.add_argument("--results", type=Path, required=True)
     final.add_argument("--json", required=True)
     args = parser.parse_args()
