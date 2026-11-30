@@ -66,6 +66,13 @@ writes and resume the same thread after a safe interruption.
 For work covered by the [test impact review](../../../GITHUB_WORKFLOW.md#test-impact-review),
 the root uses the existing packets with `mode = analysis`:
 
+For package impact review, the assigned `test_engineer` follows
+[`$test-shard-impact`](../test-shard-impact/SKILL.md) and uses the same analysis
+artifact as CI. The root includes the test plan, the initial change and execution
+scope, and material scope changes in the working-status report before the
+next related normal run.
+
+
 - Before the first code edit, put the accepted base in `identity` and the
   planned symbol, contract, and fixture changes in `upstream_decisions`.
   In `findings`, map each relevant change through its actual consumers to the

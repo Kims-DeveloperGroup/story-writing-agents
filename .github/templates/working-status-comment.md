@@ -21,6 +21,11 @@ Write the report's prose in the language requested by the authoring task.
 Remove this instructional comment and all placeholders before publication. Preserve all six
 visible headings and their meaning. The optional metadata details block may be omitted when
 it adds no relevant information. Keep material failures, uncertainty, and decisions visible.
+
+For delegated test impact review, include the test engineer's initial plan and reviewed
+change and execution scope under Current status and What remains. Record material scope
+changes, their reasons, and observed results under What works now. Identify reruns and
+reusable evidence under What remains and link the analysis under Evidence links.
 -->
 
 ## Current status
