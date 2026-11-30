@@ -126,6 +126,8 @@ def static_checks(checkout: Path, report: Path, base: str, head: str, *, ci_iden
     before = snapshot(checkout)
     env = test_environment({"ci_identity": ci_identity})
     env.update(BASE_SHA=base, HEAD_SHA=head, PYTHONPATH="src")
+    # The hosted classify job normally provides this for the static job.
+    env.setdefault("TEST_RUN_DEADLINE", str(int(time.time()) + 3600))
     env["PATH"] = str(checkout / ".venv/bin") + os.pathsep + env.get("PATH", "")
     checks = []
     for step in steps:
@@ -231,6 +233,49 @@ def execute_native(spec: dict, *, guest: bool = False) -> int:
     return 2
 
 
+def shard_names(package_campaign: dict | None) -> tuple[str, ...]:
+    if package_campaign is None:
+        return tuple(f"full-{index}" for index in range(1, 6))
+    packages = package_campaign.get("packages")
+    if (not isinstance(packages, list) or not packages
+            or any(not isinstance(package, str) or not re.fullmatch(
+                r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,2}", package) for package in packages)
+            or len(set(packages)) != len(packages)
+            or package_campaign.get("selection") not in ("affected", "full")):
+        raise LocalCIError("invalid package finalization scope")
+    return tuple("package-" + package for package in packages)
+
+
+def finalization_steps(directory: Path, base: str, package_campaign: dict | None):
+    reports = [str(directory / (name + ".json")) for name in shard_names(package_campaign)]
+    if package_campaign is None:
+        return (
+            ("reconcile", ["-m", "tests.runner", "reconcile", *reports,
+                           "--json", str(directory / "full-reconciled.json")]),
+            ("budget", ["-m", "tests.suite_budget", "--base-ref", base,
+                        *[value for path in reports for value in ("--report", path)]]),
+        )
+    full = package_campaign["selection"] == "full"
+    selectors = [value for name in package_campaign["packages"] for value in ("--package", name)]
+    reconcile = ("reconcile-packages", ["-m", "tests.runner", "reconcile-packages",
+                 *selectors, *(["--full"] if full else []),
+                 "--json", str(directory / "package-reconciled.json"), *reports])
+    if not full:
+        return (reconcile,)
+    # The package reconciler enforces the execution budgets and case inventory.
+    # Keep the separate comparison against the base policy and source-line ceiling.
+    check_budget = (
+        "import sys\n"
+        "from tests import suite_budget as budget\n"
+        "current = budget.load_budget()\n"
+        "base = budget.load_base_budget(sys.argv[1])\n"
+        "if base is not None:\n"
+        "    budget.check_monotonic(current, base)\n"
+        "budget.check_source_scope(current)\n"
+    )
+    return (reconcile, ("budget", ["-c", check_budget, base]))
+
+
 def campaign_guest(operation: str, spec: dict) -> dict:
     if sys.version_info[:2] != (3, 11):
         raise LocalCIError("guest campaigns require locked Python 3.11")
@@ -243,22 +288,21 @@ def campaign_guest(operation: str, spec: dict) -> dict:
         path = directory / "static.json"
         code = static_checks(checkout, path, spec["base_sha"], spec["head_sha"], ci_identity=bool(spec.get("ci_identity")))
         return {"exit_code": code, "report": base64.b64encode(path.read_bytes()).decode("ascii")}
-    for name in ("full-1.json", "full-2.json", "full-3.json", "full-4.json", "full-5.json"):
+    package_campaign = spec.get("package_campaign")
+    names = tuple(name + ".json" for name in shard_names(package_campaign))
+    if package_campaign is not None and set(spec["reports"]) != set(names):
+        raise LocalCIError("guest reports differ from the pinned package scope")
+    for name in names:
         with open(directory / name, "xb") as target:
             os.chmod(target.name, 0o600)
             target.write(base64.b64decode(spec["reports"][name], validate=True))
     steps = []
-    for phase, arguments in (
-        ("reconcile", ["-m", "tests.runner", "reconcile", *[str(directory / f"full-{index}.json") for index in range(1, 6)],
-                       "--json", str(directory / "full-reconciled.json")]),
-        ("budget", ["-m", "tests.suite_budget", "--base-ref", spec["base_sha"],
-                    *[value for index in range(1, 6) for value in ("--report", str(directory / f"full-{index}.json"))]]),
-    ):
+    for phase, arguments in finalization_steps(directory, spec["base_sha"], package_campaign):
         command = [str(checkout / ".venv/bin/python"), *arguments]
         completed = subprocess.run(command, cwd=checkout, env=test_environment(spec), capture_output=True, text=True)
         steps.append({"phase": phase, "command": command, "exit_code": completed.returncode,
                       "stdout": completed.stdout, "stderr": completed.stderr})
-    path = directory / "full-reconciled.json"
+    path = directory / ("package-reconciled.json" if package_campaign is not None else "full-reconciled.json")
     return {"steps": steps, "source_valid": before == snapshot(checkout),
             "reconciliation": base64.b64encode(path.read_bytes()).decode("ascii") if path.exists() else None}
 

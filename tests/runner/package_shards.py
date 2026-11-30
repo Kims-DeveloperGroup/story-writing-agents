@@ -22,8 +22,15 @@ INVENTORY = "tests/fixtures/test_budget_v1.json"
 KEY = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,2}")
 GLOBAL_PATHS = {
     CATALOGUE, "pyproject.toml", "uv.lock", "MANIFEST.in", ".gitmodules",
-    "tests/suite_policy.py", "tests/suite_budget.py",
-    ".github/workflows/pr-validation.yml",
+    "tests/suite_policy.py", "tests/suite_budget.py", "TEST_POLICY.md",
+    ".github/workflows/pr-validation.yml", ".github/scripts/package_shard_campaign.py",
+    ".github/scripts/package_shard_evidence.py", ".github/scripts/package_shard_workflow.py",
+}
+VALUE_ASSERTIONS = {
+    "assertEqual", "assertNotEqual", "assertTrue", "assertFalse", "assertIs", "assertIsNot",
+    "assertIsNone", "assertIsNotNone", "assertIn", "assertNotIn", "assertGreater", "assertGreaterEqual",
+    "assertLess", "assertLessEqual", "assertAlmostEqual", "assertNotAlmostEqual", "assertCountEqual",
+    "assertListEqual", "assertTupleEqual", "assertSetEqual", "assertDictEqual", "assertMultiLineEqual",
 }
 
 
@@ -203,19 +210,69 @@ def global_change(path: str) -> bool:
     return path in GLOBAL_PATHS or path.startswith(("tests/runner/", "tests/local_ci", "vendor/"))
 
 
-def imports(root: Path, commit: str, path: str) -> tuple[str, ...] | None:
+def assertion_value(node: ast.expr) -> ast.expr:
+    # Leave lookup strings and expressions that could acquire fixture inputs intact.
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bytes) or (
+            isinstance(node.value, str) and any(mark in node.value for mark in ("/", "\\", "."))
+        ):
+            return node
+        return ast.Constant(value=None)
+    if isinstance(node, ast.Compare):
+        node.left = assertion_value(node.left)
+        node.comparators = [assertion_value(value) for value in node.comparators]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.BoolOp)):
+        values = node.values if isinstance(node, ast.BoolOp) else node.elts
+        values[:] = [assertion_value(value) for value in values]
+    return node
+
+
+def normalize_assertions(node: ast.AST) -> None:
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        return
+    if isinstance(node, ast.Assert):
+        node.test = assertion_value(node.test)
+        if node.msg is not None:
+            node.msg = assertion_value(node.msg)
+        return
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        call = node.value
+        if (
+            isinstance(call.func, ast.Attribute) and call.func.attr in VALUE_ASSERTIONS
+            and isinstance(call.func.value, ast.Name) and call.func.value.id == "self"
+        ):
+            call.args = [assertion_value(value) for value in call.args]
+            for keyword in call.keywords:
+                if keyword.arg == "msg":
+                    keyword.value = assertion_value(keyword.value)
+        return
+    for child in ast.iter_child_nodes(node):
+        normalize_assertions(child)
+
+
+def private_test_shape(
+    root: Path, commit: str, path: str, methods: set[tuple[str, str]],
+) -> tuple[bytes, str] | None:
+    entry = git(root, "--literal-pathspecs", "ls-tree", "-z", commit, "--", path)
+    mode = entry.split(b" ", 1)[0]
+    if mode not in (b"100644", b"100755"):
+        return None
     try:
         module = ast.parse(git(root, "show", f"{commit}:{path}"))
     except (SyntaxError, ValueError):
         return None
-    return tuple(sorted(ast.dump(node) for node in ast.walk(module) if isinstance(node, (
-        ast.Import, ast.ImportFrom,
-    ))))
+    for cls in module.body:
+        if isinstance(cls, ast.ClassDef):
+            for method in cls.body:
+                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and (cls.name, method.name) in methods:
+                    for statement in method.body:
+                        normalize_assertions(statement)
+    return mode, ast.dump(module)
 
 
-def imports_unchanged(root: Path, base: str, checkout: str, path: str) -> bool:
-    prior = imports(root, base, path)
-    return prior is not None and prior == imports(root, checkout, path)
+def private_test_change(root: Path, base: str, checkout: str, path: str, methods: set[tuple[str, str]]) -> bool:
+    prior = private_test_shape(root, base, path, methods)
+    return prior is not None and prior == private_test_shape(root, checkout, path, methods)
 
 
 def plan_shards(base_ref: str, checkout_ref: str, *, root: Path = ROOT) -> dict[str, object]:
@@ -228,10 +285,11 @@ def plan_shards(base_ref: str, checkout_ref: str, *, root: Path = ROOT) -> dict[
         raise RunnerError("validation tree has no package shard catalogue")
     inventory = versioned_inventory(root, checkout)
     assignments = catalogue.cases(inventory)
-    modules = {
-        identifier.rsplit(".", 2)[0].replace(".", "/") + ".py"
-        for ids in assignments.values() for identifier in ids
-    }
+    modules: dict[str, set[tuple[str, str]]] = {}
+    for ids in assignments.values():
+        for identifier in ids:
+            module, cls, method = identifier.rsplit(".", 2)
+            modules.setdefault(module.replace(".", "/") + ".py", set()).add((cls, method))
     direct: set[str] = set()
     review: set[str] = set()
     full: set[str] = set()
@@ -248,7 +306,7 @@ def plan_shards(base_ref: str, checkout_ref: str, *, root: Path = ROOT) -> dict[
             row["status"] == "M" and current and current == previous
             and path in modules
             and PurePosixPath(path).parent.as_posix() == package_path(current)
-            and imports_unchanged(root, base, checkout, path)
+            and private_test_change(root, base, checkout, path, modules[path])
         ):
             review.add(path)
     registered = {identifier for ids in assignments.values() for identifier in ids}
