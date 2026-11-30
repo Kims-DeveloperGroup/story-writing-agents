@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from story_writing_agents.agent_context.group_observation import LeadGroupObservationKind
-from tests.test_provider_schema_spec import check_schema
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 from tests.provider_wire_fixture import assert_phase_guide, selection_plan, FixturePhasePlanError, assert_schema_descriptions, fixture_schema_node
 from dataclasses import replace
 from unittest import mock
@@ -15,7 +15,7 @@ from story_writing_agents.lead_provider_contracts import LeadContractError
 from story_writing_agents.lead_preparation import outcome_decoding
 from story_writing_agents.lead_preparation.response_rules import lead_front_result_contract
 from story_writing_agents.specialist_routing import AuthoringActivity, AuthoringScope
-from tests.test_agent_context_accounting import _shared_context_payload
+from tests.agent_context.payload_fixture import _shared_context_payload
 from tests.lead_fixtures.material_values import (
     expanded_context_payload as _expanded_context_payload,
 )
@@ -25,7 +25,7 @@ from story_writing_agents.agent_context.invocation import context_execution as o
 from story_writing_agents.agent_context.ledger import record_values as owner_record_values
 from story_writing_agents.agent_context.sources import capture_values as owner_capture_values
 from story_writing_agents.agent_context.sources import writing_artifact as owner_writing_artifact
-from tests.agent_context.invocation import execution_fixture as fixture_execution_fixture
+from tests.agent_context.fixtures import execution_fixture as fixture_execution_fixture
 
 
 class ContextExecutionLifecycleTests(fixture_execution_fixture.ContextExecutionTestCase):

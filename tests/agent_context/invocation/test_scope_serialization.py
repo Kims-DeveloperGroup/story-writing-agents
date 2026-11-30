@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from story_writing_agents.agent_context.contracts import planning_inputs as ctx_planning_inputs
 from story_writing_agents.agent_context.invocation import provider as ctx_provider
-from tests.agent_context.invocation import execution_fixture as fixture_execution_fixture
+from tests.agent_context.fixtures import execution_fixture as fixture_execution_fixture
 
 
 class ContextExecutionConcurrencyTests(fixture_execution_fixture.ContextExecutionTestCase):

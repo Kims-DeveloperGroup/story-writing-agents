@@ -10,7 +10,7 @@ from story_writing_agents.agent_context.manifest import ContextAuthorityKind, Co
 from story_writing_agents.agent_context.contracts import call_offers as ctx_call_offers, context_values as ctx_context_values
 from story_writing_agents.agent_context.sources import capture_values as owner_capture_values
 from story_writing_agents.agent_context.sources import registry as owner_registry
-from tests.agent_context.invocation import session_fixture as fixture_session_fixture
+from tests.agent_context.fixtures import session_fixture as fixture_session_fixture
 
 
 class SearchAndAnswerLifecycleTests(unittest.TestCase):

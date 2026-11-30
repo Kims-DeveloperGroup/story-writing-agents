@@ -8,7 +8,7 @@ from story_writing_agents.agent_context.manifest import ContextManifest, Context
 from story_writing_agents.agent_context.contracts import call_offers as ctx_call_offers
 from story_writing_agents.agent_context.invocation import invocation_session as owner_invocation_session
 from story_writing_agents.agent_context.sources import capture_values as owner_capture_values
-from tests.agent_context.invocation import session_fixture as fixture_session_fixture
+from tests.agent_context.fixtures import session_fixture as fixture_session_fixture
 
 
 class HandleAndReadLifecycleTests(unittest.TestCase):

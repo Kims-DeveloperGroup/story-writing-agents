@@ -1,7 +1,7 @@
 from __future__ import annotations
 from story_writing_agents.agent_context.invocation import context_execution as owner_context_execution
 from story_writing_agents.agent_context.invocation import invocation_session as owner_invocation_session
-from tests.agent_context.invocation import session_fixture as fixture_session_fixture
+from tests.agent_context.fixtures import session_fixture as fixture_session_fixture
 import unittest
 import story_writing_agents
 from dataclasses import FrozenInstanceError, fields, replace

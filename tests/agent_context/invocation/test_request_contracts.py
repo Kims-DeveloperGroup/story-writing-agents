@@ -10,7 +10,7 @@ from story_writing_agents.agent_context.contracts import call_offers as ctx_call
 from story_writing_agents.agent_context.invocation import delivery as ctx_delivery, provider as ctx_provider, requests as ctx_requests
 from story_writing_agents.agent_context.invocation import context_execution as owner_context_execution
 from story_writing_agents.agent_context.sources import capture_values as owner_capture_values
-from tests.agent_context.invocation import execution_fixture as fixture_execution_fixture
+from tests.agent_context.fixtures import execution_fixture as fixture_execution_fixture
 
 
 class ContextExecutionValueTests(fixture_execution_fixture.ContextExecutionTestCase):

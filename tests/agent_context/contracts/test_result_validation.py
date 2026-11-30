@@ -8,7 +8,7 @@ from story_writing_agents.structured_output_validation import diagnose_json_text
 from tests.agent_context.contracts.validation_findings_contract import (
     verify_bounded_chunks_preserve_order_and_over_32k_content,
 )
-from tests.test_provider_schema_spec import check_schema
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 
 
 class StructuredOutputValidationTests(unittest.TestCase):
@@ -174,7 +174,7 @@ class StructuredOutputValidationTests(unittest.TestCase):
         self.assertIn("INLINE_NESTING_LIMIT", {r for _path, r in check_schema(nested)})
         from contextlib import redirect_stdout
         from pathlib import Path
-        from tests.test_provider_schema_spec import main
+        from tests.providers.fixtures.test_provider_schema_spec import main
         import io
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

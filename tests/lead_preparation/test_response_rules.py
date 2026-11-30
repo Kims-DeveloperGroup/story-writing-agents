@@ -25,33 +25,7 @@ from tests.lead_preparation.schema_choice_factory_contract import (
 
 
 class SpecialistRoutingTests(unittest.TestCase):
-    @staticmethod
-    def _document_plan_fixture():
-        paths = ("core_documents/global_outline.md", "core_documents/part_outlines.md",
-                 "core_documents/character_sheets.md", "core_documents/narrative_rules.md",
-                 "manuscript/part-03/chapter-03.md")
-        domains = (Domain.PLOT_STRUCTURE, Domain.PLOT_STRUCTURE, Domain.CHARACTER_WORLD,
-                   Domain.TONE_EXECUTION, Domain.TONE_EXECUTION)
-        predecessors = ((), (0,), (0, 1), (0, 1), (0, 1, 2, 3))
-        nodes = tuple(documents.DocumentNodeSpec(
-            node_id=f"node_{index}",
-            target_kind=readiness.AuthoringTarget.MANUSCRIPT if index == 4 else readiness.AuthoringTarget(path),
-            target_path=path,
-            coverage=editorial.EditorialScopeCoverage(editorial.EditorialScope(
-                editorial.EditorialScopeKind.KNOWN, (editorial.EditorialScopeTarget(path),))),
-            book_unit_ids=("chapter-03",),
-            predecessor_node_ids=tuple(f"node_{number}" for number in predecessors[index]),
-            scope_rule=routing.authoring_scope_rules(Activity.DRAFT, Intent.AUTHORING, (domain,),
-                (Contribution(domain, Role.DRAFT_OWNER),), target_paths=(path,)),
-            source_input_ids=("user_input",), required_condition_ids=("user_input",),
-            preservation_conditions=("Preserve Mina's promise to protect her brother — 약속.",),
-            expected_result=f"One exact candidate for {path}")
-            for index, (path, domain) in enumerate(zip(paths, domains)))
-        goal = {"request": "Write chapter 3 while preserving the promise.",
-                "target_paths": [paths[-1], "manuscript/part-04/chapter-04.md"]}
-        return documents.DocumentPlan.create(plan_id="plan_chapters", plan_revision=1,
-            goal_objective_id="objective_chapters", goal_facts_digest=documents.document_value_digest(goal),
-            nodes=nodes, remaining_target_paths=(goal["target_paths"][1],))
+    from tests.lead_fixtures.document_plan_fixture import _document_plan_fixture
 
     def scope(self, **changes):
         values = dict(activity=Activity.DRAFT, target_paths=(), domains=(Domain.PLOT_STRUCTURE,), interpretation="Draft a synthetic causally ordered outline.", task_id="task_a", task_revision=1)
@@ -867,8 +841,8 @@ class SpecialistRoutingTests(unittest.TestCase):
         from story_writing_agents.agent_context.manifest import ContextScope, ContextSubjectKind
         from story_writing_agents.lead_provider_contracts import LeadProviderConstraints
         from story_writing_agents.lead_preparation.call_rule_factory import OrchestrationLeadCallFactory
-        from tests.test_provider_schema_spec import check_schema
-        from tests import test_document_plan_views as document_fixture
+        from tests.providers.fixtures.test_provider_schema_spec import check_schema
+        from tests.lead_fixtures import document_runtime_fixture as document_fixture
         from tests.lead_fixtures import preparation_data, provider_responses
         from story_writing_agents.agents import LEAD_ORCHESTRATOR
         facts = LeadProviderConstraints(input_ids=("user_input",), task_revisions=((task.task_id, task.task_revision),))

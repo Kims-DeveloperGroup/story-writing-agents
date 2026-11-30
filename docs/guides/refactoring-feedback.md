@@ -327,9 +327,9 @@ setup·선행 조건·cleanup 실패를 정책 오류 검출로 대신하지 않
 
 | 변경 소유자 | 첫 선택 |
 | --- | --- |
-| `lead_preparation/premise_preparation.py` | `tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_inventory_does_not_add_unaffected_owners_and_mixed_scope_does` |
+| `lead_preparation/premise_preparation.py` | `tests.lead.specialist_routing.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_inventory_does_not_add_unaffected_owners_and_mixed_scope_does` |
 | `lead_preparation/lead_task_control.py` | `tests.test_lead_orchestration.LeadOutcomeAndProposalTests.test_all_five_outcomes_have_exact_visible_next_actions` |
-| `lead_preparation/specialist_advisory_values.py` | `tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation`와 `tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_provider_free_advisory_confirms_one_specialist_without_synthesis_or_chain` |
+| `lead_preparation/specialist_advisory_values.py` | `tests.lead.specialist_routing.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation`와 `tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_provider_free_advisory_confirms_one_specialist_without_synthesis_or_chain` |
 
 예를 들어 task의 다섯 결과를 바꾸는 편집의 첫 확인은 다음과 같다.
 
@@ -361,11 +361,11 @@ PYTHONPATH=src .venv/bin/python -m tests.runner run \
 
 ```bash
 PYTHONPATH=src python -m tests.runner run \
-  --module tests.lead_preparation.test_specialist_advisory_scope \
+  --module tests.lead_fixtures.test_specialist_advisory_scope \
   --json "$report_dir/advisory-scope.json"
 ```
 
-이 경로의 Case ID는 기존 tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation이다. 정의 위치 이동만으로 전체 suite의 fixture 그룹을 다시 나누거나 관측 시간에 맞춰 weight를 조정하지 않는다. 실제 canonical ID·MRO·launch 순서·원래 weight bytes와 shard ID집합을 함께 확인한다.
+이 경로의 Case ID는 기존 tests.lead.specialist_routing.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation이다. 정의 위치 이동만으로 전체 suite의 fixture 그룹을 다시 나누거나 관측 시간에 맞춰 weight를 조정하지 않는다. 실제 canonical ID·MRO·launch 순서·원래 weight bytes와 shard ID집합을 함께 확인한다.
 
 ### Artifact·작성 목표·terminal 경계의 선택 검증 #1047
 
@@ -377,10 +377,10 @@ PYTHONPATH=src python -m tests.runner run \
 
 | 정의 모듈 | 기존 Case 수 | 책임 |
 | --- | --- | --- |
-| `tests.lead_preparation.test_artifact_candidate_creation` | 2 | Confirm 전후 후보 생성과 검색/읽기 근거 |
-| `tests.lead_preparation.test_artifact_candidate_revisions` | 3 | 충돌·수정·fresh authority·후보 교체 |
-| `tests.lead_preparation.test_artifact_authority_boundaries` | 2 | ordinary discussion과 provider 권한 경계 |
-| `tests.lead_preparation.test_artifact_review_recovery` | 1 | 합성 실패와 재시작의 권한/결과 |
+| `tests.lead_fixtures.test_artifact_candidate_creation` | 2 | Confirm 전후 후보 생성과 검색/읽기 근거 |
+| `tests.lead_fixtures.test_artifact_candidate_revisions` | 3 | 충돌·수정·fresh authority·후보 교체 |
+| `tests.lead_fixtures.test_artifact_authority_boundaries` | 2 | ordinary discussion과 provider 권한 경계 |
+| `tests.lead_fixtures.test_artifact_review_recovery` | 1 | 합성 실패와 재시작의 권한/결과 |
 
 예를 들어 저장소 루트에서 기여자의 canonical runner로 후보 생성의 기존2개 Case를 선택한다.
 
@@ -388,7 +388,7 @@ PYTHONPATH=src python -m tests.runner run \
 report_dir="$(mktemp -d "${TMPDIR:-/tmp}/story-artifact-feedback.XXXXXXXXXX")"
 chmod 700 "$report_dir"
 PYTHONPATH=src .venv/bin/python -m tests.runner run \
-  --module tests.lead_preparation.test_artifact_candidate_creation \
+  --module tests.lead_fixtures.test_artifact_candidate_creation \
   --json "$report_dir/candidate-creation.json"
 ```
 

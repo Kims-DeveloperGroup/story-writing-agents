@@ -22,7 +22,7 @@ validation, provider launch paths, accounting and cleanup remain unchanged.
 
 ## Development guardrail
 
-The stdlib-only `tests/test_provider_schema_spec.py` harness checks final projected output
+The stdlib-only `tests/providers/fixtures/test_provider_schema_spec.py` harness checks final projected output
 against the [OpenAI Structured Outputs supported schemas](https://developers.openai.com/api/docs/guides/structured-outputs).
 It checks object closure and required fields, supported schema constructs, references,
 published limits and an explicitly supported repository regex grammar. Unknown pattern
@@ -33,7 +33,7 @@ specify the complete native regex dialect.
 Run it on a captured final schema:
 
 ```sh
-PYTHONPATH=src python -m tests.test_provider_schema_spec /absolute/path/final-schema.json
+PYTHONPATH=src python -m tests.providers.fixtures.test_provider_schema_spec /absolute/path/final-schema.json
 ```
 
 The JSON report names findings and whether the static profile passed. It never claims

@@ -424,7 +424,7 @@ def visible_outcome(kind: str, message: str = "Visible lead response.", *, recom
             if kind == "question":
                 native["planning_target"] = None
             if grouped:
-                from tests.agent_context.invocation.execution_fixture import make_group_result as _group_result
+                from tests.agent_context.fixtures.execution_fixture import make_group_result as _group_result
                 return _group_result(call, lead_fixture_result(native))
             response_type = {'answer': 'answer', 'question': 'clarification_question', 'critique': 'critique'}[kind]
             outer, inner = offered_fixture_bindings(
