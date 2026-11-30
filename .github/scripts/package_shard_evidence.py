@@ -89,7 +89,10 @@ def checked_artifacts(
         if job.get("conclusion") == "success":
             successful.add(package)
 
-    campaign_name = f"package-campaign-a{attempt}"
+    plan_attempt = source.get("plan_attempt", attempt)
+    if not positive_id(plan_attempt) or plan_attempt > attempt:
+        raise RunnerError("invalid Actions campaign producing attempt")
+    campaign_name = f"package-campaign-a{plan_attempt}"
     prefix = f"package-results-a{attempt}-"
     wanted = {campaign_name, *(prefix + name for name in packages)}
     found: dict[str, dict] = {}
@@ -149,20 +152,20 @@ def select_sources(
 ) -> list[tuple[dict, dict, dict[str, dict | None]]]:
     packages = validate_campaign(campaign, repository)
     sources = []
-    run_ids = set()
+    attempts = set()
     for source in inputs:
-        run_id = source["run"]["id"]
+        key = (source["run"]["id"], source["run"]["run_attempt"])
         original, reports = checked_artifacts(
             source, campaign, packages, repository=repository, repository_id=repository_id,
             workflow_id=workflow_id, origin_run_id=origin_run_id,
         )
-        if run_id in run_ids:
-            raise RunnerError("duplicate source Actions run")
-        run_ids.add(run_id)
+        if key in attempts:
+            raise RunnerError("duplicate source Actions run attempt")
+        attempts.add(key)
         sources.append((source["run"], original, reports))
-    if origin_run_id not in run_ids:
+    if not any(run_id == origin_run_id for run_id, _ in attempts):
         raise RunnerError("original Actions run is absent")
-    return sorted(sources, key=lambda item: item[0]["id"], reverse=True)
+    return sorted(sources, key=lambda item: (item[0]["id"], item[0]["run_attempt"]), reverse=True)
 
 
 def newest_reports(

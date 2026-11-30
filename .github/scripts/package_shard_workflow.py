@@ -6,6 +6,7 @@ import argparse
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -35,7 +36,7 @@ def api(path: str, *, collection: str | None = None):
     return rows
 
 
-def api_source(repository: str, identifier: int, attempt: int) -> dict:
+def api_source(repository: str, identifier: int, attempt: int, artifacts: list[dict] | None = None) -> dict:
     endpoint = f"repos/{repository}/actions/runs/{identifier}"
     run = api(f"{endpoint}/attempts/{attempt}")
     if run["id"] != identifier or run["run_attempt"] != attempt:
@@ -43,7 +44,9 @@ def api_source(repository: str, identifier: int, attempt: int) -> dict:
     return {
         "run": run,
         "jobs": api(f"{endpoint}/attempts/{attempt}/jobs?per_page=100", collection="jobs"),
-        "artifacts": api(f"{endpoint}/artifacts?per_page=100", collection="artifacts"),
+        "artifacts": artifacts if artifacts is not None else api(
+            f"{endpoint}/artifacts?per_page=100", collection="artifacts",
+        ),
     }
 
 
@@ -66,6 +69,41 @@ def validate_checkout(args: argparse.Namespace) -> None:
         args.base, args.head,
     ]:
         raise RunnerError("PR validation checkout has different base or head parents")
+
+
+def producing_campaign(source: dict) -> tuple[int, dict]:
+    requested = source["run"]["run_attempt"]
+    producers = []
+    for artifact in source["artifacts"]:
+        match = re.fullmatch(r"package-campaign-a([1-9][0-9]*)", artifact["name"])
+        if match and int(match[1]) <= requested:
+            producers.append((int(match[1]), artifact))
+    if not producers:
+        raise RunnerError("origin does not have an available campaign artifact")
+    latest = max(attempt for attempt, _ in producers)
+    available = [artifact for attempt, artifact in producers if attempt == latest]
+    if len(available) != 1 or available[0].get("expired") or not positive_id(available[0].get("id")):
+        raise RunnerError("origin does not have one available campaign artifact")
+    return latest, available[0]
+
+
+def campaign_sources(repository: str, source: dict, producing: int) -> list[dict]:
+    current, run_id = source["run"]["run_attempt"], source["run"]["id"]
+    earlier = [
+        api_source(repository, run_id, attempt, source["artifacts"])
+        for attempt in range(producing, current)
+    ]
+    attempts = [*earlier, source]
+    producers = [
+        job for job in attempts[0]["jobs"]
+        if job["name"] == "Plan package validation" and job.get("run_id") == run_id
+        and job.get("run_attempt") == producing and job.get("head_sha") == source["run"]["head_sha"]
+        and job.get("status") == "completed"
+        and job.get("conclusion") == "success"
+    ]
+    if len(producers) != 1:
+        raise RunnerError("cannot confirm the campaign-producing Actions job")
+    return [{**attempt, "plan_attempt": producing} for attempt in attempts]
 
 
 def preparation(args: argparse.Namespace) -> dict:
@@ -96,13 +134,9 @@ def preparation(args: argparse.Namespace) -> dict:
     origin = api_source(args.repository, args.origin_run, args.origin_attempt)
     archives = args.directory / "archives"
     archives.mkdir()
-    matching = [
-        row for row in origin["artifacts"] if row["name"] == f"package-campaign-a{args.origin_attempt}"
-    ]
-    if len(matching) != 1 or matching[0].get("expired") or not positive_id(matching[0].get("id")):
-        raise RunnerError("origin does not have one available campaign artifact")
-    download(args.repository, archives, matching[0]["id"])
-    previous = json.loads(archive_entry(archives, matching[0], "campaign.json"))
+    producing, artifact = producing_campaign(origin)
+    download(args.repository, archives, artifact["id"])
+    previous = json.loads(archive_entry(archives, artifact, "campaign.json"))
     original = previous["campaign"]
     auto = prepare(**identity, mode="auto")
     if original["selection"] == "full":
@@ -127,9 +161,14 @@ def preparation(args: argparse.Namespace) -> dict:
     history = [*history, {"run_id": args.origin_run, "attempt": args.origin_attempt}]
     if len({row["run_id"] for row in history}) != len(history):
         raise RunnerError("duplicate prior package run")
+    prior_sources = []
+    for row in history[:-1]:
+        source = api_source(args.repository, row["run_id"], row["attempt"])
+        source_producer, _ = producing_campaign(source)
+        prior_sources.extend(campaign_sources(args.repository, source, source_producer))
+    prior_sources.extend(campaign_sources(args.repository, origin, producing))
     sources = select_sources(
-        [*[api_source(args.repository, row["run_id"], row["attempt"]) for row in history[:-1]], origin],
-        original, repository=args.repository, repository_id=args.repository_id,
+        prior_sources, original, repository=args.repository, repository_id=args.repository_id,
         workflow_id=args.workflow_id, origin_run_id=args.origin_run,
     )
     required = {artifact["id"] for _, artifact, _ in sources}

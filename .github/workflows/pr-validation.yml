@@ -1445,7 +1445,13 @@ jobs:
           BASE_SHA: ${{ needs.classify.outputs.base_sha }}
           PLAN_ATTEMPT: ${{ needs.package-plan.outputs.attempt }}
           GH_TOKEN: ${{ github.token }}
+          RUNTIME_RESULT: ${{ needs.package-runtime.result }}
+          SCHEDULED: ${{ needs.package-plan.outputs.scheduled }}
         run: |
+          if [[ "$RUNTIME_RESULT" != "success" && ( "$RUNTIME_RESULT" != "skipped" || "$SCHEDULED" != "0" ) ]]; then
+            echo "The runtime matrix did not complete successfully."
+            exit 1
+          fi
           PYTHONPATH=.:src .venv/bin/python .github/scripts/package_shard_workflow.py reconcile \
             --campaign "$RUNNER_TEMP/package-plan/campaign.json" --base "$BASE_SHA" \
             --attempt "$GITHUB_RUN_ATTEMPT" --plan-attempt "$PLAN_ATTEMPT" --run-id "$GITHUB_RUN_ID" --results "$RUNNER_TEMP/package-results" \
