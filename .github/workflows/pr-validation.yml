@@ -1255,6 +1255,8 @@ jobs:
     if: needs.classify.outputs.package_mode != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     permissions:
       contents: read
       actions: read
@@ -1403,6 +1405,8 @@ jobs:
     if: ${{ !cancelled() && needs.package-plan.result == 'success' && needs.package-plan.outputs.selected != '0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     permissions:
       contents: read
       actions: read
