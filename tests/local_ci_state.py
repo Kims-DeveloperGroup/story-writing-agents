@@ -15,7 +15,7 @@ from pathlib import Path
 CAPACITY = 4
 SCHEMA_VERSION = 1
 ARGUMENT_VALUE_OPTIONS = frozenset({
-    "--id", "--module", "--tier", "--shard", "--json", "--slowest",
+    "--id", "--module", "--tier", "--shard", "--package-shard", "--json", "--slowest",
     "--changed-from", "--path", "--scope",
 })
 ACTIVE = {"starting", "running", "cancelling", "quarantined"}

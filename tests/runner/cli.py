@@ -21,6 +21,17 @@ def prepare_selection(args, *, owner_catalogue=None):
     from .contracts import CanonicalInventory, PolicySelection
     from .selection import selected_ids, suite_policy_metadata, validated_values, validate_definition_modules
 
+    package = getattr(args, "package_shard", None)
+    if package is not None:
+        from .package_shards import package_selection
+        if (
+            args.id or args.module or args.tier or args.shard or args.changed_from is not None
+            or args.path or args.scope != "focused"
+        ):
+            raise RunnerError("--package-shard cannot be combined with other selectors")
+        inventory = load_inventory()
+        return inventory, package_selection(inventory, package, run=args.command == "run")
+
     changed = args.changed_from is not None or bool(args.path)
     if args.shard and changed:
         raise RunnerError("--shard cannot be combined with changed-path selectors")
@@ -97,6 +108,7 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--shard", choices=tuple(f"{index}/{suite_policy.SHARD_COUNT}"
                                                     for index in range(1, suite_policy.SHARD_COUNT + 1)),
                              help="one complete partition of the five-shard suite")
+        command.add_argument("--package-shard", help="one registered leaf package")
         command.add_argument("--json")
         if name == "run":
             command.add_argument("--slowest", type=int, default=20)
@@ -107,6 +119,10 @@ def parser() -> argparse.ArgumentParser:
     reconcile.add_argument("reports", nargs=suite_policy.SHARD_COUNT, metavar="REPORT",
                            help="one current report for each of 1/5 through 5/5")
     reconcile.add_argument("--json")
+    plan = commands.add_parser("plan-shards", help="plan package validation for two Git commits")
+    plan.add_argument("--base", required=True)
+    plan.add_argument("--checkout", default="HEAD")
+    plan.add_argument("--json", required=True)
     return parser
 
 
@@ -135,6 +151,10 @@ def admission_arguments(arguments, resolved_changed_from=None):
 def main(argv: Sequence[str] | None = None, *, owner_catalogue=None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == "plan-shards":
+            from .package_shards import plan_shards
+            write_json(args.json, plan_shards(args.base, args.checkout))
+            return 0
         if args.command == "reconcile":
             report = reconcile_reports(args.reports)
             write_reconciliation_human(report, sys.stderr)
