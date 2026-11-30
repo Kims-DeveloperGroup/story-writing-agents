@@ -527,7 +527,7 @@ class ConsensusProjectionTests(unittest.TestCase):
         self.assertNotIn(b"capability", encoded)
         with self.assertRaisesRegex(ValueError, "duplicate fields"):
             deserialize_consensus_workflow(encoded.replace(b'{"events":', b'{"events":[],"events":', 1))
-        golden = (Path(__file__).parent / "fixtures/consensus_compatibility/authoring_v3_c20dc40.json").read_bytes()
+        golden = (Path(__file__).parents[2] / "fixtures/consensus_compatibility/authoring_v3_c20dc40.json").read_bytes()
         self.assertEqual(hashlib.sha256(golden).hexdigest(), "173023d5484c9e85c3ddf2fb2a08bcf3294c85e9a39c0ded51dc4bb96d554d2c")
         with self.assertRaises(ValueError):
             deserialize_consensus_workflow(golden)

@@ -46,7 +46,7 @@ from story_writing_agents.consensus.serialization import serialize_consensus_wor
 
 from tests.consensus.projection_fixture import _phase_decision
 
-from tests.test_consensus_runtime_adapter import _runtime_decision
+from tests.consensus.runtime_integration.test_consensus_runtime_adapter import _runtime_decision
 from tests.helpers import pristine_initialized_workspace
 
 

@@ -936,7 +936,7 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertIs(getattr(canonical_decoder_tests, private), getattr(decoder_definitions, public))
         ids = runner_profile.HOSTED_METHOD_IDS
         self.assertEqual(runner_evidence.manifest(ids)["digest"],
-                         'sha256:6b7a6aee7e6557ef274a6ff18f3205c75132e0b1e043d3f4de11ff075e104a54')
+                         'sha256:2baae19e4d1ad6db48aa011640ed5862e9b2b0a52a3aae95716c6e9788e0896e')
         self.assertEqual((len(ids), len({value.rsplit(".", 1)[0] for value in ids})), (163, 30))
         cases = tuple(SimpleNamespace(id=lambda identifier=value: identifier) for value in (*ids, *runner_profile.HOSTED_MIXED_SERIAL_IDS, "unreviewed.test"))
         canonical = runner_contracts.CanonicalCollection(cases, (*ids, *runner_profile.HOSTED_MIXED_SERIAL_IDS, "unreviewed.test"))
@@ -946,7 +946,7 @@ class SuiteBudgetTests(unittest.TestCase):
                                              (suite_policy.ISOLATED_TEST_ID,))
         serial, scheduled = runner_hosted.hosted_partition(canonical, isolated)
         self.assertEqual((serial.ids, scheduled), ((), (suite_policy.ISOLATED_TEST_ID,)))
-        launch_digest = 'sha256:522c56638a26ec136d74f347449718a87b5e9151329a7eb318f397e379cd9956'
+        launch_digest = 'sha256:dff3b1cb2e340ff2eb4d7ebfc041250daf7b91a376deec3ce66d906f8faad036'
         self.assertEqual(runner_evidence.manifest(runner_profile.hosted_launch_order(ids))["digest"], launch_digest)
         self.assertEqual(runner_profile.hosted_launch_order(ids[::-1]), runner_profile.hosted_launch_order(ids))
         self.assertEqual(runner_profile.hosted_launch_order((ids[-1], ids[0])), (ids[0], ids[-1]))

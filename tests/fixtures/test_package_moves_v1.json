@@ -3,7 +3,7 @@
   "issue": 1202,
   "origin_commit": "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b",
   "original_caps_sha256": "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6",
-  "expected_caps_sha256": "78294731056361d598e79ac59f0401d2f25a8f4add4a34cb39df16fb46fa6e54",
+  "expected_caps_sha256": "064b737e4a99e6c8dbc168bd93969361712f6a917b5fe33d58281b9fb887958f",
   "moves": [
     {
       "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_finish_and_begin_clear_all_transient_stream_state",
@@ -2606,6 +2606,86 @@
       "expected_method_ast_sha256": "126586a0a2a7107b76f0817202fb45557eb48433977755c68aa176f95f7c2384"
     },
     {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "458eaebb0af9c6f77d68caf177fea4f0417416be61fb76b5d13d3de989acfcc4",
+      "expected_method_ast_sha256": "458eaebb0af9c6f77d68caf177fea4f0417416be61fb76b5d13d3de989acfcc4"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+      "subtest_cap": 6,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "28e3da3e34549e6fa8d4af101de63476f1af0c6d2977cd9e6880267246fbda84",
+      "expected_method_ast_sha256": "28e3da3e34549e6fa8d4af101de63476f1af0c6d2977cd9e6880267246fbda84"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+      "subtest_cap": 5,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "127e39e0c909d2bfdb02c0f74beb376305a38f272e86eebfad840b81dbd9dee0",
+      "expected_method_ast_sha256": "127e39e0c909d2bfdb02c0f74beb376305a38f272e86eebfad840b81dbd9dee0"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "fd61fb4df313883c48a59098e8cbc14ace3c7f5f557ebf9854cd43310b24f182",
+      "expected_method_ast_sha256": "fd61fb4df313883c48a59098e8cbc14ace3c7f5f557ebf9854cd43310b24f182"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "5905ec75213d65b8f2884ae0b0563ec2ba3786e13d669d3b64bd622bb1c06b60",
+      "expected_method_ast_sha256": "5905ec75213d65b8f2884ae0b0563ec2ba3786e13d669d3b64bd622bb1c06b60"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "27b828b0dd023a7eb52cd82c21bb9819992d00bf41167b987f406d94b9bebfe4",
+      "expected_method_ast_sha256": "27b828b0dd023a7eb52cd82c21bb9819992d00bf41167b987f406d94b9bebfe4"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "3d1db940ea91220f5b2af5ed160a63edc185252e9c321ac131633c928e1601b1",
+      "expected_method_ast_sha256": "3d1db940ea91220f5b2af5ed160a63edc185252e9c321ac131633c928e1601b1"
+    },
+    {
+      "old_id": "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+      "new_id": "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+      "subtest_cap": 0,
+      "source": "tests/test_artifact_objectives.py",
+      "destination": "tests/artifacts/objectives/test_artifact_objectives.py",
+      "original_file_sha256": "8e9bb4693b50bb054d3c43b7bfc24bdffef198e80f672a358788f67e49251798",
+      "original_method_ast_sha256": "09266a77fd6f6bb502b72ae484465d4b1be966a1d9e1d2ec6076b8bbee615eeb",
+      "expected_method_ast_sha256": "09266a77fd6f6bb502b72ae484465d4b1be966a1d9e1d2ec6076b8bbee615eeb"
+    },
+    {
       "old_id": "tests.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_candidate_codec_is_exact_canonical_and_rejects_every_drift_family",
       "new_id": "tests.artifacts.proposals.test_artifact_proposals.ArtifactCandidateCodecAndBoundaryTests.test_candidate_codec_is_exact_canonical_and_rejects_every_drift_family",
       "subtest_cap": 8,
@@ -4386,6 +4466,316 @@
       "expected_method_ast_sha256": "8e7f74b296aa71d7aae30d00a0a01971c327125e47e0cca695dc62c47ac56a25"
     },
     {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "fb5b3d562799e6a53b3c012ab848bf9f335296f6ff75c77d58d54535e14b58b6",
+      "expected_method_ast_sha256": "fb5b3d562799e6a53b3c012ab848bf9f335296f6ff75c77d58d54535e14b58b6"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "ee22757c7b0d33e3efd9d8038d384aff4599d7cc5c90cba5a1bdc74965887ccb",
+      "expected_method_ast_sha256": "ee22757c7b0d33e3efd9d8038d384aff4599d7cc5c90cba5a1bdc74965887ccb"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "416325155485b15eeb81362d9b8359eb8881287e61122a15b8fe4809854649c6",
+      "expected_method_ast_sha256": "416325155485b15eeb81362d9b8359eb8881287e61122a15b8fe4809854649c6"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+      "subtest_cap": 4,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "331f51e7139436a3df97c638dbede0c5b409d1444d544abc0421e9638f1a16f9",
+      "expected_method_ast_sha256": "331f51e7139436a3df97c638dbede0c5b409d1444d544abc0421e9638f1a16f9"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "b2fa7685e3fccb00ef9565bc869c4758dc2e191dee55c5885f4f848f475afc18",
+      "expected_method_ast_sha256": "b2fa7685e3fccb00ef9565bc869c4758dc2e191dee55c5885f4f848f475afc18"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
+      "subtest_cap": 4,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "346ee12f60cb6562126e1795c7c5ccf864f6036f886ce67d2a7a168d3a5663b8",
+      "expected_method_ast_sha256": "346ee12f60cb6562126e1795c7c5ccf864f6036f886ce67d2a7a168d3a5663b8"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "c0ebb232033fc74541e35162097ad981dd4fc74c8695b7b9bae1195699822534",
+      "expected_method_ast_sha256": "c0ebb232033fc74541e35162097ad981dd4fc74c8695b7b9bae1195699822534"
+    },
+    {
+      "old_id": "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed",
+      "new_id": "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_deadlock_continuation.py",
+      "destination": "tests/consensus/deadlock/test_consensus_deadlock_continuation.py",
+      "original_file_sha256": "bda2c2f3c64d7cead69ea916361a6621278397964c9021acf2f7c9c24bdb3de1",
+      "original_method_ast_sha256": "3448fdc0b1f2b6f31331ab51bdf4ac414913962ab8d65eb68e9c3b91fece6738",
+      "expected_method_ast_sha256": "3448fdc0b1f2b6f31331ab51bdf4ac414913962ab8d65eb68e9c3b91fece6738"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "3963afcfe59f94d416eb73d1f4b03d051c017b2025f5674252ebcf79c8ab3156",
+      "expected_method_ast_sha256": "3963afcfe59f94d416eb73d1f4b03d051c017b2025f5674252ebcf79c8ab3156"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "68c7c525765ed7a46e642569090b0a78de78204191d74961e116d86a8f2eece0",
+      "expected_method_ast_sha256": "68c7c525765ed7a46e642569090b0a78de78204191d74961e116d86a8f2eece0"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "090e0fc0e4c813e7e3482a879480a5adda97b7156fa3d8241635047e6920c2bd",
+      "expected_method_ast_sha256": "090e0fc0e4c813e7e3482a879480a5adda97b7156fa3d8241635047e6920c2bd"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "de6b6ceae4b4fc884e3eae5253335f9623d0fca00c0ab05f4ba8796130b25bef",
+      "expected_method_ast_sha256": "de6b6ceae4b4fc884e3eae5253335f9623d0fca00c0ab05f4ba8796130b25bef"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "5c7a68af74289cd56bd685d681664dc9d729196dfb50769883ba30ca48b9fb4c",
+      "expected_method_ast_sha256": "5c7a68af74289cd56bd685d681664dc9d729196dfb50769883ba30ca48b9fb4c"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
+      "subtest_cap": 2,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "d0799907220d1e9b90b7f0b8ea45972988144b74bcac28c62d73b0daaebf72ed",
+      "expected_method_ast_sha256": "d0799907220d1e9b90b7f0b8ea45972988144b74bcac28c62d73b0daaebf72ed"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "464306d28337a9cc49d4332677fee73e1ed2eb6211b76290b5d765cd52c14afa",
+      "expected_method_ast_sha256": "464306d28337a9cc49d4332677fee73e1ed2eb6211b76290b5d765cd52c14afa"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "6ef996b3c31991ff8930fb7d53660ad6381e84f9dcf0fe41fb2a136566536b4a",
+      "expected_method_ast_sha256": "6ef996b3c31991ff8930fb7d53660ad6381e84f9dcf0fe41fb2a136566536b4a"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
+      "subtest_cap": 2,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "c6783f103e494a289fa02886520b2459b56b31eee261c10ed8227cf44d07f0c8",
+      "expected_method_ast_sha256": "c6783f103e494a289fa02886520b2459b56b31eee261c10ed8227cf44d07f0c8"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "0498a4b7cc18329fdbd194afd9929ba0360a4258180e7e0f013269f629f71282",
+      "expected_method_ast_sha256": "0498a4b7cc18329fdbd194afd9929ba0360a4258180e7e0f013269f629f71282"
+    },
+    {
+      "old_id": "tests.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_event_store.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_event_store.py",
+      "original_file_sha256": "fc31c27caf2639097f3932c0ea600c6283b8579fb456c865b146366f7855d6ff",
+      "original_method_ast_sha256": "99dae3cc17a738aef7fc77da1b9dff032329be5ee3996fb6cf35314a5d70838a",
+      "expected_method_ast_sha256": "99dae3cc17a738aef7fc77da1b9dff032329be5ee3996fb6cf35314a5d70838a"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+      "subtest_cap": 6,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "a5de157f7559260c2550dbebf4034357e210978ca06fc94f78b63123f4b1758f",
+      "expected_method_ast_sha256": "a5de157f7559260c2550dbebf4034357e210978ca06fc94f78b63123f4b1758f"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "1465e0be794cd28bb5246e6965c3e9c9022c49c6592f77b00a2f147f995a7ee3",
+      "expected_method_ast_sha256": "1465e0be794cd28bb5246e6965c3e9c9022c49c6592f77b00a2f147f995a7ee3"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "5dbd39ed846d137eb7559038ab1545cac63219a1d41e44c6f42876562043cc90",
+      "expected_method_ast_sha256": "5dbd39ed846d137eb7559038ab1545cac63219a1d41e44c6f42876562043cc90"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "fc7b609979c8dff40330199ecb835df2f6e3566cb55e153595cbd569a5a7d47b",
+      "expected_method_ast_sha256": "fc7b609979c8dff40330199ecb835df2f6e3566cb55e153595cbd569a5a7d47b"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "3d2db8f2b8a3113ac9d4890006ca89f151b25a446cf478714db3b6be00b7316e",
+      "expected_method_ast_sha256": "3d2db8f2b8a3113ac9d4890006ca89f151b25a446cf478714db3b6be00b7316e"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
+      "subtest_cap": 2,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "d625259f6ad179d43d7d2565449524d9c8d28cb097beeaa20831a3310b5e2a5f",
+      "expected_method_ast_sha256": "d625259f6ad179d43d7d2565449524d9c8d28cb097beeaa20831a3310b5e2a5f"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "e83a0463bdd38354fc25e44478f065222ad2aeb9f565da4280a27c4347edb5ea",
+      "expected_method_ast_sha256": "e83a0463bdd38354fc25e44478f065222ad2aeb9f565da4280a27c4347edb5ea"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "7d3feaa3aa76eeb2794ca64056b81cf84cfae0fb0ab64f75c2178e7870667438",
+      "expected_method_ast_sha256": "7d3feaa3aa76eeb2794ca64056b81cf84cfae0fb0ab64f75c2178e7870667438"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "014aaeaf50e9a060e25e435b3587a178d92a06baf80bc9b32edb30080cd93379",
+      "expected_method_ast_sha256": "014aaeaf50e9a060e25e435b3587a178d92a06baf80bc9b32edb30080cd93379"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "1987aa021e98fff8d6bd270dbaba8a8783f2116a1ece04cf9ea49e4e29ceac36",
+      "expected_method_ast_sha256": "1987aa021e98fff8d6bd270dbaba8a8783f2116a1ece04cf9ea49e4e29ceac36"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "18c5407c2016d56f07cf85911a3ca4a6f79d92768e53321649a0feef0d5dac16",
+      "expected_method_ast_sha256": "18c5407c2016d56f07cf85911a3ca4a6f79d92768e53321649a0feef0d5dac16"
+    },
+    {
+      "old_id": "tests.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result",
+      "new_id": "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_execution.py",
+      "destination": "tests/consensus/execution/test_consensus_execution.py",
+      "original_file_sha256": "a0a24676260336f76a5ba17dcb73934f79b89db66b35cb627082493f1bd05238",
+      "original_method_ast_sha256": "65e6e1a37afd873d30e8b93491a2e03e4382f6562ff23cc9d3ecda001f485597",
+      "expected_method_ast_sha256": "65e6e1a37afd873d30e8b93491a2e03e4382f6562ff23cc9d3ecda001f485597"
+    },
+    {
       "old_id": "tests.test_consensus_material_store.ConsensusMaterialStoreTests.test_candidate_locator_and_cleanup_never_touch_canonical_artifacts",
       "new_id": "tests.consensus.storage.test_consensus_material_store.ConsensusMaterialStoreTests.test_candidate_locator_and_cleanup_never_touch_canonical_artifacts",
       "subtest_cap": 0,
@@ -4494,6 +4884,286 @@
       "original_file_sha256": "201365cfbb64eeefdbd0d22d7aa9b77814503c3a23abd1f4bf4f7be6dafa46ee",
       "original_method_ast_sha256": "accdb34a645c6fe0764f3683788aef97a95e21c5c946236bef5f2e709870de95",
       "expected_method_ast_sha256": "accdb34a645c6fe0764f3683788aef97a95e21c5c946236bef5f2e709870de95"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "0aa1cc2ea7fd9ca9a02d4fba1e0347170cfc2889a875a7c6d7ff1fcb768cb92a",
+      "expected_method_ast_sha256": "0aa1cc2ea7fd9ca9a02d4fba1e0347170cfc2889a875a7c6d7ff1fcb768cb92a"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "98280becf1e53eb30ab50a2f14c25917e925d6cc80c3d1cf3c8be39dc4e23553",
+      "expected_method_ast_sha256": "98280becf1e53eb30ab50a2f14c25917e925d6cc80c3d1cf3c8be39dc4e23553"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "66e4416b0bc757f8c0ac2a022967a24ff57942f9285dc4a891fbe6c272f7f9d9",
+      "expected_method_ast_sha256": "66e4416b0bc757f8c0ac2a022967a24ff57942f9285dc4a891fbe6c272f7f9d9"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+      "subtest_cap": 12,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "308f60541dc2566f9f485231d5d0f121eb46ab5036d843bb5874c0f1423aa0ef",
+      "expected_method_ast_sha256": "308f60541dc2566f9f485231d5d0f121eb46ab5036d843bb5874c0f1423aa0ef"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "9065461e0d0872b805d9e531aa48259b3baee9d83b01d7759c4620e1a7cd241b",
+      "expected_method_ast_sha256": "7e654f15e121f8cfdbedcf8352c6e0615a62202c40de2c648d56efe74f3e1fda"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+      "subtest_cap": 4,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "3030a7c98683243677bd6e08ff841af5530a109c4b5181314e96b81e9bbc1384",
+      "expected_method_ast_sha256": "3030a7c98683243677bd6e08ff841af5530a109c4b5181314e96b81e9bbc1384"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "e54d194c274efc3be0997d56b5035d30948eaee96957004fb2eb6780f8a18307",
+      "expected_method_ast_sha256": "e54d194c274efc3be0997d56b5035d30948eaee96957004fb2eb6780f8a18307"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "f3eed5060e500762b9250810f2f037ed68cf1ca632e9b3a34e11cbe4a074724b",
+      "expected_method_ast_sha256": "f3eed5060e500762b9250810f2f037ed68cf1ca632e9b3a34e11cbe4a074724b"
+    },
+    {
+      "old_id": "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+      "new_id": "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_projection.py",
+      "destination": "tests/consensus/projection/test_consensus_projection.py",
+      "original_file_sha256": "2451b09ddedd664370f2e40a14dc795371e6dbe3ceb8f316d321ed6191df8d90",
+      "original_method_ast_sha256": "33f9354c5172ae1d855f2028522d1a55ec2564d89726436525cf335b3b06d248",
+      "expected_method_ast_sha256": "33f9354c5172ae1d855f2028522d1a55ec2564d89726436525cf335b3b06d248"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "d3c38d1dc4d4980221cc2988c0e68a6b56f64b8c7670f19e4a59d2cc74264cd5",
+      "expected_method_ast_sha256": "d3c38d1dc4d4980221cc2988c0e68a6b56f64b8c7670f19e4a59d2cc74264cd5"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "5e23bc09d238ef1b54d3b7e8374773c4f7a34d5b40e95ad3b133b59781c8b4ad",
+      "expected_method_ast_sha256": "5e23bc09d238ef1b54d3b7e8374773c4f7a34d5b40e95ad3b133b59781c8b4ad"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "71fc1c796859d59604ea5a30a2fe674cedf9a9771faed4a61802af55f2f7d9db",
+      "expected_method_ast_sha256": "71fc1c796859d59604ea5a30a2fe674cedf9a9771faed4a61802af55f2f7d9db"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
+      "subtest_cap": 2,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "529f842b884eacf5f1745fdb72d360c29bc36eb58d2a16238ef1d8e08b9880b8",
+      "expected_method_ast_sha256": "529f842b884eacf5f1745fdb72d360c29bc36eb58d2a16238ef1d8e08b9880b8"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "007ddc3f3c6cbe6cf09be183820282354dec75a838fb30eb470ffffa6e7c1867",
+      "expected_method_ast_sha256": "007ddc3f3c6cbe6cf09be183820282354dec75a838fb30eb470ffffa6e7c1867"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "32e32b9ff19f991efdb4b4515b91e17bff73332b91ac1ff8cd18cfb1f0b5e649",
+      "expected_method_ast_sha256": "32e32b9ff19f991efdb4b4515b91e17bff73332b91ac1ff8cd18cfb1f0b5e649"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+      "subtest_cap": 4,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "eae6eff62bf8f821748aebc6ddd9c16804ee9e3aa874cfb1dc4e54db620c2bff",
+      "expected_method_ast_sha256": "eae6eff62bf8f821748aebc6ddd9c16804ee9e3aa874cfb1dc4e54db620c2bff"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_adapter.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py",
+      "original_file_sha256": "009aa55932db52895edad41e32f0cae6d1f9187d278e30fa39ef48cdc90b3900",
+      "original_method_ast_sha256": "696a5e02b469d6a29da352373435016daff08b337921768ff4ad40057e79d894",
+      "expected_method_ast_sha256": "696a5e02b469d6a29da352373435016daff08b337921768ff4ad40057e79d894"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+      "new_id": "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+      "subtest_cap": 6,
+      "source": "tests/test_consensus_runtime_correlation.py",
+      "destination": "tests/consensus/runtime_correlation/test_consensus_runtime_correlation.py",
+      "original_file_sha256": "085df16e458d895ed93dbc169477fc1c8bb537ba495f432b4b01faee9e478749",
+      "original_method_ast_sha256": "3976b4a80e6959c10457c8ec3f44e3301216c3bd86c3820d7a56342d7bf069f8",
+      "expected_method_ast_sha256": "3976b4a80e6959c10457c8ec3f44e3301216c3bd86c3820d7a56342d7bf069f8"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+      "new_id": "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_correlation.py",
+      "destination": "tests/consensus/runtime_correlation/test_consensus_runtime_correlation.py",
+      "original_file_sha256": "085df16e458d895ed93dbc169477fc1c8bb537ba495f432b4b01faee9e478749",
+      "original_method_ast_sha256": "72dde533e6669055367ffd9526035570c536fba66f9283ef1611307e0401ecce",
+      "expected_method_ast_sha256": "72dde533e6669055367ffd9526035570c536fba66f9283ef1611307e0401ecce"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+      "new_id": "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_runtime_correlation.py",
+      "destination": "tests/consensus/runtime_correlation/test_consensus_runtime_correlation.py",
+      "original_file_sha256": "085df16e458d895ed93dbc169477fc1c8bb537ba495f432b4b01faee9e478749",
+      "original_method_ast_sha256": "8f3bc0cf0b3c315eb22cdf4529471c58d9f9769c451b88bee6d3cea7d659c5ea",
+      "expected_method_ast_sha256": "8f3bc0cf0b3c315eb22cdf4529471c58d9f9769c451b88bee6d3cea7d659c5ea"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+      "new_id": "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+      "subtest_cap": 3,
+      "source": "tests/test_consensus_runtime_correlation.py",
+      "destination": "tests/consensus/runtime_correlation/test_consensus_runtime_correlation.py",
+      "original_file_sha256": "085df16e458d895ed93dbc169477fc1c8bb537ba495f432b4b01faee9e478749",
+      "original_method_ast_sha256": "8f2c58c3ce06cf289e2484e2579818fdd8cb1a82585de6f3020072967156d17a",
+      "expected_method_ast_sha256": "8f2c58c3ce06cf289e2484e2579818fdd8cb1a82585de6f3020072967156d17a"
+    },
+    {
+      "old_id": "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
+      "new_id": "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
+      "subtest_cap": 6,
+      "source": "tests/test_consensus_runtime_correlation.py",
+      "destination": "tests/consensus/runtime_correlation/test_consensus_runtime_correlation.py",
+      "original_file_sha256": "085df16e458d895ed93dbc169477fc1c8bb537ba495f432b4b01faee9e478749",
+      "original_method_ast_sha256": "05f2bc3bcf26941e778cef9b39430a9deb36c7f107a52bc8f3c467a771ae345a",
+      "expected_method_ast_sha256": "05f2bc3bcf26941e778cef9b39430a9deb36c7f107a52bc8f3c467a771ae345a"
+    },
+    {
+      "old_id": "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_story_runtime_bridge.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py",
+      "original_file_sha256": "0b645176f52a62d8a47fbad23a00047dbb611b90e508b7f56ad73f0c18516c69",
+      "original_method_ast_sha256": "ca3b29c84545ef0537a467e13b2bd4fe40ad9f02a1071f4afe76a8e7857e7374",
+      "expected_method_ast_sha256": "ca3b29c84545ef0537a467e13b2bd4fe40ad9f02a1071f4afe76a8e7857e7374"
+    },
+    {
+      "old_id": "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_story_runtime_bridge.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py",
+      "original_file_sha256": "0b645176f52a62d8a47fbad23a00047dbb611b90e508b7f56ad73f0c18516c69",
+      "original_method_ast_sha256": "0ba88b6b2c1b3082553f42a6dfd150df633be5c96f0f38e70c32b647b4da519b",
+      "expected_method_ast_sha256": "0ba88b6b2c1b3082553f42a6dfd150df633be5c96f0f38e70c32b647b4da519b"
+    },
+    {
+      "old_id": "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_story_runtime_bridge.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py",
+      "original_file_sha256": "0b645176f52a62d8a47fbad23a00047dbb611b90e508b7f56ad73f0c18516c69",
+      "original_method_ast_sha256": "2bf37445401e29d2214924a4d149afadda90d92db5d6b75b3c88fcb4e0e0f071",
+      "expected_method_ast_sha256": "2bf37445401e29d2214924a4d149afadda90d92db5d6b75b3c88fcb4e0e0f071"
+    },
+    {
+      "old_id": "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+      "subtest_cap": 6,
+      "source": "tests/test_consensus_story_runtime_bridge.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py",
+      "original_file_sha256": "0b645176f52a62d8a47fbad23a00047dbb611b90e508b7f56ad73f0c18516c69",
+      "original_method_ast_sha256": "2ab7fe2c9bced0516d68df313998b0d03e6d226c740cf84a7ec8c8d1afe18ea3",
+      "expected_method_ast_sha256": "2ab7fe2c9bced0516d68df313998b0d03e6d226c740cf84a7ec8c8d1afe18ea3"
+    },
+    {
+      "old_id": "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+      "subtest_cap": 2,
+      "source": "tests/test_consensus_story_runtime_bridge.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py",
+      "original_file_sha256": "0b645176f52a62d8a47fbad23a00047dbb611b90e508b7f56ad73f0c18516c69",
+      "original_method_ast_sha256": "01cf6ad9ea6dbb3d77012a29b2e9ff11abd83fc8db578b31a840176d4e49b944",
+      "expected_method_ast_sha256": "01cf6ad9ea6dbb3d77012a29b2e9ff11abd83fc8db578b31a840176d4e49b944"
+    },
+    {
+      "old_id": "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider",
+      "new_id": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider",
+      "subtest_cap": 0,
+      "source": "tests/test_consensus_story_runtime_bridge.py",
+      "destination": "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py",
+      "original_file_sha256": "0b645176f52a62d8a47fbad23a00047dbb611b90e508b7f56ad73f0c18516c69",
+      "original_method_ast_sha256": "d69123dd2d0f2c2e56993f72f4992b8c17a9ba4b763b0d199d7fc1b3b4ef4f02",
+      "expected_method_ast_sha256": "d69123dd2d0f2c2e56993f72f4992b8c17a9ba4b763b0d199d7fc1b3b4ef4f02"
     },
     {
       "old_id": "tests.test_conversation_archive.ConversationArchiveSurfaceTests.test_error_hierarchy_and_messages_are_fixed_and_content_free",

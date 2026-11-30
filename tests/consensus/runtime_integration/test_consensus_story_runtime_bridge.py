@@ -49,7 +49,7 @@ from story_writing_agents.writing_artifacts.read_actions import (
     ReferenceReadActionKind,
 )
 
-from tests.test_consensus_runtime_adapter import _runtime_decision
+from tests.consensus.runtime_integration.test_consensus_runtime_adapter import _runtime_decision
 from tests.helpers import initialized_workspace, pristine_initialized_workspace
 from story_writing_agents.runtime_resources import reference_operation_registry as reference_registry
 

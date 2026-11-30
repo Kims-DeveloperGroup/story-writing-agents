@@ -15,7 +15,7 @@
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
@@ -32,11 +32,11 @@
         "src/story_writing_agents/conversations/reducers/narrative_rule_revision_history.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
@@ -52,11 +52,11 @@
         "src/story_writing_agents/narrative_rule_revision.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
@@ -75,7 +75,7 @@
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
@@ -93,12 +93,12 @@
         "src/story_writing_agents/conversations/reducers/synchronization_repair_history.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
@@ -119,7 +119,7 @@
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
@@ -136,11 +136,11 @@
         "src/story_writing_agents/synchronization_repair.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_prewrite_identity_base_and_relationship_drift_are_zero_write",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_request_is_exact_visible_and_free_form_text_has_no_authority"
@@ -1516,30 +1516,30 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_artifact_objectives",
+      "name": "tests.artifacts.objectives.test_artifact_objectives",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_objectives.py"
+        "tests/artifacts/objectives/test_artifact_objectives.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes"
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes"
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes"
       ],
       "depends_on": [
         "artifact.objective-fixture",
@@ -2620,105 +2620,105 @@
       ]
     },
     {
-      "name": "tests.test_consensus_deadlock_continuation",
+      "name": "tests.consensus.deadlock.test_consensus_deadlock_continuation",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_deadlock_continuation.py"
+        "tests/consensus/deadlock/test_consensus_deadlock_continuation.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed"
       ],
       "affected_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed"
       ],
       "depends_on": [
         "consensus.projection-fixture"
       ]
     },
     {
-      "name": "tests.test_consensus_event_store",
+      "name": "tests.consensus.runtime_integration.test_consensus_event_store",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_event_store.py"
+        "tests/consensus/runtime_integration/test_consensus_event_store.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart"
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart"
       ],
       "affected_ids": [
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart"
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart"
       ],
       "depends_on": [
         "consensus.projection-fixture",
-        "tests.test_consensus_runtime_adapter"
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter"
       ]
     },
     {
-      "name": "tests.test_consensus_execution",
+      "name": "tests.consensus.execution.test_consensus_execution",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_execution.py"
+        "tests/consensus/execution/test_consensus_execution.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result"
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result"
       ],
       "affected_ids": [
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result"
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result"
       ],
       "depends_on": [
         "consensus.projection-fixture"
@@ -2759,32 +2759,32 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_consensus_projection",
+      "name": "tests.consensus.projection.test_consensus_projection",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_projection.py"
+        "tests/consensus/projection/test_consensus_projection.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations"
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations"
       ],
       "affected_ids": [
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations"
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations"
       ],
       "depends_on": [
         "consensus.projection-fixture",
@@ -2792,54 +2792,54 @@
       ]
     },
     {
-      "name": "tests.test_consensus_runtime_adapter",
+      "name": "tests.consensus.runtime_integration.test_consensus_runtime_adapter",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_runtime_adapter.py"
+        "tests/consensus/runtime_integration/test_consensus_runtime_adapter.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request"
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request"
       ],
       "affected_ids": [
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request"
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request"
       ],
       "depends_on": [
         "consensus.projection-fixture"
       ]
     },
     {
-      "name": "tests.test_consensus_runtime_correlation",
+      "name": "tests.consensus.runtime_correlation.test_consensus_runtime_correlation",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_runtime_correlation.py"
+        "tests/consensus/runtime_correlation/test_consensus_runtime_correlation.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed"
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed"
       ],
       "affected_ids": [
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed"
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed"
       ],
       "depends_on": [
         "collaboration.reviewed-artifact-fixture",
@@ -2847,30 +2847,30 @@
       ]
     },
     {
-      "name": "tests.test_consensus_story_runtime_bridge",
+      "name": "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_consensus_story_runtime_bridge.py"
+        "tests/consensus/runtime_integration/test_consensus_story_runtime_bridge.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
       ],
       "affected_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
       ],
       "depends_on": [
         "consensus.projection-fixture",
-        "tests.test_consensus_runtime_adapter"
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter"
       ]
     },
     {
@@ -13525,7 +13525,7 @@
         "src/story_writing_agents/runtime_resources"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
         "tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_attached_reference_cancellation_closes_and_releases_for_explicit_retry"
       ],
       "affected_ids": [
@@ -13540,9 +13540,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13586,7 +13586,7 @@
         "src/story_writing_agents/runtime_resources"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_attached_reference_cancellation_closes_and_releases_for_explicit_retry"
       ],
       "affected_ids": [
@@ -13601,9 +13601,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13647,7 +13647,7 @@
         "src/story_writing_agents/runtime_resources"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_atomic_multi_file_apply_has_exact_provenance_and_no_git_effect"
       ],
       "affected_ids": [
@@ -13662,9 +13662,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13719,9 +13719,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13779,9 +13779,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13828,7 +13828,7 @@
       ],
       "focused_ids": [
         "tests.test_codex_backend.CodexBackendTestCase.test_contextual_physical_calls_use_canonical_payload_and_distinct_restartable_thread",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails"
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails"
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
@@ -13842,9 +13842,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13888,7 +13888,7 @@
         "src/story_writing_agents/runtime_resources"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
         "tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated",
         "tests.integration.references.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_construction_and_inspection_do_not_bind_or_call_provider",
         "tests.integration.references.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent"
@@ -13905,9 +13905,9 @@
         "tests.test_codex_backend.CodexBackendTestCase.test_diagnostic_failure_does_not_replace_provider_failure_or_taint",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
@@ -13962,7 +13962,7 @@
         "tests.agent_context.invocation.test_bound_action_frames.CompactWireDecoderTests.test_schema_is_action_only_and_runtime_correlation_is_exact",
         "tests.lead_preparation.test_response_rules.SpecialistRoutingTests.test_formal_planning_question_selected_gen_is_closed_and_owned",
         "tests.lead_preparation.test_response_rules.SpecialistRoutingTests.test_selected_document_revision_frames_and_continuation_are_current",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_revised_artifact_intent_replaces_candidate_in_the_same_step",
         "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_projects_exact_payload_schema_and_no_artifacts",
         "tests.test_interactive_controller.ControllerConversationCommandTests.test_bare_create_prompts_once_and_duplicate_subjects_stay_distinct",
@@ -14466,8 +14466,8 @@
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_request_is_inspectable_and_reject_is_zero_git_mutation"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_atomic_multi_file_apply_has_exact_provenance_and_no_git_effect",
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_exact_commit_uses_user_identity_and_no_remote_or_destructive_git",
@@ -15489,7 +15489,7 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
         "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -15638,7 +15638,7 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
         "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -15790,7 +15790,7 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
         "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -15942,7 +15942,7 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
         "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -16095,7 +16095,7 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
         "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -16288,7 +16288,7 @@
       "depends_on": [
         "context-execution-fixture",
         "tests.test_agent_context_accounting",
-        "tests.test_artifact_objectives",
+        "tests.artifacts.objectives.test_artifact_objectives",
         "tests.test_artifact_proposal_orchestration",
         "tests.test_lead_orchestration"
       ]
@@ -16786,14 +16786,14 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_timeout_escalates_to_kill_when_terminate_is_ignored",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_v2_lifecycle_partitions_threads_and_retains_exact_resume",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_windows_cleanup_launcher_is_syntax_valid_and_selected_portably",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -16926,15 +16926,15 @@
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_result_persistence_failure_cleans_marker_after_provider_completion",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_synthesis_cancellation_preserves_specialist_result_and_never_reruns_it",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_non_string_kind_reports_exact_type_and_common_issues",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_rag_context_is_first_call_only_and_reference_authoritative",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_schema_uses_supported_strict_object_subset",
@@ -17266,14 +17266,14 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_timeout_escalates_to_kill_when_terminate_is_ignored",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_v2_lifecycle_partitions_threads_and_retains_exact_resume",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_windows_cleanup_launcher_is_syntax_valid_and_selected_portably",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -17406,15 +17406,15 @@
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_result_persistence_failure_cleans_marker_after_provider_completion",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_synthesis_cancellation_preserves_specialist_result_and_never_reruns_it",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_non_string_kind_reports_exact_type_and_common_issues",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_rag_context_is_first_call_only_and_reference_authoritative",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_schema_uses_supported_strict_object_subset",
@@ -17750,14 +17750,14 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_timeout_escalates_to_kill_when_terminate_is_ignored",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_v2_lifecycle_partitions_threads_and_retains_exact_resume",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_windows_cleanup_launcher_is_syntax_valid_and_selected_portably",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -17890,15 +17890,15 @@
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_result_persistence_failure_cleans_marker_after_provider_completion",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_synthesis_cancellation_preserves_specialist_result_and_never_reruns_it",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_non_string_kind_reports_exact_type_and_common_issues",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_rag_context_is_first_call_only_and_reference_authoritative",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_schema_uses_supported_strict_object_subset",
@@ -18233,14 +18233,14 @@
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_timeout_escalates_to_kill_when_terminate_is_ignored",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_v2_lifecycle_partitions_threads_and_retains_exact_resume",
         "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_windows_cleanup_launcher_is_syntax_valid_and_selected_portably",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -18373,15 +18373,15 @@
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_result_persistence_failure_cleans_marker_after_provider_completion",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_synthesis_cancellation_preserves_specialist_result_and_never_reruns_it",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_non_string_kind_reports_exact_type_and_common_issues",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_rag_context_is_first_call_only_and_reference_authoritative",
         "tests.test_conversation_retrieval_wire.ConversationRetrievalWireTests.test_retrieval_schema_uses_supported_strict_object_subset",
@@ -18777,15 +18777,15 @@
         "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_provider_result_rejected_failure_payload_round_trips_exactly",
         "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_unicode_is_not_normalized_and_tampered_digest_is_rejected",
         "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_validation_message_correlation_round_trips_and_old_message_decodes",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
         "tests.test_document_plan_views.DocumentPlanViewsTests.test_document_plan_goal_candidate_and_sequential_plot_work_survive_restart",
         "tests.test_historical_material_workflow.HistoricalMaterialWorkflowTests.test_prior_draft_and_rejected_response_remain_input_only_in_new_task",
         "tests.test_lead_artifact_objectives.LeadDefaultBudgetRefusalTests.test_default_grouped_budget_refuses_unfunded_artifact_preparation",
@@ -18880,14 +18880,14 @@
       ],
       "affected_ids": [
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -18934,7 +18934,7 @@
         "lead-fixtures.provider-responses",
         "lead-fixtures.runtime-setup",
         "lead-fixtures.specialist-routing",
-        "tests.test_artifact_objectives"
+        "tests.artifacts.objectives.test_artifact_objectives"
       ]
     },
     {
@@ -19154,7 +19154,7 @@
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_document_plan_views.DocumentPlanViewsTests.test_document_plan_goal_candidate_and_sequential_plot_work_survive_restart",
         "tests.test_lead_editorial_capture.LeadEditorialCaptureTests.test_only_matching_successful_apply_satisfies_objective",
@@ -19172,7 +19172,7 @@
         "tests.test_document_plan_views.DocumentPlanViewsTests.test_document_plan_goal_candidate_and_sequential_plot_work_survive_restart"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.test_document_plan_views.DocumentPlanViewsTests.test_document_plan_goal_candidate_and_sequential_plot_work_survive_restart",
         "tests.test_lead_editorial_capture.LeadEditorialCaptureTests.test_only_matching_successful_apply_satisfies_objective",
@@ -19290,7 +19290,7 @@
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -19323,7 +19323,7 @@
       ],
       "affected_ids": [
         "tests.lead_preparation.test_recommendation_preparation.LeadRecommendationTests.test_artifact_confirm_runs_one_preparation_and_stops_at_exact_review",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -19356,7 +19356,7 @@
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -19387,7 +19387,7 @@
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_draft_task_cannot_skip_current_revision_drafting_via_review_artifact_intent"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_missing_synthesis_message_fails_and_reviewed_restart_has_no_authority",
@@ -19690,30 +19690,30 @@
         "src/story_writing_agents/consensus/provider_reply_mapping.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results"
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results"
       ],
       "affected_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
       ],
       "depends_on": []
     },
@@ -19724,30 +19724,30 @@
         "src/story_writing_agents/consensus/provider_request_policy.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit"
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit"
       ],
       "affected_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
       ],
       "depends_on": []
     },
@@ -19758,30 +19758,30 @@
         "src/story_writing_agents/consensus/authoring_qualification.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails"
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails"
       ],
       "affected_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
       ],
       "depends_on": []
     },
@@ -22925,7 +22925,7 @@
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_collaboration_history_projection.CollaborationHistoryProjectionTests.test_projection_is_deterministic_ordered_typed_and_history_only",
         "tests.conversations.catalog.test_conversation_catalog.ConversationPackageBoundaryTests.test_public_definitions_live_in_their_exact_owner_modules",
         "tests.conversations.catalog.test_conversation_catalog.ConversationPackageBoundaryTests.test_supported_package_exports_are_identity_stable"
@@ -22966,13 +22966,13 @@
         "conversations.event_contracts.story_commits"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_exact_commit_uses_user_identity_and_no_remote_or_destructive_git",
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_request_is_inspectable_and_reject_is_zero_git_mutation"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_application_and_result_persistence_failures_map_safely",
         "tests.test_lead_artifact_application_authority.LeadArtifactApplicationTests.test_atomic_multi_file_apply_has_exact_provenance_and_no_git_effect",
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_exact_commit_uses_user_identity_and_no_remote_or_destructive_git",
@@ -23045,7 +23045,7 @@
       ],
       "affected_ids": [
         "tests.lead_preparation.test_response_rules.SpecialistRoutingTests.test_scope_and_review_basis_codecs_are_closed_and_round_trip",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
         "tests.conversations.catalog.test_conversation_catalog.ConversationPackageBoundaryTests.test_public_definitions_live_in_their_exact_owner_modules",
         "tests.conversations.catalog.test_conversation_catalog.ConversationPackageBoundaryTests.test_supported_package_exports_are_identity_stable"
       ]
@@ -24254,11 +24254,11 @@
         "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_provider_result_rejected_failure_payload_round_trips_exactly",
         "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_unicode_is_not_normalized_and_tampered_digest_is_rejected",
         "tests.collaboration.contracts.test_collaboration_events.CollaborationWireContractTests.test_validation_message_correlation_round_trips_and_old_message_decodes",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed"
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed"
       ],
       "depends_on": [
         "artifact.proposal-fixture"
@@ -24271,17 +24271,17 @@
         "tests/artifacts/objective_fixture.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal"
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal"
       ],
       "affected_ids": [
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
-        "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_history_rejects_foreign_or_changed_origin_predecessor_sources_and_targets",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_intent_variants_and_objective_values_are_closed_and_content_safe",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_objective_history_round_trips_through_filesystem_sqlite_and_archive",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_projection_retains_satisfaction_across_later_apply_commit_cycles",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_question_and_synthesis_sources_preserve_exact_whole_message_digests",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_readable_and_session_context_include_objectives_without_new_records",
+        "tests.artifacts.objectives.test_artifact_objectives.ArtifactObjectiveContractTests.test_v1_objective_wire_round_trips_without_changing_legacy_bytes",
         "tests.test_known_result_finalization.KnownResultBudgetTests.test_unaffordable_continuation_finalizes_exact_result_without_authority",
         "tests.test_lead_orchestration.LeadBudgetFinalizationTests.test_budget_notice_preserves_maximum_utf8_synthesis",
         "tests.test_lead_orchestration.LeadBudgetFinalizationTests.test_initial_budget_rejection_remains_failure",
@@ -24344,68 +24344,68 @@
         "tests/consensus/projection_fixture.py"
       ],
       "focused_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue"
       ],
       "affected_ids": [
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
-        "tests.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
-        "tests.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
-        "tests.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
-        "tests.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
-        "tests.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
-        "tests.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
-        "tests.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
-        "tests.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_active_completed_and_failed_sources_cannot_continue",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_fresh_reaudit_and_finalization_remain_stepwise_and_nonpublishing",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_interruption_and_second_deadlock_never_publish",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_invalid_sources_and_material_fail_before_provider_or_workflow_mutation",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_linked_continuation_has_distinct_identity_and_preserves_source",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_malformed_continuation_contracts_fail_closed",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_resume_in_place_binds_exact_lineage_and_requires_fresh_confirmation",
+        "tests.consensus.deadlock.test_consensus_deadlock_continuation.ConsensusDeadlockContinuationTests.test_revise_is_free_completed_repairs_consume_and_exhaustion_fails_closed",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_all_six_phase_routes_are_exact_and_running_precedes_provider",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_append_uncertainty_never_invokes_early_or_claims_durability",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_audit_validation_details_keep_provider_ordinal_order",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_candidate_phases_deadlock_with_existing_lineage",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_coordinator_events_project_and_deadlock_never_allows_publication",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_invalid_typed_provider_result_keeps_report_without_accepting_result",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_partial_audit_failure_keeps_completed_provider_diagnostics",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_failures_map_to_exact_terminal_states",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_provider_validation_details_survive_phase_receipt_without_authority",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_returned_provider_failure_persists_safe_validation_details",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_tail_request_decision_binding_and_capability_replay_fail_before_callbacks",
+        "tests.consensus.execution.test_consensus_execution.ConsensusExecutionTests.test_three_auditor_conflict_is_preserved_in_terminal_result",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_audit_completion_requires_three_ordered_current_revision_audits",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_confirmation_is_owner_bound_single_use_nonserializable_and_not_reconstructed",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_deadlock_action_is_phase_sensitive_and_preserves_candidate_lineage",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_every_visible_result_state_has_one_safe_next_action",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_handles_serialize_deterministically_without_authority",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_material_locator_factories_accept_only_canonical_candidate_and_artifact_locations",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_next_phase_preparation_preserves_identity_tail_and_revision_rules",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_projection_rejects_stale_free_form_duplicate_and_reordered_history",
+        "tests.consensus.projection.test_consensus_projection.ConsensusProjectionTests.test_request_digest_revision_tail_and_exact_correlations",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_all_six_routes_map_exact_typed_results",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_finalization_handoff_exposes_review_only_lineage",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_provider_trace_survives_consensus_mapping",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_runtime_fallback_maps_draft_failure_and_later_deadlocks",
+        "tests.consensus.runtime_correlation.test_consensus_runtime_correlation.ConsensusRuntimeCorrelationTests.test_synthesis_next_phase_deadlock_and_mismatches_are_fail_closed",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_compare_and_swap_persists_tail_and_rejects_stale_or_bad_sequence",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_concurrent_compare_and_swap_allows_one_winner",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_and_load_round_trip_is_durable",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_create_collision_preserves_existing_bytes",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_load_rejects_foreign_identity_without_mutation",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_prompt_and_artifact_material_handles_round_trip_without_content",
+        "tests.consensus.runtime_integration.test_consensus_event_store.ConsensusEventStoreTests.test_write_failures_are_outcome_unknown_and_not_replayed",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_old_result_event_without_validation_details_still_loads",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_partial_and_complete_audit_reports_round_trip_with_old_events",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_restart_exposes_state_without_replaying_confirmation_or_provider",
+        "tests.consensus.runtime_integration.test_consensus_event_store.DurableConsensusRestartTests.test_validation_details_persist_across_event_store_restart",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_decision_running_and_terminal_append_uncertainty_are_visible",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_interrupt_closes_running_phase_and_deadlock_resume_is_nonpublishing",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_prompt_and_supplied_draft_have_exact_distinct_metadata",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_reject_and_revise_append_terminal_state_without_provider",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_request_next_phase_creates_separate_exact_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_restart_loses_authority_and_cannot_replay_confirmation",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_stale_tail_and_request_mismatch_preserve_fresh_authority",
+        "tests.consensus.runtime_integration.test_consensus_runtime_adapter.ConsensusRuntimeAdapterTests.test_submit_inspect_and_confirm_use_exact_durable_request",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_artifact_input_uses_authorized_reference_read_and_stale_digest_fails",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_continuation_repair_receives_ruling_and_conflicts_and_wrapper_binds_session",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_interrupt_cancels_all_matching_auditors_and_cleans_registry",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_phase_mapping_is_exact_and_finalization_is_read_only",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_prompt_and_supplied_draft_are_execution_authored_before_audit",
+        "tests.consensus.runtime_integration.test_consensus_story_runtime_bridge.ConsensusStoryRuntimeBridgeTests.test_reject_revise_restart_and_session_ownership_fail_before_provider"
       ],
       "depends_on": []
     },
