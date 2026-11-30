@@ -1,6 +1,6 @@
 from __future__ import annotations
 import hashlib
-from tests.test_collaboration_events import editorial, editorial_request
+from tests.collaboration.editorial_fixture import editorial, editorial_request
 import asyncio
 import json
 from dataclasses import asdict, replace

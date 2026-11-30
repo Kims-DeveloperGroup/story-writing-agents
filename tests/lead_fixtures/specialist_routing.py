@@ -29,6 +29,10 @@ ADMISSION_BRIEF = ( "Nora must recover her brother's letter before a public oath
     "Invent supporting dialogue and minor places; leave the ending unresolved." )
 
 ROSTER = (PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST)
+_ADOPTION_DIRECTION = (
+    "Draft three outline scenes from the exact supplied material. "
+    "Preserve its stated motive and limits, without magic. "
+    "You may invent supporting dialogue and minor places; leave the ending unresolved." )
 
 class SpecialistRoutingRuntimeCase(LeadOrchestrationTestCase):
     def _assert_recorded_provider_size_bounds(self, services, *, session_ids=None):

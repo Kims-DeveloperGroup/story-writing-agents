@@ -261,7 +261,7 @@ jobs:
                   core.setFailed("영향 테스트 ID는 중복·빈 줄 없이 한 줄에 하나의 정규 ID여야 합니다.");
                   return;
                 }
-                if (process.env.COMPARE_FEEDBACK_BASELINE === "true" && !ids.includes("tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order")) {
+                if (process.env.COMPARE_FEEDBACK_BASELINE === "true" && !ids.includes("tests.lead.material_codec.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order")) {
                   core.setFailed("피드백 비교에는 기존 codec 사례의 정확한 ID가 필요합니다."); return;
                 }
                 affectedIds = ids.join("\n");
@@ -706,7 +706,7 @@ jobs:
         run: |
           case "$FEEDBACK_WITNESS" in
             codec)
-              witness_ids=('tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order')
+              witness_ids=('tests.lead.material_codec.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order')
               ;;
             source-snapshot)
               witness_ids=(
@@ -715,7 +715,7 @@ jobs:
               )
               ;;
             provider-call-ordinal)
-              witness_ids=('tests.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated')
+              witness_ids=('tests.providers.timeout_recovery.test_provider_timeout_recovery.ProviderTimeoutRecoveryTests.test_failure_closure_write_error_keeps_history_gated')
               ;;
             successor-selection)
               witness_ids=(
@@ -736,7 +736,7 @@ jobs:
         if: inputs.compare_feedback_baseline == true && needs.classify.outputs.affected_only == 'true'
         uses: actions/checkout@v4
         with:
-          ref: 45cf084f0d28eb5926863e90509e5f14bbd3497e
+          ref: 195a70d778dd774e7a479ae98caebb2100a75353
           submodules: recursive
           path: .feedback-baseline
       - name: 같은 환경에서 수정 전 RED와 GREEN 측정
@@ -747,11 +747,26 @@ jobs:
           cmp uv.lock .feedback-baseline/uv.lock
           cmp .gitmodules .feedback-baseline/.gitmodules
           test "$(git ls-tree HEAD vendor/)" = "$(git -C .feedback-baseline ls-tree HEAD vendor/)"
+          "$GITHUB_WORKSPACE/.venv/bin/python" - <<'PYTHON' > "$RUNNER_TEMP/feedback-baseline-selection.txt"
+          import json
+          import os
+          from pathlib import Path
+
+          current = json.loads(Path("tests/fixtures/test_package_moves_v1.json").read_bytes())
+          new_to_old = {row["new_id"]: row["old_id"] for row in current["moves"]}
+          historical = json.loads(Path(".feedback-baseline/tests/fixtures/test_budget_v1.json").read_bytes())
+          known = historical["subtest_caps"]
+          for identifier in os.environ["AFFECTED_IDS"].splitlines():
+              selected = identifier if identifier in known else new_to_old.get(identifier)
+              if selected not in known:
+                  raise SystemExit(f"Historical baseline has no approved counterpart for {identifier!r}")
+              print(selected)
+          PYTHON
           cd .feedback-baseline
           baseline_ids=()
           while IFS= read -r identifier; do
             baseline_ids+=(--id "$identifier")
-          done <<< "$AFFECTED_IDS"
+          done < "$RUNNER_TEMP/feedback-baseline-selection.txt"
           baseline_seconds=$(( TEST_JOB_DEADLINE - $(date +%s) - 450 ))
           if (( baseline_seconds > 3150 )); then baseline_seconds=3150; fi
           if (( baseline_seconds <= 0 )); then exit 124; fi
@@ -1026,7 +1041,7 @@ jobs:
             echo "Insufficient shared time for policy checks and the complete whole-front hour." >&2
             exit 124
           fi
-          timeout --signal=INT --kill-after=30s "${policy_seconds}s" env PYTHONPATH=src .venv/bin/python -m tests.runner run --module tests.test_suite_budget --json "$RUNNER_TEMP/whole-front-policy.json" 2>&1 | tee "$RUNNER_TEMP/whole-front-policy.log"
+          timeout --signal=INT --kill-after=30s "${policy_seconds}s" env PYTHONPATH=src .venv/bin/python -m tests.runner run --module tests.verification.test_suite_budget --json "$RUNNER_TEMP/whole-front-policy.json" 2>&1 | tee "$RUNNER_TEMP/whole-front-policy.log"
           policy_statuses=("${PIPESTATUS[@]}")
           policy_status=${policy_statuses[0]}
           if (( policy_status == 0 && policy_statuses[1] != 0 )); then policy_status=${policy_statuses[1]}; fi

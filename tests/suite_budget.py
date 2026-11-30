@@ -108,6 +108,13 @@ def _feedback_migration(current: dict[str, Any], base: dict[str, Any]) -> bool:
 
 
 def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
+    from tests.package_move_receipt import matches_package_transition
+
+    try:
+        if matches_package_transition(current, base, source_limit=160925):
+            return
+    except ValueError as error:
+        raise BudgetError(str(error)) from error
     time_fields = ("max_sequential_wall_seconds", "max_shard_wall_seconds")
     if (
         current["max_test_source_lines"] > 151431

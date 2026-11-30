@@ -10,7 +10,7 @@ import tests.runner.contracts as contracts
 from .contracts import CanonicalInventory
 
 FRESH_CENSUS_IDS = frozenset({
-    "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
+    "tests.verification.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
 })
 
 
