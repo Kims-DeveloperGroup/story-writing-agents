@@ -2236,7 +2236,9 @@ Case ID 2,544개, 서브테스트 상한 합 8,690개, 5개 shard, 최대 4 work
 테스트 본문은 기존 판단을 유지하며 이동에 필요한 import, 경로와 정규 ID만 연결한다.
 
 실행 말단 패키지의 소유 범위와 공용 입력의 소비자는
-`tests/fixtures/test_package_shards_v1.json`에 등록한다. Whole Front는
-`lead.front`의 단일 사례다. 수집 및 지원 파일의 정확한 이관 한도는
+`tests/fixtures/test_package_shards_v1.json`에 등록한다.
+정규 사례를 수집하지 않는 메서드 정의와 지원 모듈도 소비 패키지 또는 공용 지원 패키지에 둔다.
+`verification`은 기존 예산 검사에서 일부 공용 정의의 위치와 정규 ID를 확인하며 자기 사례만 수집한다.
+Whole Front는 `lead.front`의 단일 사례다. 이관 후 합산한 소스 비용은 **160,920행**이며
 `test_budget_v1.json`과 소스 원장으로 대조한다. 전체 18,000초 및 샤드당 3,600초
 한도는 유지한다.

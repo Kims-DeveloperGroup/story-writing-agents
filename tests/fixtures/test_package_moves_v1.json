@@ -2225,7 +2225,7 @@
       "original_method_ast_sha256": "22c6626511f8fc402844a641b72f54fe14841141737f0fbc4df97d600bc2b18f",
       "expected_method_ast_sha256": "22c6626511f8fc402844a641b72f54fe14841141737f0fbc4df97d600bc2b18f",
       "definition_source": "tests/test_antigravity_response_decoding.py",
-      "definition_destination": "tests/test_antigravity_response_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_response_decoding.py",
       "original_definition_file_sha256": "4cdfe76067a78aff45215e11b264d88348845ed97e2532b16fabc3a31135ea12"
     },
     {
@@ -2238,7 +2238,7 @@
       "original_method_ast_sha256": "20d3c9ad92b104b358cb268d6e04280625ddccc0b04f84c88f9e4256a3501456",
       "expected_method_ast_sha256": "20d3c9ad92b104b358cb268d6e04280625ddccc0b04f84c88f9e4256a3501456",
       "definition_source": "tests/test_antigravity_response_decoding.py",
-      "definition_destination": "tests/test_antigravity_response_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_response_decoding.py",
       "original_definition_file_sha256": "4cdfe76067a78aff45215e11b264d88348845ed97e2532b16fabc3a31135ea12"
     },
     {
@@ -2311,7 +2311,7 @@
       "original_method_ast_sha256": "b3ba71a1b46d8a892f905ea11f9497c5fbcfad91c56e60de304a21c29093a392",
       "expected_method_ast_sha256": "b3ba71a1b46d8a892f905ea11f9497c5fbcfad91c56e60de304a21c29093a392",
       "definition_source": "tests/test_antigravity_response_decoding.py",
-      "definition_destination": "tests/test_antigravity_response_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_response_decoding.py",
       "original_definition_file_sha256": "4cdfe76067a78aff45215e11b264d88348845ed97e2532b16fabc3a31135ea12"
     },
     {
@@ -2394,7 +2394,7 @@
       "original_method_ast_sha256": "67e3a39fd59b95ad69f927eccb253436e92c63e72bcc8f2aabe73a1d5a79da3c",
       "expected_method_ast_sha256": "67e3a39fd59b95ad69f927eccb253436e92c63e72bcc8f2aabe73a1d5a79da3c",
       "definition_source": "tests/test_antigravity_native_output_schema.py",
-      "definition_destination": "tests/test_antigravity_native_output_schema.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_native_output_schema.py",
       "original_definition_file_sha256": "2eb46b1f2883bfe7ec72daa347bd7a4612acd1b7396a6ee044c9d7335f8a60a7"
     },
     {
@@ -2407,7 +2407,7 @@
       "original_method_ast_sha256": "aeff4add77f9f9136245ed8c20de8b2aade5ea6c4450465a7e9bdecd92f0485e",
       "expected_method_ast_sha256": "aeff4add77f9f9136245ed8c20de8b2aade5ea6c4450465a7e9bdecd92f0485e",
       "definition_source": "tests/test_antigravity_native_output_schema.py",
-      "definition_destination": "tests/test_antigravity_native_output_schema.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_native_output_schema.py",
       "original_definition_file_sha256": "2eb46b1f2883bfe7ec72daa347bd7a4612acd1b7396a6ee044c9d7335f8a60a7"
     },
     {
@@ -2420,7 +2420,7 @@
       "original_method_ast_sha256": "c6040989f0125ff22ec2a557c68418722cce0c17670a09ccbc6668ff445cef22",
       "expected_method_ast_sha256": "c6040989f0125ff22ec2a557c68418722cce0c17670a09ccbc6668ff445cef22",
       "definition_source": "tests/test_antigravity_native_output_schema.py",
-      "definition_destination": "tests/test_antigravity_native_output_schema.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_native_output_schema.py",
       "original_definition_file_sha256": "2eb46b1f2883bfe7ec72daa347bd7a4612acd1b7396a6ee044c9d7335f8a60a7"
     },
     {
@@ -2433,7 +2433,7 @@
       "original_method_ast_sha256": "8e67dece8fc2b170bf2a74fd10cca37cdf4c55b6b7a71ceb600d55c60967c2f2",
       "expected_method_ast_sha256": "8e67dece8fc2b170bf2a74fd10cca37cdf4c55b6b7a71ceb600d55c60967c2f2",
       "definition_source": "tests/test_antigravity_native_output_schema.py",
-      "definition_destination": "tests/test_antigravity_native_output_schema.py",
+      "definition_destination": "tests/providers/fixtures/test_antigravity_native_output_schema.py",
       "original_definition_file_sha256": "2eb46b1f2883bfe7ec72daa347bd7a4612acd1b7396a6ee044c9d7335f8a60a7"
     },
     {
@@ -5940,7 +5940,7 @@
       "original_method_ast_sha256": "a08926523142cf47323144991992379c1bf468b7990886bf17ac8133417b854e",
       "expected_method_ast_sha256": "a08926523142cf47323144991992379c1bf468b7990886bf17ac8133417b854e",
       "definition_source": "tests/test_provider_adapter_generations.py",
-      "definition_destination": "tests/test_provider_adapter_generations.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_adapter_generations.py",
       "original_definition_file_sha256": "2ce137772a55c6854a282666b035bb6baa562ffb425bce5fe4e089601a89c08b"
     },
     {
@@ -6023,7 +6023,7 @@
       "original_method_ast_sha256": "9e47b54efb9490f30059aa6e1649cea08d85b71d8cd753d8b7769101bef03747",
       "expected_method_ast_sha256": "9e47b54efb9490f30059aa6e1649cea08d85b71d8cd753d8b7769101bef03747",
       "definition_source": "tests/test_provider_binding_call_lifetime.py",
-      "definition_destination": "tests/test_provider_binding_call_lifetime.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_binding_call_lifetime.py",
       "original_definition_file_sha256": "cd1f9f709d31b360bcfe47b049c625f95db0fd79214d1859ab473fca468ad662"
     },
     {
@@ -6046,7 +6046,7 @@
       "original_method_ast_sha256": "5a6b69e649bfd9decd47986d14230a113256456d4c68ec81099ed068a4ee2140",
       "expected_method_ast_sha256": "5a6b69e649bfd9decd47986d14230a113256456d4c68ec81099ed068a4ee2140",
       "definition_source": "tests/test_codex_event_decoding.py",
-      "definition_destination": "tests/test_codex_event_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_codex_event_decoding.py",
       "original_definition_file_sha256": "da7223d2a19f0eaa294c721bdfbf9b115cadcfb5dd8be5a9c67f13fa6ac3a552"
     },
     {
@@ -6162,7 +6162,7 @@
       "original_method_ast_sha256": "a8f63eb26dde9012bb2d1881da6eaa0476c297bf4946bee365e70d019b3af4c1",
       "expected_method_ast_sha256": "a8f63eb26dde9012bb2d1881da6eaa0476c297bf4946bee365e70d019b3af4c1",
       "definition_source": "tests/test_bound_agent_conversation_contracts.py",
-      "definition_destination": "tests/test_bound_agent_conversation_contracts.py",
+      "definition_destination": "tests/providers/fixtures/test_bound_agent_conversation_contracts.py",
       "original_definition_file_sha256": "6ad1e5731565b7a73061dbf2c79a572efed62aff5a8de0934536b052be711b38"
     },
     {
@@ -6245,7 +6245,7 @@
       "original_method_ast_sha256": "b231dad1694c1e4bc347be020879de0a722b63a576898a5fb46d382669d3eb61",
       "expected_method_ast_sha256": "b231dad1694c1e4bc347be020879de0a722b63a576898a5fb46d382669d3eb61",
       "definition_source": "tests/test_provider_binding_call_lifetime.py",
-      "definition_destination": "tests/test_provider_binding_call_lifetime.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_binding_call_lifetime.py",
       "original_definition_file_sha256": "cd1f9f709d31b360bcfe47b049c625f95db0fd79214d1859ab473fca468ad662"
     },
     {
@@ -6258,7 +6258,7 @@
       "original_method_ast_sha256": "a9a3a259a1a86c8a6a2822d5079ad7405a2971cfa62d1a8ad12f6ec6e9d4741d",
       "expected_method_ast_sha256": "a9a3a259a1a86c8a6a2822d5079ad7405a2971cfa62d1a8ad12f6ec6e9d4741d",
       "definition_source": "tests/test_provider_adapter_generations.py",
-      "definition_destination": "tests/test_provider_adapter_generations.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_adapter_generations.py",
       "original_definition_file_sha256": "2ce137772a55c6854a282666b035bb6baa562ffb425bce5fe4e089601a89c08b"
     },
     {
@@ -6411,7 +6411,7 @@
       "original_method_ast_sha256": "c0cce603bc0b99a406d19b015ecbfb71216e089ae4275978602fc21774367f36",
       "expected_method_ast_sha256": "c0cce603bc0b99a406d19b015ecbfb71216e089ae4275978602fc21774367f36",
       "definition_source": "tests/test_provider_invocation_routing.py",
-      "definition_destination": "tests/test_provider_invocation_routing.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_invocation_routing.py",
       "original_definition_file_sha256": "45895848d939ad5f6ed164da72d9f8a6b663f3d6420a463bb52d79dd5257faed"
     },
     {
@@ -6444,7 +6444,7 @@
       "original_method_ast_sha256": "21a6dccf3e1a2c4c9234fcf50f515cbacb1015a230d0d39edc60fb6015bb4113",
       "expected_method_ast_sha256": "21a6dccf3e1a2c4c9234fcf50f515cbacb1015a230d0d39edc60fb6015bb4113",
       "definition_source": "tests/test_provider_invocation_routing.py",
-      "definition_destination": "tests/test_provider_invocation_routing.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_invocation_routing.py",
       "original_definition_file_sha256": "45895848d939ad5f6ed164da72d9f8a6b663f3d6420a463bb52d79dd5257faed"
     },
     {
@@ -6537,7 +6537,7 @@
       "original_method_ast_sha256": "e0e3685075f746c9bb64e56c28e04f9b9c8aedf40ba79cd0f32cf636ba114e79",
       "expected_method_ast_sha256": "e0e3685075f746c9bb64e56c28e04f9b9c8aedf40ba79cd0f32cf636ba114e79",
       "definition_source": "tests/test_provider_binding_call_lifetime.py",
-      "definition_destination": "tests/test_provider_binding_call_lifetime.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_binding_call_lifetime.py",
       "original_definition_file_sha256": "cd1f9f709d31b360bcfe47b049c625f95db0fd79214d1859ab473fca468ad662"
     },
     {
@@ -6560,7 +6560,7 @@
       "original_method_ast_sha256": "a50969fcad5b9575791ec88b0bd5e37fd7ae65e100595c6441b3f33dca97a23d",
       "expected_method_ast_sha256": "a50969fcad5b9575791ec88b0bd5e37fd7ae65e100595c6441b3f33dca97a23d",
       "definition_source": "tests/test_backend_reply_decoding.py",
-      "definition_destination": "tests/test_backend_reply_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_backend_reply_decoding.py",
       "original_definition_file_sha256": "2c61fa285850e67a008313ca29f032e027a7213a67fd915b4a1b34525f9446d4"
     },
     {
@@ -6613,7 +6613,7 @@
       "original_method_ast_sha256": "a580759c8b787619d3d09ee13eb346d6732099d9d907885589ea13ecab0e2089",
       "expected_method_ast_sha256": "a580759c8b787619d3d09ee13eb346d6732099d9d907885589ea13ecab0e2089",
       "definition_source": "tests/test_backend_reply_decoding.py",
-      "definition_destination": "tests/test_backend_reply_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_backend_reply_decoding.py",
       "original_definition_file_sha256": "2c61fa285850e67a008313ca29f032e027a7213a67fd915b4a1b34525f9446d4"
     },
     {
@@ -6636,7 +6636,7 @@
       "original_method_ast_sha256": "3983d811a24d3c00e72b6edc19f5f5c0347ddc9de6e678fabcdade155383fba2",
       "expected_method_ast_sha256": "3983d811a24d3c00e72b6edc19f5f5c0347ddc9de6e678fabcdade155383fba2",
       "definition_source": "tests/test_bound_agent_conversation_contracts.py",
-      "definition_destination": "tests/test_bound_agent_conversation_contracts.py",
+      "definition_destination": "tests/providers/fixtures/test_bound_agent_conversation_contracts.py",
       "original_definition_file_sha256": "6ad1e5731565b7a73061dbf2c79a572efed62aff5a8de0934536b052be711b38"
     },
     {
@@ -6669,7 +6669,7 @@
       "original_method_ast_sha256": "dde40847933cc73bfead46fd7eadf67a5d6a1038c3fe59288fbd7c3030b20fc9",
       "expected_method_ast_sha256": "dde40847933cc73bfead46fd7eadf67a5d6a1038c3fe59288fbd7c3030b20fc9",
       "definition_source": "tests/test_backend_reply_decoding.py",
-      "definition_destination": "tests/test_backend_reply_decoding.py",
+      "definition_destination": "tests/providers/fixtures/test_backend_reply_decoding.py",
       "original_definition_file_sha256": "2c61fa285850e67a008313ca29f032e027a7213a67fd915b4a1b34525f9446d4"
     },
     {
@@ -6702,7 +6702,7 @@
       "original_method_ast_sha256": "9f432a67360c836f024f14267898824fd9e01db3dd169e3e5b77c40514127871",
       "expected_method_ast_sha256": "9f432a67360c836f024f14267898824fd9e01db3dd169e3e5b77c40514127871",
       "definition_source": "tests/test_provider_binding_call_lifetime.py",
-      "definition_destination": "tests/test_provider_binding_call_lifetime.py",
+      "definition_destination": "tests/providers/fixtures/test_provider_binding_call_lifetime.py",
       "original_definition_file_sha256": "cd1f9f709d31b360bcfe47b049c625f95db0fd79214d1859ab473fca468ad662"
     },
     {
@@ -20348,7 +20348,7 @@
       "original_method_ast_sha256": "9b5f903df73d1a0db3f1ab86aeb417e23f73d57f6370a6a0b2f1cfa151d66a51",
       "expected_method_ast_sha256": "9b5f903df73d1a0db3f1ab86aeb417e23f73d57f6370a6a0b2f1cfa151d66a51",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20361,7 +20361,7 @@
       "original_method_ast_sha256": "ae8920126252ca742eeff30c887dc007811f04371a2d62148c376a2e4b904b2e",
       "expected_method_ast_sha256": "ae8920126252ca742eeff30c887dc007811f04371a2d62148c376a2e4b904b2e",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20374,7 +20374,7 @@
       "original_method_ast_sha256": "b575ee085d094910f21da56b4e96e4e9565287fae14ec87255955c18247f16ed",
       "expected_method_ast_sha256": "b575ee085d094910f21da56b4e96e4e9565287fae14ec87255955c18247f16ed",
       "definition_source": "tests/test_backend_diagnostic_events.py",
-      "definition_destination": "tests/test_backend_diagnostic_events.py",
+      "definition_destination": "tests/workspace/session_lifecycle/test_backend_diagnostic_events.py",
       "original_definition_file_sha256": "4789bcbd6ed8273df784795502f4336c441bdfc4a6fe0000e25d3ebdaedb2152"
     },
     {
@@ -20387,7 +20387,7 @@
       "original_method_ast_sha256": "4c0e8e449421250063f135aaf3d8be6fee8905b89aff5de8d8fb36a7948ace17",
       "expected_method_ast_sha256": "4c0e8e449421250063f135aaf3d8be6fee8905b89aff5de8d8fb36a7948ace17",
       "definition_source": "tests/test_backend_shutdown_resources.py",
-      "definition_destination": "tests/test_backend_shutdown_resources.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_backend_shutdown_resources.py",
       "original_definition_file_sha256": "99334a8dbcc51aac82470aada9cd2dd481803467438456894e937fbca0446e9e"
     },
     {
@@ -20400,7 +20400,7 @@
       "original_method_ast_sha256": "025e6c864a1e75da181f87d961e2750061ab8d8a67748aabbf9efd5a9cb04d9b",
       "expected_method_ast_sha256": "025e6c864a1e75da181f87d961e2750061ab8d8a67748aabbf9efd5a9cb04d9b",
       "definition_source": "tests/test_backend_shutdown_resources.py",
-      "definition_destination": "tests/test_backend_shutdown_resources.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_backend_shutdown_resources.py",
       "original_definition_file_sha256": "99334a8dbcc51aac82470aada9cd2dd481803467438456894e937fbca0446e9e"
     },
     {
@@ -20413,7 +20413,7 @@
       "original_method_ast_sha256": "f434b5a6b5d79066bde061991f8aeaf9639f1fb775ba7b47e0528f17832d2f91",
       "expected_method_ast_sha256": "f434b5a6b5d79066bde061991f8aeaf9639f1fb775ba7b47e0528f17832d2f91",
       "definition_source": "tests/test_backend_shutdown_resources.py",
-      "definition_destination": "tests/test_backend_shutdown_resources.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_backend_shutdown_resources.py",
       "original_definition_file_sha256": "99334a8dbcc51aac82470aada9cd2dd481803467438456894e937fbca0446e9e"
     },
     {
@@ -20436,7 +20436,7 @@
       "original_method_ast_sha256": "b52fdd6f888f4745429b6bda265f94b1be28545341d6bc29bea93a75f4903555",
       "expected_method_ast_sha256": "b52fdd6f888f4745429b6bda265f94b1be28545341d6bc29bea93a75f4903555",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20459,7 +20459,7 @@
       "original_method_ast_sha256": "c4bd608efc9e51ac862e332d3dbc5eb6c1b7a979a15ed08c98718867876272ce",
       "expected_method_ast_sha256": "c4bd608efc9e51ac862e332d3dbc5eb6c1b7a979a15ed08c98718867876272ce",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20472,7 +20472,7 @@
       "original_method_ast_sha256": "6eacd4c27cda5f34066d3b253e063c07160918586b2021f18e8e56117015d231",
       "expected_method_ast_sha256": "6eacd4c27cda5f34066d3b253e063c07160918586b2021f18e8e56117015d231",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20505,7 +20505,7 @@
       "original_method_ast_sha256": "9e44a3d65ce110a6ea47408274c53de4cc1646b7cdf156afaed524d25526bd7b",
       "expected_method_ast_sha256": "9e44a3d65ce110a6ea47408274c53de4cc1646b7cdf156afaed524d25526bd7b",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20518,7 +20518,7 @@
       "original_method_ast_sha256": "8a783a88f30a2ed1f45642d7a69e796bb13fcd69cf9f3facb1a093fb228ab8d4",
       "expected_method_ast_sha256": "8a783a88f30a2ed1f45642d7a69e796bb13fcd69cf9f3facb1a093fb228ab8d4",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20531,7 +20531,7 @@
       "original_method_ast_sha256": "b6714d24b7553e19ec2cabd8a9bd8c6a116bb70dbebf164933b405486c9e1cbe",
       "expected_method_ast_sha256": "b6714d24b7553e19ec2cabd8a9bd8c6a116bb70dbebf164933b405486c9e1cbe",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -20554,7 +20554,7 @@
       "original_method_ast_sha256": "5e2d89d5beca6d2f2715fef5cff7895cb05bfbde89808a7951f3ec7d7d4eb296",
       "expected_method_ast_sha256": "5e2d89d5beca6d2f2715fef5cff7895cb05bfbde89808a7951f3ec7d7d4eb296",
       "definition_source": "tests/test_provider_session_lifecycle_operations.py",
-      "definition_destination": "tests/test_provider_session_lifecycle_operations.py",
+      "definition_destination": "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py",
       "original_definition_file_sha256": "e21b0ccb390c879c7dc7f649918ae4060a8225baf2a2f133b1054b968e252bc6"
     },
     {
@@ -22247,7 +22247,7 @@
       "destination": "tests/verification/test_suite_budget.py",
       "original_file_sha256": "74bb418803021de86e937338d4d617c8e48c68666f6f1d3bc3457cc86baeba39",
       "original_method_ast_sha256": "2c9752ca50efbbb48715c87e9e691a4265253449ae51440f81d89fd8e25e850a",
-      "expected_method_ast_sha256": "9b418fdfdd0f5a4af0ad1c55139eee11f653e9ec70effd47a25c633e8828f24b"
+      "expected_method_ast_sha256": "30f53d2748738741bbef19b0cac615f4ed6ac78ebe41ef042a535710d80436ae"
     },
     {
       "old_id": "tests.test_suite_budget.SuiteBudgetTests.test_runner_counts_successful_subtests_in_parent_record",
@@ -22489,7 +22489,7 @@
       "original_method_ast_sha256": "2908ee86610ce988c0adabd63ebfaf47642f3f793858d6035b5e390fac2b05c1",
       "expected_method_ast_sha256": "2908ee86610ce988c0adabd63ebfaf47642f3f793858d6035b5e390fac2b05c1",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22502,7 +22502,7 @@
       "original_method_ast_sha256": "efa2e0b67ad0073b956e13de0f7fbb6b3e8bed13341738f4b0e609d6cdb87d76",
       "expected_method_ast_sha256": "efa2e0b67ad0073b956e13de0f7fbb6b3e8bed13341738f4b0e609d6cdb87d76",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22515,7 +22515,7 @@
       "original_method_ast_sha256": "c904f176dc110f3adeea0ecb8d865257e53e2788adc86cbd0ebb8dfd53102789",
       "expected_method_ast_sha256": "c904f176dc110f3adeea0ecb8d865257e53e2788adc86cbd0ebb8dfd53102789",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22556,9 +22556,9 @@
       "destination": "tests/workspace/config/test_workspace_and_config.py",
       "original_file_sha256": "8a4f86a68ce9aa805b06029ef2448935f6d19edd5d7a16953ad97e354f42cd16",
       "original_method_ast_sha256": "477112bdb4c598d803e60e64a0335d23dbb99c23fabf10af22222048633906a3",
-      "expected_method_ast_sha256": "477112bdb4c598d803e60e64a0335d23dbb99c23fabf10af22222048633906a3",
+      "expected_method_ast_sha256": "47346b90b5d49b60af142d5ff2795711a6ced0b64855bd91c020e6105106a8df",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22571,7 +22571,7 @@
       "original_method_ast_sha256": "109c22fad978044c00ce78bfb84afef1535fa7832aee390e7e73385b64af29a8",
       "expected_method_ast_sha256": "109c22fad978044c00ce78bfb84afef1535fa7832aee390e7e73385b64af29a8",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22584,7 +22584,7 @@
       "original_method_ast_sha256": "bbaf532cec30293599f47a399164273689ca1cb60d9901b26b9a2ac0a9165cea",
       "expected_method_ast_sha256": "bbaf532cec30293599f47a399164273689ca1cb60d9901b26b9a2ac0a9165cea",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22597,7 +22597,7 @@
       "original_method_ast_sha256": "eab1461a603216c5f1c2c9cccc395b96fa4d909c3407d46e3670e668df3cbbf4",
       "expected_method_ast_sha256": "eab1461a603216c5f1c2c9cccc395b96fa4d909c3407d46e3670e668df3cbbf4",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22610,7 +22610,7 @@
       "original_method_ast_sha256": "0fc61e15e263d4987910068cdcae96d148428e0cabb2d39ca756996d479f21a6",
       "expected_method_ast_sha256": "0fc61e15e263d4987910068cdcae96d148428e0cabb2d39ca756996d479f21a6",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22623,7 +22623,7 @@
       "original_method_ast_sha256": "383c25abb48d1d68f215206bf577b2891156e406f610d118a7cb35636d0fd9d2",
       "expected_method_ast_sha256": "383c25abb48d1d68f215206bf577b2891156e406f610d118a7cb35636d0fd9d2",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -22636,7 +22636,7 @@
       "original_method_ast_sha256": "93eee0a1be39cbae24d4ed5b7a6bbcea914b6f6e790cdc233045a9974bf80781",
       "expected_method_ast_sha256": "93eee0a1be39cbae24d4ed5b7a6bbcea914b6f6e790cdc233045a9974bf80781",
       "definition_source": "tests/test_workspace_records.py",
-      "definition_destination": "tests/test_workspace_records.py",
+      "definition_destination": "tests/workspace/config/test_workspace_records.py",
       "original_definition_file_sha256": "4648db9ad03db13eb71fafa35ff52d2e652fb092b25ab3e87b472f9eabba030b"
     },
     {
@@ -23457,7 +23457,10 @@
       "destination": "tests/lead/outcomes/test_lead_outcomes.py",
       "original_file_sha256": "c7401c92151d3c65022c676858808162415dd4f75c836d65a969c75feba75bd2",
       "original_method_ast_sha256": "9d62779f4b315464f98c7e68fbe855659eb571dda4b38d4153926c02beae9084",
-      "expected_method_ast_sha256": "9d62779f4b315464f98c7e68fbe855659eb571dda4b38d4153926c02beae9084"
+      "expected_method_ast_sha256": "9d62779f4b315464f98c7e68fbe855659eb571dda4b38d4153926c02beae9084",
+      "definition_source": "tests/lead_preparation/test_ordinary_turn_outcomes.py",
+      "definition_destination": "tests/lead_fixtures/test_ordinary_turn_outcomes.py",
+      "original_definition_file_sha256": "ccd8033a150bfa00edceefd6bad829dd5c48119c38594b298a8fb60880557eef"
     },
     {
       "old_id": "tests.test_lead_orchestration.LeadOutcomeAndProposalTests.test_direct_scope_is_required_and_substantive_outcomes_cannot_bypass_routing",
@@ -23487,7 +23490,7 @@
       "destination": "tests/lead/front/test_whole_front.py",
       "original_file_sha256": "c7401c92151d3c65022c676858808162415dd4f75c836d65a969c75feba75bd2",
       "original_method_ast_sha256": "6dd13afe8423cd767851d9312343b8aad2a6b547c564fb8420cac9dcd2163ebd",
-      "expected_method_ast_sha256": "6dd13afe8423cd767851d9312343b8aad2a6b547c564fb8420cac9dcd2163ebd"
+      "expected_method_ast_sha256": "d4a3bcf4d3520aa6dde28425fabe5ef0020285f87cb9ad69568080d632d763b1"
     },
     {
       "old_id": "tests.test_lead_orchestration.LeadOutcomeAndProposalTests.test_front_schema_rejection_is_repaired_once",

@@ -17,7 +17,7 @@ def verify_formal_planning_question_selected_gen_is_closed_and_owned(self):
     from story_writing_agents.lead_preparation.call_rule_factory import OrchestrationLeadCallFactory
     from story_writing_agents.lead_preparation.response_rules import lead_front_result_contract
     from tests.agent_context.fixtures.execution_fixture import make_group_control as _group_control
-    from tests.test_provider_schema_spec import check_schema
+    from tests.providers.fixtures.test_provider_schema_spec import check_schema
     from tests.lead_fixtures import document_runtime_fixture as document_fixture
     from story_writing_agents.agents import LEAD_ORCHESTRATOR
     facts = LeadProviderConstraints(input_ids=("user_input",), task_revisions=((task.task_id, task.task_revision),))

@@ -23,7 +23,7 @@ from story_writing_agents.writing_artifacts.repository import WritingArtifactRep
 from story_writing_agents.provider_adapter import ProviderInvocationError, ProviderResult
 from story_writing_agents.structured_output_validation import codex_native_schema
 
-from tests.test_provider_schema_spec import check_schema
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 from tests.lead_fixtures.preparation_data import exploration_native_contract as _exploration_native_contract, exploration_outcome as _exploration_outcome, premise_native_contract as _premise_native_contract
 from tests.provider_wire_fixture import assert_guidance
 from tests.helpers import all_manuscripts, core_snapshot

@@ -69,7 +69,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                             and sizer.__code__.co_name == 'encoded_size'
                             and sizer.__globals__ is SchemaRules.provider_schema_value.__globals__
                             and any(sizer.__code__ is item for item in trace.tb_frame.f_code.co_consts)):
-                        from tests.test_provider_schema_spec import check_schema
+                        from tests.providers.fixtures.test_provider_schema_spec import check_schema
                         schema_metrics = (sizer(schema_root), rules.maximum_bytes, tuple(sorted({rule for _, rule in check_schema(schema_root)})[:32]))
                 front_failures.append((type(error).__module__, type(error).__name__, code, frames, schema_metrics))
                 raise
@@ -81,7 +81,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
         def plain(value):
             if isinstance(value, Mapping): return {key: plain(item) for key, item in value.items()}
             return [plain(item) for item in value] if type(value) in (tuple, list) else value
-        from tests.test_provider_schema_spec import check_schema
+        from tests.providers.fixtures.test_provider_schema_spec import check_schema
         from collections import Counter
         from types import SimpleNamespace
         from story_writing_agents.lead_provider_contracts import LeadResultContractOwner

@@ -52,9 +52,9 @@ from tests.provider_session_lifecycle_artifacts_fixture import (
     _artifact_snapshot,
     _manifest_relative,
 )
-from tests.test_backend_diagnostic_events import BackendDiagnosticEventCases
-from tests.test_backend_shutdown_resources import BackendShutdownResourceCases
-from tests.test_provider_session_lifecycle_operations import ProviderSessionLifecycleOperationCases
+from tests.workspace.session_lifecycle.test_backend_diagnostic_events import BackendDiagnosticEventCases
+from tests.workspace.lifecycle_fixtures.test_backend_shutdown_resources import BackendShutdownResourceCases
+from tests.workspace.lifecycle_fixtures.test_provider_session_lifecycle_operations import ProviderSessionLifecycleOperationCases
 
 
 _ACCESS_GUARD = f"{_SESSION_DIRECTORY}/.access-claims.lock"

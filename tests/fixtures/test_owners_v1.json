@@ -995,7 +995,7 @@
         "agent-context.payload-fixture",
         "tests.antigravity-native-output-schema-literal",
         "tests.antigravity_adapter_fixture",
-        "tests.test_antigravity_native_output_schema"
+        "tests.providers.fixtures.test_antigravity_native_output_schema"
       ]
     },
     {
@@ -1005,7 +1005,7 @@
         "tests/providers/antigravity_adapter/test_antigravity_adapter.py"
       ],
       "depends_on": [
-        "tests.test_antigravity_response_decoding"
+        "tests.providers.fixtures.test_antigravity_response_decoding"
       ],
       "focused_ids": [
         "tests.providers.antigravity_adapter.test_antigravity_adapter.AntigravityAdapterTests.test_identifier_and_json_failures_are_fixed_and_confidential",
@@ -2195,9 +2195,9 @@
         "tests.adapter-generation-definitions",
         "tests.binding-call-lifetime-definitions",
         "tests.bound_context_provider_cases",
-        "tests.test_backend_reply_decoding",
-        "tests.test_bound_agent_conversation_contracts",
-        "tests.test_provider_invocation_routing"
+        "tests.providers.fixtures.test_backend_reply_decoding",
+        "tests.providers.fixtures.test_bound_agent_conversation_contracts",
+        "tests.providers.fixtures.test_provider_invocation_routing"
       ]
     },
     {
@@ -2207,7 +2207,7 @@
         "tests/providers/codex_backend/test_codex_backend.py"
       ],
       "depends_on": [
-        "tests.test_codex_event_decoding"
+        "tests.providers.fixtures.test_codex_event_decoding"
       ],
       "focused_ids": [
         "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_codex_usage_accepts_only_one_recognized_exact_terminal_snapshot"
@@ -2217,10 +2217,10 @@
       ]
     },
     {
-      "name": "tests.test_codex_event_decoding",
+      "name": "tests.providers.fixtures.test_codex_event_decoding",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_codex_event_decoding.py"
+        "tests/providers/fixtures/test_codex_event_decoding.py"
       ],
       "depends_on": [],
       "focused_ids": [
@@ -6452,9 +6452,9 @@
       "depends_on": [
         "tests.backend-lifecycle-diagnostic-fixture",
         "tests.provider-session-lifecycle-artifacts-fixture",
-        "tests.test_backend_diagnostic_events",
-        "tests.test_backend_shutdown_resources",
-        "tests.test_provider_session_lifecycle_operations"
+        "tests.workspace.lifecycle_fixtures.test_backend_shutdown_resources",
+        "tests.workspace.lifecycle_fixtures.test_provider_session_lifecycle_operations",
+        "tests.workspace.session_lifecycle.test_backend_diagnostic_events"
       ]
     },
     {
@@ -7052,7 +7052,7 @@
         "tests.providers.antigravity_streaming.test_antigravity_stream_delivery",
         "tests.providers.antigravity_streaming.test_antigravity_stream_validation",
         "tests.providers.codex_backend.test_codex_backend",
-        "tests.test_backend_reply_decoding"
+        "tests.providers.fixtures.test_backend_reply_decoding"
       ]
     },
     {
@@ -7134,7 +7134,7 @@
         "tests.workspace.config.test_workspace_and_config.WorkspaceContractTests.test_workspace_facade_exports_and_signatures_are_exact"
       ],
       "depends_on": [
-        "tests.test_workspace_records"
+        "tests.workspace.config.test_workspace_records"
       ]
     },
     {
@@ -7184,10 +7184,10 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_workspace_records",
+      "name": "tests.workspace.config.test_workspace_records",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_workspace_records.py"
+        "tests/workspace/config/test_workspace_records.py"
       ],
       "focused_ids": [
         "tests.workspace.config.test_workspace_and_config.DebateContextSidecarTests.test_absent_fresh_included_and_empty_schemas_are_exact",
@@ -19761,10 +19761,10 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_backend_reply_decoding",
+      "name": "tests.providers.fixtures.test_backend_reply_decoding",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_backend_reply_decoding.py"
+        "tests/providers/fixtures/test_backend_reply_decoding.py"
       ],
       "focused_ids": [
         "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_strict_phase_reply_mapping",
@@ -21231,7 +21231,7 @@
       "name": "tests.binding-call-lifetime-definitions",
       "boundary": "binding-call-lifetime-test-definitions",
       "paths": [
-        "tests/test_provider_binding_call_lifetime.py"
+        "tests/providers/fixtures/test_provider_binding_call_lifetime.py"
       ],
       "focused_ids": [
         "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_retirement_defers_exact_cleanup_for_each_bound_operation",
@@ -21324,7 +21324,7 @@
       "name": "tests.adapter-generation-definitions",
       "boundary": "adapter-generation-test-definitions",
       "paths": [
-        "tests/test_provider_adapter_generations.py"
+        "tests/providers/fixtures/test_provider_adapter_generations.py"
       ],
       "focused_ids": [
         "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_hot_same_provider_profile_applies_now_and_reuses_thread",
@@ -21979,10 +21979,10 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_provider_invocation_routing",
+      "name": "tests.providers.fixtures.test_provider_invocation_routing",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_provider_invocation_routing.py"
+        "tests/providers/fixtures/test_provider_invocation_routing.py"
       ],
       "focused_ids": [
         "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_reference_read_adapter_resolution_failures_terminate_once",
@@ -21998,10 +21998,10 @@
       ]
     },
     {
-      "name": "tests.test_bound_agent_conversation_contracts",
+      "name": "tests.providers.fixtures.test_bound_agent_conversation_contracts",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_bound_agent_conversation_contracts.py"
+        "tests/providers/fixtures/test_bound_agent_conversation_contracts.py"
       ],
       "focused_ids": [
         "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_converse_rejects_wrong_types_tampering_and_routing_preflight",
@@ -22073,9 +22073,9 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_antigravity_native_output_schema",
+      "name": "tests.providers.fixtures.test_antigravity_native_output_schema",
       "paths": [
-        "tests/test_antigravity_native_output_schema.py"
+        "tests/providers/fixtures/test_antigravity_native_output_schema.py"
       ],
       "boundary": "existing-cases",
       "focused_ids": [
@@ -22093,10 +22093,10 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_antigravity_response_decoding",
+      "name": "tests.providers.fixtures.test_antigravity_response_decoding",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_antigravity_response_decoding.py"
+        "tests/providers/fixtures/test_antigravity_response_decoding.py"
       ],
       "depends_on": [
         "tests.antigravity_adapter_fixture"
@@ -22115,7 +22115,7 @@
     {
       "name": "tests.antigravity-native-output-schema-literal",
       "paths": [
-        "tests/test_antigravity_native_output_schema.py"
+        "tests/providers/fixtures/test_antigravity_native_output_schema.py"
       ],
       "boundary": "fixture-consumers",
       "focused_ids": [
@@ -22179,10 +22179,10 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_backend_diagnostic_events",
+      "name": "tests.workspace.session_lifecycle.test_backend_diagnostic_events",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_backend_diagnostic_events.py"
+        "tests/workspace/session_lifecycle/test_backend_diagnostic_events.py"
       ],
       "focused_ids": [
         "tests.workspace.session_lifecycle.test_session_lifecycle.AgentBackendLifecycleTests.test_close_diagnostic_control_flow_does_not_change_cleanup"
@@ -22195,10 +22195,10 @@
       ]
     },
     {
-      "name": "tests.test_backend_shutdown_resources",
+      "name": "tests.workspace.lifecycle_fixtures.test_backend_shutdown_resources",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_backend_shutdown_resources.py"
+        "tests/workspace/lifecycle_fixtures/test_backend_shutdown_resources.py"
       ],
       "focused_ids": [
         "tests.workspace.session_lifecycle.test_session_lifecycle.AgentBackendLifecycleTests.test_close_ordinary_release_failures_record_failed_terminal",
@@ -22322,10 +22322,10 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_provider_session_lifecycle_operations",
+      "name": "tests.workspace.lifecycle_fixtures.test_provider_session_lifecycle_operations",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_provider_session_lifecycle_operations.py"
+        "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py"
       ],
       "focused_ids": [
         "tests.workspace.session_lifecycle.test_session_lifecycle.AgentBackendLifecycleTests.test_access_liveness_is_conservative_and_dead_local_claim_is_reclaimed",

@@ -841,7 +841,7 @@ class SpecialistRoutingTests(unittest.TestCase):
         from story_writing_agents.agent_context.manifest import ContextScope, ContextSubjectKind
         from story_writing_agents.lead_provider_contracts import LeadProviderConstraints
         from story_writing_agents.lead_preparation.call_rule_factory import OrchestrationLeadCallFactory
-        from tests.test_provider_schema_spec import check_schema
+        from tests.providers.fixtures.test_provider_schema_spec import check_schema
         from tests.lead_fixtures import document_runtime_fixture as document_fixture
         from tests.lead_fixtures import preparation_data, provider_responses
         from story_writing_agents.agents import LEAD_ORCHESTRATOR

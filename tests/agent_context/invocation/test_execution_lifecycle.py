@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from story_writing_agents.agent_context.group_observation import LeadGroupObservationKind
-from tests.test_provider_schema_spec import check_schema
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 from tests.provider_wire_fixture import assert_phase_guide, selection_plan, FixturePhasePlanError, assert_schema_descriptions, fixture_schema_node
 from dataclasses import replace
 from unittest import mock

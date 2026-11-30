@@ -36,7 +36,7 @@ from story_writing_agents.errors import (
 )
 from story_writing_agents.workspace.schema import DEFAULT_SYSTEM_CONFIG
 from tests.helpers import initialized_workspace
-from tests.test_workspace_records import (
+from tests.workspace.config.test_workspace_records import (
     DebateContextSidecarDefinitions,
     WorkspaceContractDefinitions,
 )

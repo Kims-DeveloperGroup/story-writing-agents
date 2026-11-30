@@ -752,6 +752,49 @@
       "providers.timeout_recovery",
       "verification"
     ],
+    "tests/providers/fixtures/test_antigravity_native_output_schema.py": [
+      "providers.antigravity_adapter",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_antigravity_response_decoding.py": [
+      "providers.antigravity_adapter",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_backend_reply_decoding.py": [
+      "providers.codex_backend",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_bound_agent_conversation_contracts.py": [
+      "providers.codex_backend",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_codex_event_decoding.py": [
+      "providers.codex_backend",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_provider_adapter_generations.py": [
+      "providers.codex_backend",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_provider_binding_call_lifetime.py": [
+      "providers.codex_backend",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_provider_invocation_routing.py": [
+      "providers.codex_backend",
+      "verification"
+    ],
+    "tests/providers/fixtures/test_provider_schema_spec.py": [
+      "agent_context.contracts",
+      "agent_context.invocation",
+      "artifacts.objectives",
+      "lead.front",
+      "lead_preparation",
+      "providers.antigravity_parity",
+      "providers.codex_backend",
+      "providers.codex_invocation",
+      "verification"
+    ],
     "tests/recommendation_fixture.py": [
       "artifacts.objectives",
       "artifacts.proposal_workflow",
@@ -798,19 +841,13 @@
       "terminal.input",
       "terminal.picker"
     ],
-    "tests/test_backend_reply_decoding.py": [
-      "providers.codex_backend",
-      "verification"
+    "tests/workspace/lifecycle_fixtures/test_backend_shutdown_resources.py": [
+      "verification",
+      "workspace.session_lifecycle"
     ],
-    "tests/test_provider_schema_spec.py": [
-      "agent_context.contracts",
-      "agent_context.invocation",
-      "artifacts.objectives",
-      "lead.front",
-      "lead_preparation",
-      "providers.antigravity_parity",
-      "providers.codex_backend",
-      "providers.codex_invocation"
+    "tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py": [
+      "verification",
+      "workspace.session_lifecycle"
     ]
   }
 }

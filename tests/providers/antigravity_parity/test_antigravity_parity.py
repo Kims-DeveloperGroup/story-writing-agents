@@ -1,6 +1,6 @@
 """End-to-end Antigravity parity tests with a deterministic fake CLI."""
 from __future__ import annotations
-from tests.test_provider_schema_spec import check_schema
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 from tests.lead_fixtures.preparation_data import (
     exploration_native_contract as _exploration_native_contract,
     exploration_outcome as _exploration_outcome,

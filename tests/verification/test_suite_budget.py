@@ -922,7 +922,7 @@ class SuiteBudgetTests(unittest.TestCase):
 
 
         from tests.providers.codex_backend import test_codex_backend as canonical_decoder_tests
-        from tests import test_backend_reply_decoding as decoder_definitions
+        from tests.providers.fixtures import test_backend_reply_decoding as decoder_definitions
         self.assertIs(canonical_decoder_tests.CodexBackendTestCase.test_strict_phase_reply_mapping, decoder_definitions.BackendReplyDecodingDefinitions.test_strict_phase_reply_mapping)
         self.assertIs(canonical_decoder_tests.CodexBackendTestCase.test_retrieval_decoder_rejects_malformed_duplicate_and_schema_errors, decoder_definitions.BackendReplyDecodingDefinitions.test_retrieval_decoder_rejects_malformed_duplicate_and_schema_errors)
         self.assertIs(canonical_decoder_tests.CodexBackendTestCase.test_retrieval_read_explicit_null_is_not_an_omitted_end_sequence, decoder_definitions.BackendReplyDecodingDefinitions.test_retrieval_read_explicit_null_is_not_an_omitted_end_sequence)
@@ -974,13 +974,13 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(selected_wire["focused_manifest"]["ordered_ids"], [next(current_id(move["new_id"]) for move in wire_moves if move["old_id"].endswith(".test_retrieval_schema_uses_supported_strict_object_subset"))])
         self.assertEqual(selected_wire["affected_manifest"]["ordered_ids"], list(moved_wire.ids))
         moved_streaming = runner_selection.select(real, modules=["tests.providers.codex_streaming.test_codex_adapter_streaming"])
-        schema_module = "tests.test_antigravity_native_output_schema"
+        schema_module = "tests.providers.fixtures.test_antigravity_native_output_schema"
         schema_definitions = runner_selection.select(real, modules=[schema_module])
         runner_selection.validate_definition_modules(schema_definitions, [schema_module])
         self.assertEqual(len(schema_definitions.ids), 4)
         self.assertTrue(all(case.startswith("tests.providers.antigravity_adapter.test_antigravity_adapter.AntigravitySchemaRenderingTests.")
                             for case in schema_definitions.ids))
-        schema_impact = select_impact(real, paths=("tests/test_antigravity_native_output_schema.py",))
+        schema_impact = select_impact(real, paths=("tests/providers/fixtures/test_antigravity_native_output_schema.py",))
         self.assertEqual(schema_impact["focused_manifest"]["ordered_ids"], list(schema_definitions.ids))
         literal_consumers = {
             "tests.providers.antigravity_adapter.test_antigravity_adapter.AntigravityAdapterTests.test_direct_invocation_preserves_prepared_payload_and_failure_facts",
@@ -992,7 +992,7 @@ class SuiteBudgetTests(unittest.TestCase):
         schema_source = select_impact(real, paths=("src/story_writing_agents/antigravity_native_output_schema.py",))
         self.assertEqual(schema_source["focused_manifest"]["ordered_ids"], list(schema_definitions.ids))
 
-        response_module = "tests.test_antigravity_response_decoding"
+        response_module = "tests.providers.fixtures.test_antigravity_response_decoding"
         response_cases = runner_selection.select(real, modules=[response_module])
         runner_selection.validate_definition_modules(response_cases, (response_module,))
         self.assertEqual(len(response_cases.ids), 3)
@@ -1010,7 +1010,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(decoder_impact["affected_manifest"]["count"], 67)
         self.assertLessEqual(set(response_cases.ids), set(decoder_impact["focused_manifest"]["ordered_ids"]))
 
-        codex_decoder_module = "tests.test_codex_event_decoding"
+        codex_decoder_module = "tests.providers.fixtures.test_codex_event_decoding"
         codex_usage_case = (
             "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase."
             "test_codex_usage_accepts_only_one_recognized_exact_terminal_snapshot"
@@ -1018,7 +1018,7 @@ class SuiteBudgetTests(unittest.TestCase):
         codex_decoder_cases = runner_selection.select(real, modules=[codex_decoder_module])
         runner_selection.validate_definition_modules(codex_decoder_cases, (codex_decoder_module,))
         self.assertEqual(codex_decoder_cases.ids, (codex_usage_case,))
-        codex_decoder_test_selection = select_impact(real, paths=("tests/test_codex_event_decoding.py",))
+        codex_decoder_test_selection = select_impact(real, paths=("tests/providers/fixtures/test_codex_event_decoding.py",))
         codex_decoder_path_ids = {codex_usage_case} | {
             case for case in real.ids if case.startswith("tests.verification.test_suite_budget.")
         }
@@ -1093,7 +1093,7 @@ class SuiteBudgetTests(unittest.TestCase):
             sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in binding_lifetime["affected_manifest"]["ordered_ids"]),
             14,
         )
-        binding_test_definitions = select_impact(real, paths=("tests/test_provider_binding_call_lifetime.py",))
+        binding_test_definitions = select_impact(real, paths=("tests/providers/fixtures/test_provider_binding_call_lifetime.py",))
         self.assertEqual(binding_test_definitions["focused_manifest"]["count"], 4)
         self.assertEqual(binding_test_definitions["affected_manifest"]["count"], 90)
 
@@ -1138,13 +1138,13 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(len(activation_ids), 10)
         self.assertEqual(sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in activation_ids), 11)
 
-        generation_test_definitions = select_impact(real, paths=("tests/test_provider_adapter_generations.py",))
+        generation_test_definitions = select_impact(real, paths=("tests/providers/fixtures/test_provider_adapter_generations.py",))
         self.assertEqual(generation_test_definitions["focused_manifest"]["count"], 2)
         self.assertEqual(generation_test_definitions["affected_manifest"]["count"], 90)
 
         lifecycle_module = "tests.workspace.session_lifecycle.test_session_lifecycle"
         lifecycle_case = f"{lifecycle_module}.AgentBackendLifecycleTests."
-        lifecycle_definitions_module = "tests.test_provider_session_lifecycle_operations"
+        lifecycle_definitions_module = "tests.workspace.lifecycle_fixtures.test_provider_session_lifecycle_operations"
         lifecycle_definitions = runner_selection.select(real, modules=[lifecycle_definitions_module])
         self.assertEqual(lifecycle_definitions.ids, tuple(lifecycle_case + name for name in (
             "test_access_liveness_is_conservative_and_dead_local_claim_is_reclaimed",
@@ -1169,7 +1169,7 @@ class SuiteBudgetTests(unittest.TestCase):
         lifecycle_definition_ids = (
             *lifecycle_definitions.ids, lifecycle_case + "test_close_diagnostic_control_flow_does_not_change_cleanup",
         )
-        shutdown_test_module = "tests.test_backend_shutdown_resources"
+        shutdown_test_module = "tests.workspace.lifecycle_fixtures.test_backend_shutdown_resources"
         shutdown_tests = runner_selection.select(real, modules=[shutdown_test_module])
         self.assertEqual(shutdown_tests.ids, tuple(lifecycle_case + name for name in (
             "test_close_ordinary_release_failures_record_failed_terminal",
@@ -1191,10 +1191,10 @@ class SuiteBudgetTests(unittest.TestCase):
         for path, focused_ids, affected_count, subtest_cap in (
             ("src/story_writing_agents/provider_session_lifecycle_operations.py", lifecycle_operations_ids, 25, 35),
             ("tests/provider_session_lifecycle_artifacts_fixture.py", lifecycle_definitions.ids, 25, 67),
-            ("tests/test_provider_session_lifecycle_operations.py", lifecycle_definition_ids, 10, 19),
+            ("tests/workspace/lifecycle_fixtures/test_provider_session_lifecycle_operations.py", lifecycle_definition_ids, 10, 19),
             ("src/story_writing_agents/provider_binding_admission.py", binding_admission_ids, 6, 17),
             ("src/story_writing_agents/backend_shutdown.py", shutdown_ids, 11, 19),
-            ("tests/test_backend_shutdown_resources.py", shutdown_definition_ids, 4, 2),
+            ("tests/workspace/lifecycle_fixtures/test_backend_shutdown_resources.py", shutdown_definition_ids, 4, 2),
         ):
             lifecycle_impact = select_impact(real, paths=(path,), catalogue=owners)
             self.assertIsNone(lifecycle_impact["fallback_reason"])
@@ -1277,7 +1277,7 @@ class SuiteBudgetTests(unittest.TestCase):
         bound_definition_impact = select_impact(real, paths=("tests/bound_context_provider_cases.py",))
         self.assertEqual(bound_definition_impact["focused_manifest"]["ordered_ids"], list(bound_definition_ids))
         self.assertEqual(bound_definition_impact["affected_manifest"]["ordered_ids"], list(bound_definition_ids))
-        bound_contract_module = "tests.test_bound_agent_conversation_contracts"
+        bound_contract_module = "tests.providers.fixtures.test_bound_agent_conversation_contracts"
         bound_contracts = runner_selection.select(real, modules=[bound_contract_module])
         self.assertEqual(bound_contracts.ids, (
             "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_converse_rejects_wrong_types_tampering_and_routing_preflight",
@@ -1340,7 +1340,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(len(legacy_affected), 10)
         self.assertEqual(sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in legacy_affected), 20)
         bound_contract_impact = select_impact(
-            real, paths=("tests/test_bound_agent_conversation_contracts.py",), scope="affected", catalogue=owners,
+            real, paths=("tests/providers/fixtures/test_bound_agent_conversation_contracts.py",), scope="affected", catalogue=owners,
         )
         self.assertIsNone(bound_contract_impact["fallback_reason"])
         self.assertEqual(bound_contract_impact["focused_manifest"]["ordered_ids"], list(bound_definition_ids))
@@ -1405,11 +1405,11 @@ class SuiteBudgetTests(unittest.TestCase):
         routing_affected = routing_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(routing_affected), 76)
         self.assertEqual(sum(invocation_routing_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in routing_affected), 106)
-        routing_definition_module = "tests.test_provider_invocation_routing"
+        routing_definition_module = "tests.providers.fixtures.test_provider_invocation_routing"
         routing_definitions = runner_selection.select(real, modules=[routing_definition_module])
         self.assertEqual(routing_definitions.ids, tuple(routing_focus))
         runner_selection.validate_definition_modules(routing_definitions, [routing_definition_module])
-        routing_definition_path = ("tests/test_provider_invocation_routing.py",)
+        routing_definition_path = ("tests/providers/fixtures/test_provider_invocation_routing.py",)
         routing_definition_impact = select_impact(real, paths=routing_definition_path)
         self.assertEqual(routing_definition_impact["focused_manifest"]["ordered_ids"], list(bound_definition_ids))
         self.assertEqual(routing_definition_impact["affected_manifest"]["ordered_ids"], list(bound_definition_ids))
@@ -1586,7 +1586,7 @@ class SuiteBudgetTests(unittest.TestCase):
                 'tests.lead.specialist_execution.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_contract_is_semantic_and_runtime_derives_attribution',
                 'tests.lead.specialist_execution.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_derives_non_supporting_inputs_locally',
             ),
-            "tests.test_backend_reply_decoding": (
+            "tests.providers.fixtures.test_backend_reply_decoding": (
                 'tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_strict_phase_reply_mapping',
                 'tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_retrieval_decoder_rejects_malformed_duplicate_and_schema_errors',
                 'tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_retrieval_read_explicit_null_is_not_an_omitted_end_sequence',

@@ -96,7 +96,7 @@ class WorkspaceContractDefinitions:
     def test_all_default_prompts_are_checked_in_byte_identical_for_fresh_workspace(
         self,
     ) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
+        repository_root = Path(__file__).resolve().parents[3]
         checked_in = {
             agent_id: (
                 repository_root / AGENT_SPECS[agent_id].system_prompt_file

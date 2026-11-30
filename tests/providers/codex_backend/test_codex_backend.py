@@ -1,9 +1,9 @@
 """Concrete Codex CLI backend tests with no credentials or network access."""
 from __future__ import annotations
-from tests.test_codex_event_decoding import CodexEventDecodingCases
-from tests.test_provider_adapter_generations import ProviderAdapterGenerationCases
-from tests.test_provider_binding_call_lifetime import BindingCallLifetimeCases
-from tests.test_provider_schema_spec import check_schema
+from tests.providers.fixtures.test_codex_event_decoding import CodexEventDecodingCases
+from tests.providers.fixtures.test_provider_adapter_generations import ProviderAdapterGenerationCases
+from tests.providers.fixtures.test_provider_binding_call_lifetime import BindingCallLifetimeCases
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 import asyncio
 import contextlib
 import hashlib
@@ -62,9 +62,9 @@ from tests.backend_debug_log_fixture import (
 )
 
 from tests.bound_context_provider_cases import BoundContextProviderCaseDefinitions
-from tests.test_bound_agent_conversation_contracts import BoundAgentConversationContractCases
-from tests.test_provider_invocation_routing import ProviderInvocationRoutingDefinitions
-from tests.test_backend_reply_decoding import (
+from tests.providers.fixtures.test_bound_agent_conversation_contracts import BoundAgentConversationContractCases
+from tests.providers.fixtures.test_provider_invocation_routing import ProviderInvocationRoutingDefinitions
+from tests.providers.fixtures.test_backend_reply_decoding import (
     BackendReplyDecodingDefinitions,
     retrieval_action_json as _retrieval_action_json,
     needle_search as _needle_search,
