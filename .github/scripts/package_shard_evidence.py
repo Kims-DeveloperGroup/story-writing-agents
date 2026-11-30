@@ -192,6 +192,8 @@ def verify_sources(
             [str(reports_directory / f"{package}.json") for package in packages],
             packages=packages,
         )
+        if result["outcome"] != "success":
+            raise RunnerError("successful Actions job has a failed package report")
         environment = result["common_environment"]
         if (
             result["execution"]["mode"] != "hosted-whole-method"
