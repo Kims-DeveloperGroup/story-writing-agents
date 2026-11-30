@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _GENERIC_RAG_SOURCE = _REPOSITORY_ROOT / "vendor" / "generic-rag" / "src"
 if str(_GENERIC_RAG_SOURCE) not in sys.path:
     sys.path.insert(0, str(_GENERIC_RAG_SOURCE))

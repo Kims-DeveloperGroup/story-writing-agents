@@ -93,7 +93,7 @@ from story_writing_agents import conversation_rag_generation_contracts
 
 
 
-_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
 
 _SOURCE_ROOT = _REPOSITORY_ROOT / "src" / "story_writing_agents"

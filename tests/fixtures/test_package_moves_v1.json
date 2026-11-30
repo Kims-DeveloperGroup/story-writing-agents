@@ -3,8 +3,888 @@
   "issue": 1202,
   "origin_commit": "6ed6edbc11d62e4bf390af7569c6bfad18c50a8b",
   "original_caps_sha256": "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6",
-  "expected_caps_sha256": "9fd39bd2b5443f33927b9782a5c3d478bb94655f59a5d36d3b2575950baa90e8",
+  "expected_caps_sha256": "6dcfc0bac701f12838dd769399b7487a51417463294d3d24b658ce15ea94a2b0",
   "moves": [
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_finish_and_begin_clear_all_transient_stream_state",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_finish_and_begin_clear_all_transient_stream_state",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "ec1b6bb93d6cd6bddb2c5a8b64a74dad091a360e53cf8a92ecb4f90c99aa3b02",
+      "expected_method_ast_sha256": "ec1b6bb93d6cd6bddb2c5a8b64a74dad091a360e53cf8a92ecb4f90c99aa3b02"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_last_error_message_captured_and_persisted_across_finish",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_last_error_message_captured_and_persisted_across_finish",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "864bbfcbf3a51c6def14a887eae588a069365fbb001b3392fc5d3dc231a804cd",
+      "expected_method_ast_sha256": "864bbfcbf3a51c6def14a887eae588a069365fbb001b3392fc5d3dc231a804cd"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_long_single_line_preview_wraps_across_multiple_lines",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_long_single_line_preview_wraps_across_multiple_lines",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "b783ef584707d64e2422fa60404a99e530ea3237233306a0aed8449a025fd325",
+      "expected_method_ast_sha256": "b783ef584707d64e2422fa60404a99e530ea3237233306a0aed8449a025fd325"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_observe_stream_bounds_preview_buffer_to_500_chars",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_observe_stream_bounds_preview_buffer_to_500_chars",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "59bdcb1f506db05faf9b8246fc154df5471965a51f3ba979bfcc1c41e2f097e7",
+      "expected_method_ast_sha256": "59bdcb1f506db05faf9b8246fc154df5471965a51f3ba979bfcc1c41e2f097e7"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_observe_stream_infers_active_request_when_operation_id_is_none",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_observe_stream_infers_active_request_when_operation_id_is_none",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "567526ac3e21f4b492edf4b16a6b2350deaf53a307d5fcac218e5db3b1fea49b",
+      "expected_method_ast_sha256": "567526ac3e21f4b492edf4b16a6b2350deaf53a307d5fcac218e5db3b1fea49b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_observe_stream_status_and_deltas",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_observe_stream_status_and_deltas",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a7865fae0af112353fd78ddbe9d124fe056eac4bd39303983f1788e5ffb7a840",
+      "expected_method_ast_sha256": "a7865fae0af112353fd78ddbe9d124fe056eac4bd39303983f1788e5ffb7a840"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_render_collapses_multiple_sources_into_summary_line",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_render_collapses_multiple_sources_into_summary_line",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "5b856786977adfddb8fb2d4021c2c611b0fc7b856d10cfcb9ce7329468d8df3c",
+      "expected_method_ast_sha256": "5b856786977adfddb8fb2d4021c2c611b0fc7b856d10cfcb9ce7329468d8df3c"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_render_formats_bounded_preview_and_status",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_render_formats_bounded_preview_and_status",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "df18c0fbe67a83bc74a18305fef77c36b44c26a9399858bd8e145c8a175010cc",
+      "expected_method_ast_sha256": "df18c0fbe67a83bc74a18305fef77c36b44c26a9399858bd8e145c8a175010cc"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_render_height_is_bounded_to_10_lines",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.AdvisoryProgressStreamingTests.test_render_height_is_bounded_to_10_lines",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "404d0ea45c8c5b34e2c339850f25f2cabbd5d5e49f59da41055408e3ff7d3621",
+      "expected_method_ast_sha256": "404d0ea45c8c5b34e2c339850f25f2cabbd5d5e49f59da41055408e3ff7d3621"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_active_stream_sink_lifecycle_and_invocation_inheritance",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_active_stream_sink_lifecycle_and_invocation_inheritance",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "8f5e0c2e0cce33165d206e727789196bbdf57c91dc9e420d23e871fc1b90f0d2",
+      "expected_method_ast_sha256": "8f5e0c2e0cce33165d206e727789196bbdf57c91dc9e420d23e871fc1b90f0d2"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_advisory_progress_finish_refreshes_snapshot_from_final_failed_state",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_advisory_progress_finish_refreshes_snapshot_from_final_failed_state",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "b0804738a6018b5d481c87e2b2d6e109991e054dcf594f08510edb5e364061b5",
+      "expected_method_ast_sha256": "b0804738a6018b5d481c87e2b2d6e109991e054dcf594f08510edb5e364061b5"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_advisory_progress_frame_renders_full_request_without_truncation",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_advisory_progress_frame_renders_full_request_without_truncation",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "0cd5c4e0b41302b70dbee811cbb1ed1d09a81b94f6b97a69cb6d99341db7d7d5",
+      "expected_method_ast_sha256": "0cd5c4e0b41302b70dbee811cbb1ed1d09a81b94f6b97a69cb6d99341db7d7d5"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_advisory_progress_state_render_collapsed",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_advisory_progress_state_render_collapsed",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "cff6e67e1e04138e3aabb497bb27a8d979cae52370b450759210f629be72b991",
+      "expected_method_ast_sha256": "cff6e67e1e04138e3aabb497bb27a8d979cae52370b450759210f629be72b991"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_benign_status_prose_is_not_marked_as_error",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_benign_status_prose_is_not_marked_as_error",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "db38d5346ddbe78972e716eed0d360d67ace95ec1edc05e94a56a0fff89bf8a7",
+      "expected_method_ast_sha256": "db38d5346ddbe78972e716eed0d360d67ace95ec1edc05e94a56a0fff89bf8a7"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_bound_stream_sink_context_manager_and_task_propagation",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_bound_stream_sink_context_manager_and_task_propagation",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "c5182f0565057b0c4ea63ecea60f5853997f56c5d838fba5d8654822901d978e",
+      "expected_method_ast_sha256": "c5182f0565057b0c4ea63ecea60f5853997f56c5d838fba5d8654822901d978e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_cancellation_clears_frame_and_does_not_open_nested_scroll_inspector_under_keep_frame",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_cancellation_clears_frame_and_does_not_open_nested_scroll_inspector_under_keep_frame",
+      "subtest_cap": 2,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "3b75ce64352a02735afdef50f0b360c19efed9d6f4cee06a74d648c314e1e19d",
+      "expected_method_ast_sha256": "3b75ce64352a02735afdef50f0b360c19efed9d6f4cee06a74d648c314e1e19d"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_capable_raw_terminal_renders_stream_preview_and_clears_cleanly",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_capable_raw_terminal_renders_stream_preview_and_clears_cleanly",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "d3819dc2b485f8049c4ff837987c183ed07a6138b5ef2f96154bdb69401ac113",
+      "expected_method_ast_sha256": "d3819dc2b485f8049c4ff837987c183ed07a6138b5ef2f96154bdb69401ac113"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_clip_cells_horizontal_scroll_offset_and_markers",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_clip_cells_horizontal_scroll_offset_and_markers",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a403c55fe6c6db37ba34c40d1c70eeb3a5909d68473acb01cd02ed7bfbdc212e",
+      "expected_method_ast_sha256": "a403c55fe6c6db37ba34c40d1c70eeb3a5909d68473acb01cd02ed7bfbdc212e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_collapsed_render_includes_status_and_expansion_hint",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_collapsed_render_includes_status_and_expansion_hint",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "0850167637bf6503c89bfcd4f55e5528db4af6e7dc9bc2a3707b0bcd9e83d4e1",
+      "expected_method_ast_sha256": "0850167637bf6503c89bfcd4f55e5528db4af6e7dc9bc2a3707b0bcd9e83d4e1"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_collapsed_rendering_multi_agent_indicators",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_collapsed_rendering_multi_agent_indicators",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a7b5b4c690bcb35097617c511068edc6a19cb8a9823d47b7ca812ca9c333f47f",
+      "expected_method_ast_sha256": "a7b5b4c690bcb35097617c511068edc6a19cb8a9823d47b7ca812ca9c333f47f"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_collapsed_rendering_resolves_active_agent_from_events_without_requests",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_collapsed_rendering_resolves_active_agent_from_events_without_requests",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "89578ce60e4e46de1e1882c730ef4c752f3448f60301093c1f24dbda3d2c4854",
+      "expected_method_ast_sha256": "89578ce60e4e46de1e1882c730ef4c752f3448f60301093c1f24dbda3d2c4854"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_default_is_failure_recognizes_failed_state",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_default_is_failure_recognizes_failed_state",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a5976a3b8b7cb37565d3f2ece995937e6c9a3f2152e3b501d668b297833e9d44",
+      "expected_method_ast_sha256": "a5976a3b8b7cb37565d3f2ece995937e6c9a3f2152e3b501d668b297833e9d44"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_distinct_page_up_page_down_key_kinds_and_transitions",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_distinct_page_up_page_down_key_kinds_and_transitions",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "37e7e9ca996f4a84e7b2a9cb8b7b07ff4cba03125769517f932168abaa10536b",
+      "expected_method_ast_sha256": "37e7e9ca996f4a84e7b2a9cb8b7b07ff4cba03125769517f932168abaa10536b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_draw_progress_frame_tracks_rows_before_write_for_error_cleanup",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_draw_progress_frame_tracks_rows_before_write_for_error_cleanup",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "581bfa1d7828fc3df476ba8c09e1aa6d5946cd386a620e7d4f60b5d40fb908d6",
+      "expected_method_ast_sha256": "581bfa1d7828fc3df476ba8c09e1aa6d5946cd386a620e7d4f60b5d40fb908d6"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_failure_clears_frame_and_bypasses_inspector_when_keep_frame_is_false",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_failure_clears_frame_and_bypasses_inspector_when_keep_frame_is_false",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "184cc82c68c1ffa12c1c46e24a47322b6ac098a49a5df89bcf809f399463c581",
+      "expected_method_ast_sha256": "184cc82c68c1ffa12c1c46e24a47322b6ac098a49a5df89bcf809f399463c581"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_failure_snapshot_retained_across_turns_until_dismissed",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_failure_snapshot_retained_across_turns_until_dismissed",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "e9bfe004fb3a7f06ce76285d248e7db9d28ea08bf638bb5a269cb2e636ce127c",
+      "expected_method_ast_sha256": "e9bfe004fb3a7f06ce76285d248e7db9d28ea08bf638bb5a269cb2e636ce127c"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_failure_turn_retains_scroll_box_and_success_clears_it",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_failure_turn_retains_scroll_box_and_success_clears_it",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "784b98b0c1962ef5b870d47f50b748b95e98dcd878a1edafb8c75823511c0fde",
+      "expected_method_ast_sha256": "784b98b0c1962ef5b870d47f50b748b95e98dcd878a1edafb8c75823511c0fde"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_finish_clears_live_agent_buffers_while_preserving_snapshot",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_finish_clears_live_agent_buffers_while_preserving_snapshot",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "725ce28a37eb409ffe903836f64aca7f40df62c03ac6f7d4e2bdf044dd5187f3",
+      "expected_method_ast_sha256": "725ce28a37eb409ffe903836f64aca7f40df62c03ac6f7d4e2bdf044dd5187f3"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_progress_does_not_dismiss_failure_snapshot_on_none_result",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_progress_does_not_dismiss_failure_snapshot_on_none_result",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "745dc3267842c4585a812f17b961255e94a1f1353bc81dbc29f8f15ea6ae355c",
+      "expected_method_ast_sha256": "745dc3267842c4585a812f17b961255e94a1f1353bc81dbc29f8f15ea6ae355c"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_progress_sanitizes_unexpected_exceptions",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_progress_sanitizes_unexpected_exceptions",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "8843170a4a405c7613b463caf1716992a7e0e62763ddadcce0a1cfaa7ee505c8",
+      "expected_method_ast_sha256": "8843170a4a405c7613b463caf1716992a7e0e62763ddadcce0a1cfaa7ee505c8"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_terminal_and_progress_toggle",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_terminal_and_progress_toggle",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "0c2dcbead8f45202a6048b2e89b2f34116f53d19e309eb133d68efc4ee907161",
+      "expected_method_ast_sha256": "0c2dcbead8f45202a6048b2e89b2f34116f53d19e309eb133d68efc4ee907161"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_terminal_toggle_syncs_with_active_state",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_interactive_terminal_toggle_syncs_with_active_state",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "e563cb4c5c1d736111cdc9f5e4d733e558cc36c54dd73f307d9783860f30fe0d",
+      "expected_method_ast_sha256": "e563cb4c5c1d736111cdc9f5e4d733e558cc36c54dd73f307d9783860f30fe0d"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_is_content_safe_failure_rejects_unrelated_class_named_backend_protocol_error",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_is_content_safe_failure_rejects_unrelated_class_named_backend_protocol_error",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "36e49ddd70c38ab719751e7983ca25daef335d9a0f60dd0dcbfa1e6aac72fed0",
+      "expected_method_ast_sha256": "36e49ddd70c38ab719751e7983ca25daef335d9a0f60dd0dcbfa1e6aac72fed0"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_is_failure_raising_resets_progress_state",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_is_failure_raising_resets_progress_state",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "d961bce9cb9245196cb76eab29aa88e491222aac5598eaa6cf243e37a5774163",
+      "expected_method_ast_sha256": "d961bce9cb9245196cb76eab29aa88e491222aac5598eaa6cf243e37a5774163"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_lead_policy_operation_task_inherits_stream_sink",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_lead_policy_operation_task_inherits_stream_sink",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "2ecdcc4762e85d1bc395967b8faac47bc101aba10495f516806e5a30a27bbd90",
+      "expected_method_ast_sha256": "2ecdcc4762e85d1bc395967b8faac47bc101aba10495f516806e5a30a27bbd90"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_inspector_failure_is_preserved_and_not_swallowed",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_inspector_failure_is_preserved_and_not_swallowed",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "e44c8317dd319718ee93918b07540ece9ca55e2d5aa98e3ec75114fd000318bd",
+      "expected_method_ast_sha256": "e44c8317dd319718ee93918b07540ece9ca55e2d5aa98e3ec75114fd000318bd"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_inspector_failure_propagates_when_operation_succeeds",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_inspector_failure_propagates_when_operation_succeeds",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "e440464ca1271ebc08cad2cde6581ce3b773fe2f09bac3ec4d2a813ce44ea45e",
+      "expected_method_ast_sha256": "e440464ca1271ebc08cad2cde6581ce3b773fe2f09bac3ec4d2a813ce44ea45e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_inspector_focus_cycling_and_frame_retention_on_success",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_inspector_focus_cycling_and_frame_retention_on_success",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "bf98d3b254de23be907df4ed79421a70e6c62f60508ee18fe9b2d76cbdef9401",
+      "expected_method_ast_sha256": "bf98d3b254de23be907df4ed79421a70e6c62f60508ee18fe9b2d76cbdef9401"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_inspector_preserves_buffered_typeahead",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_inspector_preserves_buffered_typeahead",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "28acf34b6969213e42d0497761d3d0c1ce668165749303d414a914f7117b6b41",
+      "expected_method_ast_sha256": "28acf34b6969213e42d0497761d3d0c1ce668165749303d414a914f7117b6b41"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_navigation_and_focus_switching",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_navigation_and_focus_switching",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "89b0a9e35164b7b125fb83768f1b7830b53d2e54e533f063229860eba368823e",
+      "expected_method_ast_sha256": "89b0a9e35164b7b125fb83768f1b7830b53d2e54e533f063229860eba368823e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_view_renders_on_narrow_terminals_without_error",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_view_renders_on_narrow_terminals_without_error",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "5277315976d83f2aa84e369b3858f69db767e7d2e19e4906543157d3d66f9148",
+      "expected_method_ast_sha256": "5277315976d83f2aa84e369b3858f69db767e7d2e19e4906543157d3d66f9148"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_viewport_h_offset_validation_and_default",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_nested_scroll_viewport_h_offset_validation_and_default",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "b06d96a5b10142873cad3a1b5a90b52ebd53cdff8a8f51ba1d979c539f4f68c0",
+      "expected_method_ast_sha256": "b06d96a5b10142873cad3a1b5a90b52ebd53cdff8a8f51ba1d979c539f4f68c0"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_non_live_nested_scroll_inspector_respects_keep_frame_false",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_non_live_nested_scroll_inspector_respects_keep_frame_false",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "335e1194b881ec8575610de7a8394ccc2c87438ccaa1b72de3832eb4a969644e",
+      "expected_method_ast_sha256": "335e1194b881ec8575610de7a8394ccc2c87438ccaa1b72de3832eb4a969644e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_non_live_nested_scroll_inspector_respects_keep_frame_true",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_non_live_nested_scroll_inspector_respects_keep_frame_true",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "88f86cd0001b98034002f24ead9ddc877c7cf2fe6ede28893152442f4b55999e",
+      "expected_method_ast_sha256": "88f86cd0001b98034002f24ead9ddc877c7cf2fe6ede28893152442f4b55999e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_non_raw_stream_terminal_does_not_bind_stream_sink",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_non_raw_stream_terminal_does_not_bind_stream_sink",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "4f0e55d1421fc3479663a2976fb1ac6c79e017389ba554ba22e47b3d0cbb3e83",
+      "expected_method_ast_sha256": "4f0e55d1421fc3479663a2976fb1ac6c79e017389ba554ba22e47b3d0cbb3e83"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_none_result_handoff_clears_frame_and_bypasses_inspector_under_keep_frame",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_none_result_handoff_clears_frame_and_bypasses_inspector_under_keep_frame",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "2111e2a594539b268be22bdb0ebfd57008a14b1c017e1d8500d2a0d0faa648f6",
+      "expected_method_ast_sha256": "2111e2a594539b268be22bdb0ebfd57008a14b1c017e1d8500d2a0d0faa648f6"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_migrates_provisional_stream_state_when_authoritative_action_arrives",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_migrates_provisional_stream_state_when_authoritative_action_arrives",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "e63ef662c0106250411f21b45d16dcb7f241374573c2d2e074193c61dc56bf30",
+      "expected_method_ast_sha256": "e63ef662c0106250411f21b45d16dcb7f241374573c2d2e074193c61dc56bf30"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_stream_caps_error_status_at_120_chars",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_stream_caps_error_status_at_120_chars",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "91fb285c5a6c7b39b082b75ec262e0e78ca7ca61ce6cd08f992b6fb466a36c3b",
+      "expected_method_ast_sha256": "91fb285c5a6c7b39b082b75ec262e0e78ca7ca61ce6cd08f992b6fb466a36c3b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_stream_infers_op_id_from_context_action_events",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_stream_infers_op_id_from_context_action_events",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "731c73d2a8a07ebb0a224177f76730c9b736e2409dfbfb7e76edda93ae9fa454",
+      "expected_method_ast_sha256": "731c73d2a8a07ebb0a224177f76730c9b736e2409dfbfb7e76edda93ae9fa454"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_stream_status_capped_and_single_line",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_observe_stream_status_capped_and_single_line",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "698e456b971232712baf6ae5ed61bb400fb390afc5b18bdea280585816edcba9",
+      "expected_method_ast_sha256": "698e456b971232712baf6ae5ed61bb400fb390afc5b18bdea280585816edcba9"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_plain_terminal_does_not_bind_stream_sink",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_plain_terminal_does_not_bind_stream_sink",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "514d6f95299aef8cc9ef28a017ecc1b384ad39bac0c982e77f3bebf87de2f0b8",
+      "expected_method_ast_sha256": "514d6f95299aef8cc9ef28a017ecc1b384ad39bac0c982e77f3bebf87de2f0b8"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_progress_run_explicit_keep_frame_overrides",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_progress_run_explicit_keep_frame_overrides",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "118823f7c0be2892e414a58624442f249ed0f6d50192a09829b18f1192827ac3",
+      "expected_method_ast_sha256": "118823f7c0be2892e414a58624442f249ed0f6d50192a09829b18f1192827ac3"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_progress_run_without_begin_clears_by_default_even_when_progress_on",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_progress_run_without_begin_clears_by_default_even_when_progress_on",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "faa3bf4ff31ce7195ce31f686a5f1bc1e959f916d8c024b7b55b0c7f96ed0b97",
+      "expected_method_ast_sha256": "faa3bf4ff31ce7195ce31f686a5f1bc1e959f916d8c024b7b55b0c7f96ed0b97"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_provide_scroll_state_on_success_sets_idle_state_and_does_not_record_error",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_provide_scroll_state_on_success_sets_idle_state_and_does_not_record_error",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "98a334791141272bf5db52ac2e3ca8de35966652c0a6e854123d53d87cf4d5ae",
+      "expected_method_ast_sha256": "98a334791141272bf5db52ac2e3ca8de35966652c0a6e854123d53d87cf4d5ae"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_provisional_buffer_migration_prepends_rows_preserving_chronology",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_provisional_buffer_migration_prepends_rows_preserving_chronology",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "74d9bee9c2fa4ef921c53e5a0b57c4c35cbcbff5c7fbaee52c687b7edc1336dc",
+      "expected_method_ast_sha256": "74d9bee9c2fa4ef921c53e5a0b57c4c35cbcbff5c7fbaee52c687b7edc1336dc"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_redraw_nested_scroll_frame_validates_type_width_and_safety",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_redraw_nested_scroll_frame_validates_type_width_and_safety",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "09f10b595a6cc98322e4c55fb6e2a2c67f98af110610d0a342fe8367b3703f49",
+      "expected_method_ast_sha256": "09f10b595a6cc98322e4c55fb6e2a2c67f98af110610d0a342fe8367b3703f49"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_collapsed_mode",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_collapsed_mode",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "d84bb2623cc582554846df1ca8bd97086ececc2c174dcbd0e50c60b38a485859",
+      "expected_method_ast_sha256": "d84bb2623cc582554846df1ca8bd97086ececc2c174dcbd0e50c60b38a485859"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_empty_state_returns_valid_frame",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_empty_state_returns_valid_frame",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "175ac7569db774ea96168235469371691b4e38249609bfbaa7816798f1afdc4b",
+      "expected_method_ast_sha256": "175ac7569db774ea96168235469371691b4e38249609bfbaa7816798f1afdc4b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_reserves_terminal_width",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_reserves_terminal_width",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a5536f06e78a09d9973569591689cd2e89275d40446dd1ce4bb7f0a9e5931672",
+      "expected_method_ast_sha256": "a5536f06e78a09d9973569591689cd2e89275d40446dd1ce4bb7f0a9e5931672"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_scrollbar_geometry",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_scrollbar_geometry",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "36919d2c979e1e5d5cea9c60e452841d9298e91a032a85904b5b1de5000567c3",
+      "expected_method_ast_sha256": "36919d2c979e1e5d5cea9c60e452841d9298e91a032a85904b5b1de5000567c3"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_with_horizontal_offset",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_render_nested_scroll_view_with_horizontal_offset",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "1da01eb5252457c528c39d24b309101fff4deba9abdf484615cbb2d4eafea77b",
+      "expected_method_ast_sha256": "1da01eb5252457c528c39d24b309101fff4deba9abdf484615cbb2d4eafea77b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_frame_clears_when_keep_frame_false",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_frame_clears_when_keep_frame_false",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "3d1365c3eb2f3be9c4b278f857b81b6bd0e7f880c25119db36d6081c0a7ba60b",
+      "expected_method_ast_sha256": "3d1365c3eb2f3be9c4b278f857b81b6bd0e7f880c25119db36d6081c0a7ba60b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_frame_persists_when_keep_frame_true",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_frame_persists_when_keep_frame_true",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "c89267ca84ad323dd76e6c0c0bfa086c33e5ee78b24307810907ea9b463a667b",
+      "expected_method_ast_sha256": "c89267ca84ad323dd76e6c0c0bfa086c33e5ee78b24307810907ea9b463a667b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_propagates_activation_failure_and_closes_operation",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_propagates_activation_failure_and_closes_operation",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "e9bf82703e0dbd98ed049ba19ce84cf59c600b68c2378444f1ebdd0f8542f67b",
+      "expected_method_ast_sha256": "e9bf82703e0dbd98ed049ba19ce84cf59c600b68c2378444f1ebdd0f8542f67b"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_propagates_draw_restoration_failure_and_closes_operation",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_propagates_draw_restoration_failure_and_closes_operation",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "cf8c29f4f4fe3c790578c8cdfe5b40b9fc91b3fe4e461c0d6419ddde5ae19e31",
+      "expected_method_ast_sha256": "cf8c29f4f4fe3c790578c8cdfe5b40b9fc91b3fe4e461c0d6419ddde5ae19e31"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_retains_frame_on_exception",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_advisory_progress_retains_frame_on_exception",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "53e0a8e8e1aae16c3821c8d3b66a8f7a2e56f764462652df91211b4b3f8ff7e3",
+      "expected_method_ast_sha256": "53e0a8e8e1aae16c3821c8d3b66a8f7a2e56f764462652df91211b4b3f8ff7e3"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_debate_progress_keeps_frames_transient",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_debate_progress_keeps_frames_transient",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "332fcef88b92b2e0abbdc29005afaa90bb82f42d5eef10f332a7b86581750851",
+      "expected_method_ast_sha256": "332fcef88b92b2e0abbdc29005afaa90bb82f42d5eef10f332a7b86581750851"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_nested_scroll_inspector_calls_toggle_callback_on_mode_change",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_nested_scroll_inspector_calls_toggle_callback_on_mode_change",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "7898f8a07f63b4bd1c19021fdfa0d5ee8029657b125cfda3fb7b7d4bf6e32006",
+      "expected_method_ast_sha256": "7898f8a07f63b4bd1c19021fdfa0d5ee8029657b125cfda3fb7b7d4bf6e32006"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_invokes_toggle_callback_on_t_key",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_invokes_toggle_callback_on_t_key",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "63f1faca1cd1cee9a9968c46973917226cffc3571703c97faaa15cae5dce21d2",
+      "expected_method_ast_sha256": "63f1faca1cd1cee9a9968c46973917226cffc3571703c97faaa15cae5dce21d2"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_preserves_typeahead_characters",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_preserves_typeahead_characters",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "9e0e72be1ff395c3c6aaa7c58ef04278a03cf099d0c5d708415820791fbbb47e",
+      "expected_method_ast_sha256": "9e0e72be1ff395c3c6aaa7c58ef04278a03cf099d0c5d708415820791fbbb47e"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_propagates_eof_and_interrupt_without_advisory_error_wrapping",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_propagates_eof_and_interrupt_without_advisory_error_wrapping",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "9b2b170c3154cdacc3eeb5d1717cc2e5163e579c0c70fc050cea4c6693b7ff80",
+      "expected_method_ast_sha256": "9b2b170c3154cdacc3eeb5d1717cc2e5163e579c0c70fc050cea4c6693b7ff80"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_setup_failure_closes_operation_coroutine",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_setup_failure_closes_operation_coroutine",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a922b54a604c5bd0259982a40c4cdd0faad4b77fd7798e092c2ad1006d5b7dee",
+      "expected_method_ast_sha256": "a922b54a604c5bd0259982a40c4cdd0faad4b77fd7798e092c2ad1006d5b7dee"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_status_buffer_bounded_and_text_delta_does_not_mutate_status_row",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_status_buffer_bounded_and_text_delta_does_not_mutate_status_row",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "d789a04b8e6f02f4a22f50f07da4bbc0358abaf0d40747a312447ff6749b78f3",
+      "expected_method_ast_sha256": "d789a04b8e6f02f4a22f50f07da4bbc0358abaf0d40747a312447ff6749b78f3"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_success_response_invokes_nested_scroll_inspector_with_keep_frame_true",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_success_response_invokes_nested_scroll_inspector_with_keep_frame_true",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "1bdeb1a7d30248cb548a37bfdc20db34417b44770fcb41921fd38106ede78dec",
+      "expected_method_ast_sha256": "1bdeb1a7d30248cb548a37bfdc20db34417b44770fcb41921fd38106ede78dec"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_successful_run_clears_live_errors_preventing_snapshot_resurrection",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_successful_run_clears_live_errors_preventing_snapshot_resurrection",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "21cedeefa42ad7defe5adc5c4361f131b0dc049a685af37d7a11ac94e8bca066",
+      "expected_method_ast_sha256": "21cedeefa42ad7defe5adc5c4361f131b0dc049a685af37d7a11ac94e8bca066"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_terminal_progress_mode_persists_frame_when_on_and_clears_when_off",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_terminal_progress_mode_persists_frame_when_on_and_clears_when_off",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "dafc9e6a53f5b8c0c5a86a0f2a79620bc279117ff8cb78e92d57b0186af7ad84",
+      "expected_method_ast_sha256": "dafc9e6a53f5b8c0c5a86a0f2a79620bc279117ff8cb78e92d57b0186af7ad84"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_terminal_restoration_raising_resets_progress_state_and_clears_frame",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_terminal_restoration_raising_resets_progress_state_and_clears_frame",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "67fb31b5dff5ce6c3243db0d985f5cb8089297256f0ee21601412fb84fd2aefe",
+      "expected_method_ast_sha256": "67fb31b5dff5ce6c3243db0d985f5cb8089297256f0ee21601412fb84fd2aefe"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_text_delta_chunks_long_line_and_bounds_rows",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_text_delta_chunks_long_line_and_bounds_rows",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "a12241d14b41c163123a16215a7ae466ce7f79758f1639525cdd0acc1d8afd71",
+      "expected_method_ast_sha256": "a12241d14b41c163123a16215a7ae466ce7f79758f1639525cdd0acc1d8afd71"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_text_delta_multiline_rechunks_all_long_lines",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_text_delta_multiline_rechunks_all_long_lines",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "964cb0203dd0d31ce75a0774998bec539804c6d28be9ea7c8f3fdfd7d8133726",
+      "expected_method_ast_sha256": "964cb0203dd0d31ce75a0774998bec539804c6d28be9ea7c8f3fdfd7d8133726"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_thought_delta_coalesces_consecutive_thinking_rows_and_bounds_buffer",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_thought_delta_coalesces_consecutive_thinking_rows_and_bounds_buffer",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "275f59ce1501aff75be23053253d2d4e27b228996d08c2caf2b36853d4a792d9",
+      "expected_method_ast_sha256": "275f59ce1501aff75be23053253d2d4e27b228996d08c2caf2b36853d4a792d9"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_fallback_view_on_error_with_no_requests",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_fallback_view_on_error_with_no_requests",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "96a23eb1771fa4a3575a94cf64dc57d90a940c129f6b46ef57ee0d553a52f19d",
+      "expected_method_ast_sha256": "96a23eb1771fa4a3575a94cf64dc57d90a940c129f6b46ef57ee0d553a52f19d"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_idle_does_not_leak_failure_snapshot",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_idle_does_not_leak_failure_snapshot",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "6c356764bd383f3f964ecade4661b9761371c07bb28259eafa0e17808f51cfa6",
+      "expected_method_ast_sha256": "6c356764bd383f3f964ecade4661b9761371c07bb28259eafa0e17808f51cfa6"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_incorporates_last_error_message",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_incorporates_last_error_message",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "70734a18c170c8d5b87021758f45d025299371dd24ed15cad5d9d4cda37feca6",
+      "expected_method_ast_sha256": "70734a18c170c8d5b87021758f45d025299371dd24ed15cad5d9d4cda37feca6"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_projection",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_projection",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "ba864dfb7050947b32698a8f367d19d44ec457a34d04d4ec064a454866217e25",
+      "expected_method_ast_sha256": "ba864dfb7050947b32698a8f367d19d44ec457a34d04d4ec064a454866217e25"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_retains_errors_per_agent_and_unassociated_in_dedicated_tab",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_to_scroll_state_retains_errors_per_agent_and_unassociated_in_dedicated_tab",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "c3c2758dd796120d9bf0e37bffd225d59b4c4504414d4abce2dabd834e2ccf59",
+      "expected_method_ast_sha256": "c3c2758dd796120d9bf0e37bffd225d59b4c4504414d4abce2dabd834e2ccf59"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_transition_nested_scroll_aliases_and_dynamic_visible_lines",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_transition_nested_scroll_aliases_and_dynamic_visible_lines",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "245c1923e73162950918fec84556def2f4c88df687c07d539cca2674b8da00f2",
+      "expected_method_ast_sha256": "245c1923e73162950918fec84556def2f4c88df687c07d539cca2674b8da00f2"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_transition_nested_scroll_horizontal_scrolling",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_transition_nested_scroll_horizontal_scrolling",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "853afc547a4ef6df93cfe4d9249cdb1e61f2194bd7b2483f099946ffbe34f2d8",
+      "expected_method_ast_sha256": "853afc547a4ef6df93cfe4d9249cdb1e61f2194bd7b2483f099946ffbe34f2d8"
+    },
+    {
+      "old_id": "tests.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_transition_nested_scroll_toggles_collapsed_on_t_key",
+      "new_id": "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_transition_nested_scroll_toggles_collapsed_on_t_key",
+      "subtest_cap": 0,
+      "source": "tests/test_advisory_progress_streaming.py",
+      "destination": "tests/integration/advisory_streaming/test_advisory_progress_streaming.py",
+      "original_file_sha256": "de207c3138a351ffee4c083b4178494f85c601bc9e12c6b0a3a0d85cc7d8c898",
+      "original_method_ast_sha256": "148e33766059888ed22ee703a4115f29da186a7cdf2290e994a63ef72afe9523",
+      "expected_method_ast_sha256": "148e33766059888ed22ee703a4115f29da186a7cdf2290e994a63ef72afe9523"
+    },
     {
       "old_id": "tests.test_agent_context_conformance.AgentContextConformanceTests.test_production_has_no_benchmark_fixture_import_or_switch",
       "new_id": "tests.agent_context.conformance.test_agent_context_conformance.AgentContextConformanceTests.test_production_has_no_benchmark_fixture_import_or_switch",
@@ -1596,6 +2476,206 @@
       "expected_method_ast_sha256": "9f9c91c0986be76922a4930494191994811f09a2e0e19615b05031fcc1a8a29d"
     },
     {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_conversation_default_schema_and_v1_artifact_fail_unchanged",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_conversation_default_schema_and_v1_artifact_fail_unchanged",
+      "subtest_cap": 6,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "29789bf0de776d2f32f0999953bbbeb35d96b651e91d746c3d8d657381db48ff",
+      "expected_method_ast_sha256": "29789bf0de776d2f32f0999953bbbeb35d96b651e91d746c3d8d657381db48ff"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_conversation_defaults_are_independent_exact_v2_records",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_conversation_defaults_are_independent_exact_v2_records",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "fdbbb1e5766c8ea899bf45fa00e544d40ba8b1d26488b12c9518f35f217e6d4a",
+      "expected_method_ast_sha256": "fdbbb1e5766c8ea899bf45fa00e544d40ba8b1d26488b12c9518f35f217e6d4a"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_default_session_missing_save_load_and_resolve_are_exact",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_default_session_missing_save_load_and_resolve_are_exact",
+      "subtest_cap": 5,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "d9e4a5e60f30d520d1f64e95383c6d84d60ba6fb70bfda83f3e892758fa27628",
+      "expected_method_ast_sha256": "d9e4a5e60f30d520d1f64e95383c6d84d60ba6fb70bfda83f3e892758fa27628"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_default_session_schema_is_strict_and_v1_is_unchanged",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_default_session_schema_is_strict_and_v1_is_unchanged",
+      "subtest_cap": 7,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "a84f3121d447edd849c62c2bf38798a4d9994432417894b4ed384af007dde7f5",
+      "expected_method_ast_sha256": "a84f3121d447edd849c62c2bf38798a4d9994432417894b4ed384af007dde7f5"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_identifier_symlink_and_atomic_write_failures_are_safe",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_identifier_symlink_and_atomic_write_failures_are_safe",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "e5006a4b0e00b5250cd72b87e0d84de9b819455aaee4ac77956c33627e9a9696",
+      "expected_method_ast_sha256": "e5006a4b0e00b5250cd72b87e0d84de9b819455aaee4ac77956c33627e9a9696"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_malformed_and_non_utf8_defaults_reject_without_rewriting",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_malformed_and_non_utf8_defaults_reject_without_rewriting",
+      "subtest_cap": 4,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "88342bda143b1cba6a89bbe1b56b07a2605fb25e0c097aa0470d6e654f136978",
+      "expected_method_ast_sha256": "88342bda143b1cba6a89bbe1b56b07a2605fb25e0c097aa0470d6e654f136978"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_read_time_disappearance_is_absent_but_other_io_propagates",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_read_time_disappearance_is_absent_but_other_io_propagates",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "5574041f002f4ad40a7400c1d64192a12106db88996a974367ae17d13407a776",
+      "expected_method_ast_sha256": "5574041f002f4ad40a7400c1d64192a12106db88996a974367ae17d13407a776"
+    },
+    {
+      "old_id": "tests.test_cli_context.CliDefaultPersistenceTests.test_symlinked_default_directory_and_file_are_rejected_safely",
+      "new_id": "tests.cli.context.test_cli_context.CliDefaultPersistenceTests.test_symlinked_default_directory_and_file_are_rejected_safely",
+      "subtest_cap": 4,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "391a1fc1ed298041d7b9b53c3812d9e5074f79df6ed0b950f694283a58db7b2d",
+      "expected_method_ast_sha256": "391a1fc1ed298041d7b9b53c3812d9e5074f79df6ed0b950f694283a58db7b2d"
+    },
+    {
+      "old_id": "tests.test_cli_context.DirectiveAndInspectDefaultTests.test_nested_cwd_infers_default_for_directive_and_inspect",
+      "new_id": "tests.cli.context.test_cli_context.DirectiveAndInspectDefaultTests.test_nested_cwd_infers_default_for_directive_and_inspect",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "402c639890e5e9ba9b99f299f86a26b507b4c516a704e4c098f2b87b35d3260c",
+      "expected_method_ast_sha256": "402c639890e5e9ba9b99f299f86a26b507b4c516a704e4c098f2b87b35d3260c"
+    },
+    {
+      "old_id": "tests.test_cli_context.LifecycleAutomationTests.test_create_requires_target_saves_default_after_success_and_formats_json",
+      "new_id": "tests.cli.context.test_cli_context.LifecycleAutomationTests.test_create_requires_target_saves_default_after_success_and_formats_json",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "39d303e46a5e355ee54d3af927841a90bde572248d0e0c2dcd8725f785896496",
+      "expected_method_ast_sha256": "39d303e46a5e355ee54d3af927841a90bde572248d0e0c2dcd8725f785896496"
+    },
+    {
+      "old_id": "tests.test_cli_context.LifecycleAutomationTests.test_lifecycle_grammar_has_no_session_option_or_legacy_actions",
+      "new_id": "tests.cli.context.test_cli_context.LifecycleAutomationTests.test_lifecycle_grammar_has_no_session_option_or_legacy_actions",
+      "subtest_cap": 5,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "d21853f3289de99e401e22b4d706fc530941660b38621b05afd449403cfa1c78",
+      "expected_method_ast_sha256": "d21853f3289de99e401e22b4d706fc530941660b38621b05afd449403cfa1c78"
+    },
+    {
+      "old_id": "tests.test_cli_context.LifecycleAutomationTests.test_noninteractive_pause_active_staged_denial_preserves_durable_state_and_releases_only_new_claim",
+      "new_id": "tests.cli.context.test_cli_context.LifecycleAutomationTests.test_noninteractive_pause_active_staged_denial_preserves_durable_state_and_releases_only_new_claim",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "171ce5b120c853ffc26925d51e7386a979680d2942695832b2066f3d6193b759",
+      "expected_method_ast_sha256": "171ce5b120c853ffc26925d51e7386a979680d2942695832b2066f3d6193b759"
+    },
+    {
+      "old_id": "tests.test_cli_context.LifecycleAutomationTests.test_noninteractive_reopen_uses_active_default_conversation_and_preserves_awaiting_request_r9",
+      "new_id": "tests.cli.context.test_cli_context.LifecycleAutomationTests.test_noninteractive_reopen_uses_active_default_conversation_and_preserves_awaiting_request_r9",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "208a241dcb1256edcb979301ce159d428e2ec524da5e6a03ad6251f40a5ec64e",
+      "expected_method_ast_sha256": "208a241dcb1256edcb979301ce159d428e2ec524da5e6a03ad6251f40a5ec64e"
+    },
+    {
+      "old_id": "tests.test_cli_context.LifecycleAutomationTests.test_pause_uses_optional_default_and_always_retains_it",
+      "new_id": "tests.cli.context.test_cli_context.LifecycleAutomationTests.test_pause_uses_optional_default_and_always_retains_it",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "18f9c043844587b32382a711aebc1aa585e42e3e2e65ca2e29e97b0bf845ed78",
+      "expected_method_ast_sha256": "18f9c043844587b32382a711aebc1aa585e42e3e2e65ca2e29e97b0bf845ed78"
+    },
+    {
+      "old_id": "tests.test_cli_context.LifecycleAutomationTests.test_reopen_explicit_and_default_save_only_after_success",
+      "new_id": "tests.cli.context.test_cli_context.LifecycleAutomationTests.test_reopen_explicit_and_default_save_only_after_success",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "a2f912ca384d70b259ed339e2f2ea45a2ace74de28139f6f052fd6deacb108f5",
+      "expected_method_ast_sha256": "a2f912ca384d70b259ed339e2f2ea45a2ace74de28139f6f052fd6deacb108f5"
+    },
+    {
+      "old_id": "tests.test_cli_context.RunInputModuleTests.test_draft_loader_errors_are_typed_and_provider_free",
+      "new_id": "tests.cli.context.test_cli_context.RunInputModuleTests.test_draft_loader_errors_are_typed_and_provider_free",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "a81361be3406874b01707831fef0afa0e8a4ab2b0bfa4c2a9a1f4a07f08f1839",
+      "expected_method_ast_sha256": "a81361be3406874b01707831fef0afa0e8a4ab2b0bfa4c2a9a1f4a07f08f1839"
+    },
+    {
+      "old_id": "tests.test_cli_context.RunInputModuleTests.test_shared_draft_loader_preserves_full_path_semantics",
+      "new_id": "tests.cli.context.test_cli_context.RunInputModuleTests.test_shared_draft_loader_preserves_full_path_semantics",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "56e209238cfd41a2eb1434320a31a1b4f98743e8ccf6c39642f8c39f48b64a4c",
+      "expected_method_ast_sha256": "56e209238cfd41a2eb1434320a31a1b4f98743e8ccf6c39642f8c39f48b64a4c"
+    },
+    {
+      "old_id": "tests.test_cli_context.WorkspaceDiscoveryTests.test_dangling_exact_legacy_sentinel_is_nearest_unsafe_boundary",
+      "new_id": "tests.cli.context.test_cli_context.WorkspaceDiscoveryTests.test_dangling_exact_legacy_sentinel_is_nearest_unsafe_boundary",
+      "subtest_cap": 4,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "6ac5af5e106c2ac12267e39234cdf264ea7aebe8e89f96d993981c89a1fb5cff",
+      "expected_method_ast_sha256": "6ac5af5e106c2ac12267e39234cdf264ea7aebe8e89f96d993981c89a1fb5cff"
+    },
+    {
+      "old_id": "tests.test_cli_context.WorkspaceDiscoveryTests.test_nearest_strict_workspace_and_explicit_precedence",
+      "new_id": "tests.cli.context.test_cli_context.WorkspaceDiscoveryTests.test_nearest_strict_workspace_and_explicit_precedence",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "f7ec7e7ddb09f1593fc4dbf15f627fd4345f0fb7ee10f4a30461c1c8655344c6",
+      "expected_method_ast_sha256": "f7ec7e7ddb09f1593fc4dbf15f627fd4345f0fb7ee10f4a30461c1c8655344c6"
+    },
+    {
+      "old_id": "tests.test_cli_context.WorkspaceDiscoveryTests.test_uninitialized_and_absent_discovery_are_actionable",
+      "new_id": "tests.cli.context.test_cli_context.WorkspaceDiscoveryTests.test_uninitialized_and_absent_discovery_are_actionable",
+      "subtest_cap": 0,
+      "source": "tests/test_cli_context.py",
+      "destination": "tests/cli/context/test_cli_context.py",
+      "original_file_sha256": "918803cbbb8176861e9fcf378cd49d7604c38982932b9d0d0ec0276b4b99c0b2",
+      "original_method_ast_sha256": "b1ae14e6f0d0bc3cdc59fe4b3ce5204e9ba6eb2748665c4a9b3e81d04e227c38",
+      "expected_method_ast_sha256": "b1ae14e6f0d0bc3cdc59fe4b3ce5204e9ba6eb2748665c4a9b3e81d04e227c38"
+    },
+    {
       "old_id": "tests.test_consensus_material_store.ConsensusMaterialStoreTests.test_candidate_locator_and_cleanup_never_touch_canonical_artifacts",
       "new_id": "tests.consensus.storage.test_consensus_material_store.ConsensusMaterialStoreTests.test_candidate_locator_and_cleanup_never_touch_canonical_artifacts",
       "subtest_cap": 0,
@@ -2923,6 +4003,26 @@
       "expected_method_ast_sha256": "f5a5d2ebc7cd35dc0a5452598e8dedd49ad29652a827d7fc0b6ffde7dc7b1149"
     },
     {
+      "old_id": "tests.test_conversation_runtime.ConversationResultContractTests.test_exact_frozen_slotted_result_with_optional_reference_identity",
+      "new_id": "tests.conversations.runtime.test_conversation_runtime.ConversationResultContractTests.test_exact_frozen_slotted_result_with_optional_reference_identity",
+      "subtest_cap": 0,
+      "source": "tests/test_conversation_runtime.py",
+      "destination": "tests/conversations/runtime/test_conversation_runtime.py",
+      "original_file_sha256": "8587d6d5897f9c879996af071b600e98979c7413bbe2e1bf8251de783026c908",
+      "original_method_ast_sha256": "12af32e741598c49bde793b735f39241146caa2d992a797768ecaa7ddacd8c52",
+      "expected_method_ast_sha256": "12af32e741598c49bde793b735f39241146caa2d992a797768ecaa7ddacd8c52"
+    },
+    {
+      "old_id": "tests.test_conversation_runtime.ConversationResultContractTests.test_result_revalidates_identifiers_agent_content_and_context",
+      "new_id": "tests.conversations.runtime.test_conversation_runtime.ConversationResultContractTests.test_result_revalidates_identifiers_agent_content_and_context",
+      "subtest_cap": 6,
+      "source": "tests/test_conversation_runtime.py",
+      "destination": "tests/conversations/runtime/test_conversation_runtime.py",
+      "original_file_sha256": "8587d6d5897f9c879996af071b600e98979c7413bbe2e1bf8251de783026c908",
+      "original_method_ast_sha256": "01ebaf0cbb001dbc8531a7d4f4038109cf1d4c174775b6da93a7481fd4020ed2",
+      "expected_method_ast_sha256": "01ebaf0cbb001dbc8531a7d4f4038109cf1d4c174775b6da93a7481fd4020ed2"
+    },
+    {
       "old_id": "tests.test_conversation_storage.ConversationStorageActivationStateTests.test_activation_cas_pins_read_revalidation_and_write_to_one_root",
       "new_id": "tests.conversations.storage.test_conversation_storage.ConversationStorageActivationStateTests.test_activation_cas_pins_read_revalidation_and_write_to_one_root",
       "subtest_cap": 0,
@@ -3951,6 +5051,106 @@
       "original_file_sha256": "9eebbfbad33c1df52438d41eec23381f2b103784c2bd433b067786eb62daa5e3",
       "original_method_ast_sha256": "ec51b217c60adf9708bd873ed65e93a506130275f9b3c2d1dd1f030c4974701a",
       "expected_method_ast_sha256": "ec51b217c60adf9708bd873ed65e93a506130275f9b3c2d1dd1f030c4974701a"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_capability_inventory_and_exact_public_exports_are_content_free",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_capability_inventory_and_exact_public_exports_are_content_free",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "1e477f7fba9cdcee407e316bcd1c55db40b8ecd47af91a2ec40653e58b5cf38b",
+      "expected_method_ast_sha256": "1e477f7fba9cdcee407e316bcd1c55db40b8ecd47af91a2ec40653e58b5cf38b"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_cross_provider_payload_conflict_drops_every_candidate",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_cross_provider_payload_conflict_drops_every_candidate",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "70531ddcd649066d777ada6c5e344b94a6ad2c29c6411822cd2c880f4945f818",
+      "expected_method_ast_sha256": "70531ddcd649066d777ada6c5e344b94a6ad2c29c6411822cd2c880f4945f818"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_exact_generic_errors_and_result_classes_are_enforced",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_exact_generic_errors_and_result_classes_are_enforced",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "e98dac3fce995d8c0e9195d63150af39512327e62741255fd68a285f95ac99e0",
+      "expected_method_ast_sha256": "e98dac3fce995d8c0e9195d63150af39512327e62741255fd68a285f95ac99e0"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_incompatible_incremental_state_is_sanitized_before_effects",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_incompatible_incremental_state_is_sanitized_before_effects",
+      "subtest_cap": 2,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "48684eb32168b338e2cdb70283b79ff9213159780e7f2447d1bcbed0b194493e",
+      "expected_method_ast_sha256": "48684eb32168b338e2cdb70283b79ff9213159780e7f2447d1bcbed0b194493e"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_partial_stale_unknown_and_missing_retrieval_paths_fail_closed",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_partial_stale_unknown_and_missing_retrieval_paths_fail_closed",
+      "subtest_cap": 2,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "3f1916af091f5e688ab944dddf15263f15c4989820cce6f4ae496b0fc9fa20f7",
+      "expected_method_ast_sha256": "3f1916af091f5e688ab944dddf15263f15c4989820cce6f4ae496b0fc9fa20f7"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_process_controls_propagate_and_caller_lifecycle_remains_untouched",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_process_controls_propagate_and_caller_lifecycle_remains_untouched",
+      "subtest_cap": 4,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "9237ae50eba7b48a1a15982e39df9acc3fce8b3ad13e9d364aca66d30e8b09ee",
+      "expected_method_ast_sha256": "9237ae50eba7b48a1a15982e39df9acc3fce8b3ad13e9d364aca66d30e8b09ee"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_projection_failures_preserve_stage_counts_and_drop_provider_details",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_projection_failures_preserve_stage_counts_and_drop_provider_details",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "b1d70de58b8531b2f9e4e064f8619d4a910cd890ddfcb36cee11128123aefcf3",
+      "expected_method_ast_sha256": "b1d70de58b8531b2f9e4e064f8619d4a910cd890ddfcb36cee11128123aefcf3"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_rebuild_incremental_projection_and_current_mapping_are_exact",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_rebuild_incremental_projection_and_current_mapping_are_exact",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "ccfd4c4cf250b777e1468524c6a56436d4bfb3baa321951df9936ce7c340fcbe",
+      "expected_method_ast_sha256": "ccfd4c4cf250b777e1468524c6a56436d4bfb3baa321951df9936ce7c340fcbe"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_remaining_projection_failure_stages_are_mapped_without_details",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_remaining_projection_failure_stages_are_mapped_without_details",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "fd4595a4fac6f1a5fcd23d673c97ec494f8bf59f98528a8fd48ed491b73c8dc7",
+      "expected_method_ast_sha256": "fd4595a4fac6f1a5fcd23d673c97ec494f8bf59f98528a8fd48ed491b73c8dc7"
+    },
+    {
+      "old_id": "tests.test_generic_rag_adapter.GenericRagAdapterTests.test_semantic_and_hybrid_results_are_ranked_bounded_and_text_free",
+      "new_id": "tests.conversations.rag_adapter.test_generic_rag_adapter.GenericRagAdapterTests.test_semantic_and_hybrid_results_are_ranked_bounded_and_text_free",
+      "subtest_cap": 0,
+      "source": "tests/test_generic_rag_adapter.py",
+      "destination": "tests/conversations/rag_adapter/test_generic_rag_adapter.py",
+      "original_file_sha256": "5e3c17794df9ce9f59c244c61b735bea56816c6d9d615bdf309d49505798c484",
+      "original_method_ast_sha256": "5ea144b0a432f91893804372ef63c10148357c59faf500bf8d188c40d7bddfaf",
+      "expected_method_ast_sha256": "5ea144b0a432f91893804372ef63c10148357c59faf500bf8d188c40d7bddfaf"
     },
     {
       "old_id": "tests.test_git_adapter_integration.GitAdapterIntegrationTests.test_bare_repository_is_root_mismatch_and_create_is_nonmutating",
@@ -6823,6 +8023,26 @@
       "expected_method_ast_sha256": "b83de6667cdd3f53bc5200c3893e99f4a2aba2ba6a9775ff4b1f51c0d874cd5f"
     },
     {
+      "old_id": "tests.test_lead_action_live_harness.LiveHarnessTests.test_case_and_release_caps_count_every_reserved_submission",
+      "new_id": "tests.lead.live_harness.test_lead_action_live_harness.LiveHarnessTests.test_case_and_release_caps_count_every_reserved_submission",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_action_live_harness.py",
+      "destination": "tests/lead/live_harness/test_lead_action_live_harness.py",
+      "original_file_sha256": "7a1ab37b857160228de8fce8bb3bb168c907c02c42c31159fe4dd5fe3583a017",
+      "original_method_ast_sha256": "85ebec5cb6df5f3c368c231a41297b20c2b9d27f7f2e28b6ae5f7b755dfe0198",
+      "expected_method_ast_sha256": "85ebec5cb6df5f3c368c231a41297b20c2b9d27f7f2e28b6ae5f7b755dfe0198"
+    },
+    {
+      "old_id": "tests.test_lead_action_live_harness.LiveHarnessTests.test_import_and_missing_authorization_submit_nothing",
+      "new_id": "tests.lead.live_harness.test_lead_action_live_harness.LiveHarnessTests.test_import_and_missing_authorization_submit_nothing",
+      "subtest_cap": 0,
+      "source": "tests/test_lead_action_live_harness.py",
+      "destination": "tests/lead/live_harness/test_lead_action_live_harness.py",
+      "original_file_sha256": "7a1ab37b857160228de8fce8bb3bb168c907c02c42c31159fe4dd5fe3583a017",
+      "original_method_ast_sha256": "970c202556fab8ac02746630da0f1f37a33942c79891d99db0df3856d281f470",
+      "expected_method_ast_sha256": "970c202556fab8ac02746630da0f1f37a33942c79891d99db0df3856d281f470"
+    },
+    {
       "old_id": "tests.test_prompts.PromptAssemblerTests.test_agent_request_optional_context_is_last_and_forwarded_canonically",
       "new_id": "tests.agents.policies.test_prompts.PromptAssemblerTests.test_agent_request_optional_context_is_last_and_forwarded_canonically",
       "subtest_cap": 0,
@@ -7171,6 +8391,66 @@
       "original_file_sha256": "7bd31f3db719135eab8f76dabd1c8dd248de6acd4967ddc9499b4f4c5b19b3ab",
       "original_method_ast_sha256": "e43da3ea9f0cad47b6b8a385644d872a750cd363e61cd0e4ab95adb0f98e05aa",
       "expected_method_ast_sha256": "e43da3ea9f0cad47b6b8a385644d872a750cd363e61cd0e4ab95adb0f98e05aa"
+    },
+    {
+      "old_id": "tests.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_inventory_edges_cycles_and_sole_dual_importer_match_the_brief",
+      "new_id": "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_inventory_edges_cycles_and_sole_dual_importer_match_the_brief",
+      "subtest_cap": 22,
+      "source": "tests/test_rag_module_and_packaging_boundary.py",
+      "destination": "tests/integration/packaging_boundary/test_rag_module_and_packaging_boundary.py",
+      "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
+      "original_method_ast_sha256": "11606e7339c78414450e898e6c52ecb1ff2f3317790b6afefe5eebfd1958fe01",
+      "expected_method_ast_sha256": "11606e7339c78414450e898e6c52ecb1ff2f3317790b6afefe5eebfd1958fe01"
+    },
+    {
+      "old_id": "tests.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_supported_module_surfaces_do_not_expand_the_root_facade",
+      "new_id": "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_supported_module_surfaces_do_not_expand_the_root_facade",
+      "subtest_cap": 0,
+      "source": "tests/test_rag_module_and_packaging_boundary.py",
+      "destination": "tests/integration/packaging_boundary/test_rag_module_and_packaging_boundary.py",
+      "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
+      "original_method_ast_sha256": "b4cf04fc80c5c05c2e71cd25184dbe9e11504be9a5834ffb607c35c0b8a3cc1b",
+      "expected_method_ast_sha256": "b4cf04fc80c5c05c2e71cd25184dbe9e11504be9a5834ffb607c35c0b8a3cc1b"
+    },
+    {
+      "old_id": "tests.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_clean_base_wheel_editable_and_compatibility_extra_installs",
+      "new_id": "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_clean_base_wheel_editable_and_compatibility_extra_installs",
+      "subtest_cap": 0,
+      "source": "tests/test_rag_module_and_packaging_boundary.py",
+      "destination": "tests/integration/packaging_boundary/test_rag_module_and_packaging_boundary.py",
+      "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
+      "original_method_ast_sha256": "95c7bbd7fc093b523d79b7c1d17aeb1cbd665784a273353441d1d4cbae5cdd03",
+      "expected_method_ast_sha256": "95c7bbd7fc093b523d79b7c1d17aeb1cbd665784a273353441d1d4cbae5cdd03"
+    },
+    {
+      "old_id": "tests.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_normal_story_install_upgrades_exact_old_viewer_and_renders_nested_json",
+      "new_id": "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_normal_story_install_upgrades_exact_old_viewer_and_renders_nested_json",
+      "subtest_cap": 0,
+      "source": "tests/test_rag_module_and_packaging_boundary.py",
+      "destination": "tests/integration/packaging_boundary/test_rag_module_and_packaging_boundary.py",
+      "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
+      "original_method_ast_sha256": "2db2e36d35008498a9873bb21d07b25d342877deecded85eea01bf9117b97221",
+      "expected_method_ast_sha256": "2db2e36d35008498a9873bb21d07b25d342877deecded85eea01bf9117b97221"
+    },
+    {
+      "old_id": "tests.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_required_metadata_lock_and_gitlinks_share_exact_pins",
+      "new_id": "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_required_metadata_lock_and_gitlinks_share_exact_pins",
+      "subtest_cap": 0,
+      "source": "tests/test_rag_module_and_packaging_boundary.py",
+      "destination": "tests/integration/packaging_boundary/test_rag_module_and_packaging_boundary.py",
+      "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
+      "original_method_ast_sha256": "c7feea20e0827ef8a917638002130bc0b94825fb1dccb5508901b768f9c0d72b",
+      "expected_method_ast_sha256": "c7feea20e0827ef8a917638002130bc0b94825fb1dccb5508901b768f9c0d72b"
+    },
+    {
+      "old_id": "tests.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_temporary_base_and_optional_artifacts_exclude_vendored_source",
+      "new_id": "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_temporary_base_and_optional_artifacts_exclude_vendored_source",
+      "subtest_cap": 0,
+      "source": "tests/test_rag_module_and_packaging_boundary.py",
+      "destination": "tests/integration/packaging_boundary/test_rag_module_and_packaging_boundary.py",
+      "original_file_sha256": "242505e63e4cbf149eb69fd4c137a033fa06477df6352e4bb49bcb4e220e08ec",
+      "original_method_ast_sha256": "e0005420305bda830e0a2eb405d0d12ed3de56a786e3caba520f031898194c4d",
+      "expected_method_ast_sha256": "e0005420305bda830e0a2eb405d0d12ed3de56a786e3caba520f031898194c4d"
     },
     {
       "old_id": "tests.test_session_transition_assessment.SessionTransitionAssessmentTests.test_active_delegates_once_preserves_exact_result_and_reads_no_owner",
