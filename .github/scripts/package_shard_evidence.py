@@ -47,7 +47,7 @@ def validate_campaign(campaign: dict, repository: str) -> tuple[str, ...]:
 def checked_artifacts(
     source: dict, campaign: dict, packages: tuple[str, ...], *,
     repository: str, repository_id: int, workflow_id: int, origin_run_id: int,
-) -> tuple[dict, dict[str, dict]]:
+) -> tuple[dict, dict[str, dict | None]]:
     run = source["run"]
     run_id, attempt = run["id"], run["run_attempt"]
     repository_info = run.get("repository") or {}
@@ -115,13 +115,13 @@ def checked_artifacts(
     original = found.get(campaign_name)
     if not original or original["expired"]:
         raise RunnerError("prior campaign artifact is missing or expired")
-    reports = {}
+    reports = dict.fromkeys(sorted(seen_jobs))
     for package in sorted(successful):
         report = found.get(prefix + package)
         if report is not None and not report["expired"]:
             reports[package] = report
     for artifact in (original, *reports.values()):
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or ""):
+        if artifact is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or ""):
             raise RunnerError("Actions package artifact has no immutable digest")
     return original, reports
 
@@ -146,7 +146,7 @@ def archive_entry(directory: Path, artifact: dict, member: str) -> bytes:
 def select_sources(
     inputs: list[dict], campaign: dict, *, repository: str, repository_id: int,
     workflow_id: int, origin_run_id: int,
-) -> list[tuple[dict, dict, dict[str, dict]]]:
+) -> list[tuple[dict, dict, dict[str, dict | None]]]:
     packages = validate_campaign(campaign, repository)
     sources = []
     run_ids = set()
@@ -165,27 +165,42 @@ def select_sources(
     return sorted(sources, key=lambda item: item[0]["id"], reverse=True)
 
 
+def newest_reports(
+    sources: list[tuple[dict, dict, dict[str, dict | None]]],
+) -> dict[str, tuple[dict, dict]]:
+    """A newer attempted package blocks earlier evidence if it did not succeed."""
+    seen = set()
+    chosen = {}
+    for run, _, reports in sources:
+        for package, artifact in reports.items():
+            if package in seen:
+                continue
+            seen.add(package)
+            if artifact is not None:
+                chosen[package] = (run, artifact)
+    return chosen
+
+
 def verify_sources(
-    sources: list[tuple[dict, dict, dict[str, dict]]], campaign: dict, archives: Path,
+    sources: list[tuple[dict, dict, dict[str, dict | None]]], campaign: dict, archives: Path,
     reports_directory: Path,
 ) -> dict[str, object]:
     checkout = pinned_commit(ROOT, "HEAD")
     tree = git(ROOT, "rev-parse", checkout + "^{tree}").decode().strip()
     if checkout != campaign.get("checkout_sha") or tree != campaign.get("checkout_tree"):
         raise RunnerError("package evidence requires the original checkout and tree")
-    chosen: dict[str, dict] = {}
-    for run, original, reports in sources:
+    for _, original, _ in sources:
         original_payload = json.loads(archive_entry(archives, original, CAMPAIGN_FILE))
         if not isinstance(original_payload, dict) or original_payload.get("campaign") != campaign:
             raise RunnerError("Actions source has a different package campaign")
-        for package, artifact in reports.items():
-            if package not in chosen:
-                raw = archive_entry(archives, artifact, REPORT_FILE)
-                (reports_directory / f"{package}.json").write_bytes(raw)
-                chosen[package] = {
-                    "package": package, "run_id": run["id"], "run_attempt": run["run_attempt"],
-                    "artifact_id": artifact["id"], "report_sha256": hashlib.sha256(raw).hexdigest(),
-                }
+    chosen: dict[str, dict] = {}
+    for package, (run, artifact) in newest_reports(sources).items():
+        raw = archive_entry(archives, artifact, REPORT_FILE)
+        (reports_directory / f"{package}.json").write_bytes(raw)
+        chosen[package] = {
+            "package": package, "run_id": run["id"], "run_attempt": run["run_attempt"],
+            "artifact_id": artifact["id"], "report_sha256": hashlib.sha256(raw).hexdigest(),
+        }
     packages = sorted(chosen)
     if packages:
         result = reconcile_package_reports(
@@ -230,14 +245,8 @@ def main() -> int:
             workflow_id=args.workflow_id, origin_run_id=args.origin_run_id,
         )
         if args.archives is None:
-            ids = set()
-            packages = set()
-            for _, original, reports in sources:
-                ids.add(original["id"])
-                for package, artifact in reports.items():
-                    if package not in packages:
-                        ids.add(artifact["id"])
-                        packages.add(package)
+            ids = {original["id"] for _, original, _ in sources}
+            ids.update(artifact["id"] for _, artifact in newest_reports(sources).values())
             result = {"artifact_ids": sorted(ids)}
         elif args.reports_directory:
             args.reports_directory.mkdir(mode=0o700)
