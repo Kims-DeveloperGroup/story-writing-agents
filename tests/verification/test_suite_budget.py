@@ -1219,7 +1219,7 @@ class SuiteBudgetTests(unittest.TestCase):
         codex_affected = codex_native_outcome["affected_manifest"]["ordered_ids"]
         self.assertEqual(
             codex_affected,
-            [
+            sorted([
                 "tests.providers.codex_streaming.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_streams_status_reasoning_and_message_events",
                 "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_contextual_physical_calls_use_canonical_payload_and_distinct_restartable_thread",
                 "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_structured_decode_failures_taint_existing_thread_once",
@@ -1230,7 +1230,7 @@ class SuiteBudgetTests(unittest.TestCase):
                 "tests.providers.auth.test_provider_auth_recovery.AuthClassificationTests.test_duplicate_nonfinite_and_invalid_native_fields_do_not_create_auth_authority",
                 "tests.providers.auth.test_provider_auth_recovery.AuthClassificationTests.test_generated_text_warnings_and_forbidden_errors_do_not_trigger_auth",
                 "tests.providers.auth.test_provider_auth_recovery.AuthClassificationTests.test_native_401_is_assisted_without_replay",
-            ],
+            ]),
         )
         self.assertEqual(sum(codex_native_outcome_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in codex_focus), 3)
         self.assertEqual(sum(codex_native_outcome_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in codex_affected), 12)
@@ -1247,7 +1247,7 @@ class SuiteBudgetTests(unittest.TestCase):
         profile_affected = profile_observations["affected_manifest"]["ordered_ids"]
         self.assertEqual(
             profile_affected,
-            [
+            sorted([
                 "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_a_to_b_to_a_route_generation_never_resumes_old_a_threads_after_restart",
                 "tests.providers.codex_backend.test_codex_backend.CodexBackendTestCase.test_hot_same_provider_profile_applies_now_and_reuses_thread",
                 "tests.providers.codex_defaults.test_codex_backend_defaults.CodexBackendDefaultsTests.test_execution_profiles_resolve_every_source_with_nullable_defaults",
@@ -1257,7 +1257,7 @@ class SuiteBudgetTests(unittest.TestCase):
                 "tests.interactive.controller.test_interactive_controller.ControllerSettingsTests.test_antigravity_settings_edit_active_fields_and_preserve_codex",
                 "tests.interactive.controller.test_interactive_controller.ControllerSettingsTests.test_hot_save_preflight_quiescence_restore_and_recovery_are_truthful",
                 "tests.interactive.controller.test_interactive_controller.ControllerSettingsTests.test_message_details_only_save_is_confirmed_and_transaction_only",
-            ],
+            ]),
         )
         self.assertEqual(sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in profile_affected), 4)
         bound_context_module = "tests.bound_context_provider_cases"
