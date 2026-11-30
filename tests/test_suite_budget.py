@@ -937,7 +937,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ids = runner_profile.HOSTED_METHOD_IDS
         self.assertEqual(runner_evidence.manifest(ids)["digest"],
                          'sha256:2baae19e4d1ad6db48aa011640ed5862e9b2b0a52a3aae95716c6e9788e0896e')
-        self.assertEqual((len(ids), len({value.rsplit(".", 1)[0] for value in ids})), (163, 30))
+        self.assertEqual((len(ids), len({value.rsplit(".", 1)[0] for value in ids})), (163, 31))
         cases = tuple(SimpleNamespace(id=lambda identifier=value: identifier) for value in (*ids, *runner_profile.HOSTED_MIXED_SERIAL_IDS, "unreviewed.test"))
         canonical = runner_contracts.CanonicalCollection(cases, (*ids, *runner_profile.HOSTED_MIXED_SERIAL_IDS, "unreviewed.test"))
         serial, scheduled = runner_hosted.hosted_partition(canonical, canonical)
@@ -946,13 +946,15 @@ class SuiteBudgetTests(unittest.TestCase):
                                              (suite_policy.ISOLATED_TEST_ID,))
         serial, scheduled = runner_hosted.hosted_partition(canonical, isolated)
         self.assertEqual((serial.ids, scheduled), ((), (suite_policy.ISOLATED_TEST_ID,)))
-        launch_digest = 'sha256:dff3b1cb2e340ff2eb4d7ebfc041250daf7b91a376deec3ce66d906f8faad036'
+        launch_digest = 'sha256:b28660e270d3d3fb0adef2e69ceb5dd9389dc80cd1d4ed877cc203874ee4ced0'
         self.assertEqual(runner_evidence.manifest(runner_profile.hosted_launch_order(ids))["digest"], launch_digest)
         self.assertEqual(runner_profile.hosted_launch_order(ids[::-1]), runner_profile.hosted_launch_order(ids))
         self.assertEqual(runner_profile.hosted_launch_order((ids[-1], ids[0])), (ids[0], ids[-1]))
         drift = runner_contracts.CanonicalCollection(cases, (*ids, *runner_profile.HOSTED_MIXED_SERIAL_IDS, ids[0].rsplit(".", 1)[0] + ".test_unreviewed"))
         self.assertRaises(runner_contracts.RunnerError, runner_hosted.hosted_partition, drift, drift)
         real = runner_execution.source_collection_for(self) or runner_collection.discover_canonical()
+        package_ids = {old: new for old, new, _ in package_moves()}
+        historical_ids = {new: old for old, new in package_ids.items()}
         from tests.runner.impact import load_owners, prepare_owners, select_impact
         from tests.runner.owner_map import rebuilt_edges
         moved_defaults = runner_selection.select(real, modules=["tests.test_codex_backend_defaults"])
@@ -1044,7 +1046,7 @@ class SuiteBudgetTests(unittest.TestCase):
             }
             self.assertEqual(set(actual_alias_edges[legacy_name]), declared_alias_edges)
 
-        retained_streaming = runner_selection.select(real, modules=["tests.test_adapter_streaming"])
+        retained_streaming = runner_selection.select(real, modules=["tests.providers.adapter_streaming.test_adapter_streaming"])
         self.assertEqual(moved_streaming.ids, tuple(sorted(move["new_id"] for move in stream_moves)))
         self.assertEqual(len(retained_streaming.ids), 3)
         antigravity_stream_ids = sorted(move["new_id"] for move in antigravity_stream_moves)
@@ -1064,11 +1066,11 @@ class SuiteBudgetTests(unittest.TestCase):
         generation = select_impact(real, paths=("src/story_writing_agents/provider_generation_adapters.py",))
         self.assertEqual(generation["focused_manifest"]["count"], 3)
         self.assertEqual(generation["affected_manifest"]["count"], 9)
-        self.assertEqual(sum(provider_generation_current["subtest_caps"][cid] for cid in generation["affected_manifest"]["ordered_ids"]), 9)
+        self.assertEqual(sum(provider_generation_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in generation["affected_manifest"]["ordered_ids"]), 9)
         retrieval = select_impact(real, paths=("src/story_writing_agents/provider_retrieval_handler_outcomes.py",))
         self.assertEqual(retrieval["focused_manifest"]["ordered_ids"], ["tests.test_codex_backend.CodexBackendTestCase.test_retrieval_exact_initial_continuation_payload_rules_schema_and_frame"])
         self.assertEqual(retrieval["affected_manifest"]["count"], 8)
-        self.assertEqual(sum(retrieval_outcomes_current["subtest_caps"][cid] for cid in retrieval["affected_manifest"]["ordered_ids"]), 9)
+        self.assertEqual(sum(retrieval_outcomes_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in retrieval["affected_manifest"]["ordered_ids"]), 9)
         accounting = select_impact(real, paths=("src/story_writing_agents/provider_invocation_accounting.py",))
         self.assertEqual(
             accounting["focused_manifest"]["ordered_ids"],
@@ -1076,7 +1078,7 @@ class SuiteBudgetTests(unittest.TestCase):
         )
         self.assertEqual(accounting["affected_manifest"]["count"], 12)
         self.assertEqual(
-            sum(accounting_current["subtest_caps"][cid] for cid in accounting["affected_manifest"]["ordered_ids"]),
+            sum(accounting_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in accounting["affected_manifest"]["ordered_ids"]),
             8,
         )
         binding_lifetime = select_impact(real, paths=("src/story_writing_agents/provider_binding_call_lifetime.py",))
@@ -1086,7 +1088,7 @@ class SuiteBudgetTests(unittest.TestCase):
         )
         self.assertEqual(binding_lifetime["affected_manifest"]["count"], 6)
         self.assertEqual(
-            sum(binding_lifetime_current["subtest_caps"][cid] for cid in binding_lifetime["affected_manifest"]["ordered_ids"]),
+            sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in binding_lifetime["affected_manifest"]["ordered_ids"]),
             14,
         )
         binding_test_definitions = select_impact(real, paths=("tests/test_provider_binding_call_lifetime.py",))
@@ -1103,7 +1105,7 @@ class SuiteBudgetTests(unittest.TestCase):
         )
         self.assertEqual(adapter_generations["affected_manifest"]["count"], 8)
         self.assertEqual(
-            sum(binding_lifetime_current["subtest_caps"][cid] for cid in adapter_generations["affected_manifest"]["ordered_ids"]),
+            sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in adapter_generations["affected_manifest"]["ordered_ids"]),
             14,
         )
         owners = prepare_owners(real)
@@ -1117,7 +1119,7 @@ class SuiteBudgetTests(unittest.TestCase):
         )
         self.assertEqual(configuration_candidate["affected_manifest"]["count"], 13)
         self.assertEqual(
-            sum(binding_lifetime_current["subtest_caps"][cid] for cid in configuration_candidate["affected_manifest"]["ordered_ids"]),
+            sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in configuration_candidate["affected_manifest"]["ordered_ids"]),
             11,
         )
 
@@ -1132,13 +1134,13 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         activation_ids = configuration_activation["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(activation_ids), 10)
-        self.assertEqual(sum(binding_lifetime_current["subtest_caps"][cid] for cid in activation_ids), 11)
+        self.assertEqual(sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in activation_ids), 11)
 
         generation_test_definitions = select_impact(real, paths=("tests/test_provider_adapter_generations.py",))
         self.assertEqual(generation_test_definitions["focused_manifest"]["count"], 2)
         self.assertEqual(generation_test_definitions["affected_manifest"]["count"], 90)
 
-        lifecycle_module = "tests.test_session_lifecycle"
+        lifecycle_module = "tests.workspace.session_lifecycle.test_session_lifecycle"
         lifecycle_case = f"{lifecycle_module}.AgentBackendLifecycleTests."
         lifecycle_definitions_module = "tests.test_provider_session_lifecycle_operations"
         lifecycle_definitions = runner_selection.select(real, modules=[lifecycle_definitions_module])
@@ -1198,7 +1200,7 @@ class SuiteBudgetTests(unittest.TestCase):
             lifecycle_affected = lifecycle_impact["affected_manifest"]["ordered_ids"]
             self.assertEqual(len(lifecycle_affected), affected_count)
             self.assertEqual(
-                sum(generation_release_current["subtest_caps"][cid] for cid in lifecycle_affected),
+                sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in lifecycle_affected),
                 subtest_cap,
             )
 
@@ -1228,8 +1230,8 @@ class SuiteBudgetTests(unittest.TestCase):
                 "tests.test_provider_auth_recovery.AuthClassificationTests.test_native_401_is_assisted_without_replay",
             ],
         )
-        self.assertEqual(sum(codex_native_outcome_current["subtest_caps"][cid] for cid in codex_focus), 3)
-        self.assertEqual(sum(codex_native_outcome_current["subtest_caps"][cid] for cid in codex_affected), 12)
+        self.assertEqual(sum(codex_native_outcome_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in codex_focus), 3)
+        self.assertEqual(sum(codex_native_outcome_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in codex_affected), 12)
 
         profile_observations = select_impact(real, paths=("src/story_writing_agents/provider_execution_profile_observations.py",))
         self.assertIsNone(profile_observations["fallback_reason"])
@@ -1255,7 +1257,7 @@ class SuiteBudgetTests(unittest.TestCase):
                 "tests.test_interactive_controller.ControllerSettingsTests.test_message_details_only_save_is_confirmed_and_transaction_only",
             ],
         )
-        self.assertEqual(sum(binding_lifetime_current["subtest_caps"][cid] for cid in profile_affected), 4)
+        self.assertEqual(sum(binding_lifetime_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in profile_affected), 4)
         bound_context_module = "tests.bound_context_provider_cases"
         bound_context_id = (
             "tests.test_codex_backend.CodexBackendTestCase."
@@ -1289,7 +1291,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(request_validation["focused_manifest"]["ordered_ids"], list(bound_contracts.ids))
         validation_affected = request_validation["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(validation_affected), 8)
-        self.assertEqual(sum(generation_release_current["subtest_caps"][cid] for cid in validation_affected), 15)
+        self.assertEqual(sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in validation_affected), 15)
         startup_options = select_impact(
             real, paths=("src/story_writing_agents/provider_startup_options.py",),
         )
@@ -1300,7 +1302,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         startup_affected = startup_options["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(startup_affected), 8)
-        self.assertEqual(sum(generation_release_current["subtest_caps"][cid] for cid in startup_affected), 29)
+        self.assertEqual(sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in startup_affected), 29)
         antigravity_outcome = select_impact(
             real, paths=("src/story_writing_agents/antigravity_native_outcome.py",),
         )
@@ -1311,7 +1313,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         outcome_affected = antigravity_outcome["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(outcome_affected), 16)
-        self.assertEqual(sum(generation_release_current["subtest_caps"][cid] for cid in outcome_affected), 58)
+        self.assertEqual(sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in outcome_affected), 58)
         workspace_authority = select_impact(
             real, paths=("src/story_writing_agents/provider_workspace_authority_lifecycle.py",),
         )
@@ -1322,7 +1324,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         workspace_affected = workspace_authority["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(workspace_affected), 7)
-        self.assertEqual(sum(generation_release_current["subtest_caps"][cid] for cid in workspace_affected), 6)
+        self.assertEqual(sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in workspace_affected), 6)
         legacy_thread = select_impact(
             real, paths=("src/story_writing_agents/provider_legacy_thread_compatibility.py",),
             scope="affected", catalogue=owners,
@@ -1334,7 +1336,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         legacy_affected = legacy_thread["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(legacy_affected), 10)
-        self.assertEqual(sum(generation_release_current["subtest_caps"][cid] for cid in legacy_affected), 20)
+        self.assertEqual(sum(generation_release_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in legacy_affected), 20)
         bound_contract_impact = select_impact(
             real, paths=("tests/test_bound_agent_conversation_contracts.py",), scope="affected", catalogue=owners,
         )
@@ -1345,21 +1347,21 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(bound_context_impact["focused_manifest"]["ordered_ids"], [bound_context_id])
         bound_context_affected = bound_context_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(bound_context_affected), 12)
-        self.assertEqual(sum(profile_observations_current["subtest_caps"][cid] for cid in bound_context_affected), 10)
+        self.assertEqual(sum(profile_observations_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in bound_context_affected), 10)
         physical_context = select_impact(real, paths=("src/story_writing_agents/provider_context_invocation.py",))
         self.assertEqual(physical_context["focused_manifest"]["ordered_ids"], [
             "tests.test_codex_invocation_files.CodexInvocationFilesTests.test_conversation_projects_exact_payload_schema_and_no_artifacts",
         ])
         physical_affected = physical_context["affected_manifest"]["ordered_ids"]
         self.assertEqual(physical_affected, bound_context_affected)
-        self.assertEqual(sum(context_invocation_current["subtest_caps"][cid] for cid in physical_affected), 10)
+        self.assertEqual(sum(context_invocation_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in physical_affected), 10)
         reference_read_impact = select_impact(real, paths=("src/story_writing_agents/provider_reference_read_lifecycle.py",))
         self.assertEqual(reference_read_impact["focused_manifest"]["ordered_ids"], [
             "tests.test_codex_backend.CodexBackendTestCase.test_local_reference_handler_failures_are_durable",
         ])
         reference_read_ids = reference_read_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(reference_read_ids), 14)
-        self.assertEqual(sum(reference_read_current["subtest_caps"][cid] for cid in reference_read_ids), 22)
+        self.assertEqual(sum(reference_read_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in reference_read_ids), 22)
         structured_impact = select_impact(real, paths=("src/story_writing_agents/provider_structured_invocation.py",))
         self.assertEqual(structured_impact["focused_manifest"]["ordered_ids"], [
             "tests.providers.antigravity_parity.test_antigravity_parity.AntigravityParityTests.test_schema_failure_repairs_then_falls_back_with_runtime_identity",
@@ -1367,7 +1369,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         structured_ids = structured_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(structured_ids), 75)
-        self.assertEqual(sum(structured_invocation_current["subtest_caps"][cid] for cid in structured_ids), 96)
+        self.assertEqual(sum(structured_invocation_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in structured_ids), 96)
         bound_logical_impact = select_impact(real, paths=("src/story_writing_agents/bound_agent_logical_invocation.py",))
         self.assertEqual(bound_logical_impact["focused_manifest"]["ordered_ids"], [
             "tests.test_codex_backend.CodexBackendTestCase.test_bound_agent_control_failures_emit_interrupted_terminal_records",
@@ -1375,7 +1377,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         bound_logical_ids = bound_logical_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(bound_logical_ids), 90)
-        self.assertEqual(sum(bound_logical_current["subtest_caps"][cid] for cid in bound_logical_ids), 143)
+        self.assertEqual(sum(bound_logical_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in bound_logical_ids), 143)
         retrieval_loop_impact = select_impact(real, paths=("src/story_writing_agents/provider_conversation_retrieval_loop.py",))
         self.assertEqual(retrieval_loop_impact["focused_manifest"]["ordered_ids"], [
             "tests.test_codex_backend.CodexBackendTestCase.test_retrieval_exact_initial_continuation_payload_rules_schema_and_frame",
@@ -1383,7 +1385,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         retrieval_loop_ids = retrieval_loop_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(retrieval_loop_ids), 12)
-        self.assertEqual(sum(retrieval_loop_current["subtest_caps"][cid] for cid in retrieval_loop_ids), 20)
+        self.assertEqual(sum(retrieval_loop_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in retrieval_loop_ids), 20)
         direct_structured_impact = select_impact(real, paths=("src/story_writing_agents/provider_direct_structured_calls.py",))
         self.assertEqual(direct_structured_impact["focused_manifest"]["ordered_ids"], [
             "tests.test_codex_backend.CodexBackendTestCase.test_conversation_output_repairs_once_then_returns_safe_fallback",
@@ -1391,7 +1393,7 @@ class SuiteBudgetTests(unittest.TestCase):
         ])
         direct_structured_ids = direct_structured_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(direct_structured_ids), 60)
-        self.assertEqual(sum(direct_structured_current["subtest_caps"][cid] for cid in direct_structured_ids), 59)
+        self.assertEqual(sum(direct_structured_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in direct_structured_ids), 59)
         routing_impact = select_impact(real, paths=("src/story_writing_agents/provider_invocation_routing.py",))
         routing_focus = [
             "tests.test_codex_backend.CodexBackendTestCase.test_reference_read_adapter_resolution_failures_terminate_once",
@@ -1400,7 +1402,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertEqual(routing_impact["focused_manifest"]["ordered_ids"], routing_focus)
         routing_affected = routing_impact["affected_manifest"]["ordered_ids"]
         self.assertEqual(len(routing_affected), 76)
-        self.assertEqual(sum(invocation_routing_current["subtest_caps"][cid] for cid in routing_affected), 106)
+        self.assertEqual(sum(invocation_routing_current["subtest_caps"][historical_ids.get(cid, cid)] for cid in routing_affected), 106)
         routing_definition_module = "tests.test_provider_invocation_routing"
         routing_definitions = runner_selection.select(real, modules=[routing_definition_module])
         self.assertEqual(routing_definitions.ids, tuple(routing_focus))
@@ -1413,7 +1415,7 @@ class SuiteBudgetTests(unittest.TestCase):
         self.assertTrue(all(move["old_id"] not in real.ids for move in stream_moves))
         self.assertTrue(all(type(case).__bases__ == (unittest.IsolatedAsyncioTestCase,) and type(case).__module__ == "tests.test_codex_adapter_streaming" for case in moved_streaming.tests))
         for path, expected in (
-            ("tests/test_adapter_streaming.py", list(retained_streaming.ids)),
+            ("tests/providers/adapter_streaming/test_adapter_streaming.py", list(retained_streaming.ids)),
             ("tests/test_codex_adapter_streaming.py", list(moved_streaming.ids)),
         ):
             selected = select_impact(real, paths=(path,))
@@ -1470,7 +1472,6 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(selected["focused_manifest"]["ordered_ids"], focused)
             self.assertEqual(selected["affected_manifest"]["ordered_ids"], affected)
         self.assertTrue(all(move["old_id"] not in real.ids for move in exchange_finalization_moves))
-        package_ids = {old: new for old, new, _ in package_moves()}
         for module, count in (
             ("test_agent_exchange_capture_lifecycle", 6),
             ("test_agent_exchange_provider_diagnostics", 7),
@@ -1485,10 +1486,10 @@ class SuiteBudgetTests(unittest.TestCase):
             self.assertEqual(selected["affected_manifest"]["ordered_ids"], expected)
         definitions = (
             ("tests.lead_preparation.test_specialist_advisory_scope", "SpecialistAdvisoryScopeCases",
-             "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation",
+             "tests.lead.specialist_routing.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_provider_free_advisory_requires_scope_and_separate_confirmation",
              "tests.lead_fixtures.specialist_routing.SpecialistRoutingRuntimeCase"),
             ("tests.lead_preparation.test_ordinary_turn_outcomes", "OrdinaryLeadTurnOutcomeCases",
-             "tests.test_lead_orchestration.LeadOutcomeAndProposalTests.test_all_five_outcomes_have_exact_visible_next_actions",
+             "tests.lead.outcomes.test_lead_outcomes.LeadOutcomeAndProposalTests.test_all_five_outcomes_have_exact_visible_next_actions",
              "tests.lead_fixtures.runtime_setup.LeadOrchestrationTestCase"),
         )
         for module, carrier_name, identifier, fixture_name in definitions:

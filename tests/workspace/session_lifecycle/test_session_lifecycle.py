@@ -417,7 +417,7 @@ class SessionLifecycleContractTests(unittest.TestCase):
                 provider_work_is_ready(before, provider_configuration_ready=value)  # type: ignore[arg-type]
 
     def test_lifecycle_module_is_leaf_and_clean_imports_work(self) -> None:
-        source_root = Path(__file__).parents[1] / "src" / "story_writing_agents"
+        source_root = Path(__file__).parents[3] / "src" / "story_writing_agents"
         tree = ast.parse(
             (source_root / "session_lifecycle.py").read_text(encoding="utf-8")
         )

@@ -2391,7 +2391,7 @@ class CodexBackendTestCase(CodexNativeProcessFixture, unittest.IsolatedAsyncioTe
             from story_writing_agents.agent_context.ledger.checkpoint_ledger import ContextLedger
             from story_writing_agents import conversations as c
             from story_writing_agents.agent_exchanges import AgentExchangeSelection, AgentExchangeScopeKind, WorkspaceAgentExchangeStore
-            from tests.test_agent_exchange_viewer import _prepare_view, _transport
+            from tests.agent_exchanges.viewer_fixture import _prepare_view, _transport
             import jsonl_viewer
             from jsonl_viewer._catalog import bind_catalog
             from jsonl_viewer._input import parse_jsonl
@@ -2452,9 +2452,9 @@ class CodexBackendTestCase(CodexNativeProcessFixture, unittest.IsolatedAsyncioTe
                   mock.patch.object(accounting_module.AccountingContextProvider, "record_validated_task", new=record_task),
                   mock.patch.object(ContextLedger, "commit_attempt", new=commit)):
                 if seed:
-                    from tests import test_specialist_routing_runtime as routing_fixtures
+                    from tests.lead_fixtures.specialist_routing import SpecialistRoutingRuntimeCase
                     pending = script
-                    writer = routing_fixtures.SpecialistRoutingRuntimeTests._native_scoped(
+                    writer = SpecialistRoutingRuntimeCase._native_scoped(
                         self, PLOT_ARCHITECT, activity="review", intent="review_only", domains=("plot_structure",))
                     script = ExplicitPhaseScript((writer,), selection_plan("consultation.review_only"))
                     prior = runtime.conversation_storage_services.catalog.create("preliminary_capture", "Prior review").conversation_id

@@ -74,17 +74,12 @@ from tests.lead_fixtures.preparation_data import (
 )
 
 
-from tests.lead_fixtures.specialist_routing import SpecialistRoutingRuntimeCase, ADMISSION_BRIEF as _ADMISSION_BRIEF, ROSTER
+from tests.lead_fixtures.specialist_routing import SpecialistRoutingRuntimeCase, ADMISSION_BRIEF as _ADMISSION_BRIEF, ROSTER, _ADOPTION_DIRECTION
 from tests.lead_preparation.test_specialist_advisory_scope import SpecialistAdvisoryScopeCases
 
 CHARACTER = "core_documents/character_sheets.md"
 _OPENING_PATH = "manuscript/part-01/opening.md"
 
-
-_ADOPTION_DIRECTION = (
-    "Draft three outline scenes from the exact supplied material. "
-    "Preserve its stated motive and limits, without magic. "
-    "You may invent supporting dialogue and minor places; leave the ending unresolved." )
 
 _PLOT_NATIVE_INPUTS = { 'source_choices': ('user_input',), 'input_choices': ('user_input',),
     'anchors': {PLOT_ARCHITECT: 'user_input'},
@@ -685,7 +680,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
                    and event.payload.proposal_id == focused.proposal.proposal_id]
         self.assertEqual(len(replies), 1)
         self.assertEqual(replies[0].payload.message, feedback)
-        from tests.test_agent_exchange_viewer import _assert_typed_history_phase
+        from tests.agent_exchanges.viewer_fixture import _assert_typed_history_phase
         self.assertNotEqual(replies[0].turn_id, focused.turn_id)
         _assert_typed_history_phase(self, original_history, replies[0].payload.provider_invocation_id,
                                    CHARACTER_CUSTODIAN, "specialist_work", focused.proposal.authoring_scope)
@@ -1184,7 +1179,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         self.assertIsNotNone(reviewed.turn.artifact_application_request, reviewed.turn.message)
         self.assertEqual(self.history(conversation)[:len(draft_prefix)],draft_prefix)
         final_proposal = reviewed.turn.artifact_proposal.reviewed_proposal
-        from tests.test_agent_exchange_viewer import _assert_typed_history_phase
+        from tests.agent_exchanges.viewer_fixture import _assert_typed_history_phase
         self.assertIsNone(proposed.proposal.stage_plan)
         phase_history = self.history(conversation)
         phase_synthesis = next(event.payload for event in phase_history

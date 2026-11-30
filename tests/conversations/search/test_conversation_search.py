@@ -441,7 +441,7 @@ class ConversationSearchPackageBoundaryTests(unittest.TestCase):
             self.assertFalse(hasattr(story_writing_agents, old_name))
 
     def test_clean_process_import_uses_only_the_source_tree(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(root / "src")
         completed = subprocess.run(

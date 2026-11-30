@@ -17,7 +17,7 @@ WEIGHT_SCHEMA_VERSION = 1
 WEIGHT_MANIFEST_PATH = Path(__file__).parent / "fixtures" / "test_timing_weights_v1.json"
 SHARD_ALGORITHM = "class-lpt-v2-isolated-front-v1"
 ISOLATED_TEST_ID = (
-    "tests.test_lead_orchestration.LeadOutcomeAndProposalTests."
+    "tests.lead.front.test_whole_front.LeadOutcomeAndProposalTests."
     "test_front_schema_is_minimal_closed_and_provider_strict"
 )
 ISOLATED_WEIGHT_BASIS = "historical-class-equal-share-estimate"
@@ -32,7 +32,7 @@ FAST_TEST_IDS = (
     "test_source_authority_boundary_matrix_and_exact_digest_bytes",
     "tests.observability.reply_trace.test_reply_trace.ReplyTraceContractTests."
     "test_exact_round_trip_contains_labels_only",
-    "tests.test_lead_orchestration.LeadDecisionAuthorityTests."
+    "tests.lead.decisions.test_lead_decisions.LeadDecisionAuthorityTests."
     "test_mismatch_reject_revise_and_free_text_are_non_authorizing",
     "tests.artifacts.writing.test_writing_artifacts.ArtifactGrammarTests."
     "test_required_output_grammar_has_no_root_or_compatibility_form",
