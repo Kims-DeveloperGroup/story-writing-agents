@@ -19,7 +19,7 @@ from story_writing_agents.writing_artifacts import (ArtifactReference,
 from story_writing_agents.writing_artifacts._storage import (ArtifactRootSecurityError,
 )
 
-from tests.test_artifact_reference_authorization import (_MANUSCRIPT_PATH,
+from tests.artifacts.reference_authority.test_artifact_reference_authorization import (_MANUSCRIPT_PATH,
     _SNAPSHOTS,
     _expect_error,
     ReferenceRepositoryTestCase,

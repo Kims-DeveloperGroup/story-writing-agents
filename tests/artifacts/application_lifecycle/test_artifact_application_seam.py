@@ -33,7 +33,7 @@ from story_writing_agents.writing_artifacts.relationship_policy import (
 )
 from story_writing_agents.writing_artifacts import repository as repository_module
 
-from tests.test_artifact_application_store_lifecycle import (_ApplicationStoreTestCase,
+from tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle import (_ApplicationStoreTestCase,
     _CORE_PATCH,
     _apply,
     _current_state,

@@ -145,7 +145,7 @@ class ReferenceReadActionContractTests(unittest.TestCase):
             )
 
     def test_result_is_closeable_hidden_and_nonserializable(self) -> None:
-        from tests.test_artifact_reference_authorization import _snapshot
+        from tests.artifacts.reference_authority.test_artifact_reference_authorization import _snapshot
         contents = (b"one", b"two")
         proofs = tuple( AuthorizedArtifactReference(ordinal, reference,
                 _snapshot(reference.path, content if reference.line_range is None else b"\n" + content).source,

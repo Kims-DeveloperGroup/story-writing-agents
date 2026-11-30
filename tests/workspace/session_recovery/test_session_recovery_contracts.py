@@ -87,7 +87,7 @@ from story_writing_agents.writing_artifacts import (
 )
 
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = Path(__file__).resolve().parents[3]
 _SOURCE_ROOT = _ROOT / "src" / "story_writing_agents"
 _SESSION = "novel"
 _CONVERSATION = "conversation-1"
@@ -589,7 +589,7 @@ class SessionRecoveryEvidenceTests(unittest.TestCase):
 
 class SessionRecoveryProjectionTests(unittest.TestCase):
     def test_unproposed_lead_projection_requires_exact_absent_workflow_fields(self) -> None:
-        from tests.test_session_recovery_reconciliation import _ordinary_lead_history
+        from tests.workspace.session_recovery.test_session_recovery_reconciliation import _ordinary_lead_history
 
         history = _ordinary_lead_history()
         base = replace(_base_evidence(), collaboration_history=history)

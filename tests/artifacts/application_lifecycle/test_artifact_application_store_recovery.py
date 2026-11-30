@@ -30,7 +30,7 @@ from story_writing_agents.writing_artifacts.repository import (
     WritingArtifactRepository,
 )
 
-from tests.test_artifact_application_store_lifecycle import (
+from tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle import (
     _ApplicationStoreTestCase,
     _apply,
     _five_operation_request,
@@ -40,7 +40,7 @@ from tests.test_artifact_application_store_lifecycle import (
 )
 
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = Path(__file__).resolve().parents[3]
 _SOURCE_ROOT = _ROOT / "src" / "story_writing_agents"
 _CREATE = "manuscript/part-01/security.md"
 _EXPECTED_FAULT_POINTS = (

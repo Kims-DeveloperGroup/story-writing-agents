@@ -22,11 +22,11 @@ from story_writing_agents.writing_artifacts.repository import (
 from story_writing_agents.writing_artifacts import repository as repository_module
 
 from tests.helpers import pristine_initialized_workspace
-from tests.test_artifact_application_store_lifecycle import (_apply,
+from tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle import (_apply,
     _five_operation_request,
     _seed_five_operation_state,
 )
-from tests.test_artifact_application_store_recovery import (_InjectedFault,
+from tests.artifacts.application_lifecycle.test_artifact_application_store_recovery import (_InjectedFault,
     _inject_once,
 )
 

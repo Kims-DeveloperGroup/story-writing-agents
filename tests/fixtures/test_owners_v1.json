@@ -214,7 +214,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_inventory_edges_cycles_and_sole_dual_importer_match_the_brief"
@@ -1333,113 +1333,113 @@
       ]
     },
     {
-      "name": "tests.test_artifact_application_inspection",
+      "name": "tests.artifacts.application_lifecycle.test_artifact_application_inspection",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_application_inspection.py"
+        "tests/artifacts/application_lifecycle/test_artifact_application_inspection.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_absent_safe_identity_returns_none_with_only_exact_lock_bootstrap_topology",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_corruption_and_recovery_required_are_distinct_content_safe_failures",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_existing_identity_returns_original_applied_result_repeatedly_without_writes_or_reapply",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_malformed_type_and_subclass_identity_reject_before_lock_or_delegation",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_one_lock_one_delegation_and_no_mutation_or_external_owner_route",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_pending_journal_recovers_and_audits_before_returning_exact_applied_result"
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_absent_safe_identity_returns_none_with_only_exact_lock_bootstrap_topology",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_corruption_and_recovery_required_are_distinct_content_safe_failures",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_existing_identity_returns_original_applied_result_repeatedly_without_writes_or_reapply",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_malformed_type_and_subclass_identity_reject_before_lock_or_delegation",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_one_lock_one_delegation_and_no_mutation_or_external_owner_route",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_pending_journal_recovers_and_audits_before_returning_exact_applied_result"
       ],
       "affected_ids": [
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_absent_safe_identity_returns_none_with_only_exact_lock_bootstrap_topology",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_corruption_and_recovery_required_are_distinct_content_safe_failures",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_existing_identity_returns_original_applied_result_repeatedly_without_writes_or_reapply",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_malformed_type_and_subclass_identity_reject_before_lock_or_delegation",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_one_lock_one_delegation_and_no_mutation_or_external_owner_route",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_pending_journal_recovers_and_audits_before_returning_exact_applied_result"
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_absent_safe_identity_returns_none_with_only_exact_lock_bootstrap_topology",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_corruption_and_recovery_required_are_distinct_content_safe_failures",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_existing_identity_returns_original_applied_result_repeatedly_without_writes_or_reapply",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_malformed_type_and_subclass_identity_reject_before_lock_or_delegation",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_one_lock_one_delegation_and_no_mutation_or_external_owner_route",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_pending_journal_recovers_and_audits_before_returning_exact_applied_result"
       ],
       "depends_on": [
-        "tests.test_artifact_application_store_lifecycle",
-        "tests.test_artifact_application_store_recovery"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery"
       ]
     },
     {
-      "name": "tests.test_artifact_application_seam",
+      "name": "tests.artifacts.application_lifecycle.test_artifact_application_seam",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_application_seam.py"
+        "tests/artifacts/application_lifecycle/test_artifact_application_seam.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_application_seam.ArtifactApplicationBoundaryTests.test_repository_has_one_application_seam_and_no_orchestrator_context_provider_confirmation_or_git_path",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_application_changes_replace_rename_and_delete_captured_sources_as_drift",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_attached_core_paths_change_relationship_digest_and_mismatch_fails_closed",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_one_lock_and_one_delegation_return_applied_then_unchanged",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_only_exact_revalidated_request_authority_reaches_the_repository_lock",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_public_operational_failures_are_coded_content_safe_and_context_free"
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationBoundaryTests.test_repository_has_one_application_seam_and_no_orchestrator_context_provider_confirmation_or_git_path",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_application_changes_replace_rename_and_delete_captured_sources_as_drift",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_attached_core_paths_change_relationship_digest_and_mismatch_fails_closed",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_one_lock_and_one_delegation_return_applied_then_unchanged",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_only_exact_revalidated_request_authority_reaches_the_repository_lock",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_public_operational_failures_are_coded_content_safe_and_context_free"
       ],
       "affected_ids": [
-        "tests.test_artifact_application_seam.ArtifactApplicationBoundaryTests.test_repository_has_one_application_seam_and_no_orchestrator_context_provider_confirmation_or_git_path",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_application_changes_replace_rename_and_delete_captured_sources_as_drift",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_attached_core_paths_change_relationship_digest_and_mismatch_fails_closed",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_one_lock_and_one_delegation_return_applied_then_unchanged",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_only_exact_revalidated_request_authority_reaches_the_repository_lock",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_public_operational_failures_are_coded_content_safe_and_context_free"
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationBoundaryTests.test_repository_has_one_application_seam_and_no_orchestrator_context_provider_confirmation_or_git_path",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_application_changes_replace_rename_and_delete_captured_sources_as_drift",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_attached_core_paths_change_relationship_digest_and_mismatch_fails_closed",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_one_lock_and_one_delegation_return_applied_then_unchanged",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_only_exact_revalidated_request_authority_reaches_the_repository_lock",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_public_operational_failures_are_coded_content_safe_and_context_free"
       ],
       "depends_on": [
-        "tests.test_artifact_application_store_lifecycle"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle"
       ]
     },
     {
-      "name": "tests.test_artifact_application_store_lifecycle",
+      "name": "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_application_store_lifecycle.py"
+        "tests/artifacts/application_lifecycle/test_artifact_application_store_lifecycle.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_catalog_tracks_only_current_membership_while_history_preserves_rename_and_delete_facts",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_core_create_patch_replace_succeed_and_core_rename_delete_fail_before_publication",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_each_operation_enforces_presence_absence_and_source_digest_before_journal",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_later_applications_preserve_prior_history_and_audit_exact_current_projection",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_multifile_request_applies_all_five_operations_and_returns_exact_applied_result",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_prior_create_only_catalog_transaction_and_commit_shapes_fail_closed_without_rewrite",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_temporary_commit_consensus_delegates_to_new_engine_and_persists_only_new_schemas"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_catalog_tracks_only_current_membership_while_history_preserves_rename_and_delete_facts",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_core_create_patch_replace_succeed_and_core_rename_delete_fail_before_publication",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_each_operation_enforces_presence_absence_and_source_digest_before_journal",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_later_applications_preserve_prior_history_and_audit_exact_current_projection",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_multifile_request_applies_all_five_operations_and_returns_exact_applied_result",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_prior_create_only_catalog_transaction_and_commit_shapes_fail_closed_without_rewrite",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_temporary_commit_consensus_delegates_to_new_engine_and_persists_only_new_schemas"
       ],
       "affected_ids": [
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_catalog_tracks_only_current_membership_while_history_preserves_rename_and_delete_facts",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_core_create_patch_replace_succeed_and_core_rename_delete_fail_before_publication",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_each_operation_enforces_presence_absence_and_source_digest_before_journal",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_later_applications_preserve_prior_history_and_audit_exact_current_projection",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_multifile_request_applies_all_five_operations_and_returns_exact_applied_result",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_prior_create_only_catalog_transaction_and_commit_shapes_fail_closed_without_rewrite",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_temporary_commit_consensus_delegates_to_new_engine_and_persists_only_new_schemas"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_catalog_tracks_only_current_membership_while_history_preserves_rename_and_delete_facts",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_core_create_patch_replace_succeed_and_core_rename_delete_fail_before_publication",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_each_operation_enforces_presence_absence_and_source_digest_before_journal",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_later_applications_preserve_prior_history_and_audit_exact_current_projection",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_multifile_request_applies_all_five_operations_and_returns_exact_applied_result",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_prior_create_only_catalog_transaction_and_commit_shapes_fail_closed_without_rewrite",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_temporary_commit_consensus_delegates_to_new_engine_and_persists_only_new_schemas"
       ],
       "depends_on": []
     },
     {
-      "name": "tests.test_artifact_application_store_recovery",
+      "name": "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_application_store_recovery.py"
+        "tests/artifacts/application_lifecycle/test_artifact_application_store_recovery.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationGitBoundaryTests.test_application_changes_no_git_index_refs_or_staging_and_imports_no_git_code",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationLeaseTests.test_one_repository_lease_spans_every_application_fault_point",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_revalidation_keeps_old_authority_and_clean_retry_applies_once",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_each_after_target_ordinal_recovers_five_operation_topology_once",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_metadata_tail_faults_recover_new_authority_and_completed_lookup_is_idempotent",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationSecurityTests.test_application_targets_and_authority_fail_closed_on_symlink_hardlink_alias_and_root_replacement"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationGitBoundaryTests.test_application_changes_no_git_index_refs_or_staging_and_imports_no_git_code",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationLeaseTests.test_one_repository_lease_spans_every_application_fault_point",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_revalidation_keeps_old_authority_and_clean_retry_applies_once",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_each_after_target_ordinal_recovers_five_operation_topology_once",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_metadata_tail_faults_recover_new_authority_and_completed_lookup_is_idempotent",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationSecurityTests.test_application_targets_and_authority_fail_closed_on_symlink_hardlink_alias_and_root_replacement"
       ],
       "affected_ids": [
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationGitBoundaryTests.test_application_changes_no_git_index_refs_or_staging_and_imports_no_git_code",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationLeaseTests.test_one_repository_lease_spans_every_application_fault_point",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_revalidation_keeps_old_authority_and_clean_retry_applies_once",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_each_after_target_ordinal_recovers_five_operation_topology_once",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_metadata_tail_faults_recover_new_authority_and_completed_lookup_is_idempotent",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationSecurityTests.test_application_targets_and_authority_fail_closed_on_symlink_hardlink_alias_and_root_replacement"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationGitBoundaryTests.test_application_changes_no_git_index_refs_or_staging_and_imports_no_git_code",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationLeaseTests.test_one_repository_lease_spans_every_application_fault_point",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_revalidation_keeps_old_authority_and_clean_retry_applies_once",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_each_after_target_ordinal_recovers_five_operation_topology_once",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_metadata_tail_faults_recover_new_authority_and_completed_lookup_is_idempotent",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationSecurityTests.test_application_targets_and_authority_fail_closed_on_symlink_hardlink_alias_and_root_replacement"
       ],
       "depends_on": [
         "module-graph",
-        "tests.test_artifact_application_store_lifecycle"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle"
       ]
     },
     {
@@ -1646,64 +1646,64 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_artifact_reference_authorization",
+      "name": "tests.artifacts.reference_authority.test_artifact_reference_authorization",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_reference_authorization.py"
+        "tests/artifacts/reference_authority/test_artifact_reference_authorization.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_correlation_requires_safe_ids_positive_ordinals_and_attempts",
-        "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_error_codes_messages_and_facade_are_exact_and_content_free",
-        "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_manual_empty_missing_invalid_and_nul_sources_are_coded_exactly",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_no_reference_returns_before_lock_storage_or_history",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_same_path_multiple_ranges_read_source_once_and_keep_request_order",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_selective_baseline_reads_never_create_or_satisfy_evidence",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_symlink_hardlink_and_fifo_fail_without_content_in_errors",
-        "tests.test_artifact_reference_authorization.ReferenceConcurrencyTests.test_duplicate_operation_and_invocation_serialize_without_deadlock",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_delivery_and_authorization_hide_serialize_close_and_race_atomically",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_at_invocation_acceptance_and_final_acceptance_fails_closed",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_before_delivery_terminates_invocation_without_refresh",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_growth_past_default_limit_is_drift_and_new_capture_is_coded",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_operation_checkpoint_drift_terminates_and_closes",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_same_bytes_physical_replacement_and_hardlink_are_drift",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_source_only_hash_replacement_and_deletion_drift_fail_closed",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_complete_lifecycle_records_exact_states_and_closes_authorization",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_cross_operation_repository_forged_and_closed_handles_fail_coded",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_exact_request_is_one_use_even_when_delivery_validation_fails",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_gap_duplicate_and_illegal_transitions_fail_without_acceptance",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_retry_uses_new_capability_and_same_captured_snapshot",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_empty_trailing_terminator_final_fragment_and_bounds_are_exact",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_full_source_utf8_and_nul_validation_precedes_range_selection",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_per_read_and_aggregate_limits_are_inclusive_and_exact",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_universal_newlines_preserve_terminators_and_unicode_is_content"
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_correlation_requires_safe_ids_positive_ordinals_and_attempts",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_error_codes_messages_and_facade_are_exact_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_manual_empty_missing_invalid_and_nul_sources_are_coded_exactly",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_no_reference_returns_before_lock_storage_or_history",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_same_path_multiple_ranges_read_source_once_and_keep_request_order",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_selective_baseline_reads_never_create_or_satisfy_evidence",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_symlink_hardlink_and_fifo_fail_without_content_in_errors",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceConcurrencyTests.test_duplicate_operation_and_invocation_serialize_without_deadlock",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_delivery_and_authorization_hide_serialize_close_and_race_atomically",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_at_invocation_acceptance_and_final_acceptance_fails_closed",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_before_delivery_terminates_invocation_without_refresh",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_growth_past_default_limit_is_drift_and_new_capture_is_coded",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_operation_checkpoint_drift_terminates_and_closes",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_same_bytes_physical_replacement_and_hardlink_are_drift",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_source_only_hash_replacement_and_deletion_drift_fail_closed",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_complete_lifecycle_records_exact_states_and_closes_authorization",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_cross_operation_repository_forged_and_closed_handles_fail_coded",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_exact_request_is_one_use_even_when_delivery_validation_fails",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_gap_duplicate_and_illegal_transitions_fail_without_acceptance",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_retry_uses_new_capability_and_same_captured_snapshot",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_empty_trailing_terminator_final_fragment_and_bounds_are_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_full_source_utf8_and_nul_validation_precedes_range_selection",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_per_read_and_aggregate_limits_are_inclusive_and_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_universal_newlines_preserve_terminators_and_unicode_is_content"
       ],
       "affected_ids": [
-        "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_correlation_requires_safe_ids_positive_ordinals_and_attempts",
-        "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_error_codes_messages_and_facade_are_exact_and_content_free",
-        "tests.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_manual_empty_missing_invalid_and_nul_sources_are_coded_exactly",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_no_reference_returns_before_lock_storage_or_history",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_same_path_multiple_ranges_read_source_once_and_keep_request_order",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_selective_baseline_reads_never_create_or_satisfy_evidence",
-        "tests.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_symlink_hardlink_and_fifo_fail_without_content_in_errors",
-        "tests.test_artifact_reference_authorization.ReferenceConcurrencyTests.test_duplicate_operation_and_invocation_serialize_without_deadlock",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_delivery_and_authorization_hide_serialize_close_and_race_atomically",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_at_invocation_acceptance_and_final_acceptance_fails_closed",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_before_delivery_terminates_invocation_without_refresh",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_growth_past_default_limit_is_drift_and_new_capture_is_coded",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_operation_checkpoint_drift_terminates_and_closes",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_same_bytes_physical_replacement_and_hardlink_are_drift",
-        "tests.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_source_only_hash_replacement_and_deletion_drift_fail_closed",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_complete_lifecycle_records_exact_states_and_closes_authorization",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_cross_operation_repository_forged_and_closed_handles_fail_coded",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_exact_request_is_one_use_even_when_delivery_validation_fails",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_gap_duplicate_and_illegal_transitions_fail_without_acceptance",
-        "tests.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_retry_uses_new_capability_and_same_captured_snapshot",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_empty_trailing_terminator_final_fragment_and_bounds_are_exact",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_full_source_utf8_and_nul_validation_precedes_range_selection",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_per_read_and_aggregate_limits_are_inclusive_and_exact",
-        "tests.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_universal_newlines_preserve_terminators_and_unicode_is_content"
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_correlation_requires_safe_ids_positive_ordinals_and_attempts",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_error_codes_messages_and_facade_are_exact_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceAuthorizationValueTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_manual_empty_missing_invalid_and_nul_sources_are_coded_exactly",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_no_reference_returns_before_lock_storage_or_history",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_same_path_multiple_ranges_read_source_once_and_keep_request_order",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_selective_baseline_reads_never_create_or_satisfy_evidence",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceCaptureAndEligibilityTests.test_symlink_hardlink_and_fifo_fail_without_content_in_errors",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceConcurrencyTests.test_duplicate_operation_and_invocation_serialize_without_deadlock",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_delivery_and_authorization_hide_serialize_close_and_race_atomically",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_at_invocation_acceptance_and_final_acceptance_fails_closed",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_drift_before_delivery_terminates_invocation_without_refresh",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_growth_past_default_limit_is_drift_and_new_capture_is_coded",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_operation_checkpoint_drift_terminates_and_closes",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_same_bytes_physical_replacement_and_hardlink_are_drift",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceDriftAndLifetimeTests.test_source_only_hash_replacement_and_deletion_drift_fail_closed",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_complete_lifecycle_records_exact_states_and_closes_authorization",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_cross_operation_repository_forged_and_closed_handles_fail_coded",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_exact_request_is_one_use_even_when_delivery_validation_fails",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_gap_duplicate_and_illegal_transitions_fail_without_acceptance",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.ReferenceInvocationLifecycleTests.test_retry_uses_new_capability_and_same_captured_snapshot",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_empty_trailing_terminator_final_fragment_and_bounds_are_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_full_source_utf8_and_nul_validation_precedes_range_selection",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_per_read_and_aggregate_limits_are_inclusive_and_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization.UniversalNewlineAndLimitTests.test_universal_newlines_preserve_terminators_and_unicode_is_content"
       ],
       "depends_on": []
     },
@@ -1758,89 +1758,89 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_artifact_reference_evidence",
+      "name": "tests.artifacts.reference_authority.test_artifact_reference_evidence",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_reference_evidence.py"
+        "tests/artifacts/reference_authority/test_artifact_reference_evidence.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_capability_correlation_ordinal_and_duplicate_capabilities_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_corruption_is_isolated_from_other_evidence_catalog_reads_and_commits",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_event_name_collisions_gaps_and_illegal_persisted_transitions_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_invocations_are_ordinal_sorted_not_lexically_sorted",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_precapture_terminal_event_with_forged_proofs_is_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_source_root_safety_is_coded_but_catalog_state_is_not_consulted",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_terminal_replay_rejects_deleted_and_nonterminal_invocation_histories",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_absent_is_none_but_each_partial_authoritative_shape_is_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_healthy_records_are_schema_v2_canonical_create_only_and_content_free",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_nested_duplicates_forbidden_keys_and_values_fail_content_free",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_noncanonical_changed_and_duplicate_json_reject_without_rewrite",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_schema_v1_evidence_is_not_reused_migrated_or_globally_blocking",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_acceptance_and_operation_terminal_write_failures_never_accept",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_begin_failure_returns_no_authorization_and_existing_collision_is_preserved",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_captured_write_failure_terminates_without_returning_authorization",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_delivered_write_failure_returns_no_content_and_records_terminal_failure",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_duplicate_operation_race_has_one_complete_authority_and_one_coded_failure"
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_capability_correlation_ordinal_and_duplicate_capabilities_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_corruption_is_isolated_from_other_evidence_catalog_reads_and_commits",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_event_name_collisions_gaps_and_illegal_persisted_transitions_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_invocations_are_ordinal_sorted_not_lexically_sorted",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_precapture_terminal_event_with_forged_proofs_is_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_source_root_safety_is_coded_but_catalog_state_is_not_consulted",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_terminal_replay_rejects_deleted_and_nonterminal_invocation_histories",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_absent_is_none_but_each_partial_authoritative_shape_is_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_healthy_records_are_schema_v2_canonical_create_only_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_nested_duplicates_forbidden_keys_and_values_fail_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_noncanonical_changed_and_duplicate_json_reject_without_rewrite",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_schema_v1_evidence_is_not_reused_migrated_or_globally_blocking",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_acceptance_and_operation_terminal_write_failures_never_accept",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_begin_failure_returns_no_authorization_and_existing_collision_is_preserved",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_captured_write_failure_terminates_without_returning_authorization",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_delivered_write_failure_returns_no_content_and_records_terminal_failure",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_duplicate_operation_race_has_one_complete_authority_and_one_coded_failure"
       ],
       "affected_ids": [
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_capability_correlation_ordinal_and_duplicate_capabilities_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_corruption_is_isolated_from_other_evidence_catalog_reads_and_commits",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_event_name_collisions_gaps_and_illegal_persisted_transitions_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_invocations_are_ordinal_sorted_not_lexically_sorted",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_precapture_terminal_event_with_forged_proofs_is_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_source_root_safety_is_coded_but_catalog_state_is_not_consulted",
-        "tests.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_terminal_replay_rejects_deleted_and_nonterminal_invocation_histories",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_absent_is_none_but_each_partial_authoritative_shape_is_corrupt",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_healthy_records_are_schema_v2_canonical_create_only_and_content_free",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_nested_duplicates_forbidden_keys_and_values_fail_content_free",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_noncanonical_changed_and_duplicate_json_reject_without_rewrite",
-        "tests.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_schema_v1_evidence_is_not_reused_migrated_or_globally_blocking",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_acceptance_and_operation_terminal_write_failures_never_accept",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_begin_failure_returns_no_authorization_and_existing_collision_is_preserved",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_captured_write_failure_terminates_without_returning_authorization",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_delivered_write_failure_returns_no_content_and_records_terminal_failure",
-        "tests.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_duplicate_operation_race_has_one_complete_authority_and_one_coded_failure"
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_capability_correlation_ordinal_and_duplicate_capabilities_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_corruption_is_isolated_from_other_evidence_catalog_reads_and_commits",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_event_name_collisions_gaps_and_illegal_persisted_transitions_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_invocations_are_ordinal_sorted_not_lexically_sorted",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_precapture_terminal_event_with_forged_proofs_is_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_source_root_safety_is_coded_but_catalog_state_is_not_consulted",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceCorrelationAndIsolationTests.test_terminal_replay_rejects_deleted_and_nonterminal_invocation_histories",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_absent_is_none_but_each_partial_authoritative_shape_is_corrupt",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_healthy_records_are_schema_v2_canonical_create_only_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_nested_duplicates_forbidden_keys_and_values_fail_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_noncanonical_changed_and_duplicate_json_reject_without_rewrite",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceSchemaAndPrivacyTests.test_schema_v1_evidence_is_not_reused_migrated_or_globally_blocking",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_acceptance_and_operation_terminal_write_failures_never_accept",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_begin_failure_returns_no_authorization_and_existing_collision_is_preserved",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_captured_write_failure_terminates_without_returning_authorization",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_delivered_write_failure_returns_no_content_and_records_terminal_failure",
+        "tests.artifacts.reference_authority.test_artifact_reference_evidence.EvidenceWriteFailureTests.test_duplicate_operation_race_has_one_complete_authority_and_one_coded_failure"
       ],
       "depends_on": [
-        "tests.test_artifact_reference_authorization"
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization"
       ]
     },
     {
-      "name": "tests.test_artifact_reference_read_actions",
+      "name": "tests.artifacts.reference_authority.test_artifact_reference_read_actions",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_artifact_reference_read_actions.py"
+        "tests/artifacts/reference_authority/test_artifact_reference_read_actions.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_contract_module_has_clean_accepted_dependency_direction",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_protocol_is_module_only_and_facades_are_exact",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_request_and_action_enforce_exact_types_order_and_correlation",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_result_is_closeable_hidden_and_nonserializable",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_acceptance_failures_terminate_with_exact_durable_outcome",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_cleanup_failure_never_replaces_primary_failure",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_drift_cancel_and_fresh_retry_use_new_private_capability",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_five_artifact_batch_delivers_once_in_order_and_accepts_exactly",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_prior_delivery_and_one_use_transitions_are_exact",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_unexpected_delivery_failure_terminates_with_workflow_failure",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_wrong_partial_reordered_broadened_and_foreign_actions_terminate"
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_contract_module_has_clean_accepted_dependency_direction",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_protocol_is_module_only_and_facades_are_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_request_and_action_enforce_exact_types_order_and_correlation",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_result_is_closeable_hidden_and_nonserializable",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_acceptance_failures_terminate_with_exact_durable_outcome",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_cleanup_failure_never_replaces_primary_failure",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_drift_cancel_and_fresh_retry_use_new_private_capability",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_five_artifact_batch_delivers_once_in_order_and_accepts_exactly",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_prior_delivery_and_one_use_transitions_are_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_unexpected_delivery_failure_terminates_with_workflow_failure",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_wrong_partial_reordered_broadened_and_foreign_actions_terminate"
       ],
       "affected_ids": [
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_contract_module_has_clean_accepted_dependency_direction",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_protocol_is_module_only_and_facades_are_exact",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_request_and_action_enforce_exact_types_order_and_correlation",
-        "tests.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_result_is_closeable_hidden_and_nonserializable",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_acceptance_failures_terminate_with_exact_durable_outcome",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_cleanup_failure_never_replaces_primary_failure",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_drift_cancel_and_fresh_retry_use_new_private_capability",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_five_artifact_batch_delivers_once_in_order_and_accepts_exactly",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_prior_delivery_and_one_use_transitions_are_exact",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_unexpected_delivery_failure_terminates_with_workflow_failure",
-        "tests.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_wrong_partial_reordered_broadened_and_foreign_actions_terminate"
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_contract_module_has_clean_accepted_dependency_direction",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_protocol_is_module_only_and_facades_are_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_public_values_are_frozen_slotted_hash_safe_and_content_free",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_request_and_action_enforce_exact_types_order_and_correlation",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadActionContractTests.test_result_is_closeable_hidden_and_nonserializable",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_acceptance_failures_terminate_with_exact_durable_outcome",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_cleanup_failure_never_replaces_primary_failure",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_drift_cancel_and_fresh_retry_use_new_private_capability",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_five_artifact_batch_delivers_once_in_order_and_accepts_exactly",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_prior_delivery_and_one_use_transitions_are_exact",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_unexpected_delivery_failure_terminates_with_workflow_failure",
+        "tests.artifacts.reference_authority.test_artifact_reference_read_actions.ReferenceReadRepositoryTests.test_wrong_partial_reordered_broadened_and_foreign_actions_terminate"
       ],
       "depends_on": [
-        "tests.test_artifact_reference_authorization"
+        "tests.artifacts.reference_authority.test_artifact_reference_authorization"
       ]
     },
     {
@@ -6613,88 +6613,88 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_session_recovery_contracts",
+      "name": "tests.workspace.session_recovery.test_session_recovery_contracts",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_session_recovery_contracts.py"
+        "tests/workspace/session_recovery/test_session_recovery_contracts.py"
       ],
       "focused_ids": [
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
-        "tests.test_session_recovery_contracts.SessionRecoveryCompatibilityTests.test_pre_v2_unknown_duplicate_and_mutable_shapes_fail_without_compatibility",
-        "tests.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_applied_staged_and_committed_require_exact_session_bound_predecessors",
-        "tests.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_awaiting_application_retains_review_facts_without_executable_authority",
-        "tests.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_each_owner_fact_requires_exact_session_and_identifier_correlation",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_all_ten_states_project_their_exact_safe_next_action",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_missing_foreign_mismatched_and_contradictory_owner_states_never_project_ready",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_recovery_and_unknown_precedence_is_order_independent",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_unproposed_lead_projection_requires_exact_absent_workflow_fields",
-        "tests.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_contract_values_are_frozen_slotted_exactly_typed_and_content_free",
-        "tests.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_exact_ten_name_facade_surface_states_actions_and_root_absence"
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryCompatibilityTests.test_pre_v2_unknown_duplicate_and_mutable_shapes_fail_without_compatibility",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_applied_staged_and_committed_require_exact_session_bound_predecessors",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_awaiting_application_retains_review_facts_without_executable_authority",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_each_owner_fact_requires_exact_session_and_identifier_correlation",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_all_ten_states_project_their_exact_safe_next_action",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_missing_foreign_mismatched_and_contradictory_owner_states_never_project_ready",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_recovery_and_unknown_precedence_is_order_independent",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_unproposed_lead_projection_requires_exact_absent_workflow_fields",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_contract_values_are_frozen_slotted_exactly_typed_and_content_free",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_exact_ten_name_facade_surface_states_actions_and_root_absence"
       ],
       "affected_ids": [
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
-        "tests.test_session_recovery_contracts.SessionRecoveryCompatibilityTests.test_pre_v2_unknown_duplicate_and_mutable_shapes_fail_without_compatibility",
-        "tests.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_applied_staged_and_committed_require_exact_session_bound_predecessors",
-        "tests.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_awaiting_application_retains_review_facts_without_executable_authority",
-        "tests.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_each_owner_fact_requires_exact_session_and_identifier_correlation",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_all_ten_states_project_their_exact_safe_next_action",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_missing_foreign_mismatched_and_contradictory_owner_states_never_project_ready",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_recovery_and_unknown_precedence_is_order_independent",
-        "tests.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_unproposed_lead_projection_requires_exact_absent_workflow_fields",
-        "tests.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_contract_values_are_frozen_slotted_exactly_typed_and_content_free",
-        "tests.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_exact_ten_name_facade_surface_states_actions_and_root_absence"
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryCompatibilityTests.test_pre_v2_unknown_duplicate_and_mutable_shapes_fail_without_compatibility",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_applied_staged_and_committed_require_exact_session_bound_predecessors",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_awaiting_application_retains_review_facts_without_executable_authority",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryEvidenceTests.test_each_owner_fact_requires_exact_session_and_identifier_correlation",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_all_ten_states_project_their_exact_safe_next_action",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_missing_foreign_mismatched_and_contradictory_owner_states_never_project_ready",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_recovery_and_unknown_precedence_is_order_independent",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryProjectionTests.test_unproposed_lead_projection_requires_exact_absent_workflow_fields",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_contract_values_are_frozen_slotted_exactly_typed_and_content_free",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoverySurfaceTests.test_exact_ten_name_facade_surface_states_actions_and_root_absence"
       ],
       "depends_on": [
-        "tests.test_session_recovery_reconciliation"
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation"
       ]
     },
     {
-      "name": "tests.test_session_recovery_reconciliation",
+      "name": "tests.workspace.session_recovery.test_session_recovery_reconciliation",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_session_recovery_reconciliation.py"
+        "tests/workspace/session_recovery/test_session_recovery_reconciliation.py"
       ],
       "focused_ids": [
-        "tests.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic"
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic"
       ],
       "affected_ids": [
-        "tests.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic"
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic"
       ],
       "depends_on": []
     },
@@ -7325,22 +7325,22 @@
       "depends_on": []
     },
     {
-      "name": "tests.test_workspace_session_history",
+      "name": "tests.workspace.session_recovery.test_workspace_session_history",
       "boundary": "existing-cases",
       "paths": [
-        "tests/test_workspace_session_history.py"
+        "tests/workspace/session_recovery/test_workspace_session_history.py"
       ],
       "focused_ids": [
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services"
       ],
       "affected_ids": [
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services"
       ],
       "depends_on": [
         "git.session-resource-fixture",
-        "tests.test_session_recovery_contracts"
+        "tests.workspace.session_recovery.test_session_recovery_contracts"
       ]
     },
     {
@@ -13527,7 +13527,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13562,10 +13562,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -13588,7 +13588,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13623,10 +13623,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -13649,7 +13649,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13684,10 +13684,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -13706,7 +13706,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13741,10 +13741,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -13766,7 +13766,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13801,10 +13801,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -13829,7 +13829,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13864,10 +13864,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -13892,7 +13892,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend_defaults.CodexBackendDefaultsTests.test_backend_runtime_and_prompts_share_one_snapshot_until_next_lifecycle",
@@ -13927,10 +13927,10 @@
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_management_directive_configuration_and_inspection_remain",
         "tests.test_runtime_reference_integration.RuntimeExecutionRetirementTests.test_runtime_methods_aliases_and_forwarding_are_absent",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_recovered_reply_retries_transient_validation_publication",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_moved_session_worktree_is_recovery_required_and_never_cleaned"
       ],
       "affected_full": true,
@@ -14083,15 +14083,15 @@
         "tests.integration.advisory_streaming.test_advisory_progress_streaming.InteractiveAdvisoryProgressIntegrationTests.test_run_progress_frames_propagates_eof_and_interrupt_without_advisory_error_wrapping",
         "tests.test_antigravity_parity.AntigravityParityTests.test_public_surface_and_provider_schema_remain_provider_neutral",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend.CodexBackendTestCase.test_contextual_physical_calls_use_canonical_payload_and_distinct_restartable_thread",
         "tests.git.inspection.test_git_external_operation_inspection.GitExternalOperationInspectionTests.test_contract_adapter_exports_and_dependencies_are_exact",
         "tests.test_interactive_controller.ControllerContractTests.test_direct_import_is_clean_and_package_graph_is_acyclic",
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_inventory_edges_cycles_and_sole_dual_importer_match_the_brief",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "affected_full": true
     },
@@ -14856,8 +14856,8 @@
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_missing_required_configuration_is_recovery",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_staged_unknown_is_recovery_without_mutation",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_treats_unknown_provider_tree_as_opaque",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
         "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_async_callback_is_awaited",
         "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_callback_cancellation_cleans_up_sibling_tasks",
         "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_callback_exception_does_not_abort_stream_drain",
@@ -14897,8 +14897,8 @@
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_missing_required_configuration_is_recovery",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_staged_unknown_is_recovery_without_mutation",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_treats_unknown_provider_tree_as_opaque",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
         "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_async_callback_is_awaited",
         "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_callback_cancellation_cleans_up_sibling_tasks",
         "tests.test_provider_process_streaming.TestProviderProcessStreaming.test_callback_exception_does_not_abort_stream_drain",
@@ -14938,25 +14938,25 @@
         "tests.git.story_commit_contracts.test_git_story_commit_contracts.StoryCommitContractTests.test_runtime_authority_is_not_exposed_by_contracts_or_serializable_values",
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_exact_commit_uses_user_identity_and_no_remote_or_destructive_git",
         "tests.test_lead_story_commit_authority.LeadStoryCommitTests.test_request_is_inspectable_and_reject_is_zero_git_mutation",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic",
         "tests.git.story_workflow.test_git_session_checkpoints.SessionCheckpointGitTests.test_sha1_create_update_delete_have_exact_metadata_and_preserve_every_nonref_invariant"
       ],
       "depends_on": []
@@ -15070,8 +15070,8 @@
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_missing_required_configuration_is_recovery",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_staged_unknown_is_recovery_without_mutation",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_treats_unknown_provider_tree_as_opaque",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
         "tests.test_workspace_fixtures.WorkspaceFixtureContractTests.test_corrupt_copy_and_replaced_root_fail_closed"
       ],
       "depends_on": []
@@ -15138,27 +15138,27 @@
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_missing_required_configuration_is_recovery",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_staged_unknown_is_recovery_without_mutation",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_session_workspace_treats_unknown_provider_tree_as_opaque",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
-        "tests.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryArtifactTests.test_application_is_looked_up_only_by_exact_id_and_owner_outcomes_remain_distinct",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryBoundaryTests.test_failures_are_content_safe_no_authority_is_retained_and_boundary_is_exact",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryDriftTests.test_each_owner_generation_drift_returns_outcome_unknown_without_mixing_snapshots",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_completed_provider_progress_advances_without_provider_or_execution_replay",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_focused_canonical_empty_history_is_ready_after_stable_owner_checks",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_lifecycle_gate_matrix_blocks_without_observing_or_acquiring_owners",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_ordinary_lead_outcomes_allow_all_transitions_after_two_generations",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_retryable_read_only_history_allows_reopen_but_keeps_uncertain_git_gated",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unmatched_submitted_lead_is_inspectable_only_without_downstream_facts",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_accepts_terminal_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_blocks_unresolved_git_inventory",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryLifecycleTests.test_unproposed_lead_history_preserves_owner_and_drift_blockers",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_committed_selection_alone_reads_current_head_log_and_requires_exact_match",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_two_snapshot_sequence_and_exact_session_worktree_selection_are_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryOwnerObservationTests.test_unique_candidate_commit_checkpoint_selection_ignores_unrelated_terminal_history",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryReconcilerContractTests.test_exact_direct_surface_signatures_constructor_validation_and_no_io",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_applied_staged_and_committed_states_use_complete_correlated_predecessors",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_missing_foreign_duplicate_and_contradictory_evidence_fail_closed",
+        "tests.workspace.session_recovery.test_session_recovery_reconciliation.SessionRecoveryStateTests.test_recovery_then_uncertainty_then_terminal_precedence_is_deterministic"
       ],
       "depends_on": []
     },
@@ -15218,36 +15218,36 @@
         "src/story_writing_agents/writing_artifacts/application_journal.py"
       ],
       "focused_ids": [
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged"
       ],
       "affected_ids": [
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_absent_safe_identity_returns_none_with_only_exact_lock_bootstrap_topology",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_corruption_and_recovery_required_are_distinct_content_safe_failures",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_existing_identity_returns_original_applied_result_repeatedly_without_writes_or_reapply",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_malformed_type_and_subclass_identity_reject_before_lock_or_delegation",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_one_lock_one_delegation_and_no_mutation_or_external_owner_route",
-        "tests.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_pending_journal_recovers_and_audits_before_returning_exact_applied_result",
-        "tests.test_artifact_application_seam.ArtifactApplicationBoundaryTests.test_repository_has_one_application_seam_and_no_orchestrator_context_provider_confirmation_or_git_path",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_application_changes_replace_rename_and_delete_captured_sources_as_drift",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_attached_core_paths_change_relationship_digest_and_mismatch_fails_closed",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_one_lock_and_one_delegation_return_applied_then_unchanged",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_only_exact_revalidated_request_authority_reaches_the_repository_lock",
-        "tests.test_artifact_application_seam.ArtifactApplicationSeamTests.test_public_operational_failures_are_coded_content_safe_and_context_free",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_catalog_tracks_only_current_membership_while_history_preserves_rename_and_delete_facts",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_core_create_patch_replace_succeed_and_core_rename_delete_fail_before_publication",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_each_operation_enforces_presence_absence_and_source_digest_before_journal",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_later_applications_preserve_prior_history_and_audit_exact_current_projection",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_multifile_request_applies_all_five_operations_and_returns_exact_applied_result",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_prior_create_only_catalog_transaction_and_commit_shapes_fail_closed_without_rewrite",
-        "tests.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_temporary_commit_consensus_delegates_to_new_engine_and_persists_only_new_schemas",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationGitBoundaryTests.test_application_changes_no_git_index_refs_or_staging_and_imports_no_git_code",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationLeaseTests.test_one_repository_lease_spans_every_application_fault_point",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_revalidation_keeps_old_authority_and_clean_retry_applies_once",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_each_after_target_ordinal_recovers_five_operation_topology_once",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_metadata_tail_faults_recover_new_authority_and_completed_lookup_is_idempotent",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationSecurityTests.test_application_targets_and_authority_fail_closed_on_symlink_hardlink_alias_and_root_replacement"
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_journal_recovers_before_authoritative_reads_and_retry_is_unchanged",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_absent_safe_identity_returns_none_with_only_exact_lock_bootstrap_topology",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_corruption_and_recovery_required_are_distinct_content_safe_failures",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_existing_identity_returns_original_applied_result_repeatedly_without_writes_or_reapply",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_malformed_type_and_subclass_identity_reject_before_lock_or_delegation",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_one_lock_one_delegation_and_no_mutation_or_external_owner_route",
+        "tests.artifacts.application_lifecycle.test_artifact_application_inspection.ArtifactApplicationInspectionTests.test_pending_journal_recovers_and_audits_before_returning_exact_applied_result",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationBoundaryTests.test_repository_has_one_application_seam_and_no_orchestrator_context_provider_confirmation_or_git_path",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_application_changes_replace_rename_and_delete_captured_sources_as_drift",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_attached_core_paths_change_relationship_digest_and_mismatch_fails_closed",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_one_lock_and_one_delegation_return_applied_then_unchanged",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_only_exact_revalidated_request_authority_reaches_the_repository_lock",
+        "tests.artifacts.application_lifecycle.test_artifact_application_seam.ArtifactApplicationSeamTests.test_public_operational_failures_are_coded_content_safe_and_context_free",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_catalog_tracks_only_current_membership_while_history_preserves_rename_and_delete_facts",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_core_create_patch_replace_succeed_and_core_rename_delete_fail_before_publication",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_each_operation_enforces_presence_absence_and_source_digest_before_journal",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_later_applications_preserve_prior_history_and_audit_exact_current_projection",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_multifile_request_applies_all_five_operations_and_returns_exact_applied_result",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_prior_create_only_catalog_transaction_and_commit_shapes_fail_closed_without_rewrite",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_lifecycle.ArtifactApplicationLifecycleTests.test_temporary_commit_consensus_delegates_to_new_engine_and_persists_only_new_schemas",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationGitBoundaryTests.test_application_changes_no_git_index_refs_or_staging_and_imports_no_git_code",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationLeaseTests.test_one_repository_lease_spans_every_application_fault_point",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_after_revalidation_keeps_old_authority_and_clean_retry_applies_once",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_each_after_target_ordinal_recovers_five_operation_topology_once",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationRecoveryTests.test_metadata_tail_faults_recover_new_authority_and_completed_lookup_is_idempotent",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationSecurityTests.test_application_targets_and_authority_fail_closed_on_symlink_hardlink_alias_and_root_replacement"
       ],
       "depends_on": []
     },
@@ -15273,8 +15273,8 @@
         "tests.test_workspace_and_config.WorkspaceContractTests.test_utf8_and_json_read_errors_are_explicit_and_nonmutating",
         "tests.test_workspace_and_config.WorkspaceContractTests.test_workspace_facade_exports_and_signatures_are_exact",
         "tests.agent_context.sources.test_authority_adapters.RealAuthorityAdapterTests.test_active_debate_and_all_four_owner_states_are_public_exact_and_isolated",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
         "tests.test_workspace_fixtures.WorkspaceFixtureContractTests.test_corrupt_copy_and_replaced_root_fail_closed"
       ],
       "depends_on": []
@@ -15485,7 +15485,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_lead_json_object_context_payload_uses_provider_neutral_wire",
         "tests.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
@@ -15580,7 +15580,7 @@
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
         "tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_second_round_uses_reply_events_fresh_authority_and_cannot_chain_again",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_contract_is_semantic_and_runtime_derives_attribution",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_archived_task_is_context_without_routable_authority",
@@ -15591,7 +15591,7 @@
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_target_adequate_brief_produces_draft_without_writes",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_old_drafted_revision_cannot_authorize_revised_candidate",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": []
     },
@@ -15634,7 +15634,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_lead_json_object_context_payload_uses_provider_neutral_wire",
         "tests.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
@@ -15729,7 +15729,7 @@
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
         "tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_second_round_uses_reply_events_fresh_authority_and_cannot_chain_again",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_contract_is_semantic_and_runtime_derives_attribution",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_archived_task_is_context_without_routable_authority",
@@ -15740,7 +15740,7 @@
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_target_adequate_brief_produces_draft_without_writes",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_old_drafted_revision_cannot_authorize_revised_candidate",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": [
         "provider-message-catalog",
@@ -15786,7 +15786,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_lead_json_object_context_payload_uses_provider_neutral_wire",
         "tests.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
@@ -15881,7 +15881,7 @@
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
         "tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_second_round_uses_reply_events_fresh_authority_and_cannot_chain_again",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_contract_is_semantic_and_runtime_derives_attribution",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_archived_task_is_context_without_routable_authority",
@@ -15892,7 +15892,7 @@
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_target_adequate_brief_produces_draft_without_writes",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_old_drafted_revision_cannot_authorize_revised_candidate",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": [
         "provider-contract-guidance",
@@ -15938,7 +15938,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_lead_json_object_context_payload_uses_provider_neutral_wire",
         "tests.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
@@ -16033,7 +16033,7 @@
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
         "tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_second_round_uses_reply_events_fresh_authority_and_cannot_chain_again",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_contract_is_semantic_and_runtime_derives_attribution",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_archived_task_is_context_without_routable_authority",
@@ -16044,7 +16044,7 @@
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_target_adequate_brief_produces_draft_without_writes",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_old_drafted_revision_cannot_authorize_revised_candidate",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": [
         "provider-contract-guidance",
@@ -16091,7 +16091,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_lead_json_object_context_payload_uses_provider_neutral_wire",
         "tests.test_antigravity_parity.AntigravityParityTests.test_mixed_provider_dispatch_and_thread_locks_are_independent",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_objectives.ArtifactObjectiveContractTests.test_empty_continuation_retains_selection_and_cancel_is_terminal",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_core_conflict_revision_and_manuscript_atomic_rename_workflows",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_incomplete_core_workflow_is_reviewed_only_after_confirmation",
@@ -16186,7 +16186,7 @@
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_current_response_alias_binds_exact_whole_message_before_action",
         "tests.test_selected_task_material_codec.SelectedTaskMaterialCodecTests.test_two_captures_keep_closed_wire_shape_and_order",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_second_round_uses_reply_events_fresh_authority_and_cannot_chain_again",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_synthesis_contract_is_semantic_and_runtime_derives_attribution",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_archived_task_is_context_without_routable_authority",
@@ -16197,7 +16197,7 @@
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_empty_target_adequate_brief_produces_draft_without_writes",
         "tests.test_specialist_routing_runtime.SpecialistRoutingRuntimeTests.test_old_drafted_revision_cannot_authorize_revised_candidate",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": [
         "provider-message-catalog"
@@ -16246,7 +16246,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_confirm_starts_one_atomic_dispatch_batch_then_runs_three_in_parallel",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
@@ -16276,11 +16276,11 @@
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_normal_story_install_upgrades_exact_old_viewer_and_renders_nested_json",
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_temporary_base_and_optional_artifacts_exclude_vendored_source",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_concurrent_duplicate_domain_and_schema_reports_keep_call_order",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": [
         "context-execution-fixture",
@@ -16301,7 +16301,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_confirm_starts_one_atomic_dispatch_batch_then_runs_three_in_parallel",
         "tests.test_collaboration_result_publication.CollaborationResultPublicationTests.test_persistent_validation_publication_failure_keeps_result_unknown",
@@ -16331,11 +16331,11 @@
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_normal_story_install_upgrades_exact_old_viewer_and_renders_nested_json",
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_temporary_base_and_optional_artifacts_exclude_vendored_source",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_concurrent_duplicate_domain_and_schema_reports_keep_call_order",
         "tests.test_specialist_orchestration_execution.SpecialistExecutionAcceptanceTests.test_failed_specialist_retries_transient_validation_publication",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "affected_full": false,
       "depends_on": [
@@ -20605,7 +20605,7 @@
       ],
       "affected_ids": [
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_extract_stream_text_ignores_non_string_values",
         "tests.test_codex_adapter_streaming.CodexAdapterStreamingTests.test_codex_adapter_handles_id_less_items_independently",
@@ -20630,8 +20630,8 @@
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagModuleBoundaryTests.test_supported_module_surfaces_do_not_expand_the_root_facade",
         "tests.integration.packaging_boundary.test_rag_module_and_packaging_boundary.RagPackagingBoundaryTests.test_temporary_base_and_optional_artifacts_exclude_vendored_source",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": [
         "codex-event-decoding"
@@ -22154,7 +22154,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_public_surface_and_provider_schema_remain_provider_neutral",
         "tests.test_antigravity_parity.AntigravityParityTests.test_standard_invocation_captures_and_accounts_rendered_schema_only_for_antigravity",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_revised_artifact_intent_replaces_candidate_in_the_same_step",
         "tests.test_artifact_proposal_orchestration.ArtifactProposalOrchestrationTests.test_stale_confirmation_and_revision_require_fresh_authority",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
@@ -22174,9 +22174,9 @@
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_history_rejects_foreign_origin_tail_and_nonatomic_action_batches",
         "tests.test_recommendation_actions.RecommendationActionContractTests.test_recommendation_and_objective_v2_round_trip_through_both_stores_and_archive",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": []
     },
@@ -22250,7 +22250,7 @@
         "tests.test_antigravity_parity.AntigravityParityTests.test_completed_rejection_artifacts_match_codex_for_debate_and_conversation",
         "tests.test_antigravity_parity.AntigravityParityTests.test_reference_read_mixed_batch_preserves_sequence_and_privacy",
         "tests.artifacts.application_contracts.test_artifact_application_contracts.ArtifactApplicationBoundaryTests.test_module_graph_matches_accepted_delta",
-        "tests.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
+        "tests.artifacts.application_lifecycle.test_artifact_application_store_recovery.ArtifactApplicationBoundaryTests.test_store_is_sole_persistence_interpreter_and_matches_boundary",
         "tests.artifacts.relationships.test_artifact_relationship_policy.ArtifactRelationshipBoundaryTests.test_ast_graph_counts_and_cycles_match_accepted_brief",
         "tests.test_codex_backend.CodexBackendTestCase.test_adapter_selected_bind_records_exact_lifecycle_terminals",
         "tests.test_codex_backend.CodexBackendTestCase.test_antigravity_public_operations_use_provider_neutral_diagnostics",
@@ -22280,9 +22280,9 @@
         "tests.test_session_lifecycle.AgentBackendLifecycleTests.test_lifecycle_operation_records_cover_success_rejection_and_cleanup",
         "tests.test_session_lifecycle.AgentBackendLifecycleTests.test_write_failures_compensate_only_newly_acquired_access",
         "tests.test_session_lifecycle.SessionLifecycleContractTests.test_lifecycle_module_is_leaf_and_clean_imports_work",
-        "tests.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
+        "tests.workspace.session_recovery.test_session_recovery_contracts.SessionRecoveryBoundaryTests.test_clean_import_and_exact_dependencies_match_accepted_delta",
         "tests.test_suite_budget.SuiteBudgetTests.test_new_id_increased_subtests_and_relaxed_time_are_rejected",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot"
       ],
       "depends_on": []
     },
@@ -23906,8 +23906,8 @@
         "tests.git.story_workflow.test_git_story_commit_candidates.StoryCommitCandidateContractTests.test_all_application_operations_map_to_exact_canonical_path_effects",
         "tests.git.story_workflow.test_git_story_commit_candidates.StoryCommitCandidateContractTests.test_exports_and_facade_absence_are_exact",
         "tests.git.story_workflow.test_git_story_commit_candidates.StoryCommitCandidateIntegrationTests.test_prepare_is_git_read_only_durable_and_restart_loadable",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
-        "tests.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_internal_wrapper_uses_main_root_manifest_and_noncreating_snapshot",
+        "tests.workspace.session_recovery.test_workspace_session_history.WorkspaceSessionHistoryCompositionTests.test_valid_dirty_settings_flow_through_real_idle_session_services",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_exact_session_workspace_activates_without_relaxing_linked_worktrees",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_internal_wrapper_surface_is_typed_and_public_facades_do_not_expand",
         "tests.workspace.session_resources.test_workspace_session_resources.WorkspaceSessionResourceCompositionTests.test_main_and_session_discovery_return_nearest_typed_identity",

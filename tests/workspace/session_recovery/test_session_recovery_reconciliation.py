@@ -118,7 +118,7 @@ from story_writing_agents.writing_artifacts import (
 )
 
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = Path(__file__).resolve().parents[3]
 _SOURCE = _ROOT / "src" / "story_writing_agents" / "session_recovery" / "reconciliation.py"
 _WORKSPACE = Path("/tmp/recovery-main")
 _SESSION = "novel"
