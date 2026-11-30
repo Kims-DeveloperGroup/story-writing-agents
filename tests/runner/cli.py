@@ -119,6 +119,11 @@ def parser() -> argparse.ArgumentParser:
     reconcile.add_argument("reports", nargs=suite_policy.SHARD_COUNT, metavar="REPORT",
                            help="one current report for each of 1/5 through 5/5")
     reconcile.add_argument("--json")
+    packages = commands.add_parser("reconcile-packages", help="validate named package shard reports")
+    packages.add_argument("--package", action="append", required=True)
+    packages.add_argument("--full", action="store_true")
+    packages.add_argument("--json", required=True)
+    packages.add_argument("reports", nargs="+", metavar="REPORT")
     plan = commands.add_parser("plan-shards", help="plan package validation for two Git commits")
     plan.add_argument("--base", required=True)
     plan.add_argument("--checkout", default="HEAD")
@@ -151,6 +156,12 @@ def admission_arguments(arguments, resolved_changed_from=None):
 def main(argv: Sequence[str] | None = None, *, owner_catalogue=None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == "reconcile-packages":
+            from .package_reporting import reconcile_package_reports
+
+            report = reconcile_package_reports(args.reports, packages=args.package, full=args.full)
+            write_json(args.json, report)
+            return 0 if report["outcome"] == "success" else 1
         if args.command == "plan-shards":
             from .package_shards import plan_shards
             write_json(args.json, plan_shards(args.base, args.checkout))
