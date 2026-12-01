@@ -601,7 +601,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         for invalid in (same_key_decrease, legacy_replacement):
             invalid_turn = replace(revision_turn, proposal=invalid)
-            with self.assertRaisesRegex(ValueError, "revise result must expose exact replacement proposal"):
+            with self.assertRaisesRegex(ValueError, "revise result must expose the exact replacement proposal"):
                 replace(result, proposal=pending, turn=invalid_turn)
 
     def test_unmatched_read_only_lead_projects_retry_without_write_authority(self,
@@ -884,12 +884,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             replace(_state_draft("review_reconfirmed", review, CollaborationStepState.CONFIRMED), turn_id=retry_turn),
         ))
         self.assertIs(project_collaboration_history(reapproved).current_state, CollaborationStepState.CONFIRMED)
-        retry_attempt = "attempt_recovered_review"
+        retry_attempt, execution_turn = "attempt_recovered_review", "turn_recovered_review_execution"
         rerunning = replace(_state_draft(
             "review_running_again", review, CollaborationStepState.RUNNING, execution_attempt_id=retry_attempt,
-        ), turn_id=retry_turn)
+        ), turn_id=execution_turn)
         redispatch = replace(
-            dispatch, event_id="dispatch_recovered_review", turn_id=retry_turn,
+            dispatch, event_id="dispatch_recovered_review", turn_id=execution_turn,
             payload=replace(dispatch.payload, execution_attempt_id=retry_attempt),
         )
         _assert_invalid(self, after_restart, make_batch(after_restart, "batch_unconfirmed_redispatch", rerunning, redispatch))
