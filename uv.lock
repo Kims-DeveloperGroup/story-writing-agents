@@ -9,8 +9,8 @@ source = { git = "https://github.com/Kims-DeveloperGroup/generic-rag.git?rev=c77
 
 [[package]]
 name = "jsonl-viewer"
-version = "0.9.6"
-source = { git = "https://github.com/Kims-DeveloperGroup/jsonl-viewer.git?rev=b96e5d4444b9196a6ac462780ba0fa3223289134#b96e5d4444b9196a6ac462780ba0fa3223289134" }
+version = "0.9.7"
+source = { git = "https://github.com/Kims-DeveloperGroup/jsonl-viewer.git?rev=4e83a71d3e0818d6dd21f6a345a5cca1367edab1#4e83a71d3e0818d6dd21f6a345a5cca1367edab1" }
 
 [[package]]
 name = "markdown-it-py"
@@ -64,7 +64,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "generic-rag", marker = "extra == 'rag'", git = "https://github.com/Kims-DeveloperGroup/generic-rag.git?rev=c77456321c614518e420e45c033e3f71dc5363b8" },
-    { name = "jsonl-viewer", git = "https://github.com/Kims-DeveloperGroup/jsonl-viewer.git?rev=b96e5d4444b9196a6ac462780ba0fa3223289134" },
+    { name = "jsonl-viewer", git = "https://github.com/Kims-DeveloperGroup/jsonl-viewer.git?rev=4e83a71d3e0818d6dd21f6a345a5cca1367edab1" },
     { name = "markdown-it-py", specifier = ">=4.2,<5" },
 ]
 provides-extras = ["rag", "viewer"]
