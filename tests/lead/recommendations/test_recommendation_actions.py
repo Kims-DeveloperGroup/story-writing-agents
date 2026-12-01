@@ -325,7 +325,7 @@ class RecommendationActionContractTests(RecommendationCase):
             c.CollaborationReadableFieldKey.LEAD_RECOMMENDATION_IMPACT: request.user_impact,
             c.CollaborationReadableFieldKey.LEAD_RECOMMENDATION_SOURCES: "\n".join(i.locator for i in request.basis.inputs),
             c.CollaborationReadableFieldKey.LEAD_RECOMMENDATION_TARGETS: OUTLINE,
-            c.CollaborationReadableFieldKey.LEAD_RECOMMENDATION_COST: f"{request.physical_calls_spent} spent; at most {request.max_preparation_physical_calls} preparation calls",
+            c.CollaborationReadableFieldKey.LEAD_RECOMMENDATION_COST: f"{request.physical_calls_spent} spent; uncapped preparation calls",
         })
         services = self.runtime.conversation_storage_services
         delivery = SessionHistorySourceAdapter(services.catalog, services.event_store, self.session_id).capture().delivery()

@@ -435,6 +435,8 @@ def collaboration_readable_fields(
             ),) if payload.next_step is not None else ()),
         )
     if type(payload) is LeadRecommendationRequestPayload:
+        limit = payload.max_preparation_physical_calls
+        preparation_calls = "uncapped preparation calls" if limit is None else f"at most {limit} preparation calls"
         return (
             CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_PURPOSE, payload.purpose),
             CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_INSTRUCTION, payload.instruction),
@@ -442,7 +444,8 @@ def collaboration_readable_fields(
             CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_IMPACT, payload.user_impact),
             CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_SOURCES, "\n".join(item.locator for item in payload.basis.inputs)),
             CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_TARGETS, "\n".join((*payload.target_paths, *payload.specialist_ids))),
-            CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_COST, f"{payload.physical_calls_spent} spent; at most {payload.max_preparation_physical_calls} preparation calls"),
+            CollaborationReadableField(CollaborationReadableFieldKey.LEAD_RECOMMENDATION_COST,
+                                       f"{payload.physical_calls_spent} spent; {preparation_calls}"),
         )
     if type(payload) is LeadRecommendationDecisionPayload:
         return (
