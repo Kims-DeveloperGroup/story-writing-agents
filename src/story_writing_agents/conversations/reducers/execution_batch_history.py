@@ -33,14 +33,18 @@ from ..event_vocabulary import (
     ArtifactProposalState,
     CollaborationActorKind,
     CollaborationAssignmentOutcomeKind,
+    CollaborationBudgetPolicy,
     CollaborationConfirmationDecision,
     CollaborationEventKind as CollaborationEventKindV2,
     CollaborationExecutionOutcomeKind,
+    CollaborationInputKind,
+    CollaborationInputState,
     CollaborationStepKind,
     CollaborationStepState,
     CollaborationSynthesisOutcomeKind,
     CollaborationTerminalScope,
     LeadOutcomeScope,
+    LeadProposalRelation,
 )
 from ..events import (
     CollaborationEvent as CollaborationEventV2,
@@ -50,15 +54,109 @@ from ..events import (
     LeadRecommendationActionKind,
     LeadRecommendationRequestPayload,
 )
+from ..payload_codec import specialist_reply_payload_value
 from .lead_control_gaps import (
     closed_pure_discussion_control_gap_is_safe as _closed_pure_discussion_control_gap_is_safe,
 )
+from .proposal_keys import payload_proposal_key, proposal_key
 from .task_source_history import task_scope_digest as _task_scope_digest
 from ...lead_task_transitions import LeadTaskAction
+from ...review_contracts import review_digest
 from ...specialist_routing import (
     AuthoringActivity,
     AuthoringScope,
 )
+
+
+def is_current_synthesis_continuation(
+    proposal: CollaborationProposal,
+    batch: tuple[CollaborationEventV2, ...],
+    prior_tail: CollaborationEventV2 | None,
+    event_by_id: dict[str, CollaborationEventV2],
+) -> bool:
+    """Recognize an exact follow-up to a completed current-policy synthesis."""
+    if (proposal.budget.budget_policy is not CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+            or proposal.step_kind is not CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
+            or prior_tail is None or type(prior_tail.payload) is not CollaborationExecutionResult
+            or len(batch) != 4 or batch[2].payload is not proposal
+            or any(item.step_id != proposal.step_id or item.turn_id != batch[0].turn_id for item in batch)):
+        return False
+    result = prior_tail.payload
+    notice, completed, _, request = (item.payload for item in batch)
+    source_key = payload_proposal_key(result)
+    if (prior_tail.step_id != proposal.step_id
+            or result.overall_outcome is not CollaborationExecutionOutcomeKind.SUCCEEDED
+            or result.synthesis_outcome is not CollaborationSynthesisOutcomeKind.SUCCEEDED
+            or type(completed) is not CollaborationStepStatePayload
+            or completed.state is not CollaborationStepState.COMPLETED
+            or completed.execution_result_event_id != prior_tail.event_id
+            or payload_proposal_key(completed) != source_key
+            or type(notice) is not CollaborationMessagePayload
+            or batch[0].sender.kind is not CollaborationActorKind.LEAD
+            or batch[0].recipient.kind is not CollaborationActorKind.USER
+            or type(request) is not CollaborationStepStatePayload
+            or request.state is not CollaborationStepState.AWAITING_CONFIRMATION
+            or payload_proposal_key(request) != proposal_key(proposal)):
+        return False
+    source = next(
+        (event.payload for event in event_by_id.values()
+         if event.step_id == proposal.step_id and event.sequence < prior_tail.sequence
+         and type(event.payload) is CollaborationProposal
+         and proposal_key(event.payload) == source_key),
+        None,
+    )
+    synthesis_event = event_by_id.get(result.synthesis_result_event_id)
+    if (source is None or source.budget.budget_policy is not proposal.budget.budget_policy
+            or proposal.proposal_revision != source.proposal_revision + 1
+            or synthesis_event is None or synthesis_event.step_id != proposal.step_id
+            or type(synthesis_event.payload) is not CollaborationLeadSynthesisPayload):
+        return False
+    synthesis = synthesis_event.payload
+    intent = synthesis.next_intent
+    expected_scope = None if intent is None else intent.authoring_scope
+    scope = proposal.authoring_scope
+    if (intent is None or scope is None or expected_scope is None
+            or intent.relation is not LeadProposalRelation.CONTINUE_LINEAGE
+            or synthesis.execution_attempt_id != result.execution_attempt_id
+            or payload_proposal_key(synthesis) != source_key
+            or notice.provider_invocation_id != synthesis.provider_invocation_id
+            or proposal.purpose != intent.purpose or proposal.stage_plan != intent.stage_plan
+            or proposal.document_node != source.document_node or proposal.document_plan != source.document_plan
+            or proposal.basis.evidence != synthesis.evidence
+            or (scope.task_id, scope.task_revision, scope.intent, scope.activity)
+            != (expected_scope.task_id, expected_scope.task_revision, expected_scope.intent, expected_scope.activity)
+            or not set(expected_scope.target_paths).issubset(scope.target_paths)
+            or not set(expected_scope.domains).issubset(scope.domains)):
+        return False
+    assignments = tuple((item.specialist_id, item.instruction, item.input_ids, item.mode, item.review_basis)
+                        for item in proposal.assignments)
+    expected_assignments = tuple((item.agent_id, item.instruction, item.input_ids, item.mode, item.review_basis)
+                                 for item in intent.assignments)
+    if assignments != expected_assignments:
+        return False
+    captured = source.basis.inputs
+    appended = proposal.basis.inputs[len(captured):]
+    return (
+        proposal.basis.inputs[:len(captured)] == captured
+        and tuple(item.input_id for item in appended) == synthesis.reply_event_ids
+        and all(item.kind is CollaborationInputKind.CONVERSATION_EVENT
+                and item.state is CollaborationInputState.PRESENT
+                and item.locator == f"conversation/{item.input_id}"
+                and item.start_line is None and item.end_line is None
+                and item.revision_digest == _continuation_reply_digest(event_by_id.get(item.input_id))
+                for item in appended)
+    )
+
+
+def _continuation_reply_digest(event: CollaborationEventV2 | None) -> str | None:
+    if event is None or type(event.payload) is not CollaborationSpecialistReplyPayload:
+        return None
+    value = specialist_reply_payload_value(event.payload)
+    material_fields = {
+        "assessment", "assignment_id", "input_ids", "message", "mode",
+        "premise_analysis", "premise_conflicts",
+    }
+    return "sha256:" + review_digest({name: value[name] for name in material_fields if name in value})
 
 
 def validate_collaboration_execution_result(
@@ -131,7 +229,8 @@ def validate_collaboration_execution_result(
         dispatch = dispatches.get(assignment.assignment_id)
         if dispatch is None:
             raise ValueError("execution result assignment was not dispatched")
-        if outcome.submitted_physical_calls > assignment.max_physical_calls:
+        if (assignment.max_physical_calls is not None
+                and outcome.submitted_physical_calls > assignment.max_physical_calls):
             raise ValueError("assignment result exceeds its call allocation")
         reply = replies.get(assignment.assignment_id)
         if outcome.outcome is CollaborationAssignmentOutcomeKind.SUCCEEDED:
@@ -154,11 +253,11 @@ def validate_collaboration_execution_result(
     if actual_reply_ids != successful_reply_ids:
         raise ValueError("result-batch specialist replies must use proposal order")
     if (
-        result.synthesis_submitted_physical_calls
-        > proposal.budget.synthesis_max_physical_calls
+        proposal.budget.synthesis_max_physical_calls is not None
+        and result.synthesis_submitted_physical_calls > proposal.budget.synthesis_max_physical_calls
     ):
         raise ValueError("execution result exceeds synthesis call allocation")
-    if proposal.budget.synthesis_max_physical_calls == 0:
+    if not proposal.budget.requires_synthesis:
         if (
             result.synthesis_outcome
             is not CollaborationSynthesisOutcomeKind.NOT_ATTEMPTED
@@ -257,11 +356,12 @@ def validate_collaboration_execution_result(
         sum(item.submitted_physical_calls for item in result.assignment_outcomes)
         + result.synthesis_submitted_physical_calls
     )
-    if used > proposal.budget.max_additional_physical_calls:
+    if (proposal.budget.max_additional_physical_calls is not None
+            and used > proposal.budget.max_additional_physical_calls):
         raise ValueError("execution result exceeds the reserved whole-step budget")
     if (
-        proposal.budget.physical_calls_spent + used
-        > proposal.budget.physical_call_limit
+        proposal.budget.physical_call_limit is not None
+        and proposal.budget.physical_calls_spent + used > proposal.budget.physical_call_limit
     ):
         raise ValueError("execution result exceeds the lineage call ceiling")
 

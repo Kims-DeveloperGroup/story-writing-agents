@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
 from types import MappingProxyType
+from typing import Literal
 
 
 LEAD_GROUP_PHASE_GUIDES = MappingProxyType({
@@ -21,19 +22,24 @@ class SchemaSelectionInput:
     phase: str
     call_id: str
     contracts: tuple[tuple[str, str | None], ...]
-    remaining_provider_calls: int
+    remaining_provider_calls: int | None
     context_ref: str
     base_context_ref: str | None = None
     catalog: bytes | None = field(default=None, repr=False)
     catalog_id: str | None = None
     active_selection: tuple[str, str] | None = None
+    execution_policy: Literal["legacy", "progress"] = field(default="legacy", kw_only=True)
 
     def __post_init__(self) -> None:
         def identity(value):
             return type(value) is str and bool(value) and len(value) <= 512
         if (type(self.phase) is not str or self.phase not in LEAD_GROUP_PHASE_GUIDES or not identity(self.call_id)
                 or not identity(self.context_ref) or self.base_context_ref is not None and not identity(self.base_context_ref)
-                or type(self.remaining_provider_calls) is not int or self.remaining_provider_calls < 0
+                or type(self.execution_policy) is not str
+                or self.execution_policy not in {"legacy", "progress"}
+                or (self.remaining_provider_calls is None) != (self.execution_policy == "progress")
+                or self.remaining_provider_calls is not None
+                and (type(self.remaining_provider_calls) is not int or self.remaining_provider_calls < 0)
                 or type(self.contracts) is not tuple or not self.contracts
                 or any(type(p) is not tuple or len(p) != 2 or not identity(p[0])
                        or p[1] is not None and not identity(p[1]) for p in self.contracts)
@@ -116,4 +122,5 @@ class SchemaSelectionInput:
                    delivery["context_ref"], delivery.get("base_context_ref"),
                    json.dumps(value["catalog"], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
                    if "catalog" in value else None, value.get("catalog_id"),
-                   None if active is None else (active["origin_catalog_id"], active["group_id"]))
+                   None if active is None else (active["origin_catalog_id"], active["group_id"]),
+                   execution_policy="progress" if value["remaining_provider_calls"] is None else "legacy")

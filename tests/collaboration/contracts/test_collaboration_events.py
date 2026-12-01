@@ -105,6 +105,7 @@ from tests.collaboration_contract_fixture import (
     CHARACTER,
     COLLABORATION_CONTEXT_EXPORTS,
     COLLABORATION_EVENT_EXPORTS,
+    COLLABORATION_OWNER_ONLY_EXPORTS,
     COLLABORATION_VOCABULARY_EXPORTS,
     DIGEST_A,
     DIGEST_B,
@@ -468,6 +469,7 @@ class CollaborationValueContractTests(unittest.TestCase):
                     "max_physical_calls",
                     "mode",
                     "review_basis",
+                    "budget_policy",
                 ),
             ),
             (
@@ -480,6 +482,9 @@ class CollaborationValueContractTests(unittest.TestCase):
                     "physical_calls_spent",
                     "max_additional_physical_calls",
                     "synthesis_max_physical_calls",
+                    "budget_policy",
+                    "synthesis_required",
+                    "review_key",
                 ),
             ),
             (
@@ -590,7 +595,7 @@ class CollaborationValueContractTests(unittest.TestCase):
             (
                 provider_call,
                 ('invocation_id', 'call_id', 'ordinal', 'role', 'invocation_kind', 'call_kind', 'state',
-                 'validation_details', 'document_node', 'document_goal', 'document_budget_task_id', 'usage', 'accounting'),
+                 'validation_details', 'document_node', 'document_goal', 'document_budget_task_id', 'usage', 'accounting', 'budget_policy'),
             ),
         )
         for value, expected_fields in values_and_fields:
@@ -1452,9 +1457,9 @@ class CollaborationPackageBoundaryTests(unittest.TestCase):
             if name.startswith("Collaboration") or name.startswith("COLLABORATION_")
         }
         self.assertEqual(len(collaboration_names), 75)
+        identity_exceptions = set(exploration_names) | COLLABORATION_OWNER_ONLY_EXPORTS
         for owner in (events_owner, vocabulary_owner, context_owner):
-            for name in (n for n in owner.__all__ if n not in exploration_names
-                         and n != "CollaborationLeadGroupTracePayload"):
+            for name in (n for n in owner.__all__ if n not in identity_exceptions):
                 if name.startswith("Collaboration") or name.startswith("COLLABORATION_"):
                     with self.subTest(owner=owner.__name__, name=name):
                         self.assertIs(getattr(owner, name), getattr(conversations, name))
@@ -1503,17 +1508,20 @@ class CollaborationPackageBoundaryTests(unittest.TestCase):
             self.assertIs(getattr(context_owner, name), getattr(conversations, name))
             self.assertNotIn(name, story_writing_agents.__all__)
 
+        from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
         from story_writing_agents.conversations.events import CollaborationLeadGroupTracePayload
-        name = "CollaborationLeadGroupTracePayload"
-        self.assertIs(getattr(events_owner, name), CollaborationLeadGroupTracePayload)
-        self.assertEqual(CollaborationLeadGroupTracePayload.__module__,
-                         "story_writing_agents.conversations.events")
-        self.assertNotIn(name, conversations.__all__)
-        self.assertFalse(hasattr(conversations, name))
-        self.assertNotIn(name, story_writing_agents.__all__)
-        self.assertFalse(hasattr(story_writing_agents, name))
-        self.assertIs(pickle.loads(pickle.dumps(CollaborationLeadGroupTracePayload)),
-                      CollaborationLeadGroupTracePayload)
+        for owner, value in (
+            (events_owner, CollaborationLeadGroupTracePayload),
+            (vocabulary_owner, CollaborationBudgetPolicy),
+        ):
+            name = value.__name__
+            self.assertIs(getattr(owner, name), value)
+            self.assertEqual(value.__module__, owner.__name__)
+            self.assertNotIn(name, conversations.__all__)
+            self.assertFalse(hasattr(conversations, name))
+            self.assertNotIn(name, story_writing_agents.__all__)
+            self.assertFalse(hasattr(story_writing_agents, name))
+            self.assertIs(pickle.loads(pickle.dumps(value)), value)
 
     def test_append_receipt_error_and_public_signatures_are_exact(self) -> None:
         receipt = CollaborationAppendReceipt(

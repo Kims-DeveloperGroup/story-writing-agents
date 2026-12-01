@@ -10,6 +10,8 @@ from .document_plan import (DocumentPlan, DocumentNodeSpec, DocumentNodeBinding,
     DocumentNodeView, DocumentNodeState, DocumentNodeNextAction, DocumentPlanningGoalRef, document_value_digest,
     document_node_binding_to_dict, DocumentNodeSelection, DocumentCandidateUseIntent, DocumentCandidateSelection,
     document_node_selection_to_dict, document_plan_to_dict)
+from .conversations.event_vocabulary import CollaborationBudgetPolicy
+from .conversations.reducers.review_round_history import validate_current_review_start, validate_review_round_key
 from .conversations.context import document_lineage_cost, project_document_plan_views
 from .editorial_scope import EditorialScopeCoverage, EditorialScopeTarget
 from .core_document_readiness import DEPENDENCIES, require_readiness, CoreDocumentReadiness
@@ -238,6 +240,7 @@ from .agent_context.invocation.provider import (
     BoundContextProviderCallRequest,
 )
 from .agent_context.manifest import ContextScope
+from .agent_context.contracts.errors import ContextExecutionError, ContextExecutionErrorCode
 from .agent_context.contracts.bound_call import (
     BoundCallFactory,
     BoundCallLineage,
@@ -668,6 +671,9 @@ class ConsensusArtifactReviewHandoff:
             raise ValueError("consensus artifact-review handoff is invalid")
 
 
+_FRESH_LEAD_BUDGET_POLICY = CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+
+
 class StoryRuntime:
     """Public management and lead front-channel/confirmation APIs."""
 
@@ -753,6 +759,7 @@ class StoryRuntime:
         self.known_result_finalization = KnownResultFinalization(
             storage=self.conversation_storage_services,
             artifact_authority=self._artifact_application_authority,
+            read_review_events=self.read_session_review_events,
         )
         self.pending_story_commits = PendingStoryCommits(self.workspace)
         self._story_commit_decisions = StoryCommitDecisions(
@@ -1767,6 +1774,7 @@ class StoryRuntime:
         editorial_context_digest: str | None = None,
         authoring_admission: AuthoringAdmissionBasis | None = None,
         core_document_readiness: CoreDocumentReadinessBasis | None = None,
+        budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
     ) -> CollaborationProposalBasis:
         if type(artifact_binding) is not SessionArtifactBinding:
             raise TypeError("recommendation basis requires an exact artifact binding")
@@ -1786,7 +1794,12 @@ class StoryRuntime:
             route=route,
             route_fingerprint=route_fingerprint,
             agent_profiles=profiles,
-            context_policy_fingerprint=self.agent_context_service.policy_fingerprint,
+            context_policy_fingerprint=(
+                self.agent_context_service.policy_fingerprint_for("progress")
+                if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                else self.agent_context_service.policy_fingerprint
+            ),
+            budget_policy=budget_policy,
             authoring_scope=authoring_scope,
             inputs=inputs, evidence=evidence,
             shared_premises=shared_premises,
@@ -1803,11 +1816,24 @@ class StoryRuntime:
         preview_replies: tuple[CollaborationSpecialistReplyPayload, ...] = (),
         session_history: SessionHistorySnapshot | None = None,
         document_selection: DocumentNodeSelection | None = None,
+        budget_policy: CollaborationBudgetPolicy | None = None,
     ) -> CollaborationEventDraft:
         if type(artifact_binding) is not SessionArtifactBinding:
             raise TypeError(
                 "recommendation requires an exact session artifact binding"
             )
+        if budget_policy is None:
+            if previous is not None:
+                budget_policy = previous.budget_policy
+            elif type(source.payload) is CollaborationLeadSynthesisPayload and projection.current_proposal is not None:
+                budget_policy = projection.current_proposal.budget.budget_policy
+            else:
+                budget_policy = next(
+                    (event.payload.budget_policy for event in reversed(events)
+                     if event.step_id == source.step_id and event.turn_id == source.turn_id
+                     and type(event.payload) is CollaborationProviderCallPayload),
+                    CollaborationBudgetPolicy.LEGACY,
+                )
         selected_node = None
         if document_selection is not None:
             selected_node, pending_window = document_plan_selection.bind_document_selection(source.session_id, document_selection,
@@ -1830,6 +1856,7 @@ class StoryRuntime:
             projection=projection,
             previous=previous,
             preview_replies=preview_replies,
+            budget_policy=budget_policy,
             read_collaboration_events=self.read_collaboration_events,
             read_session_authoring_events=self.read_session_authoring_events,
         )
@@ -1882,6 +1909,7 @@ class StoryRuntime:
                 artifact_binding=artifact_binding,
                 authoring_scope=scope,
                 shared_premises=inherited_capture,
+                budget_policy=budget_policy,
                 editorial_refs=_bound_editorial_refs, editorial_context_digest=_bound_editorial_digest,
                 core_document_readiness=qualified_readiness,
                 authoring_admission=qualified_admission,
@@ -1895,6 +1923,7 @@ class StoryRuntime:
             ),
             physical_calls_spent=lineage_spent,
             max_preparation_physical_calls=preparation_cap,
+            budget_policy=budget_policy,
             tail_sequence=tail_sequence,
             user_impact="One bounded Lead preparation. Review, Apply, and Commit each require their own decision.",
             source_proposal_id=None if source_proposal is None else source_proposal.proposal_id,
@@ -2033,7 +2062,8 @@ class StoryRuntime:
                             shared_premises=proposal_basis_values.remap_shared_premises(request.basis, current_inputs),
                             editorial_refs=request.basis.editorial_refs, editorial_context_digest=request.basis.editorial_context_digest,
                             core_document_readiness=request.basis.core_document_readiness,
-                            authoring_admission=request.basis.authoring_admission) != request.basis
+                            authoring_admission=request.basis.authoring_admission,
+                            budget_policy=request.budget_policy) != request.basis
                         or self._recommendation_source_fingerprint(
                             session_id,
                             conversation_id,
@@ -3366,15 +3396,19 @@ class StoryRuntime:
                 events,
                 user_text=text,
             )
-            call_limits, synthesis_calls, required_calls = (
-                authoring_authority.proposal_call_reservations(
-                    inputs=inputs,
-                    assignment_input_ids=(tuple(item.input_id for item in inputs),),
-                    physical_calls_spent=projection.physical_calls_spent,
-                    synthesis_required=False,
-                )
+            if mode is SpecialistAssignmentMode.REVIEW:
+                history = self.read_session_review_events(session_id)
+            else:
+                history = ()
+            policy = CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+            proposal_revision, proposal_id, assignments = lead_consultation_planning.prepare_consultation_assignments(
+                None, projection, (advisory_intent,), (None,), budget_policy=policy,
             )
-            assert synthesis_calls == 0
+            budget, assignments = lead_consultation_planning.current_review_budget(
+                session_id=session_id, scope=authoring_scope, inputs=inputs, assignments=assignments,
+                history=history, physical_calls_spent=projection.physical_calls_spent,
+                synthesis_required=False,
+            )
             artifact_binding = (await run_blocking(self.bind_session_artifacts, session_id)).transfer_to_current_thread()
             definition = self.build_guarded_contextual_definition(
                 artifact_binding=artifact_binding,
@@ -3395,28 +3429,15 @@ class StoryRuntime:
             }
             proposal = CollaborationProposal.create(
                 step_id=step_id,
-                proposal_id=event_journal.new_id("p"),
-                proposal_revision=1,
+                proposal_id=proposal_id,
+                proposal_revision=proposal_revision,
                 step_kind=CollaborationStepKind.SPECIALIST_ADVISORY,
                 purpose=text,
                 authoring_scope=authoring_scope,
-                assignments=(
-                    specialist_advisory_values.specialist_advisory_assignment(
-                        specialist_id,
-                        text,
-                        projection,
-                        inputs,
-                        call_limits,
-                        mode,
-                        review_basis,
-                    ),
-                ),
+                assignments=assignments,
                 user_impact=_ADVISORY_USER_IMPACT,
                 side_effects=(CollaborationSideEffect.PROVIDER_INVOCATION,),
-                budget=specialist_advisory_values.specialist_advisory_budget(
-                    projection,
-                    required_calls,
-                ),
+                budget=budget,
                 basis=CollaborationProposalBasis(
                     core_document_readiness=core_document_readiness,
                     authoring_admission=authoring_admission,
@@ -3424,9 +3445,9 @@ class StoryRuntime:
                     route_fingerprint=reply_contract_values.canonical_digest(route),
                     agent_profiles=(profile,),
                     context_policy_fingerprint=(
-                        self.agent_context_service.policy_fingerprint
+                        self.agent_context_service.policy_fingerprint_for("progress")
                     ),
-                    budget_policy_fingerprint=reply_contract_values.BUDGET_POLICY_FINGERPRINT,
+                    budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(authoring_scope, budget_policy=policy),
                     inputs=inputs,
                     evidence=None,
                 ),
@@ -3500,6 +3521,7 @@ class StoryRuntime:
             build_contextual_definition=self.build_guarded_contextual_definition,
             build_agent_profile=self.build_collaboration_agent_profile,
             read_authoring_events=self.read_session_authoring_events,
+            read_review_events=self.read_session_review_events,
             validate_review_material=self.validate_review_material,
             qualify_readiness_targets=self.qualify_readiness_targets,
             qualify_authoring_inputs=self.qualify_authoring_inputs,
@@ -3677,7 +3699,7 @@ class StoryRuntime:
             diagnostic_task=(None if proposal.authoring_scope is None else
                              (proposal.authoring_scope.task_id, proposal.authoring_scope.task_revision)),
             physical_call_limit=assignment.max_physical_calls,
-            round_number=assignment.round,
+            round_number=assignment.round or 1,
             decoder=decode,
             fallback_answer=json.dumps(
                 {
@@ -3831,6 +3853,7 @@ class StoryRuntime:
                     events=current_events, projection=current_projection,
                     artifact_binding=artifact_binding,
                     tail_sequence=current_projection.last_sequence + 2,
+                    budget_policy=proposal.budget.budget_policy,
                 )
             return decoded
 
@@ -3860,7 +3883,9 @@ class StoryRuntime:
                 input_ids=tuple(item.input_id for item in proposal.basis.inputs),
                 reply_event_ids=reply_event_ids,
                 allow_next_intent=(
-                    artifact_candidate is None and proposal.budget.rounds_spent == 0
+                    artifact_candidate is None
+                    and (proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                         or proposal.budget.rounds_spent == 0)
                 ),
                 artifact_review=artifact_candidate is not None,
                 authoring_scope=proposal.authoring_scope,
@@ -4017,7 +4042,7 @@ class StoryRuntime:
         invocation_kind: CollaborationInvocationKind,
         context_invocation_kind: ContextInvocationKind,
         result_contract: ContextJsonObjectResultContract | LeadResultRuleSeed,
-        physical_call_limit: int,
+        physical_call_limit: int | None,
         round_number: int,
         decoder: Callable[[str, SessionArtifactBinding], object],
         fallback_answer: str,
@@ -4129,6 +4154,10 @@ class StoryRuntime:
                 task_revisions=(constraints.task_revisions or (() if constraints.scope is None else
                     ((constraints.scope.task_id, constraints.scope.task_revision),))) if constraints is not None else (),
                 invocation_kind=invocation_kind,
+                budget_policy=(
+                    CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY if physical_call_limit is None
+                    else CollaborationBudgetPolicy.LEGACY
+                ),
                 read_events=self.read_collaboration_events,
                 read_context=self.read_collaboration_context,
                 append_batch=self.append_collaboration_event_batch,
@@ -4344,6 +4373,7 @@ class StoryRuntime:
                 invocation_kind=context_invocation_kind,
                 result_contract=lead_factory if lead_factory is not None else result_contract,
                 physical_call_limit=physical_call_limit,
+                execution_policy="progress" if physical_call_limit is None else "legacy",
                 session_state_json=(
                     self._session_context_state(
                         session_id,
@@ -4382,89 +4412,111 @@ class StoryRuntime:
                     **invocation_arguments,
                 )
             except BaseException as first_failure:
-                facts = context_provider_failure_facts(first_failure)
-                spent = provider.submitted_physical_calls - submitted_before
-                correction_cost = 1
-                assert request.physical_call_limit is not None
-                remaining = request.physical_call_limit - spent
-                correctable = (
-                    facts.response_rejection_code
-                    in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
-                    and not facts.submission_uncertain
-                )
-                if not correctable:
-                    raise
-                if remaining < correction_cost:
-                    fallback_value = decoder(neutral_fallback_answer(), artifact_binding)
-                    return await finish_invocation(
-                        fallback_value,
-                        result=None,
-                        origin=ReplyTraceOrigin.RUNTIME_FALLBACK,
-                        reference_failure=first_failure,
+                rejected_codes: set[ContextProviderTerminalCode | None] = set()
+                while True:
+                    facts = context_provider_failure_facts(first_failure)
+                    spent = provider.submitted_physical_calls - submitted_before
+                    remaining = (
+                        None if request.physical_call_limit is None else request.physical_call_limit - spent
                     )
-                trace_origin = ReplyTraceOrigin.RECOVERED
-                reference_read = reference_operation.begin_invocation(
-                    agent_id=agent_id,
-                    phase=context_invocation_kind.value,
-                    round_number=round_number,
-                )
-                delegate = factory(reference_read)
-                if inspect.isawaitable(delegate):
-                    raise BackendProtocolError(
-                        "bound context_provider() must be synchronous"
+                    correctable = (
+                        facts.response_rejection_code
+                        in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
+                        and not facts.submission_uncertain
                     )
-                provider.renew_delegate(delegate)
-                decoded = None
-                if lead_factory is not None:
-                    repair_lineage = lead_factory.repair_lineage(first_failure)
-                    invocation_arguments["contract_lineage"] = repair_lineage
-                correction_material = lead_material_inputs.context_material(
-                    source_id=f"runtime_input:{operation_id}:repair",
-                    semantic_channel=ContextSemanticChannel.CURRENT_INPUT,
-                    ordinal=0,
-                    locator=f"request/{operation_id}/repair",
-                    value={
-                        "original_request": material_value,
-                        "response_correction": {
-                            "instruction": (
-                                "The prior structured response was rejected. Return "
-                                "agent_action with action_type submit_result and "
-                                        "one complete task_result matching the current "
-                                        "response schema and validation diagnostics."
-                            ),
-                            "rejection_code": facts.response_rejection_code.value,
-                            **({"bound_contract": json.loads(lead_factory.corrective_input(first_failure))}
-                               if lead_factory is not None else {}),
-                        },
-                    },
-                )
-                try:
-                    result = await self.agent_context_service.invoke(
-                        replace(
-                            request,
-                            materials=(correction_material,),
-                            physical_call_limit=remaining,
-                        ),
-                        provider,
-                        **invocation_arguments,
-                    )
-                except BaseException as correction_failure:
-                    correction_facts = context_provider_failure_facts(
-                        correction_failure
-                    )
-                    if (
-                        correction_facts.response_rejection_code
-                        not in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
-                        or correction_facts.submission_uncertain
-                    ):
+                    if not correctable:
                         raise
-                    fallback_value = decoder(neutral_fallback_answer(), artifact_binding)
-                    return await finish_invocation(
-                        fallback_value,
-                        result=None,
-                        origin=ReplyTraceOrigin.RUNTIME_FALLBACK,
-                        reference_failure=correction_failure,
+                    no_progress = request.execution_policy == "progress" and lead_factory is None and (
+                        facts.response_rejection_code in rejected_codes
                     )
+                    if no_progress or (remaining is not None and remaining < 1):
+                        fallback_value = decoder(neutral_fallback_answer(), artifact_binding)
+                        return await finish_invocation(
+                            fallback_value,
+                            result=None,
+                            origin=ReplyTraceOrigin.RUNTIME_FALLBACK,
+                            reference_failure=first_failure,
+                        )
+                    rejected_codes.add(facts.response_rejection_code)
+                    trace_origin = ReplyTraceOrigin.RECOVERED
+                    decoded = None
+                    if lead_factory is not None:
+                        try:
+                            repair_lineage = lead_factory.repair_lineage(first_failure)
+                        except ContextExecutionError as exhausted:
+                            if (request.execution_policy != "progress"
+                                    or exhausted.code is not ContextExecutionErrorCode.ACTION_EXHAUSTED):
+                                raise
+                            fallback_value = decoder(neutral_fallback_answer(), artifact_binding)
+                            return await finish_invocation(
+                                fallback_value, result=None, origin=ReplyTraceOrigin.RUNTIME_FALLBACK,
+                                reference_failure=first_failure,
+                            )
+                        invocation_arguments["contract_lineage"] = repair_lineage
+                    correction_material = lead_material_inputs.context_material(
+                        source_id=f"runtime_input:{operation_id}:repair",
+                        semantic_channel=ContextSemanticChannel.CURRENT_INPUT,
+                        ordinal=0,
+                        locator=f"request/{operation_id}/repair",
+                        value={
+                            "original_request": material_value,
+                            "response_correction": {
+                                "instruction": (
+                                    "The prior structured response was rejected. Return "
+                                    "agent_action with action_type submit_result and "
+                                            "one complete task_result matching the current "
+                                            "response schema and validation diagnostics."
+                                ),
+                                "rejection_code": facts.response_rejection_code.value,
+                                **({"bound_contract": json.loads(lead_factory.corrective_input(first_failure))}
+                                   if lead_factory is not None else {}),
+                            },
+                        },
+                    )
+                    reference_read = reference_operation.begin_invocation(
+                        agent_id=agent_id,
+                        phase=context_invocation_kind.value,
+                        round_number=round_number,
+                    )
+                    delegate = factory(reference_read)
+                    if inspect.isawaitable(delegate):
+                        raise BackendProtocolError(
+                            "bound context_provider() must be synchronous"
+                        )
+                    provider.renew_delegate(delegate)
+                    try:
+                        result = await self.agent_context_service.invoke(
+                            replace(
+                                request,
+                                materials=(correction_material,),
+                                physical_call_limit=remaining,
+                            ),
+                            provider,
+                            **invocation_arguments,
+                        )
+                    except BaseException as correction_failure:
+                        correction_facts = context_provider_failure_facts(
+                            correction_failure
+                        )
+                        if (
+                            correction_facts.response_rejection_code
+                            not in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
+                            or correction_facts.submission_uncertain
+                        ):
+                            raise
+                        if request.execution_policy == "progress":
+                            first_failure = correction_failure
+                            if correction_facts.group_state is not None:
+                                request = replace(request, group_state=correction_facts.group_state)
+                            continue
+                        fallback_value = decoder(neutral_fallback_answer(), artifact_binding)
+                        return await finish_invocation(
+                            fallback_value,
+                            result=None,
+                            origin=ReplyTraceOrigin.RUNTIME_FALLBACK,
+                            reference_failure=correction_failure,
+                        )
+                    break
             value = (
                 decoded if decoded is not None
                 else decoder(result.answer, artifact_binding)
@@ -4838,15 +4890,26 @@ class StoryRuntime:
                 document_goal, document_budget_task_id = lead_document_nodes.implicit_document_goal(
                     planning_projection, session_history, document_goal, document_budget_task_id,
                 )
-            ordinary_front_cap = None if task_receipt is not None or preparation is not None or interaction_mode is LeadInteractionMode.EXPLORATION or adoption_capture is not None or premise_capture is not None else authoring_source_history.ordinary_front_call_cap(session_id, conversation_id, read_collaboration_events=self.read_collaboration_events, read_session_authoring_events=self.read_session_authoring_events)
-            if document_node is not None:
-                inherited_calls, inherited_rounds, _ = document_lineage_cost(
-                    self.read_session_authoring_events(session_id), document_node, current_step_id=step_id)
-                ordinary_front_cap = lead_front_values.document_lineage_front_cap(ordinary_front_cap, inherited_calls, inherited_rounds)
-            ordinary_front_cap, successor_only = lead_front_values.front_budget_limits(
-                ordinary_front_cap, task_receipt, document_goal, planning_projection,
-                document_node, preparation, previous_proposal, expected_relation,
-            )
+            if preparation is not None:
+                budget_policy = preparation.request_event.payload.budget_policy
+            elif previous_proposal is not None:
+                budget_policy = previous_proposal.budget.budget_policy
+            else:
+                budget_policy = _FRESH_LEAD_BUDGET_POLICY
+            legacy_budget = budget_policy is CollaborationBudgetPolicy.LEGACY
+            ordinary_front_cap = None
+            successor_only = False
+            if legacy_budget:
+                ordinary_front_cap = None if task_receipt is not None or preparation is not None or interaction_mode is LeadInteractionMode.EXPLORATION or adoption_capture is not None or premise_capture is not None else authoring_source_history.ordinary_front_call_cap(session_id, conversation_id, read_collaboration_events=self.read_collaboration_events, read_session_authoring_events=self.read_session_authoring_events)
+                if document_node is not None:
+                    inherited_calls, inherited_rounds, _ = document_lineage_cost(
+                        self.read_session_authoring_events(session_id), document_node,
+                        current_step_id=step_id, current_conversation_id=conversation_id)
+                    ordinary_front_cap = lead_front_values.document_lineage_front_cap(ordinary_front_cap, inherited_calls, inherited_rounds)
+                ordinary_front_cap, successor_only = lead_front_values.front_budget_limits(
+                    ordinary_front_cap, task_receipt, document_goal, planning_projection,
+                    document_node, preparation, previous_proposal, expected_relation,
+                )
             if not successor_only and ordinary_front_cap is not None and ordinary_front_cap < 1:
                 closed = self._lead_outcome_failure_result(
                     session_id=session_id, conversation_id=conversation_id, turn_id=turn_id, step_id=step_id,
@@ -5074,6 +5137,7 @@ class StoryRuntime:
                     step_id=step_id, document_node=document_node, document_goal=document_goal, document_budget_task_id=document_budget_task_id,
                     invocation_id=invocation_id,
                     role=LEAD_ORCHESTRATOR,
+                    budget_policy=budget_policy,
                     invocation_kind=(CollaborationInvocationKind.LEAD_DISCUSSION if discussion_only else CollaborationInvocationKind.LEAD_EXPLORATION if interaction_mode is LeadInteractionMode.EXPLORATION else CollaborationInvocationKind.LEAD),
                     admission=admission,
                 effective_language=definition.language,
@@ -5132,7 +5196,10 @@ class StoryRuntime:
                     current_value["premise_selection"] = premise_value_to_dict(premise_capture)
                 if admission is not None:
                     current_value["fresh_work_admission"] = premise_value_to_dict(admission)
-                    current_value["existing_task_call_limit_reason"] = "Only disclosed fresh premise analysis or fresh authoring is offered. Earlier calls/rounds remain in their exact lineages; all current front READ/recovery/correction calls share this admission cap."
+                    if not legacy_budget:
+                        current_value["fresh_work_admission"].pop("front_physical_call_limit", None)
+                    else:
+                        current_value["existing_task_call_limit_reason"] = "Only disclosed fresh premise analysis or fresh authoring is offered. Earlier calls/rounds remain in their exact lineages; all current front READ/recovery/correction calls share this admission cap."
                 current_value["interaction_mode"] = interaction_mode.value
                 if interaction_mode is LeadInteractionMode.EXPLORATION:
                     assert exploration_request_event_id is not None
@@ -5168,25 +5235,28 @@ class StoryRuntime:
                     session_id,
                     conversation_id,
                 )
-                if discussion_only:
-                    remaining = reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT
-                    provider.limit_task_front_calls(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT + 1)
-                elif task_receipt is not None:
-                    spent = lead_front_values.front_submitted_call_count(services.event_store.read(session_id, conversation_id), step_id)
-                    remaining = COLLABORATION_PHYSICAL_CALL_LIMIT - spent
-                    provider.limit_task_front_calls(COLLABORATION_PHYSICAL_CALL_LIMIT)
-                else:
-                    remaining = COLLABORATION_PHYSICAL_CALL_LIMIT - projection.physical_calls_spent
-                if preparation is not None:
-                    remaining = min(remaining, preparation.request_event.payload.max_preparation_physical_calls)
-                minimum_calls = 1
-                if remaining < minimum_calls:
-                    raise BackendProtocolError(
-                        "lead invocation cannot fit its answer inside the physical-call lineage"
-                    )
-                physical_call_limit = min(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT, remaining)
-                if ordinary_front_cap is not None:
-                    physical_call_limit = min(physical_call_limit, ordinary_front_cap)
+                remaining = None
+                physical_call_limit = None
+                if legacy_budget:
+                    if discussion_only:
+                        remaining = reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT
+                        provider.limit_task_front_calls(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT + 1)
+                    elif task_receipt is not None:
+                        spent = lead_front_values.front_submitted_call_count(services.event_store.read(session_id, conversation_id), step_id)
+                        remaining = COLLABORATION_PHYSICAL_CALL_LIMIT - spent
+                        provider.limit_task_front_calls(COLLABORATION_PHYSICAL_CALL_LIMIT)
+                    else:
+                        remaining = COLLABORATION_PHYSICAL_CALL_LIMIT - projection.physical_calls_spent
+                    if preparation is not None:
+                        remaining = min(remaining, preparation.request_event.payload.max_preparation_physical_calls)
+                    minimum_calls = 1
+                    if remaining < minimum_calls:
+                        raise BackendProtocolError(
+                            "lead invocation cannot fit its answer inside the physical-call lineage"
+                        )
+                    physical_call_limit = min(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT, remaining)
+                    if ordinary_front_cap is not None:
+                        physical_call_limit = min(physical_call_limit, ordinary_front_cap)
                 def prepare_lead_rule_seed() -> LeadResultRuleSeed:
                     return collaboration_response_contracts.prepare_lead_rule_seed(discussion_only=discussion_only, discussion_constraints=discussion_constraints, expected_relation=expected_relation, inputs=inputs, offered_tasks=offered_tasks, constraints=constraints, successor_only=successor_only, task_receipt=task_receipt, revision_source_scope=revision_source_scope, source_artifact_revision=source_artifact_revision, selected_document_review_path=selected_document_review_path, interaction_mode=interaction_mode,
                     synchronization_repair_paths=repair_paths if task_receipt is not None else None,
@@ -5589,6 +5659,7 @@ class StoryRuntime:
                             artifact_binding=artifact_binding,
                             tail_sequence=recommendation_projection.last_sequence + 2,
                             session_history=session_history,
+                            budget_policy=budget_policy,
                         )
 
                 def record_validated_answer(call_id: str) -> None:
@@ -5605,10 +5676,12 @@ class StoryRuntime:
                     contract=lead_rule_seed, stage="lead.front",
                     language=definition.language, authorized_validator=validate,
                     reviewer_for_locator=authoring_authority.core_reviewer, schema_group_protocol=group_protocol)
-                if lead_factory.schema_group_protocol and ordinary_front_cap is not None and not successor_only:
+                if (legacy_budget and lead_factory.schema_group_protocol
+                        and ordinary_front_cap is not None and not successor_only):
                     # 현재 front 완료 비용만 두 국면으로 계산하고 미래 준비·검토 보호량은 유지한다.
                     ordinary_front_cap = authoring_source_history.ordinary_front_call_cap(session_id, conversation_id, minimum_completion_calls=2, read_collaboration_events=self.read_collaboration_events, read_session_authoring_events=self.read_session_authoring_events)
                     if ordinary_front_cap is not None:
+                        assert remaining is not None
                         physical_call_limit = min(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT, remaining, ordinary_front_cap)
                 contextual_request = ContextInvocationRequest(
                     session_id=session_id,
@@ -5625,6 +5698,7 @@ class StoryRuntime:
                     invocation_kind=ContextInvocationKind.LEAD,
                     result_contract=lead_factory,
                     physical_call_limit=physical_call_limit,
+                    execution_policy="legacy" if legacy_budget else "progress",
                     include_core_statuses=True,
                     session_state_json=self._session_context_state(
                         session_id,
@@ -5636,12 +5710,13 @@ class StoryRuntime:
                 contextual_request = replace(contextual_request, group_state=call_rule_factory.lead_group_invocation_state(
                     contextual_request, original_text=text, constraints=lead_factory.constraints))
                 result = None
-                correction_call_limit = 1
+                correction_call_limit = 1 if legacy_budget else None
                 corrective_rejection_code: ContextProviderTerminalCode | None = None
-                if admission is not None:
+                if admission is not None and remaining is not None:
                     remaining = min(remaining, admission.front_physical_call_limit)
                 group_front_envelope = None
-                if contextual_request.group_state is not None:
+                if remaining is not None and contextual_request.group_state is not None:
+                    assert contextual_request.physical_call_limit is not None
                     # 기존 normal + 교정 한 번의 범위만 공유하고 최초 호출 한도는 늘리지 않는다.
                     group_front_envelope = min(contextual_request.physical_call_limit + 1, remaining)
                     contextual_request = replace(contextual_request, physical_call_limit=min(
@@ -5688,12 +5763,13 @@ class StoryRuntime:
                         rejection_code in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
                         and not facts.submission_uncertain
                         and provider.last_submitted_call_id is not None
-                        and provider.submitted_physical_calls + correction_call_limit
-                        <= remaining
+                        and (remaining is None or (correction_call_limit is not None
+                             and provider.submitted_physical_calls + correction_call_limit <= remaining))
                     )
                     if (correction_available and facts.group_state is not None
                             and facts.group_state.workflow is not None
-                            and correction_call_limit < facts.group_state.workflow.minimum_remaining_calls):
+                            and correction_call_limit is not None
+                        and correction_call_limit < facts.group_state.workflow.minimum_remaining_calls):
                         facts = replace(facts, group_state=replace(facts.group_state,
                             workflow=facts.group_state.workflow.stop("provider_call_budget_exhausted")))
                         record_context_provider_failure(first_failure, facts)
@@ -5712,28 +5788,28 @@ class StoryRuntime:
                     corrective_rejection_code = rejection_code
                     rejected_call_id = provider.last_submitted_call_id
 
-                if corrective_rejection_code is not None:
-                    repair_lineage = lead_factory.repair_lineage(first_failure)
-                    corrective_current = lead_material_inputs.context_material(
-                        source_id="runtime_input:current",
-                        semantic_channel=ContextSemanticChannel.CURRENT_INPUT,
-                        ordinal=0,
-                        locator="request/current",
-                        value={
-                            **current_value,
-                            "response_correction": {
-                                "instruction": collaboration_response_contracts.LEAD_RESPONSE_CORRECTION_INSTRUCTION,
-                                "rejection_code": corrective_rejection_code.value,
-                                "bound_contract": json.loads(lead_factory.corrective_input(first_failure)),
-                            },
-                        },
-                    )
-                    corrective_request = replace(
-                        contextual_request,
-                        materials=(corrective_current,),
-                        physical_call_limit=correction_call_limit,
-                    )
+                while result is None and corrective_rejection_code is not None:
                     try:
+                        repair_lineage = lead_factory.repair_lineage(first_failure)
+                        corrective_current = lead_material_inputs.context_material(
+                            source_id="runtime_input:current",
+                            semantic_channel=ContextSemanticChannel.CURRENT_INPUT,
+                            ordinal=0,
+                            locator="request/current",
+                            value={
+                                **current_value,
+                                "response_correction": {
+                                    "instruction": collaboration_response_contracts.LEAD_RESPONSE_CORRECTION_INSTRUCTION,
+                                    "rejection_code": corrective_rejection_code.value,
+                                    "bound_contract": json.loads(lead_factory.corrective_input(first_failure)),
+                                },
+                            },
+                        )
+                        corrective_request = replace(
+                            contextual_request,
+                            materials=(corrective_current,),
+                            physical_call_limit=correction_call_limit,
+                        )
                         corrective_reference_read = reference_operation.begin_invocation(
                             agent_id=LEAD_ORCHESTRATOR,
                             phase=ContextInvocationKind.LEAD.value,
@@ -5803,6 +5879,26 @@ class StoryRuntime:
                         correction_facts = context_provider_failure_facts(
                             correction_failure
                         )
+                        if (
+                            not legacy_budget
+                            and correction_facts.response_rejection_code
+                            in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
+                            and not correction_facts.submission_uncertain
+                            and provider.submitted_physical_calls > submitted_before_correction
+                            and (correction_facts.group_state is None
+                                 or correction_facts.group_state.workflow is None
+                                 or correction_facts.group_state.workflow.phase not in {LeadGroupPhase.STOP, LeadGroupPhase.DONE})
+                        ):
+                            first_failure = correction_failure
+                            corrective_rejection_code = correction_facts.response_rejection_code
+                            rejected_call_id = provider.last_submitted_call_id
+                            if correction_facts.group_state is not None:
+                                contextual_request = replace(contextual_request, group_state=correction_facts.group_state)
+                            decoded = None
+                            decoded_evidence = None
+                            decoded_artifact_candidate = None
+                            declared_artifact_intent = False
+                            continue
                         if (
                             correction_facts.response_rejection_code
                             in collaboration_response_contracts.LEAD_CORRECTABLE_RESPONSE_REJECTION_CODES
@@ -6165,6 +6261,7 @@ class StoryRuntime:
                             artifact_binding=artifact_binding,
                             session_history=session_history,
                             public_response_provider=provider,
+                            budget_policy=budget_policy,
                     ), validation_details=provider.validation_details)
                     except reply_contract_values.LeadOutcomeValidationError:
                         assert provider is not None
@@ -6182,21 +6279,23 @@ class StoryRuntime:
                             accounting_provider=provider,
                         )
                         return replace(failed, validation_details=provider.validation_details)
-                    except LeadCallBudgetExceeded:
+                    except LeadCallBudgetExceeded as exceeded:
                         return self._structured_fallback_lead_result(
                             session_id=session_id,
                             conversation_id=conversation_id,
                             turn_id=turn_id,
                             step_id=step_id,
                             message=(
+                                str(exceeded) if not legacy_budget else (
                                 "The declared work cannot fit its required preparation and "
                                 "complete specialist review within the remaining two-round, "
                                 "twelve-call budget. Clarify the task or make a fresh proposal."
+                                )
                             ),
-                            validation_details=provider.validation_details + (
+                            validation_details=provider.validation_details + ((str(exceeded),) if not legacy_budget else (
                                 "declared preparation and full final-review floor exceeds "
                                 "the remaining budget",
-                            ),
+                            )),
                             provider_invocation_id=None if provider is None else provider.invocation_id,
                         )
                 intent = outcome.proposal
@@ -6235,24 +6334,26 @@ class StoryRuntime:
                         lead_definition=definition,
                         evidence=evidence,
                         artifact_binding=artifact_binding,
-                        session_history=session_history,
+                        session_history=session_history, budget_policy=budget_policy,
                     )
                     outcome = replace(outcome, document_node=proposal.document_node)
-                except LeadCallBudgetExceeded:
+                except LeadCallBudgetExceeded as exceeded:
                     return self._structured_fallback_lead_result(
                         session_id=session_id,
                         conversation_id=conversation_id,
                         turn_id=turn_id,
                         step_id=step_id,
                         message=(
+                            str(exceeded) if not legacy_budget else (
                             "The declared work cannot fit its required preparation and "
                             "complete specialist review within the remaining two-round, "
                             "twelve-call budget. Clarify the task or make a fresh proposal."
+                            )
                         ),
-                        validation_details=provider.validation_details + (
+                        validation_details=provider.validation_details + ((str(exceeded),) if not legacy_budget else (
                             "declared preparation and full final-review floor exceeds "
                             "the remaining budget",
-                        ),
+                        )),
                         provider_invocation_id=None if provider is None else provider.invocation_id,
                     )
                 request_id = event_journal.new_id("c")
@@ -6363,6 +6464,7 @@ class StoryRuntime:
                     previous=None if preparation is None or (host_binding_plan is not None
                             and host_binding_plan.transition == "supersede") else preparation.request_event.payload,
                     session_history=session_history,
+                    budget_policy=budget_policy,
                 )
                 if request_draft.payload.document_node is not None:
                     judgment = replace(judgment, payload=replace(judgment.payload,
@@ -6443,6 +6545,7 @@ class StoryRuntime:
         session_history: SessionHistorySnapshot | None = None,
         document_selection: DocumentNodeSelection | None = None,
         public_response_provider: AccountingContextProvider | None = None,
+        budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
     ) -> LeadTurnResult:
         """Construct and disclose one exact candidate without mutating artifacts."""
 
@@ -6504,7 +6607,7 @@ class StoryRuntime:
             lead_definition=lead_definition,
             evidence=evidence,
             artifact_binding=artifact_binding,
-            session_history=session_history,
+            session_history=session_history, budget_policy=budget_policy, artifact_candidate=candidate,
         )
         outcome = replace(outcome, document_node=proposal.document_node)
         request_id = event_journal.new_id("c")
@@ -7076,19 +7179,22 @@ class StoryRuntime:
     def read_session_authoring_events(
         self,
         session_id: str,
+        *,
+        include_archived: bool = False,
     ) -> tuple[CollaborationEvent, ...]:
         """Capture active session tasks through independently validated histories.
 
-        Archived conversations remain readable context, not routing authority.
+        Archived conversations may supply historical review starts.
+        They cannot supply current routing authority.
         The flattened result is only a collection of facts; its sequence numbers
         are never projected as one conversation.
         """
 
         services = self.conversation_storage_services
-        metadata = services.catalog.list(session_id, include_archived=False)
+        metadata = services.catalog.list(session_id, include_archived=include_archived)
         groups: list[tuple[CollaborationEvent, ...]] = []
         for item in metadata:
-            if item.session_id != session_id or item.status is not ConversationStatus.ACTIVE:
+            if item.session_id != session_id or (not include_archived and item.status is not ConversationStatus.ACTIVE):
                 raise BackendProtocolError("authoring task catalog identity is invalid")
             events = services.event_store.read(session_id, item.conversation_id)
             if any((event.session_id, event.conversation_id) !=
@@ -7096,15 +7202,19 @@ class StoryRuntime:
                 raise BackendProtocolError("authoring history belongs to another conversation")
             project_collaboration_history(events)
             groups.append(events)
-        if services.catalog.list(session_id, include_archived=False) != metadata:
+        if services.catalog.list(session_id, include_archived=include_archived) != metadata:
             raise BackendProtocolError("authoring task catalog changed during capture")
         for item, events in zip(metadata, groups, strict=True):
             if services.event_store.read(session_id, item.conversation_id) != events:
                 raise BackendProtocolError("authoring task history changed during capture")
-        if services.catalog.list(session_id, include_archived=False) != metadata:
+        if services.catalog.list(session_id, include_archived=include_archived) != metadata:
             raise BackendProtocolError("authoring task catalog changed during validation")
         return tuple(event for events in groups for event in events)
 
+
+    def read_session_review_events(self, session_id: str) -> tuple[CollaborationEvent, ...]:
+        """Read historical review use from both active and archived conversations."""
+        return self.read_session_authoring_events(session_id, include_archived=True)
 
     def premise_report_turn(
         self, session_id, conversation_id, events, projection, message=None,
@@ -7408,6 +7518,8 @@ class StoryRuntime:
         document_selection: DocumentNodeSelection | None = None,
         scope_event=None,
         preparation=None,
+        budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
+        artifact_candidate: ArtifactReviewCandidate | None = None,
     ) -> CollaborationProposal:
         proposed_plan = None
         if (document_selection is None and document_node is None and intent.authoring_scope is not None
@@ -7445,7 +7557,8 @@ class StoryRuntime:
                     proposed_plan = qualified_plan
             elif scope_event is None or scope_event.event_id != document_node.task_ref.scope_event_id:
                 raise ValueError("document binding source event is not this accepted scope")
-            calls, rounds, _ = document_lineage_cost(stored, document_node, current_step_id=step_id)
+            calls, rounds, _ = document_lineage_cost(
+                stored, document_node, current_step_id=step_id, current_conversation_id=projection.conversation_id)
             projection = replace(projection, physical_calls_spent=calls, rounds_spent=rounds)
         if document_node is not None and document_node.candidate_uses:
             intent = lead_consultation_planning.consultation_candidate_inputs(intent, inputs, document_node)
@@ -7461,7 +7574,7 @@ class StoryRuntime:
                 intent, inputs, source_events, step_id,
             )
         assignments, specialist_ids = lead_consultation_planning.validate_consultation_plan(
-            intent, inputs, projection, evidence,
+            intent, inputs, projection, evidence, budget_policy=budget_policy,
         )
         captured = () if intent.premise_decision is not None else premise_preparation.capture_shared_premises(session_id, intent, inputs, read_session_authoring_events=self.read_session_authoring_events)
         narrative = None
@@ -7469,17 +7582,21 @@ class StoryRuntime:
             narrative_events = (session_history.events() if session_history is not None else
                                 self.read_collaboration_events(session_id, projection.conversation_id))
             narrative = self._narrative_work_for_scope(narrative_events, projection.conversation_id, intent.authoring_scope)
-        allocated_limits, synthesis_calls, required_calls = (
-            authoring_authority.proposal_call_reservations(
-                inputs=inputs,
-                assignment_input_ids=tuple(item.input_ids for item in assignments),
-                physical_calls_spent=projection.physical_calls_spent,
-                authoring_scope=intent.authoring_scope,
-                narrative_rule_impact=narrative is not None and narrative.selection.impact is None,
+        if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            allocated_limits = (None,) * len(assignments)
+            synthesis_calls = required_calls = None
+        else:
+            allocated_limits, synthesis_calls, required_calls = (
+                authoring_authority.proposal_call_reservations(
+                    inputs=inputs,
+                    assignment_input_ids=tuple(item.input_ids for item in assignments),
+                    physical_calls_spent=projection.physical_calls_spent,
+                    authoring_scope=intent.authoring_scope,
+                    narrative_rule_impact=narrative is not None and narrative.selection.impact is None,
+                )
             )
-        )
         proposal_revision, proposal_id, runtime_assignments = lead_consultation_planning.prepare_consultation_assignments(
-            previous_proposal, projection, assignments, allocated_limits,
+            previous_proposal, projection, assignments, allocated_limits, budget_policy=budget_policy,
         )
         definitions = {LEAD_ORCHESTRATOR: lead_definition}
         definitions.update(
@@ -7520,8 +7637,14 @@ class StoryRuntime:
             route="lead_specialist_consultation",
             route_fingerprint=reply_contract_values.canonical_digest(route_value),
             agent_profiles=profiles,
-            context_policy_fingerprint=(self.agent_context_service.policy_fingerprint),
-            budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(intent.authoring_scope),
+            context_policy_fingerprint=(
+                self.agent_context_service.policy_fingerprint_for("progress")
+                if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                else self.agent_context_service.policy_fingerprint
+            ),
+            budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(
+                intent.authoring_scope, budget_policy=budget_policy,
+            ),
             inputs=inputs,
             evidence=evidence,
             schema_version=2 if intent.authoring_scope is not None and intent.authoring_scope.schema_version == 3 else 1,
@@ -7532,6 +7655,13 @@ class StoryRuntime:
             session_id, step_id, intent, projection, inputs, required_calls, synthesis_calls,
             proposal_id, proposal_revision, runtime_assignments, basis, document_node, proposed_plan,
             read_collaboration_events=self.read_collaboration_events,
+            review_history=(
+                self.read_session_review_events(session_id)
+                if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                and any(item.mode is SpecialistAssignmentMode.REVIEW for item in runtime_assignments)
+                else ()
+            ),
+            artifact_candidate=artifact_candidate,
         )
         events = self.read_session_authoring_events(session_id)
         validate_authoring_capture_pin(proposal, events)
@@ -7581,11 +7711,20 @@ class StoryRuntime:
     ) -> None:
         """Re-derive every mutable runtime fact before minting start authority."""
         self._validate_synchronization_work_scope(session_id, events, proposal.authoring_scope)
+        budget = proposal.budget
+        current_review_policy = budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+        if current_review_policy:
+            if budget.review_key is not None:
+                review_events = self.read_session_review_events(session_id)
+                validate_review_round_key(proposal, session_id, review_events)
+                validate_current_review_start(proposal, events, review_events)
         if proposal.document_node is not None:
             lead_document_nodes.validate_document_node(session_id, proposal.document_node, scope=proposal.authoring_scope, proposed_plan=proposal.document_plan, capture_editorial_snapshot=self.capture_editorial_snapshot, prepare_document_selection=self.prepare_document_selection, read_session_authoring_events=self.read_session_authoring_events, inspect_core_document_readiness=self.inspect_core_document_readiness)
             calls, rounds, _ = document_lineage_cost(self.read_session_authoring_events(session_id),
-                proposal.document_node, current_step_id=proposal.step_id)
-            if (calls, rounds) != (proposal.budget.physical_calls_spent, proposal.budget.rounds_spent):
+                proposal.document_node, current_step_id=proposal.step_id,
+                current_conversation_id=projection.conversation_id)
+            if (calls != budget.physical_calls_spent
+                    or (not current_review_policy and rounds != budget.rounds_spent)):
                 raise ValueError("document task budget changed; a fresh exact disclosure is required")
             projection = replace(projection, physical_calls_spent=calls, rounds_spent=rounds)
         for event in events:
@@ -7915,8 +8054,7 @@ class StoryRuntime:
                 arguments.get("continuation") is None
                 or facts.continuation_rejection is None
                 or facts.submission_uncertain or facts.timed_out
-                or limit is None
-                or limit - spent < 1 + int(bool(request.mandatory_references))
+                or (limit is not None and limit - spent < 1 + int(bool(request.mandatory_references)))
             ):
                 observe_recovery(ContextNativeDisposition.RETRY_NOT_STARTED)
                 raise
@@ -7941,7 +8079,7 @@ class StoryRuntime:
             arguments["session_history"] = (refreshed_history.with_editorial_capture(prior_history)
                 if type(prior_history) is SessionHistorySnapshot else refreshed_history)
             retry_result = await self.agent_context_service.invoke(
-                replace(request, physical_call_limit=limit - spent),
+                replace(request, physical_call_limit=None if limit is None else limit - spent),
                 provider, **arguments,
             )
             observe_recovery(ContextNativeDisposition.RETRY_SUCCEEDED)

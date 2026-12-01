@@ -643,7 +643,7 @@ def project_lead_confirmation(
             Field("Sources", _joined(tuple(_range_reference(item.locator, item.start_line, item.end_line)
                 for item in recommendation.basis.inputs))),
         ), impact=(
-            Field("Additional calls", f"at most {recommendation.max_preparation_physical_calls}"),
+            Field("Additional calls", "Uncapped" if recommendation.max_preparation_physical_calls is None else f"at most {recommendation.max_preparation_physical_calls}"),
             Notice("One bounded Lead preparation; no artifact write or Git commit.", label="SCOPE"),
             Notice("Review, Apply and Commit each require their own decision.", label="SEPARATE APPROVAL", role=SemanticRole.WARNING),
         ))
@@ -659,7 +659,7 @@ def project_lead_confirmation(
             Field("Sources", _joined(tuple(_range_reference(inputs[input_id].locator,
                 inputs[input_id].start_line, inputs[input_id].end_line)
                 for input_id in assignment.input_ids if input_id in inputs))),
-            Field("Calls", str(assignment.max_physical_calls)),
+            Field("Calls", "Uncapped" if assignment.max_physical_calls is None else str(assignment.max_physical_calls)),
         )) for assignment in proposal.assignments)
     modes = {assignment.mode.value if assignment.mode is not None else "consultation" for assignment in proposal.assignments}
     titles = {"review": "Specialist review", "draft": "Specialist drafting",
@@ -675,8 +675,10 @@ def project_lead_confirmation(
         summary += (Field("Candidate", "All reviewers assess the same immutable candidate."),)
     budget = proposal.budget
     return dict(prompt=Prompt(title), summary=summary, specialists=specialists, impact=(
-        Field("Additional calls", f"at most {budget.max_additional_physical_calls}"),
-        Field("Lead synthesis calls", f"at most {budget.synthesis_max_physical_calls}"),
+        Field("Additional calls", "Uncapped" if budget.max_additional_physical_calls is None else f"at most {budget.max_additional_physical_calls}"),
+        Field("Lead synthesis", "Required" if budget.requires_synthesis else "Omitted")
+        if budget.synthesis_max_physical_calls is None
+        else Field("Lead synthesis calls", f"at most {budget.synthesis_max_physical_calls}"),
         Notice("Provider work only; no artifact write or Git commit.", label="SCOPE"),
     ))
 
@@ -972,7 +974,7 @@ def project_specialist_results(
             raise ValueError("specialist reply identity is inconsistent")
 
         result_items: list[Section | Field | Notice | Message | Record | ListView] = [
-            Field("Round", str(durable_assignment.round)),
+        *((Field("Round", str(durable_assignment.round)),) if durable_assignment.round is not None else ()),
             Field(
                 "Mode",
                 (
@@ -1182,11 +1184,11 @@ def _payload_items(
             Notice("A fresh proposal and Confirm remain required; no old drafting proof or budget is reused.", label="authority"))
     if type(payload) is CollaborationPremiseFreshWorkAdmissionPayload:
         admission = payload.admission
-        return (Field("Fresh-work front cap", str(admission.front_physical_call_limit)),
+        return (Field("Recorded legacy front cap", str(admission.front_physical_call_limit)),
             Field("Exact USER origin", admission.source_user_event_id), Field("Invocation", admission.provider_invocation_id),
             Field("Prior admission cost head", "none" if admission.prior_admission_ref is None else admission.prior_admission_ref.event_id),
             Field("Prior analysis cost head", "none" if admission.prior_analysis_report_ref is None else admission.prior_analysis_report_ref.report_event_id),
-            Notice("Original, READ, recovery and correction submissions share this cap. The receipt grants no execution authority and refunds no prior calls.", label="costs"))
+            Notice("This receipt records call attribution. Original, READ, recovery and correction submissions share the cap for legacy executions.", label="costs"))
     if type(payload) is CollaborationLeadExplorationRequestPayload:
         return (Field("Interaction mode", "exploration"), Notice("Explicit user-selected one-turn exploration.", label="Exploration (provisional)"))
     if type(payload) is CollaborationLeadExplorationResultPayload:
@@ -1651,14 +1653,14 @@ def _proposal_items(
             item.assignment_id,
             title=item.specialist_id,
             fields=(
-                Field("Round", str(item.round)),
+                *((Field("Round", str(item.round)),) if item.round is not None else ()),
                 Field("Mode", "legacy" if item.mode is None else item.mode.value),
                 *( () if item.review_basis is None else (
                     Field("Review candidates", _joined(item.review_basis.candidate_input_ids)),
                     Field("Review criteria", item.review_basis.criteria),
                 )),
                 Field("Inputs", _joined(item.input_ids)),
-                Field("Maximum provider calls", str(item.max_physical_calls)),
+                Field("Maximum provider calls", "Uncapped" if item.max_physical_calls is None else str(item.max_physical_calls)),
             ),
             content=item.instruction,
         )
@@ -1698,12 +1700,12 @@ def _proposal_items(
         ListView("Assignments", assignments),
         ListView("Required sources", sources),
         Section(
-            "Bounded cost",
+                "Cost and review" if budget.physical_call_limit is None else "Bounded cost",
             (
-                Field("Round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),
+                    *((Field("Round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),) if budget.rounds_added else ()),
                 Field("Calls already spent", str(budget.physical_calls_spent)),
-                Field("Maximum additional calls", str(budget.max_additional_physical_calls)),
-                Field("Physical call limit", str(budget.physical_call_limit)),
+                Field("Maximum additional calls", "Uncapped" if budget.max_additional_physical_calls is None else str(budget.max_additional_physical_calls)),
+                Field("Physical call limit", "Uncapped" if budget.physical_call_limit is None else str(budget.physical_call_limit)),
             ),
         ),
         Notice("Choose the exact Confirm, Reject, or Revise control. Free-form text does not authorize work.", label="confirmation"),
@@ -1719,9 +1721,9 @@ def _assignment_items(assignment: CollaborationAssignment) -> tuple[Field | Noti
             Field("Review candidates", _joined(assignment.review_basis.candidate_input_ids)),
             Field("Review criteria", assignment.review_basis.criteria),
         )),
-        Field("Round", str(assignment.round)),
+        *((Field("Round", str(assignment.round)),) if assignment.round is not None else ()),
         Field("Inputs", _joined(assignment.input_ids)),
-        Field("Maximum provider calls", str(assignment.max_physical_calls)),
+        Field("Maximum provider calls", "Uncapped" if assignment.max_physical_calls is None else str(assignment.max_physical_calls)),
         Notice(assignment.instruction, label="instruction"),
     )
 
@@ -1752,10 +1754,11 @@ def _confirmation_summary(
                     )
                 ),
             ),
-            Field("Bounded round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),
+            *((Field("Bounded round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),) if budget.rounds_added else ()),
             Field(
                 "Bounded provider calls",
-                f"{budget.max_additional_physical_calls} additional; {budget.physical_call_limit} total limit",
+                "Uncapped" if budget.physical_call_limit is None
+                else f"{budget.max_additional_physical_calls} additional; {budget.physical_call_limit} total limit",
             ),
             Field("Side effects", _values(proposal.side_effects)),
             Field("User impact", proposal.user_impact),
@@ -2227,9 +2230,11 @@ def _document_plan_items(view: DocumentPlanView) -> tuple:
         Field("Required input / decisions", _joined(required) if required else _joined(next_row.blocking_conditions)),
         Field("Responsible participants", _joined(tuple(f"{agent}: {mode.value}" for agent, mode in node.scope_rule.assignment_modes))),
         Field("Proposal / Apply / Commit", "A proposal needs its exact Confirm; completion needs matching evidence; Commit remains separate."),
-        Field("Task budget", (f"Current task budget unavailable; {view.physical_calls_spent} calls and {view.rounds_spent} rounds across distinct confirmed head budgets; "
-              if view.cursor_ambiguous else f"{view.physical_calls_spent}/12 calls; {view.rounds_spent}/2 rounds; ")
-              + f"{view.cumulative_plan_physical_calls} cumulative plan calls"),
+        Field("Usage" if view.remaining_physical_calls is None else "Task budget", (
+            f"{view.physical_calls_spent} calls; " if view.remaining_physical_calls is None
+            else f"Current task budget unavailable; {view.physical_calls_spent} calls and {view.rounds_spent} rounds across distinct confirmed head budgets; "
+            if view.cursor_ambiguous else f"{view.physical_calls_spent}/12 calls; {view.rounds_spent}/2 rounds; "
+        ) + f"{view.cumulative_plan_physical_calls} cumulative plan calls"),
         ListView("Exact document nodes", tuple(Record(item.node_id, fields=(
             Field("Target", by_id[item.node_id].target_path), Field("State", item.state.value),
             Field("Current prerequisite revisions", _joined(tuple(

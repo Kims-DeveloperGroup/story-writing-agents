@@ -241,7 +241,23 @@ def project_artifact_review_history(
             ):
                 raise ValueError("artifact state does not match its candidate")
             previous = states.get(state_event.step_id)
-            if state.state not in _ARTIFACT_STATE_TRANSITIONS[previous]:
+            if (previous is ArtifactProposalState.REVIEWING
+                    and state.state is ArtifactProposalState.AWAITING_CONSULTATION_CONFIRMATION):
+                # The chronological reducer separately proves the exact prior
+                # RUNNING attempt has no possible provider side effects.
+                reconfirmation = batch[-1]
+                core = reconfirmation.payload
+                if (len(batch) != 2 or batch[0] is not state_event
+                        or type(core) is not CollaborationStepStatePayload
+                        or core.state is not CollaborationStepState.RECONFIRMATION_REQUIRED
+                        or reconfirmation.step_id != state_event.step_id
+                        or reconfirmation.turn_id != state_event.turn_id
+                        or (core.proposal_id, core.proposal_revision, core.proposal_digest,
+                            core.confirmation_request_id)
+                        != (state.consultation_proposal_id, state.consultation_proposal_revision,
+                            state.consultation_proposal_digest, state.confirmation_request_id)):
+                    raise ValueError("artifact review restoration requires exact core reconfirmation")
+            elif state.state not in _ARTIFACT_STATE_TRANSITIONS[previous]:
                 raise ValueError("illegal artifact proposal state transition")
             if state.state is ArtifactProposalState.REVIEWING:
                 core_running = tuple(

@@ -114,6 +114,7 @@ class LeadStepDecisions:
         validate_review_material: Callable[..., None],
         qualify_readiness_targets: Callable[..., Any],
         qualify_authoring_inputs: Callable[..., Any],
+        read_review_events: Callable[[str], tuple[CollaborationEvent, ...]] | None = None,
     ) -> LeadDecisionResult:
         """Apply one exact structured decision to the authoritative request tail."""
 
@@ -458,6 +459,7 @@ class LeadStepDecisions:
                     validate_review_material=validate_review_material,
                     qualify_readiness_targets=qualify_readiness_targets,
                     qualify_authoring_inputs=qualify_authoring_inputs,
+                read_review_events=read_review_events,
                 )
                 return LeadDecisionResult(
                     decision.session_id,

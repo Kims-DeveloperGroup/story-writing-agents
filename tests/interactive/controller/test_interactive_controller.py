@@ -1610,8 +1610,8 @@ class ControllerContractTests(ControllerTestCase):
 
         for module_name in graph:
             visit(module_name)
-        self.assertEqual(len(modules), 448)
-        self.assertEqual(sum(len(dependencies) for dependencies in graph.values()), 2721)
+        self.assertEqual(len(modules), 449)
+        self.assertEqual(sum(len(dependencies) for dependencies in graph.values()), 2751)
         self.assertTrue(
             {
                 "story_writing_agents.artifact_proposals",
@@ -6541,7 +6541,9 @@ class InteractiveLeadAdapterTests(unittest.TestCase):
             case.backend.enqueue(lambda call, provider: reply(
                 call, provider, "Original public text.", "wrong array type"))
             if correction is None:
-                case.backend.enqueue('{"analysis":{"message":"PRIVATE"}}')
+                private_reply = '{"analysis":{"message":"PRIVATE"}}'
+                case.backend.enqueue(private_reply)
+                case.backend.enqueue(private_reply)
             else:
                 case.backend.enqueue(lambda call, provider, text=correction: reply(call, provider, text, {}))
             result = runner.run(case.runtime.decide_lead_task(task.LeadTaskDecision.for_conversation(
@@ -6570,7 +6572,9 @@ class InteractiveLeadAdapterTests(unittest.TestCase):
                 self.assertIn("Repairs call", rendered)
             else:
                 self.assertIn("Public response unavailable", rendered)
-                self.assertIn(_submitted_calls(case.history(conversation))[-1].call_id, rendered)
+                submitted = _submitted_calls(case.history(conversation))
+                self.assertEqual(len(submitted), 3)
+                self.assertIn(submitted[-1].call_id, rendered)
                 notice = f"for rejected call {case.backend.calls[-1].call_id}:"
                 self.assertIn(notice + " no bounded literal final response_text was recoverable.", rendered)
         from tests import provider_wire_fixture as wire

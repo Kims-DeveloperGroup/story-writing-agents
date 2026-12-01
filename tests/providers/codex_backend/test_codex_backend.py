@@ -2564,7 +2564,7 @@ class CodexBackendTestCase(CodexNativeProcessFixture, unittest.IsolatedAsyncioTe
                 from tests.provider_wire_fixture import answer as wire_answer, contract_id as wire_contract_id
                 from jsonl_viewer.inspection import MISSING
                 task = proposed.proposal.authoring_scope
-                self.assertGreaterEqual(proposed.proposal.assignments[0].max_physical_calls, 2)
+                self.assertIsNone(proposed.proposal.assignments[0].max_physical_calls)
                 self.assertIsNone(proposed.proposal.stage_plan)
                 script = ExplicitPhaseScript(("{}", lambda call, _provider: wire_answer(
                     {"assessment": "supports", "message": "The supplied candidate supports the scoped review."},

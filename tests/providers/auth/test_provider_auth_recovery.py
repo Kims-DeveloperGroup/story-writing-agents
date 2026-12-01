@@ -21,6 +21,7 @@ from pathlib import Path
 from types import CoroutineType, GeneratorType
 from unittest import mock
 from story_writing_agents import AgentBackend, StoryRuntime, provider_context_thread_store
+from story_writing_agents import orchestrator as orchestrator_module
 from story_writing_agents.agent_context import ProviderCallState, canonical_provider_json
 from story_writing_agents.agent_context.manifest import ContextScope, ContextSubjectKind
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT, CHARACTER_CUSTODIAN
@@ -28,6 +29,7 @@ from story_writing_agents.antigravity_adapter import AntigravityAdapter
 from story_writing_agents.codex_adapter import CodexAdapter
 from story_writing_agents.config import ConfigManager
 from story_writing_agents.conversations import CollaborationConfirmationDecision, CollaborationEventKind, CollaborationExecutionResult, CollaborationSpecialistReplyPayload, CollaborationLeadOutcomeFailureCode, CollaborationLeadOutcomeFailurePayload, CollaborationNextAction, CollaborationStepState
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.errors import ProviderAuthenticationRequiredError
 from story_writing_agents.interactive_controller._lead_policy import InteractiveLeadAdapter
 from story_writing_agents.orchestrator import RuntimeSession
@@ -607,11 +609,14 @@ class ContextRecoveryTests(fixture_execution_fixture.ContextExecutionTestCase):
         self.assertEqual(provider.calls[2].payload, provider.calls[3].payload)
         self.assertEqual(provider.calls[2].expected_thread_id, provider.calls[3].expected_thread_id)
         search = lambda call, provider: preparation_data.search_history(call, provider, "Bound history evidence")
-        calls, bound_result, failed = await self._bound_replay(
-            (search, preparation_data.read_history_hit, auth_failure(), preparation_data.answer_from_history),
-            seed="Bound history evidence", before_script_response=2,
-            action_policy=replace(CONTEXT_ACTION_POLICY,
-                                  max_search_actions=1, max_read_actions=1))
+        with mock.patch.object(
+            orchestrator_module, "_FRESH_LEAD_BUDGET_POLICY", CollaborationBudgetPolicy.LEGACY
+        ):
+            calls, bound_result, failed = await self._bound_replay(
+                (search, preparation_data.read_history_hit, auth_failure(), preparation_data.answer_from_history),
+                seed="Bound history evidence", before_script_response=2,
+                action_policy=replace(CONTEXT_ACTION_POLICY,
+                                      max_search_actions=1, max_read_actions=1))
         self._require_bound_replay(calls, bound_result, failed, count=5, failure_index=3)
         self.assertEqual([call.contract.offers.action_index for call in calls], [1, 2, 3, 4, 4])
         limits = dict(calls[2].contract.offers.action_limits)

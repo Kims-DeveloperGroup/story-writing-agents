@@ -17,7 +17,9 @@ from ..contracts.call_offers import (
 )
 from ..contracts.context_values import (
     SEARCH_SOURCE_KIND_ORDER,
+    ContextExecutionPolicy,
     canonical_bytes,
+    is_context_execution_policy,
     safe_identity,
 )
 from ..contracts.errors import (
@@ -66,6 +68,7 @@ class ContextInvocationRequest:
     )
     invocation_kind: ContextInvocationKind | None = None
     physical_call_limit: int | None = None
+    execution_policy: ContextExecutionPolicy = field(default="legacy", kw_only=True)
     include_core_statuses: bool = False
     session_state_json: str | None = field(default=None, repr=False)
     execution_workspace: ProviderExecutionWorkspace | None = field(
@@ -153,8 +156,11 @@ class ContextInvocationRequest:
             raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
         if type(self.result_contract) is not ContextJsonObjectResultContract and not isinstance(self.result_contract, BoundCallFactory):
             raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
+        if not is_context_execution_policy(self.execution_policy):
+            raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
         if self.physical_call_limit is not None and (
-            type(self.physical_call_limit) is not int
+            self.execution_policy != "legacy"
+            or type(self.physical_call_limit) is not int
             or self.physical_call_limit < 1
             or self.physical_call_limit > CONTEXT_ACTION_POLICY.max_provider_calls
         ):

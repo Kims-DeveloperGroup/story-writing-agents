@@ -14,6 +14,8 @@ from ..manifest import (
     ContextSourceKind,
 )
 from .context_values import (
+    ContextExecutionPolicy,
+    is_context_execution_policy,
     safe_digest,
     safe_identity,
     status_value,
@@ -95,9 +97,16 @@ class ContextCallOffers:
     offer_digest: str = field(init=False)
 
     remaining_provider_calls: int | None = field(default=None, kw_only=True)
+    execution_policy: ContextExecutionPolicy = field(default="legacy", kw_only=True)
 
     def __post_init__(self) -> None:
-        if self.remaining_provider_calls is not None and (type(self.remaining_provider_calls) is not int or self.remaining_provider_calls < 0):
+        if not is_context_execution_policy(self.execution_policy):
+            raise ValueError("current execution policy is invalid")
+        if self.remaining_provider_calls is not None and (
+            self.execution_policy != "legacy"
+            or type(self.remaining_provider_calls) is not int
+            or self.remaining_provider_calls < 0
+        ):
             raise ValueError("current physical remaining is invalid")
         safe_identity(self.call_id)
         if (type(self.scope) is not ContextScope or type(self.action_index) is not int or self.action_index < 1
@@ -142,6 +151,8 @@ class ContextCallOffers:
             value["reference_read_digest"] = self.reference_read_digest
         if self.remaining_provider_calls is not None:
             value["remaining_provider_calls"] = self.remaining_provider_calls
+        if self.execution_policy == "progress":
+            value["execution_policy"] = self.execution_policy
         return value
 
 

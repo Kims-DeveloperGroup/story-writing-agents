@@ -691,7 +691,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
         self.assertIs(minted.workflow, real_request.group_state.workflow)
         self.assertIs(minted.prepared_compilation, real_request.group_state.prepared_compilation)
         with self.assertRaises(ValueError):
-            failed.factory.for_offer(failed.offers, failed.repair_lineage(), request_basis=minted.request_basis)
+            failed.factory.for_offer(failed.offers, correction.lineage, request_basis=minted.request_basis)
         reading = self.conversation("Context during grouped repair")
         from tests.recommendation_fixture import action, recommendation, task_assessment
         from tests.lead_fixtures.specialist_routing import ADMISSION_BRIEF as _ADMISSION_BRIEF
@@ -920,8 +920,8 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
         self.assertEqual(proposal.side_effects, (CollaborationSideEffect.PROVIDER_INVOCATION,))
         self.assertIn("cannot change writing artifacts", proposal.user_impact.lower())
         self.assertEqual(proposal.budget.physical_calls_spent, 2)
-        self.assertLessEqual(proposal.budget.physical_calls_spent + proposal.budget.max_additional_physical_calls,
-            proposal.budget.physical_call_limit)
+        self.assertIsNone(proposal.budget.physical_call_limit)
+        self.assertIsNone(proposal.budget.max_additional_physical_calls)
         self.assertEqual(tuple((item.agent_id for item in proposal.basis.agent_profiles)), (
             LEAD_ORCHESTRATOR, PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST))
         self.assertEqual(len(self.backend.reference_contexts), 1)

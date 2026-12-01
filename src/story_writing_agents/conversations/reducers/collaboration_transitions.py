@@ -82,6 +82,8 @@ _LEGAL_COLLABORATION_TRANSITIONS: Mapping[
 def validate_collaboration_transition(
     previous: CollaborationStepState | None,
     candidate: CollaborationStepState,
+    *,
+    unsubmitted_review: bool = False,
 ) -> CollaborationStepState:
     """Return a legal state transition or reject it deterministically."""
 
@@ -89,6 +91,9 @@ def validate_collaboration_transition(
         raise TypeError("previous state must be a CollaborationStepState or None")
     if not isinstance(candidate, CollaborationStepState):
         raise TypeError("candidate state must be a CollaborationStepState")
+    if (unsubmitted_review and previous is CollaborationStepState.RUNNING
+            and candidate is CollaborationStepState.RECONFIRMATION_REQUIRED):
+        return candidate
     if candidate not in _LEGAL_COLLABORATION_TRANSITIONS[previous]:
         previous_value = "none" if previous is None else previous.value
         raise ValueError(

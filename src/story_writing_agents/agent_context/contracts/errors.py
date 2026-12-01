@@ -18,6 +18,7 @@ class ContextExecutionErrorCode(StrEnum):
 class ContextExecutionErrorDetail(StrEnum):
     """Private allow-list for fixed, content-free execution diagnostics."""
 
+    NO_SEMANTIC_PROGRESS = "no_semantic_progress"
     READ_SOURCE_HANDLES_REQUIRED = "read_source_handles_required"
     RESPONSE_CORRELATION_MISMATCH = "response_correlation_mismatch"
 
@@ -40,6 +41,9 @@ _EXECUTION_ERROR_MESSAGES = {
 
 
 _EXECUTION_ERROR_DETAIL_MESSAGES = {
+    (ContextExecutionErrorCode.ACTION_EXHAUSTED, ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS): (
+        "contextual provider repeated an action without new evidence or progress"
+    ),
     (
         ContextExecutionErrorCode.MALFORMED_ACTION,
         ContextExecutionErrorDetail.READ_SOURCE_HANDLES_REQUIRED,

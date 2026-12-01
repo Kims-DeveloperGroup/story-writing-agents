@@ -35,6 +35,7 @@ class LedgerBoundaryTests(fixture_ledger_fixture.LedgerTestCase):
             {"__init__", *ledger_owners}, {
             "story_writing_agents.agent_context.accounting", "story_writing_agents.agent_context.manifest",
             "story_writing_agents.agent_context.contracts.checkpoints",
+            "story_writing_agents.agent_context.contracts.context_values",
             "story_writing_agents.agent_context.contracts.planning_inputs",
             "story_writing_agents.agent_context.contracts.projection",
             "story_writing_agents.agent_context.contracts.projection_accounting",

@@ -133,6 +133,35 @@ class ContextExecutionLifecycleTests(fixture_execution_fixture.ContextExecutionT
         self.assertEqual(tuple((call.payload['response_contract']['action_limits'][
             'remaining_context_actions'] for call in provider.calls)), (2, 1, 0))
 
+        queries = ("needle", "lantern", "chapter", "archive", "outline")
+
+        def search_for(query):
+            def respond(call, scripted):
+                response = json.loads(fixture_execution_fixture.make_search(call, scripted))
+                response["agent_action"]["queries"][0]["search_text"] = query
+                return json.dumps(response)
+
+            return respond
+
+        progress_request = replace(
+            request, operation_id="progress-lead-search", result_correlation_id="progress-lead-search-result",
+            physical_call_limit=None, execution_policy="progress",
+        )
+        progress_provider = fixture_execution_fixture.ScriptedProvider(
+            (*(search_for(query) for query in queries), fixture_execution_fixture.make_lead_answer),
+        )
+        progress_events: list[ContextActionProgressEvent] = []
+        progressed = await self.invoke(progress_provider, progress_request, progress_sink=progress_events.append)
+        self.assertEqual(
+            tuple(event.queries[0].text for event in progress_events if event.kind is ContextActionProgressKind.SEARCH_STARTED),
+            queries,
+        )
+        self.assertEqual(len(progressed.provider_calls), 6)
+        self.assertTrue(all(call.contract.offers.execution_policy == "progress"
+                            and call.contract.offers.remaining_provider_calls is None
+                            for call in progress_provider.calls))
+        self.assertEqual(json.loads(progressed.answer)["message"], "Visible lead answer.")
+
         from story_writing_agents.lead_schema_groups import LeadGroupPhase
         for label, responses, phases, chosen in (
                 ("two", (fixture_execution_fixture.make_group_control("answer.workflow"), fixture_execution_fixture.make_group_answer),

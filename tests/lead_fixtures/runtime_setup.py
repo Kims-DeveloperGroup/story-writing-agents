@@ -17,6 +17,7 @@ from story_writing_agents.agents import (
     PLOT_ARCHITECT,
     LEAD_ORCHESTRATOR,
 )
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.conversations import (
     CollaborationEvidenceAcquisition,
     CollaborationLeadJudgmentPayload,
@@ -534,12 +535,14 @@ class BudgetConsultationFixture:
                                                                          author_review_basis=True), control_plan=selection_plan(
                 "consultation.authoring.content" if infeasible else "consultation.authoring.review",
                 before_script_response=1))
-        proposed = await self.runtime.lead_turn( self.session_id,
-            conversation_id, (
-                ("Draft from this story. " if infeasible else "Review complete supplied candidate: ")
-                + STORY_USER_INPUT + "\n"
-                + "${core_documents/global_outline.md} ${core_documents/character_sheets.md} "
-                + "${manuscript/part-01/opening.md}"),)
+        with mock.patch("story_writing_agents.orchestrator._FRESH_LEAD_BUDGET_POLICY",
+                        CollaborationBudgetPolicy.LEGACY):
+            proposed = await self.runtime.lead_turn( self.session_id,
+                conversation_id, (
+                    ("Draft from this story. " if infeasible else "Review complete supplied candidate: ")
+                    + STORY_USER_INPUT + "\n"
+                    + "${core_documents/global_outline.md} ${core_documents/character_sheets.md} "
+                    + "${manuscript/part-01/opening.md}"),)
         if infeasible:
             self.assertIs(proposed.kind, LeadOutcomeKind.ANSWER)
             self.assertIs(proposed.next_action, CollaborationNextAction.CONTINUE_WITH_LEAD)

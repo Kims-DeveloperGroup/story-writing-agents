@@ -1038,7 +1038,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
         repaired_offers = replace(bound.offers, call_id='fixture_repair_physical',
             action_index=bound.offers.action_index + 1, action_limits=tuple((name, min(limit, 1))
                                 for name, limit in bound.offers.action_limits))
-        repaired = BoundCallContract.bind(bound.factory, repaired_offers, bound.repair_lineage())
+        repaired = BoundCallContract.bind(bound.factory, repaired_offers, bound.repair_lineage(rejected.exception))
         repaired.require_current_offer(repaired_offers)
         self.assertEqual(repaired.phase, 'repair')
         self.assertIs(repaired.semantic_index, bound.semantic_index)
@@ -1077,7 +1077,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
         def different_final(result, authorization): return previous_final(result, authorization)
         for changed_factory in (replace(bound.factory, language=bound.factory.language + ' fixture'),
                 replace(bound.factory, authorized_validator=different_final)):
-            for lineage in (bound.repair_lineage(), repaired.replay_lineage()):
+            for lineage in (bound.repair_lineage(rejected.exception), repaired.replay_lineage()):
                 with self.assertRaises(ValueError): BoundCallContract.bind(changed_factory, replay_offers, lineage)
         wrong_scope = replace(replay_offers.scope, subject_id='another_conversation')
         with self.assertRaises(ValueError): BoundCallContract.bind(bound.factory, replace(replay_offers, scope=wrong_scope), repaired.replay_lineage())

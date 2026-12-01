@@ -28,6 +28,7 @@ from ..core_document_readiness import (
     require_readiness,
 )
 from ..document_plan import (
+    CAUSAL_DOCUMENT_ACCOUNTING_VERSION,
     DocumentNodeBinding,
     DocumentNodeNextAction,
     DocumentNodeSelection,
@@ -153,8 +154,8 @@ def validate_document_node(
         and event.payload.document_node is not None
         and event.payload.document_node.plan_ref.plan_id == view.plan.ref.plan_id
         and event.payload.document_node.task_ref.task_id == binding.task_ref.task_id)
-    if prior and any((old.budget_lineage_ref, old.budget_origin_step_id) !=
-                     (binding.budget_lineage_ref, binding.budget_origin_step_id) for old in prior):
+    if any((old.budget_lineage_ref, old.budget_origin_step_id, old.accounting_version) !=
+           (binding.budget_lineage_ref, binding.budget_origin_step_id, binding.accounting_version) for old in prior):
         raise ValueError("node/revision movement cannot reset its inherited budget")
     origin = by_id.get(binding.budget_lineage_ref.scope_event_id)
     origin_scope = None if origin is None else getattr(origin.payload, "authoring_scope", None)
@@ -246,12 +247,16 @@ def automatic_document_node(
         and event.payload.document_node.plan_ref.plan_id == view.plan.ref.plan_id
         and event.payload.document_node.task_ref.task_id == task.task_id)
     if prior:
-        budget, step = prior[0].budget_lineage_ref, prior[0].budget_origin_step_id
+        existing = prior[0]
+        budget, step = existing.budget_lineage_ref, existing.budget_origin_step_id
+        accounting_version = existing.accounting_version
     else:
         origin = next(event for event in history if event.event_id == task.scope_event_id)
         budget, step = task, origin.step_id
+        accounting_version = CAUSAL_DOCUMENT_ACCOUNTING_VERSION
     return DocumentNodeBinding(view.plan.ref, node.node_id, task, budget, step,
-        prior_confirmation_event_id=document_prior_confirmation(session_id, view.plan.ref.plan_id))
+        prior_confirmation_event_id=document_prior_confirmation(session_id, view.plan.ref.plan_id),
+        accounting_version=accounting_version)
 
 
 def document_candidate_inputs(

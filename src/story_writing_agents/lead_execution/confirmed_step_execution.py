@@ -12,6 +12,7 @@ from collections.abc import (
     Callable,
     Coroutine,
 )
+from contextlib import nullcontext
 
 from ..agent_context.invocation.context_execution import AgentContextService
 from ..agent_context.progress import ContextActionProgressSink
@@ -59,6 +60,11 @@ from ..errors import (
     ProviderAuthenticationRequiredError,
     WorkspaceFormatError,
     WorkspaceSecurityError,
+)
+from ..conversations.reducers.review_round_history import (
+    review_start_is_pinned,
+    unsubmitted_review_start,
+    validate_current_review_start,
 )
 from ..lead_control_events import (
     effective_lead_control_events,
@@ -176,8 +182,11 @@ class ConfirmedStepExecution:
         validate_review_material: Callable[..., None],
         qualify_readiness_targets: Callable[..., Any],
         qualify_authoring_inputs: Callable[..., Any],
+        read_review_events: Callable[[str], tuple[CollaborationEvent, ...]] | None = None,
     ) -> Coroutine[Any, Any, LeadTurnResult]:
         """Issue under the held lock and return the original execution coroutine."""
+        if proposal.budget.review_key is not None and read_review_events is None:
+            raise BackendProtocolError("current review start requires durable session-wide review history")
         capability = _ConfirmedStepCapability(
             session_id=decision.session_id,
             conversation_id=decision.conversation_id,
@@ -222,6 +231,7 @@ class ConfirmedStepExecution:
             validate_review_material=validate_review_material,
             qualify_readiness_targets=qualify_readiness_targets,
             qualify_authoring_inputs=qualify_authoring_inputs,
+            read_review_events=read_review_events,
         )
 
     def discard_unexecuted_confirmation(
@@ -262,6 +272,7 @@ class ConfirmedStepExecution:
         validate_review_material: Callable[..., None],
         qualify_readiness_targets: Callable[..., Any],
         qualify_authoring_inputs: Callable[..., Any],
+        read_review_events: Callable[[str], tuple[CollaborationEvent, ...]] | None,
     ) -> LeadTurnResult:
         """Consume exact start authority and finish one confirmed provider round."""
 
@@ -359,12 +370,12 @@ class ConfirmedStepExecution:
         capability.consume()
         self._confirmed_capabilities.pop(key, None)
 
-        attempt_id = event_journal.deterministic_id(
-            "x",
-            proposal.proposal_id,
-            str(proposal.proposal_revision),
-            proposal.proposal_digest,
+        attempt_identity = (
+            proposal.proposal_id, str(proposal.proposal_revision), proposal.proposal_digest,
         )
+        if review_start_is_pinned(events, proposal):
+            attempt_identity += (capability.tail_event_id,)
+        attempt_id = event_journal.deterministic_id("x", *attempt_identity)
         turn_id = event_journal.deterministic_id("t", attempt_id, "execution")
         dispatches = tuple(
             event_journal.draft_with_id(
@@ -432,12 +443,21 @@ class ConfirmedStepExecution:
                 ),
             )
         )
-        event_journal.append_drafts(
-            projection.last_sequence,
-            (*artifact_running, running, *dispatches),
-            batch_id=event_journal.deterministic_id("b", attempt_id, "start"),
-            append_batch=append_batch,
-        )
+        review_key = proposal.budget.review_key
+        mutation = (nullcontext() if review_key is None
+                    else self._storage.mutation_coordinator.borrow(timeout_seconds=30.0))
+        with mutation:
+            if review_key is not None:
+                assert read_review_events is not None
+                # Both composed stores reenter this lease when appending.
+                # Check the cross-conversation count and publish the start atomically.
+                validate_current_review_start(proposal, events, read_review_events(session_id))
+            event_journal.append_drafts(
+                projection.last_sequence,
+                (*artifact_running, running, *dispatches),
+                batch_id=event_journal.deterministic_id("b", attempt_id, "start"),
+                append_batch=append_batch,
+            )
         marker = (session_id, conversation_id, proposal.step_id, attempt_id)
         self._live_execution_markers.add(marker)
         try:
@@ -918,6 +938,10 @@ class ConfirmedStepExecution:
                     None,
                     CollaborationNextAction.NONE,
                 )
+            if unsubmitted_review_start(events, proposal) is not None:
+                return self._reconfirm_unsubmitted_review(
+                    session_id, conversation_id, proposal, projection, events, append_batch,
+                )
             turn_id = event_journal.new_id("t")
             interruption = event_journal.draft(
                 session_id=session_id,
@@ -988,6 +1012,51 @@ class ConfirmedStepExecution:
         return None
 
     @classmethod
+    def _reconfirm_unsubmitted_review(
+        self,
+        session_id: str,
+        conversation_id: str,
+        proposal: CollaborationProposal,
+        projection: CollaborationHistoryProjection,
+        events: tuple[CollaborationEvent, ...],
+        append_batch: Callable[[CollaborationEventBatch], CollaborationAppendReceipt],
+    ) -> LeadTurnResult:
+        request_id = event_journal.new_id("c")
+        turn_id = event_journal.new_id("t")
+        candidate = authoring_authority.artifact_candidate_for_proposal(events, proposal)
+        artifact = () if candidate is None else (
+            event_journal.draft(
+                session_id=session_id, conversation_id=conversation_id, turn_id=turn_id,
+                step_id=proposal.step_id, kind=CollaborationEventKind.ARTIFACT_PROPOSAL_STATE,
+                sender=event_journal.RUNTIME_ACTOR, recipient=event_journal.USER_ACTOR,
+                payload=authoring_authority.artifact_state_payload(
+                    candidate, ArtifactProposalState.AWAITING_CONSULTATION_CONFIRMATION,
+                    confirmation_request_id=request_id,
+                ),
+            ),
+        )
+        reconfirmation = event_journal.draft(
+            session_id=session_id, conversation_id=conversation_id, turn_id=turn_id,
+            step_id=proposal.step_id, kind=CollaborationEventKind.STEP_STATE,
+            sender=event_journal.RUNTIME_ACTOR, recipient=event_journal.USER_ACTOR,
+            payload=CollaborationStepStatePayload(
+                state=CollaborationStepState.RECONFIRMATION_REQUIRED,
+                proposal_id=proposal.proposal_id, proposal_revision=proposal.proposal_revision,
+                proposal_digest=proposal.proposal_digest, confirmation_request_id=request_id,
+            ),
+        )
+        # The composed stores hold the workspace mutation lease and validate the
+        # tail CAS plus the absence of calls in the old running turn.
+        event_journal.append_drafts(
+            projection.last_sequence, (*artifact, reconfirmation), append_batch=append_batch,
+        )
+        return LeadTurnResult(
+            session_id, conversation_id, turn_id, proposal.step_id, LeadOutcomeKind.RECOMMENDATION,
+            "No provider call was prepared for this review. Reconfirm to resume the same review round.",
+            proposal, CollaborationStepState.RECONFIRMATION_REQUIRED, request_id,
+            CollaborationNextAction.SUBMIT_CONFIRMATION, evidence=proposal.basis.evidence,
+        )
+
     def _capability_matches(
         cls,
         capability: _ConfirmedStepCapability,

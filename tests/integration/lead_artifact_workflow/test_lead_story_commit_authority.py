@@ -42,6 +42,7 @@ from story_writing_agents.conversations import (
     project_collaboration_history,
     synchronization_event_ref,
 )
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.conversations.views.decision_results import StoryCommitQualificationBlocked
 from story_writing_agents.git.process import GitProcessRunner
 from story_writing_agents.git.story_commit_contracts import (
@@ -178,7 +179,12 @@ class LeadStoryCommitTests(LeadOrchestrationTestCase):
         responses = (artifact_synthesis_with_current_reads(related_reads) if readiness
                      else (_artifact_synthesis_outcome("propose"),))
         if readiness:
-            self.assertGreaterEqual(proposed.proposal.budget.synthesis_max_physical_calls, len(responses))
+            budget = proposed.proposal.budget
+            self.assertIs(budget.budget_policy, CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY)
+            self.assertTrue(budget.requires_synthesis)
+            self.assertIsNone(budget.physical_call_limit)
+            self.assertIsNone(budget.max_additional_physical_calls)
+            self.assertIsNone(budget.synthesis_max_physical_calls)
         self.backend.enqueue_for(LEAD_ORCHESTRATOR, *responses)
         reviewed = await self.runtime.decide_lead_step(
             lead_confirmation_decision(proposed, CollaborationConfirmationDecision.CONFIRM)

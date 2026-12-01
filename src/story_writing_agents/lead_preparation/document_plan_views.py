@@ -127,11 +127,14 @@ def attach_document_plan(
         active = next((view for view in views if view.plan.ref.plan_id == proposal.document_plan.ref.plan_id), None)
         if active is not None and active.plan.ref != proposal.document_plan.ref:
             calls, rounds, total = document_lineage_cost(read_session_authoring_events(result.session_id),
-                proposal.document_node, current_step_id=proposal.step_id)
+                proposal.document_node, current_step_id=proposal.step_id,
+                current_conversation_id=result.conversation_id)
             rows = tuple(DocumentNodeView(node.node_id, DocumentNodeState.READY, (), (), (), (),
                 DocumentNodeNextAction.CONFIRM_NODE) for node in proposal.document_plan.nodes)
-            pending = DocumentPlanView(proposal.document_plan, None, rows, calls, rounds, total,
-                max(0, COLLABORATION_PHYSICAL_CALL_LIMIT - calls), max(0, COLLABORATION_ROUND_LIMIT - rounds),
+            legacy_budget = proposal.budget.physical_call_limit is not None
+            pending = DocumentPlanView(proposal.document_plan, None, rows, calls, rounds if legacy_budget else 0, total,
+                max(0, COLLABORATION_PHYSICAL_CALL_LIMIT - calls) if legacy_budget else None,
+                max(0, COLLABORATION_ROUND_LIMIT - rounds) if legacy_budget else None,
                 goal_text=active.goal_text, pending=True,
                 completed_target_paths=tuple(path for path in active.completed_target_paths
                     if path in proposal.document_plan.remaining_target_paths))

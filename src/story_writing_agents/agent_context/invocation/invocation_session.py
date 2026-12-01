@@ -37,6 +37,7 @@ from ..contracts.call_offers import ContextCallOffers, ContextInvocationState
 from ..contracts.context_values import (
     SEARCH_SOURCE_KIND_ORDER,
     action_error,
+    ContextExecutionPolicy,
     authorized_source_fingerprint,
     boundary_value,
     canonical_bytes,
@@ -44,6 +45,7 @@ from ..contracts.context_values import (
     digest,
     entry_value,
     evidence_value,
+    is_context_execution_policy,
     manifest_fingerprint,
     reference_value,
     safe_identity,
@@ -88,6 +90,7 @@ class ContextInvocationSession:
             SEARCH_SOURCE_KIND_ORDER
         ),
         physical_call_limit: int | None = None,
+        execution_policy: ContextExecutionPolicy = "legacy",
         core_statuses: tuple[ContextSourceStatusReceipt, ...] = (),
     ) -> None:
         if (
@@ -109,10 +112,12 @@ class ContextInvocationSession:
                 for kind in SEARCH_SOURCE_KIND_ORDER
                 if kind in allowed_search_source_kinds
             )
+            or not is_context_execution_policy(execution_policy)
             or (
                 physical_call_limit is not None
                 and (
-                    type(physical_call_limit) is not int
+                    execution_policy != "legacy"
+                    or type(physical_call_limit) is not int
                     or physical_call_limit < 1
                     or physical_call_limit > action_policy.max_provider_calls
                 )
@@ -147,9 +152,9 @@ class ContextInvocationSession:
             self._source_aliases = None
         self._allowed_search_source_kinds = allowed_search_source_kinds
         self._physical_call_limit = (
-            action_policy.max_provider_calls
-            if physical_call_limit is None
-            else physical_call_limit
+            physical_call_limit or action_policy.max_provider_calls
+            if execution_policy == "legacy"
+            else None
         )
         self._remaining_provider_calls: int | None = None
         self._minimum_completion_calls = 1
@@ -241,7 +246,8 @@ class ContextInvocationSession:
             offer = ContextCallOffers(
                 call_id, self.binding.scope, self._next_action_index, allowed_actions, limits,
                 self._allowed_search_source_kinds, tuple(self._full_handle_by_wire),
-                completed, delivery, self._core_statuses, remaining_provider_calls=self._remaining_provider_calls)
+                completed, delivery, self._core_statuses, remaining_provider_calls=self._remaining_provider_calls,
+                execution_policy="progress" if self._physical_call_limit is None else "legacy")
             if reference_digest is not None:
                 object.__setattr__(offer, "reference_read_digest", reference_digest)
                 offer.__post_init__()
@@ -465,11 +471,14 @@ class ContextInvocationSession:
             or correlation.action_index != self._next_action_index
         ):
             raise action_error(ContextActionErrorCode.CORRELATION_MISMATCH)
-        if correlation.action_index > self._physical_call_limit:
+        if self._physical_call_limit is not None and correlation.action_index > self._physical_call_limit:
             raise action_error(ContextActionErrorCode.ACTION_LIMIT_EXCEEDED)
 
     def _require_nonterminal_capacity(self) -> None:
-        if self._nonterminal_actions >= self._action_policy.max_nonterminal_actions:
+        if (
+            self._physical_call_limit is not None
+            and self._nonterminal_actions >= self._action_policy.max_nonterminal_actions
+        ):
             raise action_error(ContextActionErrorCode.ACTION_LIMIT_EXCEEDED)
 
     def advance_group_control(self, correlation: ContextActionCorrelation) -> None:
@@ -500,7 +509,8 @@ class ContextInvocationSession:
     ) -> None:
         """실제 호출 원장에서 계산한 잔여량과 현재 국면의 완료 비용만 반영한다."""
         with self._lock:
-            if (type(remaining) is not int or remaining < 0 or remaining > self._physical_call_limit
+            if (self._physical_call_limit is None or type(remaining) is not int
+                    or remaining < 0 or remaining > self._physical_call_limit
                     or type(minimum_completion_calls) is not int or minimum_completion_calls < 1
                     or (self._remaining_provider_calls is not None
                         and remaining > self._remaining_provider_calls)):
@@ -509,8 +519,10 @@ class ContextInvocationSession:
             self._minimum_completion_calls = minimum_completion_calls
 
     @property
-    def remaining_provider_calls(self) -> int:
+    def remaining_provider_calls(self) -> int | None:
         with self._lock:
+            if self._physical_call_limit is None:
+                return None
             return (max(0, self._physical_call_limit - self._next_action_index + 1)
                     if self._remaining_provider_calls is None else self._remaining_provider_calls)
 
@@ -528,22 +540,15 @@ class ContextInvocationSession:
                 or type(search_had_hits) is not bool
             ):
                 raise action_error(ContextActionErrorCode.INVALID_VALUE)
-            nonterminal_capacity = (
-                (self._physical_call_limit - self._next_action_index
-                 if self._remaining_provider_calls is None
-                 else self._remaining_provider_calls - self._minimum_completion_calls) > 0
-                and self._nonterminal_actions < self._action_policy.max_nonterminal_actions
-            )
-            if not nonterminal_capacity:
+            remaining_actions, remaining_searches, remaining_reads = self.action_limits()[:3]
+            if not remaining_actions:
                 return ("answer",)
             can_search = bool(
-                self._search_actions < self._action_policy.max_search_actions
-                and self._queries < self._action_policy.max_cumulative_queries
+                remaining_searches and self._queries < self._action_policy.max_cumulative_queries
                 and self._allowed_search_source_kinds
             )
             can_read = bool(
-                self._read_actions < self._action_policy.max_read_actions
-                and self._read_handles < self._action_policy.max_cumulative_handles
+                remaining_reads and self._read_handles < self._action_policy.max_cumulative_handles
                 and self._handles
             )
             actions: list[str] = []
@@ -560,35 +565,30 @@ class ContextInvocationSession:
         """Return exact remaining dynamic limits for the next wire call."""
 
         with self._lock:
+            queries = self._action_policy.max_cumulative_queries - self._queries
+            handles = self._action_policy.max_cumulative_handles - self._read_handles
+            if self._physical_call_limit is None:
+                # Each action consumes at least one query or handle. Advertise
+                # data capacity without reserving any provider calls.
+                actions, searches, reads = queries + handles, queries, handles
+            else:
+                call_capacity = (
+                    self._physical_call_limit - self._next_action_index
+                    if self._remaining_provider_calls is None
+                    else self._remaining_provider_calls - self._minimum_completion_calls
+                )
+                actions = min(self._action_policy.max_nonterminal_actions - self._nonterminal_actions,
+                              call_capacity)
+                searches = self._action_policy.max_search_actions - self._search_actions
+                reads = self._action_policy.max_read_actions - self._read_actions
             return [
-                max(
-                    0,
-                    min(
-                        self._action_policy.max_nonterminal_actions
-                        - self._nonterminal_actions,
-                        (self._physical_call_limit - self._next_action_index
-                     if self._remaining_provider_calls is None else max(
-                         0, self._remaining_provider_calls - self._minimum_completion_calls)),
-                    ),
-                ),
-                max(
-                    0,
-                    self._action_policy.max_search_actions - self._search_actions,
-                ),
-                max(
-                    0,
-                    self._action_policy.max_read_actions - self._read_actions,
-                ),
+                max(0, actions),
+                max(0, searches),
+                max(0, reads),
                 self._action_policy.max_queries_per_search,
-                max(
-                    0,
-                    self._action_policy.max_cumulative_queries - self._queries,
-                ),
+                max(0, queries),
                 self._action_policy.max_handles_per_read,
-                max(
-                    0,
-                    self._action_policy.max_cumulative_handles - self._read_handles,
-                ),
+                max(0, handles),
                 self._action_policy.max_query_characters,
             ]
 
@@ -676,7 +676,8 @@ class ContextInvocationSession:
                     raise action_error(ContextActionErrorCode.INVALID_VALUE)
                 self._validate_correlation(action.correlation)
                 self._require_nonterminal_capacity()
-                if self._search_actions >= self._action_policy.max_search_actions:
+                if (self._physical_call_limit is not None
+                    and self._search_actions >= self._action_policy.max_search_actions):
                     raise action_error(ContextActionErrorCode.SEARCH_LIMIT_EXCEEDED)
                 if len(action.queries) > self._action_policy.max_queries_per_search:
                     raise action_error(ContextActionErrorCode.SEARCH_LIMIT_EXCEEDED)
@@ -918,7 +919,8 @@ class ContextInvocationSession:
                     raise action_error(ContextActionErrorCode.INVALID_VALUE)
                 self._validate_correlation(action.correlation)
                 self._require_nonterminal_capacity()
-                if self._read_actions >= self._action_policy.max_read_actions:
+                if (self._physical_call_limit is not None
+                    and self._read_actions >= self._action_policy.max_read_actions):
                     raise action_error(ContextActionErrorCode.READ_LIMIT_EXCEEDED)
                 if len(action.handles) > self._action_policy.max_handles_per_read:
                     raise action_error(ContextActionErrorCode.READ_LIMIT_EXCEEDED)

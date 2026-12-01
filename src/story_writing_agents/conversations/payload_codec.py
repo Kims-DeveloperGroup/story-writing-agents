@@ -108,10 +108,12 @@ from .event_contracts.proposal_inputs import (
     authoring_scope_fields as _authoring_scope_fields,
     decode_assignment as _decode_assignment,
     decode_assignment_mode as _decode_assignment_mode,
+    decode_budget_policy as _decode_budget_policy,
     decode_optional_authoring_scope as _decode_optional_authoring_scope,
 )
 from .event_vocabulary import (
     CollaborationAssignmentOutcomeKind,
+    CollaborationBudgetPolicy,
     CollaborationConfirmationDecision,
     CollaborationInvocationKind,
     CollaborationLeadOutcomeFailureCode,
@@ -367,6 +369,8 @@ def provider_call_payload_value(
     }
     if payload.validation_details:
         value["validation_details"] = list(payload.validation_details)
+    if payload.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        value["budget_policy"] = payload.budget_policy.value
     return value
 
 
@@ -812,6 +816,7 @@ def decode_provider_call_payload(value: object) -> CollaborationProviderCallPayl
         } | ({"validation_details"} if "validation_details" in value else set())
         | ({"usage"} if "usage" in value else set())
         | ({"accounting"} if "accounting" in value else set())
+        | ({"budget_policy"} if "budget_policy" in value else set())
         | ({"document_node"} if "document_node" in value else set())
         | ({"document_goal", "document_budget_task_id"} if "document_goal" in value else set()),
         label="provider-call payload",
@@ -822,6 +827,7 @@ def decode_provider_call_payload(value: object) -> CollaborationProviderCallPayl
         document_node=(document_node_binding_from_dict(item["document_node"]) if "document_node" in item else None),
         usage=_decode_provider_usage(item["usage"]) if "usage" in item else None,
         accounting=provider_call_accounting_from_object(item["accounting"]) if "accounting" in item else None,
+        budget_policy=_decode_budget_policy(item),
         invocation_id=_string(
             item["invocation_id"],
             label="provider invocation ID",

@@ -65,8 +65,12 @@ class DocumentPlanViewsTests(RecommendationCase):
             self.assertIsNone(event.payload.document_node)
             self.assertIsNone(event.payload.document_goal)
             self.assertEqual(c.decode_collaboration_event(c.encode_collaboration_event(event)).payload, event.payload)
-        self.assertEqual((initial_plan_turn.document_plan.physical_calls_spent, initial_plan_turn.document_plan.rounds_spent), (2, 0))
-        self.assertEqual(initial_plan_turn.document_plan.remaining_physical_calls, 10)
+        def assert_plan_usage(view, calls):
+            self.assertEqual((view.physical_calls_spent, view.rounds_spent), (calls, 0))
+            self.assertIsNone(view.remaining_physical_calls)
+            self.assertIsNone(view.remaining_rounds)
+
+        assert_plan_usage(initial_plan_turn.document_plan, 2)
         self.assertTrue({node.target_path for node in goal_plan.nodes}.issubset(self.runtime.inspect_core_document_readiness(self.session_id).complete_documents))
         self.assertEqual(self.projection(planning_conversation).artifact_objectives, ())
         self.assertIn("ending decision", initial_plan_turn.message)
@@ -123,8 +127,11 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertTrue(part_node.expected_result)
         from story_writing_agents import document_plan as documents
         from story_writing_agents import lead_task_transitions as task_controls
-        initial_judgment = next(event.payload for event in self.history(planning_conversation)
-            if type(event.payload) is c.CollaborationLeadJudgmentPayload and event.turn_id == initial_plan_turn.turn_id)
+        initial_judgment_event = next(
+            event for event in self.history(planning_conversation)
+            if type(event.payload) is c.CollaborationLeadJudgmentPayload and event.turn_id == initial_plan_turn.turn_id
+        )
+        initial_judgment = initial_judgment_event.payload
         goal_task = next(task for task in self.runtime.inspect_lead_collaboration(self.session_id, planning_conversation).available_tasks
             if task.ref.task_id == initial_judgment.authoring_scope.task_id)
         self.assertEqual(goal_task.submitted_call_ids, tuple(event.payload.call_id for event in bootstrap_facts))
@@ -138,8 +145,40 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertEqual(tuple((item.document_goal, item.document_budget_task_id) for item in readiness_calls),
             ((goal_plan.ref, goal_task.ref.task_id),) * 2)
         self.assertTrue(set(goal_task.submitted_call_ids).isdisjoint(item.call_id for item in readiness_calls))
-        self.assertEqual((current_goal_view.physical_calls_spent, current_goal_view.rounds_spent, current_goal_view.remaining_physical_calls), (4, 0, 8))
+        assert_plan_usage(current_goal_view, 4)
         self.assertEqual(current_goal_view.cumulative_plan_physical_calls, len(self.backend.calls) - planning_calls)
+
+        # Earlier brief gathering can share the task ID before any document plan exists.
+        preplan_call = replace(
+            bootstrap_facts[0], event_id="e_before_plan_call", turn_id="t_before_plan",
+            step_id="s_before_plan", sequence=1,
+            payload=replace(bootstrap_facts[0].payload, invocation_id="inv_before_plan", call_id="call_before_plan"),
+        )
+        preplan_judgment = replace(
+            initial_judgment_event, event_id="e_before_plan_judgment", turn_id=preplan_call.turn_id,
+            step_id=preplan_call.step_id, sequence=2,
+            payload=replace(
+                initial_judgment, planning_target=None, document_plan=None,
+                provider_invocation_id=preplan_call.payload.invocation_id,
+            ),
+        )
+        binding = documents.DocumentNodeBinding(
+            goal_plan.ref, global_node.node_id, goal_task.ref, goal_task.ref, initial_plan_turn.step_id,
+            accounting_version=documents.CAUSAL_DOCUMENT_ACCOUNTING_VERSION,
+        )
+        plan_history = tuple(
+            replace(event, sequence=event.sequence + 2) for event in self.history(planning_conversation)
+        )
+        history_with_preplan = (preplan_call, preplan_judgment, *plan_history)
+        self.assertEqual(c.document_lineage_cost(history_with_preplan, binding, current_step_id=readiness_turn.step_id),
+                         (4, 0, 4))
+        legacy_binding = replace(binding, accounting_version=1)
+        legacy_wire = documents.document_node_binding_to_dict(legacy_binding)
+        self.assertNotIn("accounting_version", legacy_wire)
+        self.assertEqual(documents.document_node_binding_from_dict(legacy_wire), legacy_binding)
+        self.assertEqual(c.document_lineage_cost(history_with_preplan, legacy_binding, current_step_id=readiness_turn.step_id),
+                         (5, 0, 5))
+
         old_global_bytes = self.workspace.path(global_node.target_path).read_bytes()
         updated_global = "[PROVISIONAL839] Preserve the established whole-book outcome. Update the return-unit approach; Chapter 3's closing action remains undecided."
         self.backend.enqueue(_document_global_candidate_script(global_node.target_path, old_global_bytes, updated_global),
@@ -199,6 +238,9 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertIs(consumer.kind, c.LeadOutcomeKind.PROPOSAL)
         self.assertEqual(tuple(agent for agent, _call in self.backend.call_records[consumer_start:]), (LEAD_ORCHESTRATOR,))
         self.assertEqual(consumer.proposal.participants, (PLOT_ARCHITECT,))
+        review_budget = consumer.proposal.budget
+        self.assertEqual((review_budget.rounds_spent, review_budget.rounds_added), (0, 1))
+        self.assertIsNotNone(review_budget.review_key)
         self.assertEqual(consumer.proposal.document_node.plan_ref, goal_plan.ref)
         self.assertEqual(consumer.proposal.document_node.node_id, part_node.node_id)
         use = consumer.proposal.document_node.candidate_uses[0]
@@ -242,7 +284,7 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertEqual(after_consumer.goal_text, literal_goal)
         self.assertIsNot(next(row for row in after_consumer.nodes if row.node_id == part_node.node_id).state, c.DocumentNodeState.COMPLETE)
         self.assertEqual(after_consumer.cumulative_plan_physical_calls, len(self.backend.calls) - planning_calls)
-        self.assertEqual((after_consumer.physical_calls_spent, after_consumer.rounds_spent, after_consumer.remaining_physical_calls), (3, 1, 9))
+        assert_plan_usage(after_consumer, 3)
         consumer_task = next(task for task in self.runtime.inspect_lead_collaboration(self.session_id, planning_conversation).available_tasks
             if task.ref.task_id == consumer.proposal.authoring_scope.task_id)
         self.assertEqual(len(consumer_task.submitted_call_ids), 3)
@@ -291,7 +333,7 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertEqual(tuple((item.document_goal, item.document_budget_task_id) for item in ending_calls),
             ((goal_plan.ref, consumer_task.ref.task_id),) * 2)
         self.assertTrue(set(consumer_task.submitted_call_ids).isdisjoint(item.call_id for item in ending_calls))
-        self.assertEqual((ready_to_write.physical_calls_spent, ready_to_write.rounds_spent, ready_to_write.remaining_physical_calls), (5, 1, 7))
+        assert_plan_usage(ready_to_write, 5)
         # The same Plot drafts Global before the separate Part node; neither draft is Apply.
         global_draft_purpose = "Draft only the Global outline using the existing complete baseline and the USER's chosen Chapter 3 closing action."
         self.backend.enqueue(_document_global_draft_recommendation_script(global_node.target_path, global_draft_purpose, chosen_ending), control_plan=())
@@ -311,13 +353,20 @@ class DocumentPlanViewsTests(RecommendationCase):
                     "instruction": global_draft_purpose, "mode": "draft", "input_ids": list(dict(call.contract.semantic_index.policy.choices)["input_ids"])}]}})
         from tests.recommendation_fixture import decision as recommendation_decision
         self.backend.enqueue(prepare_global_draft)
-        global_draft_offer = await self.runtime.decide_lead_recommendation(recommendation_decision(global_recommendation))
-        self.assertIs(global_draft_offer.kind, c.LeadOutcomeKind.PROPOSAL, global_draft_offer.message[:1200])
+        observed_close = preparation_close_observer(self.runtime, preparation_failures)
+        preparation_failures.clear()
+        with mock.patch.object(self.runtime, "_close_failed_lead_attempt", side_effect=observed_close):
+            global_draft_offer = await self.runtime.decide_lead_recommendation(recommendation_decision(global_recommendation))
+        self.assertIs(global_draft_offer.kind, c.LeadOutcomeKind.PROPOSAL,
+                      (global_draft_offer.message[:1200], global_draft_offer.validation_details, preparation_failures))
         self.assertEqual(global_draft_offer.proposal.document_node.plan_ref, goal_plan.ref)
         self.assertEqual(global_draft_offer.proposal.document_node.node_id, global_node.node_id)
         self.assertEqual(global_draft_offer.proposal.document_node.prior_confirmation_event_id, review_confirmation.event_id)
         self.assertEqual(global_draft_offer.proposal.authoring_scope.target_paths, (global_node.target_path,))
         self.assertEqual(tuple((row.specialist_id, row.mode.value) for row in global_draft_offer.proposal.assignments), ((PLOT_ARCHITECT, "draft"),))
+        draft_budget = global_draft_offer.proposal.budget
+        self.assertEqual((draft_budget.rounds_spent, draft_budget.rounds_added), (0, 0))
+        self.assertIsNone(draft_budget.review_key)
         global_draft_text = "# Global outline\nNora preserves the promise, then hands her brother the sealed letter as Chapter 3 closes.\n"
         self.backend.enqueue_for(PLOT_ARCHITECT, preparation_data.lead_specialist_outcome("drafted", global_draft_text))
         self.backend.enqueue_for(LEAD_ORCHESTRATOR, preparation_data.synthesis_outcome(message=global_draft_text))
@@ -335,7 +384,7 @@ class DocumentPlanViewsTests(RecommendationCase):
             if event.payload.proposal_id == global_draft_offer.proposal.proposal_id)
         after_global_draft = next(view for view in self.runtime.inspect_document_plans(self.session_id) if view.plan.ref == goal_plan.ref)
         self.assertEqual((after_global_draft.current_node_id, after_global_draft.current_confirmation_event_id), (global_node.node_id, global_confirmation.event_id))
-        self.assertEqual((after_global_draft.physical_calls_spent, after_global_draft.rounds_spent, after_global_draft.remaining_physical_calls), (4, 1, 8))
+        assert_plan_usage(after_global_draft, 4)
         self.assertIsNot(next(row for row in after_global_draft.nodes if row.node_id == global_node.node_id).state, c.DocumentNodeState.COMPLETE)
         global_draft_task = next(task for task in self.runtime.inspect_lead_collaboration(self.session_id, planning_conversation).available_tasks
             if task.ref.task_id == global_draft_offer.proposal.authoring_scope.task_id)
@@ -392,7 +441,7 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertEqual((pending_draft.current_node_id, pending_draft.current_confirmation_event_id),
                          (global_node.node_id, global_confirmation.event_id))
         self.assertFalse(pending_draft.cursor_ambiguous)
-        self.assertEqual((pending_draft.physical_calls_spent, pending_draft.rounds_spent, pending_draft.remaining_physical_calls), (4, 1, 8))
+        assert_plan_usage(pending_draft, 4)
         self.assertEqual(next(row for row in pending_draft.nodes if row.node_id == part_node.node_id).provisional_input_confirmation_event_ids,
                          (review_confirmation.event_id,))
         self.assertEqual(pending_draft.cumulative_plan_physical_calls, len(self.backend.calls) - planning_calls)
@@ -422,7 +471,7 @@ class DocumentPlanViewsTests(RecommendationCase):
         self.assertTrue(after_writing.plan.unresolved_target)
         self.assertEqual(after_writing.goal_text, literal_goal)
         self.assertEqual(after_writing.cumulative_plan_physical_calls, len(self.backend.calls) - planning_calls)
-        self.assertEqual((after_writing.physical_calls_spent, after_writing.rounds_spent), (4, 1))
+        assert_plan_usage(after_writing, 4)
         self.assertEqual(draft_offer.proposal.document_node.plan_ref, global_draft_offer.proposal.document_node.plan_ref)
         self.assertNotEqual(draft_offer.proposal.document_node.node_id, global_draft_offer.proposal.document_node.node_id)
         self.assertEqual(len(self.backend.calls) - planning_calls, 20)

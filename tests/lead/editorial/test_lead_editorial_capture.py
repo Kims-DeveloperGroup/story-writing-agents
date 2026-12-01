@@ -176,8 +176,9 @@ class LeadEditorialCaptureTests(RecommendationCase):
         self.assertIsNotNone(reviewed.document_plan)
         self.assertEqual(reviewed.document_plan.plan.ref, binding.plan_ref)
         self.assertEqual(pending_plan.physical_calls_spent, len(self.backend.calls) - source_positive_call_start)
-        self.assertEqual(pending_plan.remaining_physical_calls, 0)
-        self.assertEqual(pending_plan.rounds_spent, 2)
+        self.assertIsNone(pending_plan.remaining_physical_calls)
+        self.assertIsNone(pending_plan.remaining_rounds)
+        self.assertEqual(pending_plan.rounds_spent, 0)
         for call in self.backend.calls:
             self.assertNotIn("response_correction", provider_responses.workflow_material(self.backend.callback_payload(call)))
             self.assertNotIn("structured_response_repair", call.payload)

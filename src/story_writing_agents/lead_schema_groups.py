@@ -610,9 +610,10 @@ class LeadGroupWorkflow:
     def minimum_remaining_calls(self) -> int:
         return 2 if self.phase is LeadGroupPhase.SELECT else 1 if self.phase is LeadGroupPhase.GENERATE else 0
 
-    def accept(self, record: LeadGroupSelectionRecord, *, remaining_calls: int) -> LeadGroupWorkflow:
+    def accept(self, record: LeadGroupSelectionRecord, *, remaining_calls: int | None) -> LeadGroupWorkflow:
         if (type(record) is not LeadGroupSelectionRecord or record.catalog != self.catalog
-                or type(remaining_calls) is not int or remaining_calls < 0
+                or remaining_calls is not None
+                and (type(remaining_calls) is not int or remaining_calls < 0)
                 or self.phase not in {LeadGroupPhase.SELECT, LeadGroupPhase.GENERATE}):
             raise ValueError("현재 선택 국면과 잔여 실제 호출 수가 필요합니다")
         if self.phase is LeadGroupPhase.SELECT:
@@ -621,9 +622,15 @@ class LeadGroupWorkflow:
         elif (type(record.control) is not SchemaGroupReselection
               or self.active_selection is None or record.group_id == self.active_selection.group_id):
             raise ValueError("생성 국면의 재선택은 현재 카탈로그의 다른 그룹이어야 합니다")
+        if remaining_calls is None and any(
+            prior.selection_basis_ref == record.selection_basis_ref
+            and prior.group_id == record.group_id
+            for prior in self.history
+        ):
+            return self.stop("no_semantic_progress")
         return replace(self, history=(*self.history, record), active_selection=record,
-                       phase=LeadGroupPhase.GENERATE if remaining_calls else LeadGroupPhase.STOP,
-                       stop_reason=None if remaining_calls else "provider_call_budget_exhausted")
+                       phase=LeadGroupPhase.STOP if remaining_calls == 0 else LeadGroupPhase.GENERATE,
+                       stop_reason="provider_call_budget_exhausted" if remaining_calls == 0 else None)
 
     def stop(self, reason: str) -> LeadGroupWorkflow:
         if (type(reason) is not str or not reason

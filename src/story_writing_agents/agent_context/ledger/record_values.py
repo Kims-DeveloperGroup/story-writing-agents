@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from ..accounting import ProviderCallAccounting, ProviderCallState
 from ..contracts.checkpoints import (
@@ -11,6 +11,7 @@ from ..contracts.checkpoints import (
     ContextCheckpointSource,
     ContextCheckpointView,
 )
+from ..contracts.context_values import ContextExecutionPolicy, is_context_execution_policy
 from ..contracts.planning_inputs import (
     ContextBootstrapReason,
     ContextCheckpointState,
@@ -124,8 +125,11 @@ class ContextLedgerAttemptPlan:
     planned_provider_thread_id: str | None
     reference_operation_id: str | None
     projection_accounting: ContextProjectionAccounting
+    execution_policy: ContextExecutionPolicy = field(default="legacy", kw_only=True)
 
     def __post_init__(self) -> None:
+        if not is_context_execution_policy(self.execution_policy):
+            raise ledger_invalid_value()
         ledger_safe_identity(self.attempt_id)
         ledger_safe_identity(self.operation_id)
         ledger_safe_identity(self.result_correlation_id)
@@ -188,7 +192,8 @@ class ContextLedgerAttempt:
             for call in self.provider_calls
         ):
             raise ledger_invalid_value()
-        if len(self.provider_calls) > MAX_CONTEXT_LEDGER_PROVIDER_CALLS:
+        if (self.plan.execution_policy == "legacy"
+                and len(self.provider_calls) > MAX_CONTEXT_LEDGER_PROVIDER_CALLS):
             raise ContextLedgerError(ContextLedgerErrorCode.LIMIT_EXCEEDED)
         if tuple(call.ordinal for call in self.provider_calls) != tuple(
             range(1, len(self.provider_calls) + 1)

@@ -332,8 +332,8 @@ class ContextLedger:
                         raise ContextLedgerError(ContextLedgerErrorCode.CONFLICT)
                 _require_generation(current, expected)
                 if (
-                    len(record.attempt.provider_calls)
-                    >= MAX_CONTEXT_LEDGER_PROVIDER_CALLS
+                    record.attempt.plan.execution_policy == "legacy"
+                    and len(record.attempt.provider_calls) >= MAX_CONTEXT_LEDGER_PROVIDER_CALLS
                 ):
                     raise ContextLedgerError(ContextLedgerErrorCode.LIMIT_EXCEEDED)
                 if provider_call.ordinal != len(record.attempt.provider_calls) + 1:

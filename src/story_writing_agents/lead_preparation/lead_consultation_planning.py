@@ -1,6 +1,6 @@
 """Consultation document, input, roster and proposal creation policies."""
 
-from ..specialist_routing import AuthoringActivity, AuthoringScope
+from ..specialist_routing import AuthoringActivity, AuthoringScope, SpecialistAssignmentMode
 from ..errors import BackendProtocolError
 from ..conversations import COLLABORATION_PHYSICAL_CALL_LIMIT, COLLABORATION_ROUND_LIMIT
 from typing import Callable
@@ -10,11 +10,19 @@ from ..conversations import (
     CollaborationLeadEvidence, CollaborationLeadJudgmentPayload, CollaborationMessagePayload,
 )
 from ..conversations.events import CollaborationPremiseFreshWorkAdmissionPayload
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
+from ..conversations.reducers.review_round_history import review_round_key, review_rounds_started
+from ..artifact_proposals import ArtifactReviewCandidate
 from ..conversations import (
     CollaborationProposal, CollaborationProposalBasis, CollaborationSideEffect,
     CollaborationStepKind,
 )
-from ..document_plan import DocumentNodeBinding, DocumentNodeSelection, DocumentPlan
+from ..document_plan import (
+    CAUSAL_DOCUMENT_ACCOUNTING_VERSION,
+    DocumentNodeBinding,
+    DocumentNodeSelection,
+    DocumentPlan,
+)
 from ..conversations import LeadAssignmentIntent
 from ..runtime_resources.provider_call_accounting import LeadCallBudgetExceeded
 from ..conversations import LeadProposalIntent, LeadRecommendationRequestPayload
@@ -79,7 +87,10 @@ def consultation_document_binding(
     task = LeadTaskRef(session_id=session_id, conversation_id=scope_event.conversation_id, task_id=scope.task_id, task_revision=scope.task_revision,
         scope_event_id=scope_event.event_id, scope_digest="sha256:" + hashlib.sha256(json.dumps(asdict(scope), sort_keys=True,
             separators=(",", ":"), ensure_ascii=False).encode()).hexdigest())
-    document_node = DocumentNodeBinding(proposed_plan.ref, selected.node_id, task, task, step_id)
+    document_node = DocumentNodeBinding(
+        proposed_plan.ref, selected.node_id, task, task, step_id,
+        accounting_version=CAUSAL_DOCUMENT_ACCOUNTING_VERSION,
+    )
     return document_node, proposed_plan
 
 
@@ -128,6 +139,8 @@ def validate_consultation_plan(
     inputs: tuple[CollaborationInputRevision, ...],
     projection: CollaborationHistoryProjection,
     evidence: CollaborationLeadEvidence,
+    *,
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
 ) -> tuple[tuple[LeadAssignmentIntent, ...], tuple[str, ...]]:
     if intent.authoring_scope is None and intent.premise_decision is None:
         raise BackendProtocolError("live proposal requires authoring scope or exact premise question")
@@ -183,11 +196,13 @@ def validate_consultation_plan(
         raise BackendProtocolError(
             "mandatory reviewer assignment omits its closed-fact input"
         )
-    if projection.rounds_spent >= COLLABORATION_ROUND_LIMIT:
+    if (budget_policy is CollaborationBudgetPolicy.LEGACY
+            and projection.rounds_spent >= COLLABORATION_ROUND_LIMIT):
         raise BackendProtocolError("specialist round three is unreachable")
-    if intent.authoring_scope is not None and intent.authoring_scope.schema_version == 3 and intent.authoring_scope.activity in {
-        AuthoringActivity.DRAFT, AuthoringActivity.REVISE,
-    } and projection.rounds_spent:
+    if (budget_policy is CollaborationBudgetPolicy.LEGACY and intent.authoring_scope is not None
+            and intent.authoring_scope.schema_version == 3
+            and intent.authoring_scope.activity in {AuthoringActivity.DRAFT, AuthoringActivity.REVISE}
+            and projection.rounds_spent):
         raise LeadCallBudgetExceeded("v3 authoring reserves round two for final review; clarify or freshly propose")
     return assignments, specialist_ids
 
@@ -196,7 +211,9 @@ def prepare_consultation_assignments(
     previous_proposal: CollaborationProposal | None,
     projection: CollaborationHistoryProjection,
     assignments: tuple[LeadAssignmentIntent, ...],
-    allocated_limits: tuple[int, ...],
+    allocated_limits: tuple[int | None, ...],
+    *,
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
 ) -> tuple[int, str, tuple[CollaborationAssignment, ...]]:
     proposal_revision = (
         1 if previous_proposal is None else previous_proposal.proposal_revision + 1
@@ -206,12 +223,14 @@ def prepare_consultation_assignments(
         CollaborationAssignment(
             assignment_id=event_journal.new_id("a"),
             specialist_id=item.agent_id,
-            round=projection.rounds_spent + 1,
+            round=(projection.rounds_spent + 1 if budget_policy is CollaborationBudgetPolicy.LEGACY
+                   else 1 if item.mode is SpecialistAssignmentMode.REVIEW else None),
             instruction=item.instruction,
             input_ids=item.input_ids,
             mode=item.mode,
             review_basis=item.review_basis,
             max_physical_calls=call_limit,
+            budget_policy=budget_policy,
         )
         for item, call_limit in zip(
             assignments,
@@ -222,14 +241,47 @@ def prepare_consultation_assignments(
     return proposal_revision, proposal_id, runtime_assignments
 
 
+def current_review_budget(
+    *,
+    session_id: str,
+    scope: AuthoringScope | None,
+    inputs: tuple[CollaborationInputRevision, ...],
+    assignments: tuple[CollaborationAssignment, ...],
+    history: tuple[CollaborationEvent, ...],
+    physical_calls_spent: int,
+    artifact_candidate: ArtifactReviewCandidate | None = None,
+    synthesis_required: bool,
+) -> tuple[CollaborationBudget, tuple[CollaborationAssignment, ...]]:
+    review_key = review_round_key(
+        session_id=session_id, scope=scope, assignments=assignments,
+        inputs=inputs, artifact_candidate=artifact_candidate, history=history,
+    )
+    rounds = review_rounds_started(history, review_key) if review_key is not None else 0
+    if rounds >= COLLABORATION_ROUND_LIMIT:
+        raise LeadCallBudgetExceeded("This candidate and approved review scope have already used both review rounds.")
+    numbered = tuple(
+        replace(item, round=rounds + 1) if item.mode is SpecialistAssignmentMode.REVIEW else item
+        for item in assignments
+    )
+    budget = CollaborationBudget(
+        round_limit=COLLABORATION_ROUND_LIMIT, physical_call_limit=None,
+        rounds_spent=rounds, rounds_added=int(review_key is not None),
+        physical_calls_spent=physical_calls_spent,
+        max_additional_physical_calls=None, synthesis_max_physical_calls=None,
+        budget_policy=CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY, review_key=review_key,
+        synthesis_required=synthesis_required,
+    )
+    return budget, numbered
+
+
 def build_consultation_proposal(
     session_id: str,
     step_id: str,
     intent: LeadProposalIntent,
     projection: CollaborationHistoryProjection,
     inputs: tuple[CollaborationInputRevision, ...],
-    required_calls: int,
-    synthesis_calls: int,
+    required_calls: int | None,
+    synthesis_calls: int | None,
     proposal_id: str,
     proposal_revision: int,
     runtime_assignments: tuple[CollaborationAssignment, ...],
@@ -238,16 +290,27 @@ def build_consultation_proposal(
     proposed_plan: DocumentPlan | None,
     *,
     read_collaboration_events: Callable[[str, str], tuple[CollaborationEvent, ...]],
+    review_history: tuple[CollaborationEvent, ...] = (),
+    artifact_candidate: ArtifactReviewCandidate | None = None,
 ) -> CollaborationProposal:
-    budget = CollaborationBudget(
-        round_limit=COLLABORATION_ROUND_LIMIT,
-        physical_call_limit=COLLABORATION_PHYSICAL_CALL_LIMIT,
-        rounds_spent=projection.rounds_spent,
-        rounds_added=1,
-        physical_calls_spent=projection.physical_calls_spent,
-        max_additional_physical_calls=required_calls,
-        synthesis_max_physical_calls=synthesis_calls,
-    )
+    budget_policy = runtime_assignments[0].budget_policy
+    if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        budget, runtime_assignments = current_review_budget(
+            session_id=session_id, scope=intent.authoring_scope, inputs=inputs,
+            assignments=runtime_assignments, history=review_history,
+            physical_calls_spent=projection.physical_calls_spent,
+            artifact_candidate=artifact_candidate, synthesis_required=True,
+        )
+    else:
+        budget = CollaborationBudget(
+            round_limit=COLLABORATION_ROUND_LIMIT,
+            physical_call_limit=COLLABORATION_PHYSICAL_CALL_LIMIT,
+            rounds_spent=projection.rounds_spent,
+            rounds_added=1,
+            physical_calls_spent=projection.physical_calls_spent,
+            max_additional_physical_calls=required_calls,
+            synthesis_max_physical_calls=synthesis_calls,
+        )
     spec = None
     if intent.premise_decision is not None:
         if projection.rounds_spent:

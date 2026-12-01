@@ -33,6 +33,7 @@ from ..conversations import (
     LeadRecommendationRequestPayload,
 )
 from ..conversations.events import CollaborationLeadGroupTracePayload
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 from ..agent_context.manifest import ContextContinuationIdentity, ContextScope
 from ..agent_context.contracts.events import ContextExecutionEvent, ContextNativeDisposition
 from ..document_plan import DocumentNodeBinding
@@ -78,6 +79,7 @@ class AccountingContextProvider:
         document_node: DocumentNodeBinding | None=None,
         document_goal=None,
         document_budget_task_id=None,
+        budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
         read_events: Callable[[str,
                 str
             ],
@@ -107,6 +109,9 @@ class AccountingContextProvider:
         self._invocation_id = invocation_id
         self._role = role
         self._invocation_kind = invocation_kind
+        if type(budget_policy) is not CollaborationBudgetPolicy:
+            raise TypeError("provider accounting requires an exact budget policy")
+        self._budget_policy = budget_policy
         self._admission = admission
         if admission is not None and (admission.provider_invocation_id != invocation_id or admission.provider_step_id != step_id or role != LEAD_ORCHESTRATOR):
             raise BackendProtocolError("provider wrapper does not match its fresh-work admission")
@@ -527,7 +532,8 @@ class AccountingContextProvider:
         )
 
     def _prepare(self, call_id: str, kind: CollaborationProviderCallKind) -> int:
-        if self._task_front_budget is not None:
+        legacy_budget = self._budget_policy is CollaborationBudgetPolicy.LEGACY
+        if legacy_budget and self._task_front_budget is not None:
             history = self._read_events(self._session_id, self._conversation_id)
             if self._invocation_kind is CollaborationInvocationKind.LEAD_DISCUSSION:
                 spent = sum(type(event.payload) is CollaborationProviderCallPayload
@@ -542,7 +548,7 @@ class AccountingContextProvider:
                             for event in history)
             if spent >= self._task_front_budget:
                 raise LeadCallBudgetExceeded("the exact USER task/discussion lineage has no physical call remaining")
-        if self._admission is not None:
+        if legacy_budget and self._admission is not None:
             history = self._read_events(self._session_id, self._conversation_id)
             spent = sum(type(event.payload) is CollaborationProviderCallPayload
                 and event.payload.invocation_id == self._invocation_id
@@ -555,6 +561,7 @@ class AccountingContextProvider:
         self._ordinals[call_id] = ordinal
         event_journal.append_provider_call_fact(
             document_node=self._document_node, document_goal=self._document_goal, document_budget_task_id=self._document_budget_task_id,
+            budget_policy=self._budget_policy,
             session_id=self._session_id,
             conversation_id=self._conversation_id,
             turn_id=self._turn_id,
@@ -619,6 +626,7 @@ class AccountingContextProvider:
             self._validation_details[call_id] = details
         event_journal.append_provider_call_fact(
             document_node=self._document_node, document_goal=self._document_goal, document_budget_task_id=self._document_budget_task_id,
+            budget_policy=self._budget_policy,
             session_id=self._session_id,
             conversation_id=self._conversation_id,
             turn_id=self._turn_id,

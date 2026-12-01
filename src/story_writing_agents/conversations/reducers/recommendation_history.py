@@ -602,12 +602,15 @@ def project_lead_recommendation_history(
             if type(payload) is CollaborationProviderCallPayload:
                 if payload.invocation_kind is not CollaborationInvocationKind.LEAD or payload.role != started_event.recipient.agent_id:
                     raise ValueError("recommendation preparation cannot invoke specialists")
+                if payload.budget_policy is not request.budget_policy:
+                    raise ValueError("preparation calls must use the exact disclosed budget policy")
                 if preparation_invocation not in {None, payload.invocation_id}:
                     raise ValueError("one recommendation start authorizes one Lead invocation")
                 preparation_invocation = payload.invocation_id
                 if payload.state is CollaborationProviderCallState.SUBMITTED:
                     preparation_calls.add(payload.call_id)
-                    if len(preparation_calls) > request.max_preparation_physical_calls:
+                    if (request.max_preparation_physical_calls is not None
+                            and len(preparation_calls) > request.max_preparation_physical_calls):
                         raise ValueError("preparation exceeds its disclosed call reservation")
             elif decision.decision.kind is CollaborationConfirmationDecision.REVISE:
                 raise ValueError("Revise cannot prepare candidates, consultation proposals or objective transitions")

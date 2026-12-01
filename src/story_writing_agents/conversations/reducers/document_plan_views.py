@@ -30,6 +30,7 @@ from ..event_vocabulary import (
     ArtifactReviewDecision,
     COLLABORATION_PHYSICAL_CALL_LIMIT,
     COLLABORATION_ROUND_LIMIT,
+    CollaborationBudgetPolicy,
     CollaborationActorKind,
     CollaborationConfirmationDecision,
     CollaborationProviderCallState,
@@ -44,6 +45,7 @@ from ..events import (
 )
 from ..views.collaboration_history_values import ArtifactObjective
 from ...document_plan import (
+    CAUSAL_DOCUMENT_ACCOUNTING_VERSION,
     DocumentCandidateRef,
     DocumentNodeBinding,
     DocumentNodeNextAction,
@@ -58,9 +60,15 @@ from ...specialist_routing import (
 from ...writing_artifacts import ArtifactRenameOperation
 
 
-def document_lineage_cost(events: tuple[CollaborationEvent, ...], binding: DocumentNodeBinding,
-                          *, current_step_id: str | None = None) -> tuple[int, int, int]:
-    """Count existing submitted records, never replenish a plan/node allowance."""
+def document_lineage_cost(
+    events: tuple[CollaborationEvent, ...], binding: DocumentNodeBinding,
+    *, current_step_id: str | None = None, current_conversation_id: str | None = None,
+) -> tuple[int, int, int]:
+    """Count submitted calls and rounds under the exact binding's accounting version."""
+    if binding.accounting_version == CAUSAL_DOCUMENT_ACCOUNTING_VERSION:
+        return _causal_document_lineage_cost(events, binding, current_step_id, current_conversation_id)
+
+    # Retain the original interpretation when replaying legacy disclosures.
     steps = {binding.budget_origin_step_id}
     plan_steps = set(steps)
     by_id = {event.event_id: event for event in events}
@@ -104,6 +112,88 @@ def document_lineage_cost(events: tuple[CollaborationEvent, ...], binding: Docum
     rounds = {(event.conversation_id, event.payload.execution_attempt_id) for event in events if event.step_id in steps
         and type(event.payload) is CollaborationStepStatePayload
         and event.payload.state is CollaborationStepState.RUNNING}
+    return len(calls), len(rounds), len(total)
+
+
+def _causal_document_lineage_cost(
+    events: tuple[CollaborationEvent, ...], binding: DocumentNodeBinding,
+    current_step_id: str | None, current_conversation_id: str | None,
+) -> tuple[int, int, int]:
+    """Use typed document relations to associate whole conversation steps."""
+    records = tuple(event for event in events if event.session_id == binding.task_ref.session_id)
+    payloads_by_event = {(event.conversation_id, event.event_id): event.payload for event in records}
+    lineage_ref = binding.budget_lineage_ref
+    plan_id = binding.plan_ref.plan_id
+    task_steps: set[tuple[str, str]] = set()
+    if current_step_id is not None:
+        if current_conversation_id is not None:
+            task_steps.add((current_conversation_id, current_step_id))
+        else:
+            task_steps.update((event.conversation_id, event.step_id) for event in records
+                              if event.step_id == current_step_id)
+            if len(task_steps) > 1:
+                raise ValueError("document accounting current step requires its conversation ID")
+    plan_steps = set(task_steps)
+    for event in records:
+        value = event.payload
+        step = (event.conversation_id, event.step_id)
+        if type(value) is CollaborationProviderCallPayload:
+            if value.document_goal is not None and value.document_goal.plan_id == plan_id:
+                plan_steps.add(step)
+                if value.document_budget_task_id == lineage_ref.task_id:
+                    task_steps.add(step)
+        if type(value) in {CollaborationLeadJudgmentPayload, ArtifactObjectivePayload, ArtifactObjectivePayloadV2}:
+            if value.document_plan is not None and value.document_plan.ref.plan_id == plan_id:
+                plan_steps.add(step)
+                judgment = (value if type(value) is CollaborationLeadJudgmentPayload else
+                            payloads_by_event.get((event.conversation_id, value.lead_result_event_id)))
+                if (type(judgment) is CollaborationLeadJudgmentPayload and judgment.authoring_scope is not None
+                        and judgment.authoring_scope.task_id == lineage_ref.task_id):
+                    task_steps.add(step)
+        if type(value) is CollaborationLeadTaskTransitionPayload and value.receipt.planning_step_id is not None:
+            decision = payloads_by_event.get((event.conversation_id, value.receipt.origin_event_id))
+            selection = decision.document_selection if type(decision) is CollaborationLeadTaskDecisionPayload else None
+            if selection is not None and selection.plan_ref.plan_id == plan_id:
+                planning_step = (event.conversation_id, value.receipt.planning_step_id)
+                plan_steps.add(planning_step)
+                if value.receipt.target_task_id == lineage_ref.task_id:
+                    task_steps.add(planning_step)
+        if type(value) in {CollaborationProposal, LeadRecommendationRequestPayload,
+                           CollaborationProviderCallPayload, CollaborationLeadJudgmentPayload,
+                           ArtifactObjectivePayload, ArtifactObjectivePayloadV2}:
+            node = value.document_node
+            if node is None:
+                continue
+            if node.plan_ref.plan_id == plan_id:
+                plan_steps.add(step)
+            if (node.budget_lineage_ref == lineage_ref
+                    and node.budget_origin_step_id == binding.budget_origin_step_id):
+                task_steps.add(step)
+    calls = {(event.conversation_id, event.payload.invocation_id, event.payload.call_id)
+             for event in records if (event.conversation_id, event.step_id) in task_steps
+             and type(event.payload) is CollaborationProviderCallPayload
+             and event.payload.state is CollaborationProviderCallState.SUBMITTED}
+    review_proposals = {
+        (event.conversation_id, event.step_id, proposal.proposal_id,
+         proposal.proposal_revision, proposal.proposal_digest)
+        for event in records
+        if type(proposal := event.payload) is CollaborationProposal
+        and proposal.budget.review_key is not None
+    }
+    rounds = set()
+    for event in records:
+        start = event.payload
+        if ((event.conversation_id, event.step_id) in task_steps
+            and type(start) is CollaborationStepStatePayload
+            and start.state is CollaborationStepState.RUNNING):
+            identity = (event.conversation_id, event.step_id, start.proposal_id,
+                        start.proposal_revision, start.proposal_digest)
+            rounds.add(identity if identity in review_proposals
+                       else (event.conversation_id, start.execution_attempt_id))
+    total = {(event.conversation_id, event.payload.invocation_id, event.payload.call_id)
+             for event in records if (event.conversation_id, event.step_id) in plan_steps
+             and type(event.payload) is CollaborationProviderCallPayload
+             and event.payload.state is CollaborationProviderCallState.SUBMITTED}
     return len(calls), len(rounds), len(total)
 
 
@@ -387,10 +477,13 @@ def project_document_plan_views(events: tuple[CollaborationEvent, ...],
         if cursor_ambiguous:
             budgets = {(approval_by_id[identity][1].budget_lineage_ref,
                         approval_by_id[identity][1].budget_origin_step_id): approval_by_id[identity][1] for identity in heads}
-            costs = tuple(document_lineage_cost(events, binding) for binding in budgets.values())
-            calls = sum(cost[0] for cost in costs); rounds = sum(cost[1] for cost in costs)
-            # Every lineage reports the same actual plan-wide submitted total.
-            total = costs[0][2] if costs else total
+            costs = tuple((binding.accounting_version, document_lineage_cost(events, binding))
+                          for binding in budgets.values())
+            calls = sum(cost[0] for _, cost in costs)
+            rounds = sum(cost[1] for _, cost in costs)
+            if costs:
+                _, plan_cost = max(costs, key=lambda item: item[0])
+                total = plan_cost[2]
         rows = []
         for node in plan.nodes:
             approved = confirmed.get(node.node_id)
@@ -411,9 +504,27 @@ def project_document_plan_views(events: tuple[CollaborationEvent, ...],
                 rows[-1] = replace(rows[-1], state=DocumentNodeState.BLOCKED,
                     blocking_conditions=("Independent confirmed document heads require explicit reconciliation; current budget is unavailable.",),
                     next_action=DocumentNodeNextAction.REQUEST_INFORMATION)
+        current_policy = (
+            any(
+                type(event.payload) is CollaborationProviderCallPayload
+                and event.step_id in creation | funded
+                and event.payload.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                for event in events
+            )
+            or any(
+                proposal.document_node is not None
+                and proposal.document_node.plan_ref.plan_id == plan.ref.plan_id
+                and proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                for proposal in proposals.values()
+            )
+        )
+        if current_policy:
+            # A document plan can contain multiple distinct review scopes. Its usage
+            # is cumulative; the round limit belongs to each specific review proposal.
+            rounds = 0
         views.append(DocumentPlanView(plan, None if current_binding is None else current_binding.node_id,
-            tuple(rows), calls, rounds, total, 0 if cursor_ambiguous else max(0, COLLABORATION_PHYSICAL_CALL_LIMIT - calls),
-            0 if cursor_ambiguous else max(0, COLLABORATION_ROUND_LIMIT - rounds), goal_text=goal_texts.get(plan.ref.plan_id),
+            tuple(rows), calls, rounds, total, None if current_policy else 0 if cursor_ambiguous else max(0, COLLABORATION_PHYSICAL_CALL_LIMIT - calls),
+            None if current_policy else 0 if cursor_ambiguous else max(0, COLLABORATION_ROUND_LIMIT - rounds), goal_text=goal_texts.get(plan.ref.plan_id),
             current_confirmation_event_id=current_id, cursor_ambiguous=cursor_ambiguous,
             completed_target_paths=tuple(sorted(qualified_completed))))
     return tuple(views)

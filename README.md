@@ -52,8 +52,12 @@ first recommend preparing a scoped consultation or artifact-review proposal.
 Confirming the resulting disclosed specialist proposal records authority,
 atomically records `running` plus every dispatch
 before provider work, executes one to three specialists concurrently, and
-returns an authoritative terminal or round-two turn. Specialists return drafts or reviews without writing files. The Lead integrates
-all required drafts for the current task/revision before final candidate review.
+returns a terminal result or a separately confirmable continuation.
+New Lead and specialist executions record provider call usage. A confirmed review
+consumes one of two rounds for its candidate and approved review scope within a
+task. Drafting, preparation, and corrections within that review preserve the
+count. Specialists return drafts or reviews without writing files. The Lead
+integrates all required drafts for the current task before final candidate review.
 A fresh finished user-supplied candidate may enter review directly when the Lead
 discloses that interpretation. Mixed work requires the union of its affected
 Plot, Character, and Execution domains. A lead artifact intent is resolved by

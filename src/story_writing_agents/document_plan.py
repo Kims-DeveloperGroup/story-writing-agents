@@ -15,6 +15,7 @@ from .specialist_routing import (AuthoringScopeRuleSet, AuthoringActivity, Autho
     ArtifactReviewDomain, AuthoringContribution, AuthoringContributionRole, SpecialistAssignmentMode)
 
 MAX_DOCUMENT_PLAN_NODES = 5
+CAUSAL_DOCUMENT_ACCOUNTING_VERSION = 2
 
 
 def _text(value: object) -> None:
@@ -257,6 +258,7 @@ class DocumentNodeBinding:
     budget_origin_step_id: str
     candidate_uses: tuple[DocumentCandidateUseIntent, ...] = ()
     prior_confirmation_event_id: str | None = field(default=None, kw_only=True)
+    accounting_version: int = field(default=1, kw_only=True)
 
     def __post_init__(self) -> None:
         if (type(self.plan_ref) is not DocumentPlanRef or type(self.task_ref) is not LeadTaskRef
@@ -265,6 +267,9 @@ class DocumentNodeBinding:
         _text(self.node_id); _text(self.budget_origin_step_id)
         if self.prior_confirmation_event_id is not None:
             _text(self.prior_confirmation_event_id)
+        if (type(self.accounting_version) is not int
+                or self.accounting_version not in {1, CAUSAL_DOCUMENT_ACCOUNTING_VERSION}):
+            raise ValueError("unsupported document accounting version")
         if self.task_ref.session_id != self.budget_lineage_ref.session_id:
             raise ValueError("document budget lineage cannot cross sessions")
         if (type(self.candidate_uses) is not tuple or len(self.candidate_uses) > MAX_DOCUMENT_PLAN_NODES
@@ -317,8 +322,8 @@ class DocumentPlanView:
     physical_calls_spent: int
     rounds_spent: int
     cumulative_plan_physical_calls: int
-    remaining_physical_calls: int
-    remaining_rounds: int
+    remaining_physical_calls: int | None
+    remaining_rounds: int | None
     goal_text: str | None = field(default=None, kw_only=True)
     pending: bool = field(default=False, kw_only=True)
     current_confirmation_event_id: str | None = field(default=None, kw_only=True)
@@ -349,8 +354,9 @@ class DocumentPlanView:
                 or tuple(x.node_id for x in self.nodes) != tuple(x.node_id for x in self.plan.nodes)
                 or self.current_node_id is not None and self.current_node_id not in {x.node_id for x in self.nodes}):
             raise ValueError("document view differs from its exact active window")
+        limits = (self.remaining_physical_calls, self.remaining_rounds)
         for count in (self.physical_calls_spent, self.rounds_spent, self.cumulative_plan_physical_calls,
-                      self.remaining_physical_calls, self.remaining_rounds):
+                      *(limit for limit in limits if limit is not None)):
             if type(count) is not int or count < 0:
                 raise ValueError("document cost projection requires actual nonnegative counters")
 
@@ -468,16 +474,22 @@ def document_node_binding_to_dict(v: DocumentNodeBinding) -> dict:
         "task_ref": task_value_to_dict(v.task_ref), "budget_lineage_ref": task_value_to_dict(v.budget_lineage_ref),
         "budget_origin_step_id": v.budget_origin_step_id,
         "candidate_uses": [document_candidate_use_to_dict(x) for x in v.candidate_uses],
-            **({"prior_confirmation_event_id": v.prior_confirmation_event_id} if v.prior_confirmation_event_id is not None else {})}
+        **({"prior_confirmation_event_id": v.prior_confirmation_event_id} if v.prior_confirmation_event_id is not None else {}),
+        **({"accounting_version": v.accounting_version} if v.accounting_version != 1 else {})}
 
 
 def document_node_binding_from_dict(value: object) -> DocumentNodeBinding:
+    optional = tuple(name for name in ("prior_confirmation_event_id", "accounting_version")
+                     if type(value) is dict and name in value)
     v = _object(value, ("plan_ref", "node_id", "task_ref", "budget_lineage_ref", "budget_origin_step_id", "candidate_uses",
-        *(("prior_confirmation_event_id",) if type(value) is dict and "prior_confirmation_event_id" in value else ())))
+        *optional))
+    if "accounting_version" in v and v["accounting_version"] != CAUSAL_DOCUMENT_ACCOUNTING_VERSION:
+        raise ValueError("unsupported document accounting marker")
     return DocumentNodeBinding(document_plan_ref_from_dict(v["plan_ref"]), v["node_id"],
         task_value_from_dict(LeadTaskRef, v["task_ref"]), task_value_from_dict(LeadTaskRef, v["budget_lineage_ref"]),
         v["budget_origin_step_id"], tuple(document_candidate_use_from_dict(x) for x in _tuple(v["candidate_uses"])),
-        prior_confirmation_event_id=v.get("prior_confirmation_event_id"))
+        prior_confirmation_event_id=v.get("prior_confirmation_event_id"),
+        accounting_version=v.get("accounting_version", 1))
 
 
 def document_candidate_selection_to_dict(v: DocumentCandidateSelection) -> dict:
