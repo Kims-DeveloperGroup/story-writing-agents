@@ -691,7 +691,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
         self.assertIs(minted.workflow, real_request.group_state.workflow)
         self.assertIs(minted.prepared_compilation, real_request.group_state.prepared_compilation)
         with self.assertRaises(ValueError):
-            failed.factory.for_offer(failed.offers, failed.repair_lineage(), request_basis=minted.request_basis)
+            failed.factory.for_offer(failed.offers, correction.lineage, request_basis=minted.request_basis)
         reading = self.conversation("Context during grouped repair")
         from tests.recommendation_fixture import action, recommendation, task_assessment
         from tests.lead_fixtures.specialist_routing import ADMISSION_BRIEF as _ADMISSION_BRIEF

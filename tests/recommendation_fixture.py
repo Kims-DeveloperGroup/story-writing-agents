@@ -784,7 +784,7 @@ class RecommendationCase(ObjectiveCase):
             indexed_response, offered_fixture_bindings, finite_fixture_selection)
         from story_writing_agents.antigravity_adapter import AntigravityAdapter
         from story_writing_agents.structured_output_validation import diagnose_json_text
-        physical, expected_delivery_paths = [], []
+        physical, expected_delivery_paths, repair_lineages = [], [], []
         def retain_binding(call):
             binding = call.contract
             binding.require_current_offer(binding.offers)
@@ -809,7 +809,9 @@ class RecommendationCase(ObjectiveCase):
             for schema in (declared, AntigravityAdapter.native_output_schema(declared)):
                 self.assertFalse(diagnose_json_text(encoded, schema))
                 self.assertTrue(diagnose_json_text(json.dumps(bad), schema))
-            self.assertRaises(ValueError, call.contract.decode_response, json.dumps(bad))
+            with self.assertRaises(ValueError) as rejected:
+                call.contract.decode_response(json.dumps(bad))
+            repair_lineages.append(call.contract.repair_lineage(rejected.exception))
             return encoded
         def read(call, provider):
             retain_binding(call)
@@ -859,7 +861,7 @@ class RecommendationCase(ObjectiveCase):
             self.assertTrue(read_call.offers.issued_handle_aliases)
             repair_offer = replace(first.offers, call_id=first.offers.call_id + '-fixture-repair',
                                    action_index=first.offers.action_index + 1)
-            pinned = first.factory.for_offer(repair_offer, first.repair_lineage())
+            pinned = first.factory.for_offer(repair_offer, repair_lineages[0])
             self.assertIs(pinned.semantic_index, first.semantic_index)
             self.assertIs(pinned.action_index, first.action_index)
             self.assertEqual(pinned.eligibility_offers, first.eligibility_offers)
