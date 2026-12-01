@@ -6,9 +6,10 @@ from tests.lead_fixtures.preparation_data import (
 )
 from tests.provider_wire_fixture import selection_plan
 from story_writing_agents.lead_schema_groups import LeadGroupPhase
+from story_writing_agents.agent_context.progress import ContextActionProgressKind
 from tests.provider_wire_fixture import ( result as wire_result, lead_fixture_bound_scope, lead_fixture_assignments,
     finite_fixture_selection, lead_fixture_result, fixture_schema_node, indexed_response, lead_fixture_response,)
-from tests.provider_wire_fixture import author_positive_fixture_review_bases
+from tests.provider_wire_fixture import author_positive_fixture_review_bases, offered_fixture_bindings
 from story_writing_agents.agent_context.accounting import ProviderCallKind
 from story_writing_agents.lead_provider_contracts import LeadResultContractOwner
 from tests.provider_wire_fixture import answer as wire_answer, contract_id as wire_contract_id
@@ -1162,9 +1163,33 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
             authoring_assessment=asdict(_fixture_assessment(foundation_ids=("adopted_idea",))),)
         def integrate(call, provider):
             return response(call, provider)
-        self.backend.enqueue(integrate)
-        proposed = await self.runtime.decide_lead_recommendation(recommendation_decision(draft_result.turn))
+        queries = ("blocked bridge", "Departure establishes", "role is courier",
+                   "Close third person", "dialogue reveals seal")
+
+        def search_during_preparation(call, _provider, *, query):
+            outer, inner = offered_fixture_bindings(call, action_type="search_context", response_type=None, family=0)
+            return indexed_response({
+                "action_type": "search_context",
+                "queries": [{"search_text": query, "source_types": {"story_document": True}}],
+            }, outer_schema_id=outer, inner_schema_id=inner, contract=call.contract)
+
+        self.backend.enqueue(*(partial(search_during_preparation, query=query) for query in queries), integrate)
+        preparation_progress = []
+        proposed = await self.runtime.decide_lead_recommendation(
+            recommendation_decision(draft_result.turn), action_progress_sink=preparation_progress.append,
+        )
         self.assertIs(proposed.kind, c.LeadOutcomeKind.PROPOSAL, msg=proposed.validation_details)
+        search_started = ContextActionProgressKind.SEARCH_STARTED
+        search_completed = ContextActionProgressKind.SEARCH_COMPLETED
+        self.assertEqual(tuple(event.kind for event in preparation_progress), (search_started, search_completed) * len(queries))
+        self.assertEqual(tuple(event.queries[0].text for event in preparation_progress if event.kind is search_started), queries)
+        self.assertTrue(all(event.sources for event in preparation_progress if event.kind is search_completed))
+        self.assertEqual(len(_submitted_calls(draft_prefix)), 6)
+        preparation_calls = _submitted_calls(self.history(conversation)[len(draft_prefix):])
+        self.assertEqual(len(preparation_calls), 6)
+        self.assertIsNotNone(proposed.provider_invocation_id)
+        self.assertEqual({call.invocation_id for call in preparation_calls}, {proposed.provider_invocation_id})
+        self.assertEqual(tuple(call.ordinal for call in preparation_calls), tuple(range(1, 7)))
         self.assertEqual(proposed.proposal.participants, ROSTER)
         self.assertEqual(proposed.proposal.basis.shared_premises, capture)
         draft_budget, review_budget = drafted.proposal.budget, proposed.proposal.budget
@@ -1178,7 +1203,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
             self.backend.enqueue_for(assignment.specialist_id, lead_specialist_outcome("supports", "The exact integrated candidate preserves the assigned domain."))
         self.backend.enqueue_for(LEAD_ORCHESTRATOR, _artifact_synthesis_outcome())
         reviewed = await self.runtime.decide_lead_step(lead_confirmation_decision(proposed,c.CollaborationConfirmationDecision.CONFIRM))
-        self.assertEqual(len(_submitted_calls(self.history(conversation))), 11,
+        self.assertEqual(len(_submitted_calls(self.history(conversation))), 16,
                          [(actor, call.call_kind.value) for actor, call in self.backend.call_records])
         review_frames = [_workflow_material(call.payload) for actor, call in self.backend.call_records if actor in ROSTER][-3:]
         review_candidates = [next(item["artifact_candidate"] for item in frame["inputs"] if item["input_id"] == candidate_inputs[0].input_id) for frame in review_frames]
@@ -1216,9 +1241,9 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         self.assertIsNotNone(applied.commit_request)
         await self.runtime.decide_story_commit(_commit_decision(applied, StoryCommitDecision.REJECT))
         completed = self.runtime.inspect_lead_collaboration(self.session_id, conversation)
-        self.assertEqual((completed.rounds_spent, completed.physical_calls_spent), (2, 11))
+        self.assertEqual((completed.rounds_spent, completed.physical_calls_spent), (2, 16))
         submitted = _submitted_calls(self.history(conversation))
-        self.assertEqual(len({(item.invocation_id, item.call_id) for item in submitted}), 11)
+        self.assertEqual(len({(item.invocation_id, item.call_id) for item in submitted}), 16)
         for failure, code in ((ConnectionError("Known adoption failure"), c.CollaborationLeadOutcomeFailureCode.PROVIDER_FAILED), (asyncio.CancelledError(), c.CollaborationLeadOutcomeFailureCode.CANCELLED)):
             self.backend.enqueue(control_plan=((0, LeadGroupPhase.SELECT, _SubmittedFailure(failure)),))
             if code is c.CollaborationLeadOutcomeFailureCode.CANCELLED:
@@ -1360,7 +1385,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
                          and event.payload.state is c.CollaborationStepState.RUNNING
                          and event.step_id in new_steps for event in new_history)
         self.assertEqual((old_task.ref.task_id, old_task.ref.task_revision, old_task.status, old_rounds,
-                          len(old_task.submitted_call_ids)), (task_id, 1, "completed", 2, 11))
+                          len(old_task.submitted_call_ids)), (task_id, 1, "completed", 2, 16))
         self.assertEqual((new_task.ref.task_id, new_task.ref.task_revision, new_task.status, new_rounds,
                           len(new_task.submitted_call_ids)),
                          (fresh.proposal.authoring_scope.task_id, 1, "active", 2, 7))
