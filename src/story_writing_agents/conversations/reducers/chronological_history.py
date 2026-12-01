@@ -378,6 +378,7 @@ def _project_validated_collaboration_history(
     decisions: dict[str, CollaborationConfirmationDecision] = {}
     attempt_ids: set[str] = set()
     attempts: dict[str, str] = {}
+    reconfirmable_reviews: dict[str, tuple[str, int, str]] = {}
     dispatches: dict[str, CollaborationEventV2] = {}
     replies: dict[str, CollaborationEventV2] = {}
     results: dict[str, tuple[str, CollaborationExecutionResult]] = {}
@@ -419,6 +420,7 @@ def _project_validated_collaboration_history(
         batch_replies: list[
             tuple[CollaborationEventV2, CollaborationSpecialistReplyPayload]
         ] = []
+        batch_reconfirmed_attempt: str | None = None
         batch_results: list[
             tuple[CollaborationEventV2, CollaborationExecutionResult]
         ] = []
@@ -855,6 +857,7 @@ def _project_validated_collaboration_history(
                     elif (len(batch) != 2 or type(batch[0].payload) is not ArtifactProposalStatePayload
                           or batch[0].payload.state is not ArtifactProposalState.AWAITING_CONSULTATION_CONFIRMATION):
                         raise ValueError("artifact review reconfirmation must restore the exact candidate")
+                    reconfirmable_reviews[event.step_id] = _proposal_key(proposal)
                 elif payload.state is CollaborationStepState.RECONFIRMATION_REQUIRED and any(
                     type(item.payload) is ArtifactProposalStatePayload
                     and item.payload.state is ArtifactProposalState.AWAITING_CONSULTATION_CONFIRMATION
@@ -879,19 +882,30 @@ def _project_validated_collaboration_history(
                     request_events[event.step_id] = event
                 if payload.state is CollaborationStepState.RUNNING:
                     assert payload.execution_attempt_id is not None
+                    reconfirmed_proposal = reconfirmable_reviews.pop(event.step_id, None)
                     review_key = proposal.budget.review_key
                     if review_key is not None:
                         prior_events = tuple(prior for prior in events if prior.sequence < event.sequence)
-                        if (not review_start_is_pinned(prior_events, proposal)
-                                and proposal.budget.rounds_spent < review_rounds_started(prior_events, review_key)):
+                        if reconfirmed_proposal == _proposal_key(proposal):
+                            if (
+                                any(prior.turn_id == event.turn_id for prior in events[:offset])
+                                or not review_start_is_pinned(prior_events, proposal)
+                            ):
+                                raise ValueError(
+                                    "review restart requires a fresh turn and an unsubmitted prior start"
+                                )
+                            # Replaced dispatches remain available by their historical event IDs.
+                            batch_reconfirmed_attempt = attempts[event.step_id]
+                        elif proposal.budget.rounds_spent < review_rounds_started(prior_events, review_key):
                             raise ValueError("review count changed before the confirmed review started")
                     if payload.execution_attempt_id in attempt_ids:
                         raise ValueError("execution attempt ID must be globally fresh")
                     attempt_ids.add(payload.execution_attempt_id)
                     attempts[event.step_id] = payload.execution_attempt_id
-                    running_attempts[event.step_id] = (
-                        running_attempts.get(event.step_id, 0) + 1
-                    )
+                    if batch_reconfirmed_attempt is None:
+                        running_attempts[event.step_id] = (
+                            running_attempts.get(event.step_id, 0) + 1
+                        )
                     running_sequences[event.step_id] = event.sequence
                     running_turns[event.step_id] = event.turn_id
                     results.pop(event.step_id, None)
@@ -999,8 +1013,17 @@ def _project_validated_collaboration_history(
                     raise ValueError(
                         "dispatch must equal the exact proposal assignment"
                     )
-                if payload.assignment.assignment_id in dispatches:
-                    raise ValueError("assignment may be dispatched only once")
+                previous_dispatch = dispatches.get(payload.assignment.assignment_id)
+                if previous_dispatch is not None:
+                    previous_payload = previous_dispatch.payload
+                    assert type(previous_payload) is CollaborationAssignmentDispatchPayload
+                    if (
+                        previous_payload.execution_attempt_id != batch_reconfirmed_attempt
+                        or previous_dispatch.step_id != event.step_id
+                        or _payload_proposal_key(previous_payload) != key
+                        or previous_payload.assignment != payload.assignment
+                    ):
+                        raise ValueError("assignment may be dispatched only once")
                 dispatches[payload.assignment.assignment_id] = event
                 batch_dispatches.append((event, payload))
                 continue

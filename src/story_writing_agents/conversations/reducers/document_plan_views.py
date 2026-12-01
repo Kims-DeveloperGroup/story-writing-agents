@@ -173,10 +173,23 @@ def _causal_document_lineage_cost(
              for event in records if (event.conversation_id, event.step_id) in task_steps
              and type(event.payload) is CollaborationProviderCallPayload
              and event.payload.state is CollaborationProviderCallState.SUBMITTED}
-    rounds = {(event.conversation_id, event.payload.execution_attempt_id)
-              for event in records if (event.conversation_id, event.step_id) in task_steps
-              and type(event.payload) is CollaborationStepStatePayload
-              and event.payload.state is CollaborationStepState.RUNNING}
+    review_proposals = {
+        (event.conversation_id, event.step_id, proposal.proposal_id,
+         proposal.proposal_revision, proposal.proposal_digest)
+        for event in records
+        if type(proposal := event.payload) is CollaborationProposal
+        and proposal.budget.review_key is not None
+    }
+    rounds = set()
+    for event in records:
+        start = event.payload
+        if ((event.conversation_id, event.step_id) in task_steps
+            and type(start) is CollaborationStepStatePayload
+            and start.state is CollaborationStepState.RUNNING):
+            identity = (event.conversation_id, event.step_id, start.proposal_id,
+                        start.proposal_revision, start.proposal_digest)
+            rounds.add(identity if identity in review_proposals
+                       else (event.conversation_id, start.execution_attempt_id))
     total = {(event.conversation_id, event.payload.invocation_id, event.payload.call_id)
              for event in records if (event.conversation_id, event.step_id) in plan_steps
              and type(event.payload) is CollaborationProviderCallPayload

@@ -344,7 +344,16 @@ class LeadDecisionResult:
             is not CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
             or replacement.proposal_id == self.proposal.proposal_id
             or replacement.proposal_revision != self.proposal.proposal_revision + 1
-            or replacement.budget.rounds_spent != self.proposal.budget.rounds_spent
+            or replacement.budget.budget_policy is not self.proposal.budget.budget_policy
+            or (
+                self.proposal.budget.budget_policy is CollaborationBudgetPolicy.LEGACY
+                and replacement.budget.rounds_spent != self.proposal.budget.rounds_spent
+            )
+            or (
+                replacement.budget.review_key is not None
+                and replacement.budget.review_key == self.proposal.budget.review_key
+                and replacement.budget.rounds_spent < self.proposal.budget.rounds_spent
+            )
             or replacement.budget.physical_calls_spent
             <= self.proposal.budget.physical_calls_spent
             or (

@@ -106,7 +106,10 @@ class LeadRecoveryAndAccountingTests(LeadOrchestrationTestCase):
     async def test_domain_rejection_without_repair_persists_safe_notice(self) -> None:
         conversation_id = self.conversation("Direct lead domain rejection")
         self.backend.enqueue(_visible_outcome("answer", ""), control_plan=selection_plan("answer.workflow"))
-        with _object_positional_patch(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", 2):
+        with (
+            mock.patch.object(orchestrator_module, "_FRESH_LEAD_BUDGET_POLICY", CollaborationBudgetPolicy.LEGACY),
+            _object_positional_patch(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", 2),
+        ):
             result = await self.runtime.lead_turn(self.session_id, conversation_id, "Reject an empty answer.",)
         self.assertIs(result.next_action, CollaborationNextAction.RETRY_LEAD_TURN)
         self.assertEqual(len(self.backend.calls), 2)
@@ -653,7 +656,8 @@ class LeadRecoveryAndAccountingTests(LeadOrchestrationTestCase):
 
         self.backend.enqueue(invalid([secrets[0]]), control_plan=selection_plan("answer.workflow"))
         self.backend.enqueue(invalid({"unknown": secrets[1]}), control_plan=())
-        result = await self._lead_turn(conversation_id, 'A rejected response grants no action.')
+        with mock.patch.object(orchestrator_module, "_FRESH_LEAD_BUDGET_POLICY", CollaborationBudgetPolicy.LEGACY):
+            result = await self._lead_turn(conversation_id, 'A rejected response grants no action.')
         self.assertIs(result.next_action, CollaborationNextAction.CONTINUE_WITH_LEAD)
         self.assertEqual(len(self.backend.calls), 3)
         self.assertGreaterEqual(len(result.validation_details), 2)

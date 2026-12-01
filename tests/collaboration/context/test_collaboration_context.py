@@ -556,6 +556,54 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(result, turn=replace(turn, artifact_proposal=replace(artifact, state=ArtifactProposalState.STALE)))
 
+        _, scope, assignment = _review_recovery_fixture()
+        inputs = proposal.basis.inputs
+        basis = replace(proposal.basis, agent_profiles=tuple(
+            profile for profile in proposal.basis.agent_profiles
+            if profile.agent_id in {LEAD.agent_id, assignment.specialist_id}
+        ))
+        key = review_round_key(
+            session_id=SESSION_ID, scope=scope, assignments=(assignment,), inputs=inputs,
+            artifact_candidate=None,
+        )
+        pending = replace_proposal(
+            proposal, authoring_scope=scope, assignments=(replace(assignment, round=2),), basis=basis,
+            budget=replace(proposal.budget, budget_policy=assignment.budget_policy,
+                rounds_spent=1, physical_calls_spent=4, physical_call_limit=None,
+                max_additional_physical_calls=None, synthesis_max_physical_calls=None,
+                synthesis_required=True, review_key=key),
+        )
+        new_scope = replace(scope, target_paths=("core_documents/global_outline.md",))
+        new_key = review_round_key(
+            session_id=SESSION_ID, scope=new_scope, assignments=(assignment,), inputs=inputs,
+            artifact_candidate=None,
+        )
+        self.assertNotEqual(new_key, key)
+        revised = replace_proposal(
+            pending, proposal_id="revised_review", proposal_revision=pending.proposal_revision + 1,
+            authoring_scope=new_scope, assignments=(assignment,),
+            budget=replace(pending.budget, rounds_spent=0, physical_calls_spent=5, review_key=new_key),
+        )
+        revision_turn = replace(
+            turn, kind=LeadOutcomeKind.PROPOSAL, message=revised.purpose, proposal=revised,
+            state=CollaborationStepState.AWAITING_CONFIRMATION, confirmation_request_id="request_revised_review",
+            next_action=CollaborationNextAction.SUBMIT_CONFIRMATION, evidence=revised.basis.evidence,
+        )
+        self.assertEqual(replace(result, proposal=pending, turn=revision_turn).turn.proposal, revised)
+        same_key_decrease = replace_proposal(
+            revised, authoring_scope=scope, budget=replace(revised.budget, review_key=key),
+        )
+        legacy_replacement = replace_proposal(
+            proposal, proposal_id=revised.proposal_id, proposal_revision=revised.proposal_revision,
+            assignments=tuple(replace(item, round=2) for item in proposal.assignments),
+            budget=replace(proposal.budget, rounds_spent=pending.budget.rounds_spent,
+                           physical_calls_spent=revised.budget.physical_calls_spent),
+        )
+        for invalid in (same_key_decrease, legacy_replacement):
+            invalid_turn = replace(revision_turn, proposal=invalid)
+            with self.assertRaisesRegex(ValueError, "revise result must expose exact replacement proposal"):
+                replace(result, proposal=pending, turn=invalid_turn)
+
     def test_unmatched_read_only_lead_projects_retry_without_write_authority(self,
     ) -> None:
         message = _user_message_draft('submitted_user_message', 'Request sent to the Lead.',
@@ -796,12 +844,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         legacy_history, _ = running_history(baseline)
         legacy_dispatch = next(event.to_draft() for event in legacy_history if event.kind is CollaborationEventKind.ASSIGNMENT_DISPATCH)
         confirmed, _ = confirmed_history(review)
+        dispatch = replace(legacy_dispatch, payload=replace(
+            legacy_dispatch.payload, proposal_digest=review.proposal_digest, assignment=assignment,
+        ))
         before_calls = store_batch(confirmed, make_batch(
             confirmed, "batch_exact_review_start",
             _state_draft("exact_review_running", review, CollaborationStepState.RUNNING, execution_attempt_id=ATTEMPT_ID),
-            replace(legacy_dispatch, payload=replace(
-                legacy_dispatch.payload, proposal_digest=review.proposal_digest, assignment=assignment,
-            )),
+            dispatch,
         ))
         first_call = next(event for event in legacy_history if type(event.payload) is CollaborationProviderCallPayload)
         self.assertIs(project_collaboration_history(before_calls).current_state, CollaborationStepState.RUNNING)
@@ -820,6 +869,45 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIs(new_prompt.next_safe_action, CollaborationNextAction.SUBMIT_CONFIRMATION)
         self.assertEqual(review_rounds_started(after_restart, key), 1)
         validate_current_review_start(review, after_restart, after_restart)
+        retry_turn = "turn_approve_recovered_review"
+        decision = make_draft(
+            "confirm_recovered_review", CollaborationEventKind.CONFIRMATION, USER, RUNTIME,
+            CollaborationConfirmationPayload(
+                new_prompt.confirmation_request_id, reconfirmation.event_id,
+                review.proposal_id, review.proposal_revision, review.proposal_digest,
+                CollaborationConfirmationDecision.CONFIRM,
+            ),
+            turn_id=retry_turn,
+        )
+        reapproved = store_batch(after_restart, make_batch(
+            after_restart, "batch_confirm_recovered_review", decision,
+            replace(_state_draft("review_reconfirmed", review, CollaborationStepState.CONFIRMED), turn_id=retry_turn),
+        ))
+        self.assertIs(project_collaboration_history(reapproved).current_state, CollaborationStepState.CONFIRMED)
+        retry_attempt = "attempt_recovered_review"
+        rerunning = replace(_state_draft(
+            "review_running_again", review, CollaborationStepState.RUNNING, execution_attempt_id=retry_attempt,
+        ), turn_id=retry_turn)
+        redispatch = replace(
+            dispatch, event_id="dispatch_recovered_review", turn_id=retry_turn,
+            payload=replace(dispatch.payload, execution_attempt_id=retry_attempt),
+        )
+        _assert_invalid(self, after_restart, make_batch(after_restart, "batch_unconfirmed_redispatch", rerunning, redispatch))
+        _assert_invalid(self, reapproved, make_batch(reapproved, "batch_missing_redispatch", rerunning))
+        _assert_invalid(self, reapproved, make_batch(
+            reapproved, "batch_duplicate_redispatch", rerunning, redispatch,
+            replace(redispatch, event_id="dispatch_recovered_review_duplicate"),
+        ))
+        resumed = store_batch(reapproved, make_batch(
+            reapproved, "batch_restart_and_redispatch", rerunning, redispatch,
+        ))
+        resumed_view = project_collaboration_history(resumed)
+        self.assertIs(resumed_view.current_state, CollaborationStepState.RUNNING)
+        self.assertEqual(resumed_view.execution_attempt_id, retry_attempt)
+        self.assertEqual(tuple(event.payload.assignment for event in resumed[len(reapproved):]
+                               if event.kind is CollaborationEventKind.ASSIGNMENT_DISPATCH), review.assignments)
+        self.assertFalse(any(type(event.payload) is CollaborationProviderCallPayload for event in resumed))
+        self.assertEqual(review_rounds_started(resumed, key), 1)
 
         prepared = replace(
             first_call.to_draft(),
