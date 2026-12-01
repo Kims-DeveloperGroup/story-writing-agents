@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 from dataclasses import asdict, replace
+from unittest import mock
 
 from story_writing_agents import StoryRuntime, Workspace
 from story_writing_agents import conversations as c
@@ -195,7 +196,7 @@ class ObjectiveCase(runtime_setup.LeadOrchestrationTestCase):
             await self.start(conversation_id, message=text, native_continuation=True)
         objective = self.objective(conversation_id)
         source = self.projection(conversation_id).offered_draft_sources[-1]
-        from tests.recommendation_fixture import action, recommendation, decision, task_assessment
+        from tests.recommendation_fixture import action, recommendation, decision, preparation_close_observer, task_assessment
         scope = next(event.payload.authoring_scope for event in self.history(conversation_id) if event.event_id == source.event_id)
         self.assertEqual((scope.schema_version, scope.activity), (3, AuthoringActivity.DRAFT))
         intent = {"action": "continue", "objective_id": objective.facts.objective_id,
@@ -222,8 +223,11 @@ class ObjectiveCase(runtime_setup.LeadOrchestrationTestCase):
             authoring_assessment=asdict(
                 request.basis.authoring_admission.assessment),)
         self.backend.enqueue(prepare_current_task)
-        result = await self.runtime.decide_lead_recommendation(decision(offered))
-        self.assertIs(result.kind, c.LeadOutcomeKind.PROPOSAL, result)
+        preparation_failures = []
+        observer = preparation_close_observer(self.runtime, preparation_failures)
+        with mock.patch.object(self.runtime, "_close_failed_lead_attempt", side_effect=observer):
+            result = await self.runtime.decide_lead_recommendation(decision(offered))
+        self.assertIs(result.kind, c.LeadOutcomeKind.PROPOSAL, (result, result.validation_details, preparation_failures))
         self.assertIsNotNone(result.artifact_proposal)
         budget = result.proposal.budget
         self.assertIs(budget.budget_policy, request.budget_policy)

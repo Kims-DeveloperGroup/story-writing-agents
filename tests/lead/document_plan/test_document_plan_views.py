@@ -353,8 +353,12 @@ class DocumentPlanViewsTests(RecommendationCase):
                     "instruction": global_draft_purpose, "mode": "draft", "input_ids": list(dict(call.contract.semantic_index.policy.choices)["input_ids"])}]}})
         from tests.recommendation_fixture import decision as recommendation_decision
         self.backend.enqueue(prepare_global_draft)
-        global_draft_offer = await self.runtime.decide_lead_recommendation(recommendation_decision(global_recommendation))
-        self.assertIs(global_draft_offer.kind, c.LeadOutcomeKind.PROPOSAL, global_draft_offer.message[:1200])
+        observed_close = preparation_close_observer(self.runtime, preparation_failures)
+        preparation_failures.clear()
+        with mock.patch.object(self.runtime, "_close_failed_lead_attempt", side_effect=observed_close):
+            global_draft_offer = await self.runtime.decide_lead_recommendation(recommendation_decision(global_recommendation))
+        self.assertIs(global_draft_offer.kind, c.LeadOutcomeKind.PROPOSAL,
+                      (global_draft_offer.message[:1200], global_draft_offer.validation_details, preparation_failures))
         self.assertEqual(global_draft_offer.proposal.document_node.plan_ref, goal_plan.ref)
         self.assertEqual(global_draft_offer.proposal.document_node.node_id, global_node.node_id)
         self.assertEqual(global_draft_offer.proposal.document_node.prior_confirmation_event_id, review_confirmation.event_id)

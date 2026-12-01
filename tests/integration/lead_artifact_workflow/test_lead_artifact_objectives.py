@@ -143,7 +143,7 @@ class LeadDefaultBudgetRefusalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(case.history(conversation_id)[:len(history)], history)
         self.assertEqual(next(event for event in case.history(conversation_id)
                               if event.event_id == source.event_id), source_event)
-        self.assertEqual(case.projection(conversation_id).offered_draft_sources[-1], source)
+        self.assertIn(source, case.projection(conversation_id).offered_draft_sources)
         retained = next(task for task in case.runtime.inspect_lead_collaboration(
             case.session_id, conversation_id).available_tasks if task.ref.task_id == scope.task_id)
         self.assertEqual(retained.ref.task_revision, scope.task_revision)

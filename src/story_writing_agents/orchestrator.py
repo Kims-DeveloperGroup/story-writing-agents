@@ -5789,27 +5789,27 @@ class StoryRuntime:
                     rejected_call_id = provider.last_submitted_call_id
 
                 while result is None and corrective_rejection_code is not None:
-                    repair_lineage = lead_factory.repair_lineage(first_failure)
-                    corrective_current = lead_material_inputs.context_material(
-                        source_id="runtime_input:current",
-                        semantic_channel=ContextSemanticChannel.CURRENT_INPUT,
-                        ordinal=0,
-                        locator="request/current",
-                        value={
-                            **current_value,
-                            "response_correction": {
-                                "instruction": collaboration_response_contracts.LEAD_RESPONSE_CORRECTION_INSTRUCTION,
-                                "rejection_code": corrective_rejection_code.value,
-                                "bound_contract": json.loads(lead_factory.corrective_input(first_failure)),
-                            },
-                        },
-                    )
-                    corrective_request = replace(
-                        contextual_request,
-                        materials=(corrective_current,),
-                        physical_call_limit=correction_call_limit,
-                    )
                     try:
+                        repair_lineage = lead_factory.repair_lineage(first_failure)
+                        corrective_current = lead_material_inputs.context_material(
+                            source_id="runtime_input:current",
+                            semantic_channel=ContextSemanticChannel.CURRENT_INPUT,
+                            ordinal=0,
+                            locator="request/current",
+                            value={
+                                **current_value,
+                                "response_correction": {
+                                    "instruction": collaboration_response_contracts.LEAD_RESPONSE_CORRECTION_INSTRUCTION,
+                                    "rejection_code": corrective_rejection_code.value,
+                                    "bound_contract": json.loads(lead_factory.corrective_input(first_failure)),
+                                },
+                            },
+                        )
+                        corrective_request = replace(
+                            contextual_request,
+                            materials=(corrective_current,),
+                            physical_call_limit=correction_call_limit,
+                        )
                         corrective_reference_read = reference_operation.begin_invocation(
                             agent_id=LEAD_ORCHESTRATOR,
                             phase=ContextInvocationKind.LEAD.value,

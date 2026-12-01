@@ -1529,7 +1529,7 @@ class AgentContextService:
                     group_state = replace(group_state, workflow=group_state.workflow.stop("no_semantic_progress"))
                 return execution_error(
                     ContextExecutionErrorCode.ACTION_EXHAUSTED,
-                    ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS,
+                    detail=ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS,
                 )
 
             substantive_call_limit = remaining_calls()

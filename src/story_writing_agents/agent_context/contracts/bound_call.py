@@ -807,7 +807,7 @@ class BoundCallContract:
             if lineage.rejection_basis == basis:
                 raise execution_error(
                     ContextExecutionErrorCode.ACTION_EXHAUSTED,
-                    ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS,
+                    detail=ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS,
                 )
             lineage = lineage.origin.lineage
         return BoundCallLineage(self, "repair", rejection_basis=basis, seal=_CALL_PROOF_SEAL)

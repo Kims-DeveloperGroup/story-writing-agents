@@ -115,6 +115,7 @@ from .editorial_event_evidence import (
 from .synchronization_history import project_synchronization_history
 from ..event_contracts.synchronization import SynchronizationPayload
 from .execution_batch_history import (
+    is_current_synthesis_continuation,
     validate_collaboration_co_batch as _validate_collaboration_co_batch,
     validate_collaboration_execution_result as _validate_collaboration_execution_result,
 )
@@ -1283,6 +1284,7 @@ def _project_validated_collaboration_history(
             item
             for item in batch_proposals
             if item.step_kind is CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
+            and not is_current_synthesis_continuation(item, batch, prior_tail, event_by_id)
             and (
                 item.budget.rounds_spent == 0
                 or item.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY

@@ -80,9 +80,6 @@ def _current_continuation_budget(
     physical_calls_spent: int,
     read_review_events: Callable[[str], tuple[CollaborationEvent, ...]],
 ) -> CollaborationBudget | None:
-    if any(item.kind is CollaborationInputKind.ARTIFACT_CANDIDATE for item in inputs):
-        # A follow-up artifact review needs a fresh candidate disclosure, owned by preparation.
-        return None
     policy = CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
     review_assignments = tuple(
         CollaborationAssignment(
@@ -101,14 +98,15 @@ def _current_continuation_budget(
         for assignment in intent.assignments
         if assignment.mode is SpecialistAssignmentMode.REVIEW
     )
+    history = read_review_events(session_id)
     key = review_round_key(
         session_id=session_id,
         scope=intent.authoring_scope,
         assignments=review_assignments,
         inputs=inputs,
-        artifact_candidate=None,
+        artifact_candidate=None, history=history,
     )
-    spent = review_rounds_started(read_review_events(session_id), key) if key is not None else 0
+    spent = review_rounds_started(history, key) if key is not None else 0
     if spent >= COLLABORATION_ROUND_LIMIT:
         raise LeadCallBudgetExceeded("continuation reached the two-round candidate and scope limit")
     return CollaborationBudget(
