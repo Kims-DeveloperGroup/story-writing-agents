@@ -82,7 +82,7 @@ def is_current_synthesis_continuation(
             or any(item.step_id != proposal.step_id or item.turn_id != batch[0].turn_id for item in batch)):
         return False
     result = prior_tail.payload
-    completed, notice, _, request = (item.payload for item in batch)
+    notice, completed, _, request = (item.payload for item in batch)
     source_key = payload_proposal_key(result)
     if (prior_tail.step_id != proposal.step_id
             or result.overall_outcome is not CollaborationExecutionOutcomeKind.SUCCEEDED
@@ -92,8 +92,8 @@ def is_current_synthesis_continuation(
             or completed.execution_result_event_id != prior_tail.event_id
             or payload_proposal_key(completed) != source_key
             or type(notice) is not CollaborationMessagePayload
-            or batch[1].sender.kind is not CollaborationActorKind.LEAD
-            or batch[1].recipient.kind is not CollaborationActorKind.USER
+            or batch[0].sender.kind is not CollaborationActorKind.LEAD
+            or batch[0].recipient.kind is not CollaborationActorKind.USER
             or type(request) is not CollaborationStepStatePayload
             or request.state is not CollaborationStepState.AWAITING_CONFIRMATION
             or payload_proposal_key(request) != proposal_key(proposal)):

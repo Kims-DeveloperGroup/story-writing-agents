@@ -553,8 +553,11 @@ INPUT_ENUM_FIELDS = frozenset({
     "review_outcome", "request_status", "requested_workflow_step", "update_type", "action_type",
     "context_delivery_mode", "conversation_status", "change_type", "document_status", "range_type", "content_delivery", "observation_type", "removal_type",
 })
-INPUT_ENUM_FIELDS = INPUT_ENUM_FIELDS | frozenset({"original_authority"})
+_catalog("budget_policy", "Runtime-owned accounting policy. Follow the permissions of the confirmed action.")
+INPUT_ENUM_FIELDS = INPUT_ENUM_FIELDS | frozenset({"original_authority", "budget_policy"})
 ENUM_MEANINGS.update({
+    "legacy": "preserve the numeric call ceilings on the recorded action",
+    "review_rounds_only": "enforce specialist review rounds for the candidate and approved review scope, allowing as many provider calls as the authorized action needs",
     "bootstrap": "This request establishes complete initial context for a fresh provider thread",
     "delta": "Apply these updates to the exact previously accepted context in this provider thread",
     "active": "The conversation remains available for current work",

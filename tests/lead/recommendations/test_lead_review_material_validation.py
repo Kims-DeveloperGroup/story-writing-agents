@@ -66,7 +66,7 @@ class LeadReviewMaterialValidationTests(SpecialistRoutingRuntimeCase):
         changed_text = original + "New scene.\r\n"
         changed_candidate = replace(candidate, revision_digest="sha256:" + sha256(changed_text.encode()).hexdigest())
         self.assertNotEqual(review_key(scope, assignment, changed_candidate), key)
-        changed_scope = replace(scope, target_paths=(OUTLINE,))
+        changed_scope = replace(scope, target_paths=(*scope.target_paths, "core_documents/part_outlines.md"))
         self.assertNotEqual(review_key(changed_scope, assignment, candidate), key)
 
         budget = c.CollaborationBudget(

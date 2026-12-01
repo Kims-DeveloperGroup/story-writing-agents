@@ -147,7 +147,7 @@ class LeadDefaultBudgetRefusalTests(unittest.IsolatedAsyncioTestCase):
         retained = next(task for task in case.runtime.inspect_lead_collaboration(
             case.session_id, conversation_id).available_tasks if task.ref.task_id == scope.task_id)
         self.assertEqual(retained.ref.task_revision, scope.task_revision)
-        self.assertEqual(retained.ref, source_task.ref)
+        self.assertEqual(retained.ref, replace(source_task.ref, scope_event_id=request.request_event_id))
         self.assertTrue(set(source_task.submitted_call_ids).issubset(retained.submitted_call_ids))
         self.assertEqual(case.projection(conversation_id).artifact_objectives, objectives_before_offer)
         self.assertEqual(case.snapshots(), before_files)

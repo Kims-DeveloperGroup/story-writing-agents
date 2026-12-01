@@ -1164,7 +1164,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         def integrate(call, provider):
             return response(call, provider)
         queries = ("blocked bridge", "Departure establishes", "role is courier",
-                   "Close third person", "dialogue reveals seal")
+                   "Close third person", "dialogue reveals the seal")
 
         def search_during_preparation(call, _provider, *, query):
             outer, inner = offered_fixture_bindings(call, action_type="search_context", response_type=None, family=0)
