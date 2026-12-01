@@ -1,7 +1,7 @@
 {
   "max_sequential_wall_seconds": 18000,
   "max_shard_wall_seconds": 3600,
-  "max_test_source_lines": 161092,
+  "max_test_source_lines": 161174,
   "schema_version": 1,
   "subtest_caps": {
     "tests.agent_context.accounting.test_agent_context_accounting.AgentContextBoundaryTests.test_accounting_is_a_standard_library_leaf_and_facade_imports_only_it": 0,
