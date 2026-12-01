@@ -174,6 +174,8 @@ COLLABORATION_EVENT_EXPORTS = (
     'CollaborationLeadPublicResponsePayload',
 )
 
+COLLABORATION_OWNER_ONLY_EXPORTS = frozenset({"CollaborationLeadGroupTracePayload", "CollaborationBudgetPolicy"})
+
 COLLABORATION_VOCABULARY_EXPORTS = (
     'ArtifactObjectiveNextStep',
     'ArtifactObjectiveState',
@@ -187,6 +189,7 @@ COLLABORATION_VOCABULARY_EXPORTS = (
     'CollaborationAppendFailure',
     'CollaborationAppendStatus',
     'CollaborationAssignmentOutcomeKind',
+    'CollaborationBudgetPolicy',
     'CollaborationConfirmationDecision',
     'CollaborationDirection',
     'CollaborationEvidenceAcquisition',

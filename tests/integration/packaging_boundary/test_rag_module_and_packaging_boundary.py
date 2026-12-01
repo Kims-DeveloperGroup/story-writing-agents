@@ -415,8 +415,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 448)
-        self.assertEqual(len(edges), 2864)
+        self.assertEqual(len(modules), 449)
+        self.assertEqual(len(edges), 2894)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -1427,6 +1427,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 if source in ledger_owner_modules and target not in ledger_owner_modules
             },
             {
+                'story_writing_agents.agent_context.contracts.context_values',
                 'story_writing_agents.agent_context.accounting',
                 'story_writing_agents.agent_context.contracts.checkpoints',
                 'story_writing_agents.agent_context.contracts.planning_inputs',
@@ -1653,6 +1654,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
         self.assertIn("story_writing_agents.review_contracts", modules)
         self.assertEqual({target for source, target in edges if source == "story_writing_agents.review_contracts"}, set())
         self.assertEqual({source for source, target in edges if target == "story_writing_agents.review_contracts"}, {
+            "story_writing_agents.conversations.reducers.execution_batch_history",
             "story_writing_agents.conversations.payload_codec",
             "story_writing_agents.conversations.event_contracts.artifact_reviews",
             "story_writing_agents.conversations.event_contracts.lead_outcomes",
@@ -1709,6 +1711,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
 
         known_result_owner = "story_writing_agents.lead_execution.known_result_finalization"
         self.assertEqual({target for source, target in edges if source == known_result_owner}, {
+            "story_writing_agents.conversations.event_vocabulary",
+            "story_writing_agents.conversations.reducers.review_round_history",
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agents",
             "story_writing_agents.artifact_proposals",
@@ -1801,6 +1805,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
         })
         recommendation_requests_owner = "story_writing_agents.lead_preparation.recommendation_requests"
         self.assertEqual({target for source, target in edges if source == recommendation_requests_owner}, {
+            "story_writing_agents.conversations.event_vocabulary",
             "story_writing_agents.authoring_admission",
             "story_writing_agents.authoring_task_lifecycle",
             "story_writing_agents.conversations",
@@ -1932,6 +1937,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
 
         authoring_source_history_owner = 'story_writing_agents.lead_preparation.authoring_source_history'
         self.assertEqual({target for source, target in edges if source == authoring_source_history_owner}, {
+            'story_writing_agents.conversations.event_vocabulary',
             'story_writing_agents.authoring_admission',
             'story_writing_agents.conversations',
             'story_writing_agents.conversations.session_context',
@@ -1970,6 +1976,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
 
         current_proposal_authority_owner = 'story_writing_agents.lead_preparation.current_proposal_authority'
         self.assertEqual({target for source, target in edges if source == current_proposal_authority_owner}, {
+            'story_writing_agents.conversations.event_vocabulary',
             'story_writing_agents.agent_context.invocation.context_execution',
             'story_writing_agents.agents',
             'story_writing_agents.authoring_admission',

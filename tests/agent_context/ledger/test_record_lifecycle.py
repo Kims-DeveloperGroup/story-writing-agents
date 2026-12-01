@@ -25,7 +25,7 @@ class LedgerLifecycleTests(fixture_ledger_fixture.LedgerTestCase):
                 "delivery_mode", "bootstrap_reason",
                 "proposed_delta_depth", "mandatory_reference_count",
                 "planned_provider_thread_id", "reference_operation_id",
-                "projection_accounting",),
+                "projection_accounting", "execution_policy",),
             owner_record_values.ContextLedgerAttempt: ("plan",
                 "provider_calls", "outcome",
                 "started_at", "updated_at",

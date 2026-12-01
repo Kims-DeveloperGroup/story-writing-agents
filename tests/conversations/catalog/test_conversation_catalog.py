@@ -53,6 +53,7 @@ from tests.helpers import pristine_initialized_workspace
 from tests.collaboration_contract_fixture import (
     COLLABORATION_CONTEXT_EXPORTS,
     COLLABORATION_EVENT_EXPORTS,
+    COLLABORATION_OWNER_ONLY_EXPORTS,
     COLLABORATION_VOCABULARY_EXPORTS,
     CONVERSATION_FACADE_EXPORTS,
 )
@@ -114,7 +115,6 @@ _CATALOG_EXPORTS = {
 }
 _EVENT_EXPORTS = set(COLLABORATION_EVENT_EXPORTS)
 _VOCABULARY_EXPORTS = set(COLLABORATION_VOCABULARY_EXPORTS)
-_OWNER_ONLY_EVENT_EXPORTS = {"CollaborationLeadGroupTracePayload"}
 _CONTEXT_EXPORTS = set(COLLABORATION_CONTEXT_EXPORTS)
 _ROOT_CONVERSATION_EXPORTS = set(_V1_CONVERSATION_FACADE_EXPORTS).difference(
     {
@@ -864,13 +864,13 @@ class ConversationPackageBoundaryTests(unittest.TestCase):
             ),
             ((conversation_context_module, _CONTEXT_EXPORTS),),
         )
-        self.assertTrue(_OWNER_ONLY_EVENT_EXPORTS.isdisjoint(vars(conversations_module)))
+        self.assertTrue(COLLABORATION_OWNER_ONLY_EXPORTS.isdisjoint(vars(conversations_module)))
         for owner_group in owner_exports:
             with self.subTest(owner=owner_group[0][0].__name__):
                 for owner, expected in owner_group:
                     self.assertEqual(set(owner.__all__), expected)
                     self.assertEqual(len(owner.__all__), len(expected))
-                    for name in expected.difference(_OWNER_ONLY_EVENT_EXPORTS):
+                    for name in expected.difference(COLLABORATION_OWNER_ONLY_EXPORTS):
                         self.assertIs(
                             getattr(owner, name),
                             getattr(conversations_module, name),
@@ -1055,7 +1055,7 @@ class ConversationPackageBoundaryTests(unittest.TestCase):
                 *history_definitions.items(),
             ),
         }
-        public_names = set(_CONVERSATION_FACADE_EXPORTS) | _OWNER_ONLY_EVENT_EXPORTS
+        public_names = set(_CONVERSATION_FACADE_EXPORTS) | COLLABORATION_OWNER_ONLY_EXPORTS
 
         for family, owner_files in expected_by_file.items():
             prepared = []
