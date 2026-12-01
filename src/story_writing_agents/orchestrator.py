@@ -4439,17 +4439,6 @@ class StoryRuntime:
                         )
                     rejected_codes.add(facts.response_rejection_code)
                     trace_origin = ReplyTraceOrigin.RECOVERED
-                    reference_read = reference_operation.begin_invocation(
-                        agent_id=agent_id,
-                        phase=context_invocation_kind.value,
-                        round_number=round_number,
-                    )
-                    delegate = factory(reference_read)
-                    if inspect.isawaitable(delegate):
-                        raise BackendProtocolError(
-                            "bound context_provider() must be synchronous"
-                        )
-                    provider.renew_delegate(delegate)
                     decoded = None
                     if lead_factory is not None:
                         try:
@@ -4484,6 +4473,17 @@ class StoryRuntime:
                             },
                         },
                     )
+                    reference_read = reference_operation.begin_invocation(
+                        agent_id=agent_id,
+                        phase=context_invocation_kind.value,
+                        round_number=round_number,
+                    )
+                    delegate = factory(reference_read)
+                    if inspect.isawaitable(delegate):
+                        raise BackendProtocolError(
+                            "bound context_provider() must be synchronous"
+                        )
+                    provider.renew_delegate(delegate)
                     try:
                         result = await self.agent_context_service.invoke(
                             replace(
