@@ -1157,7 +1157,9 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
         draft_prefix = self.history(conversation)
         response = artifact_review_outcome(
             operations=[{"kind":"create", "suggested_path":path, "new_text":"Summons leads to a choice; the choice causes a consequence.\n"}],
-            evidence_status="incomplete", evidence_ids=lambda call,m, *, input_payload:[input_payload["core_document_statuses"][0]["evidence_id"]],
+            evidence_status="incomplete", evidence_ids=lambda call, _material, *, input_payload: [
+                next(fact.evidence_id for fact in call.contract.offers.core_status_facts
+                     if fact.locator == OUTLINE and fact.status.value == "present")],
             objective_intent=dict(action="start", target_paths={path: True}, next_step="prepare"),
             authoring_scope=lambda _: c.authoring_scope_to_dict(drafted.proposal.authoring_scope),
             authoring_assessment=asdict(_fixture_assessment(foundation_ids=("adopted_idea",))),)
