@@ -920,8 +920,8 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
         self.assertEqual(proposal.side_effects, (CollaborationSideEffect.PROVIDER_INVOCATION,))
         self.assertIn("cannot change writing artifacts", proposal.user_impact.lower())
         self.assertEqual(proposal.budget.physical_calls_spent, 2)
-        self.assertLessEqual(proposal.budget.physical_calls_spent + proposal.budget.max_additional_physical_calls,
-            proposal.budget.physical_call_limit)
+        self.assertIsNone(proposal.budget.physical_call_limit)
+        self.assertIsNone(proposal.budget.max_additional_physical_calls)
         self.assertEqual(tuple((item.agent_id for item in proposal.basis.agent_profiles)), (
             LEAD_ORCHESTRATOR, PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST))
         self.assertEqual(len(self.backend.reference_contexts), 1)

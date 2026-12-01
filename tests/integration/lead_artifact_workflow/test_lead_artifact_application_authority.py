@@ -823,7 +823,7 @@ class LeadArtifactApplicationTests(LeadOrchestrationTestCase):
         self.assertEqual(set(result.turn.proposal.participants), set(roles))
         proposal = result.turn.proposal
         self.assertEqual(set(proposal.authoring_scope.target_paths), set(current))
-        self.assertGreaterEqual(min(row.max_physical_calls for row in proposal.assignments), 3)
+        self.assertEqual(tuple(row.max_physical_calls for row in proposal.assignments), (None,) * len(roles))
         def search_paths(paths):
             def search(_call, _provider):
                 queries = [{"text": current[path].decode().strip().splitlines()[0],

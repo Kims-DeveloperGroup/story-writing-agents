@@ -438,7 +438,8 @@ class SpecialistExecutionAcceptanceTests(ExecutionInputFixture, runtime_setup.Le
         assert proposed.proposal is not None
         self.assertIs(proposed.proposal.step_kind, conversations.CollaborationStepKind.SPECIALIST_ADVISORY)
         self.assertEqual(len(proposed.proposal.assignments), 1)
-        self.assertEqual(proposed.proposal.budget.synthesis_max_physical_calls, 0)
+        self.assertIsNone(proposed.proposal.budget.synthesis_max_physical_calls)
+        self.assertIs(proposed.proposal.budget.synthesis_required, False)
         self.backend.enqueue_for(agents.PLOT_ARCHITECT, preparation_data.lead_specialist_outcome('concern',
             'The requested plot turn needs evidence.'))
         decision = await self.runtime.decide_lead_step(

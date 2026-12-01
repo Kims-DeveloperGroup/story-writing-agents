@@ -974,7 +974,7 @@ def project_specialist_results(
             raise ValueError("specialist reply identity is inconsistent")
 
         result_items: list[Section | Field | Notice | Message | Record | ListView] = [
-            Field("Round", str(durable_assignment.round)),
+        *((Field("Round", str(durable_assignment.round)),) if durable_assignment.round is not None else ()),
             Field(
                 "Mode",
                 (
@@ -1184,11 +1184,11 @@ def _payload_items(
             Notice("A fresh proposal and Confirm remain required; no old drafting proof or budget is reused.", label="authority"))
     if type(payload) is CollaborationPremiseFreshWorkAdmissionPayload:
         admission = payload.admission
-        return (Field("Fresh-work front cap", str(admission.front_physical_call_limit)),
+        return (Field("Recorded legacy front cap", str(admission.front_physical_call_limit)),
             Field("Exact USER origin", admission.source_user_event_id), Field("Invocation", admission.provider_invocation_id),
             Field("Prior admission cost head", "none" if admission.prior_admission_ref is None else admission.prior_admission_ref.event_id),
             Field("Prior analysis cost head", "none" if admission.prior_analysis_report_ref is None else admission.prior_analysis_report_ref.report_event_id),
-            Notice("Original, READ, recovery and correction submissions share this cap. The receipt grants no execution authority and refunds no prior calls.", label="costs"))
+            Notice("This receipt records call attribution. Original, READ, recovery and correction submissions share the cap for legacy executions.", label="costs"))
     if type(payload) is CollaborationLeadExplorationRequestPayload:
         return (Field("Interaction mode", "exploration"), Notice("Explicit user-selected one-turn exploration.", label="Exploration (provisional)"))
     if type(payload) is CollaborationLeadExplorationResultPayload:
@@ -1653,7 +1653,7 @@ def _proposal_items(
             item.assignment_id,
             title=item.specialist_id,
             fields=(
-                Field("Round", str(item.round)),
+                *((Field("Round", str(item.round)),) if item.round is not None else ()),
                 Field("Mode", "legacy" if item.mode is None else item.mode.value),
                 *( () if item.review_basis is None else (
                     Field("Review candidates", _joined(item.review_basis.candidate_input_ids)),
@@ -1700,9 +1700,9 @@ def _proposal_items(
         ListView("Assignments", assignments),
         ListView("Required sources", sources),
         Section(
-            "Bounded cost",
+                "Cost and review" if budget.physical_call_limit is None else "Bounded cost",
             (
-                Field("Round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),
+                    *((Field("Round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),) if budget.rounds_added else ()),
                 Field("Calls already spent", str(budget.physical_calls_spent)),
                 Field("Maximum additional calls", "Uncapped" if budget.max_additional_physical_calls is None else str(budget.max_additional_physical_calls)),
                 Field("Physical call limit", "Uncapped" if budget.physical_call_limit is None else str(budget.physical_call_limit)),
@@ -1721,7 +1721,7 @@ def _assignment_items(assignment: CollaborationAssignment) -> tuple[Field | Noti
             Field("Review candidates", _joined(assignment.review_basis.candidate_input_ids)),
             Field("Review criteria", assignment.review_basis.criteria),
         )),
-        Field("Round", str(assignment.round)),
+        *((Field("Round", str(assignment.round)),) if assignment.round is not None else ()),
         Field("Inputs", _joined(assignment.input_ids)),
         Field("Maximum provider calls", "Uncapped" if assignment.max_physical_calls is None else str(assignment.max_physical_calls)),
         Notice(assignment.instruction, label="instruction"),
@@ -1754,10 +1754,11 @@ def _confirmation_summary(
                     )
                 ),
             ),
-            Field("Bounded round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),
+            *((Field("Bounded round", f"{budget.rounds_spent + 1}/{budget.round_limit}"),) if budget.rounds_added else ()),
             Field(
                 "Bounded provider calls",
-                f"{budget.max_additional_physical_calls} additional; {budget.physical_call_limit} total limit",
+                "Uncapped" if budget.physical_call_limit is None
+                else f"{budget.max_additional_physical_calls} additional; {budget.physical_call_limit} total limit",
             ),
             Field("Side effects", _values(proposal.side_effects)),
             Field("User impact", proposal.user_impact),

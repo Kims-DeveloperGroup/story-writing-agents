@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from unittest import mock
 from story_writing_agents import StoryRuntime, agents, conversations
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.conversation_storage import ConversationStorageServices
 from story_writing_agents.runtime_resources import collaboration_event_journal as event_journal
 from story_writing_agents.workspace.session_artifact_binding import SessionArtifactBinding
@@ -134,13 +135,17 @@ class CollaborationResultPublicationTests(runtime_setup.LeadOrchestrationTestCas
     ) -> None:
         conversation_id = self.conversation("Three-way parallel consultation")
         proposed = await _three_way_proposal_fixture(self, conversation_id)
-        self.assertEqual(tuple((item.max_physical_calls for item in proposed.proposal.assignments)), (3, 3, 3))
-        self.assertEqual(proposed.proposal.budget.synthesis_max_physical_calls, 1)
         self.assertEqual(
-            sum(item.max_physical_calls for item in proposed.proposal.assignments)
-            + proposed.proposal.budget.synthesis_max_physical_calls
-            + proposed.proposal.budget.physical_calls_spent,
-            12, )
+            tuple(item.max_physical_calls for item in proposed.proposal.assignments), (None, None, None)
+        )
+        budget = proposed.proposal.budget
+        self.assertIs(budget.budget_policy, CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY)
+        self.assertTrue(budget.requires_synthesis)
+        self.assertIsNone(budget.physical_call_limit)
+        self.assertIsNone(budget.max_additional_physical_calls)
+        self.assertIsNone(budget.synthesis_max_physical_calls)
+        submitted = preparation_data.submitted_calls(self.history(conversation_id))
+        self.assertEqual(budget.physical_calls_spent, len(submitted))
         entered = 0
         all_entered = asyncio.Event()
         release = asyncio.Event()
