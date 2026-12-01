@@ -32,6 +32,7 @@ from ..conversations import CollaborationStepStatePayload
 from ..conversations import LeadRecommendationActionKind
 from ..conversations import LeadRecommendationRequestPayload
 from ..conversations import LeadRecommendedAction
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 from ..conversations import is_new_task_recommendation_source
 from ..conversations.events import CollaborationSharedPremise
 from ..conversations.events import authoring_capture_identity
@@ -78,7 +79,7 @@ class RecommendationRequestPolicyResult:
     source_attempt: str | None
     lineage_spent: int
     inherited_capture: tuple[CollaborationSharedPremise, ...]
-    preparation_cap: int
+    preparation_cap: int | None
 
 
 def prepare_recommendation_request_policy(
@@ -93,7 +94,11 @@ def prepare_recommendation_request_policy(
     preview_replies: tuple[CollaborationSpecialistReplyPayload, ...],
     read_collaboration_events: Callable[[str, str], tuple[CollaborationEventV2, ...]],
     read_session_authoring_events: Callable[[str], tuple[CollaborationEvent, ...]],
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
 ) -> RecommendationRequestPolicyResult:
+    if type(budget_policy) is not CollaborationBudgetPolicy:
+        raise TypeError("recommendation requires an exact budget policy")
+    legacy_budget = budget_policy is CollaborationBudgetPolicy.LEGACY
     objective = next((item for item in projection.artifact_objectives
                       if item.facts.objective_id == action.objective_id), None)
     if action.objective_id is not None and (
@@ -366,7 +371,7 @@ def prepare_recommendation_request_policy(
             ) from None
     remaining = COLLABORATION_PHYSICAL_CALL_LIMIT - projection.physical_calls_spent
     mandatory = 1
-    if remaining < mandatory:
+    if legacy_budget and remaining < mandatory:
         raise validation_failure(
             reply_contract_values.LeadOutcomeValidationError(
                 'recommended preparation cannot fit its source-lineage budget',
@@ -435,21 +440,22 @@ def prepare_recommendation_request_policy(
         )
     remaining = COLLABORATION_PHYSICAL_CALL_LIMIT - lineage_spent
     inherited_capture = ()
-    preparation_cap = min(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT, remaining)
+    preparation_cap = min(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT, remaining) if legacy_budget else None
     if scope.schema_version == 3:
         if fresh_consultation:
-            read = int(authoring_authority.has_present_references(selected_inputs))
-            draft_floor = (len(action.specialist_ids) + 1) * (1 + read)
-            floor = authoring_authority.future_authoring_floor(scope, selected_inputs) + draft_floor
-            if remaining < floor + 1 + read:
-                raise reply_contract_values.LeadOutcomeValidationError(
-                    "fresh drafting preparation and full review are infeasible; clarify and freshly propose"
-                )
-            preparation_cap = min(preparation_cap, remaining - floor)
+            if preparation_cap is not None:
+                read = int(authoring_authority.has_present_references(selected_inputs))
+                draft_floor = (len(action.specialist_ids) + 1) * (1 + read)
+                floor = authoring_authority.future_authoring_floor(scope, selected_inputs) + draft_floor
+                if remaining < floor + 1 + read:
+                    raise reply_contract_values.LeadOutcomeValidationError(
+                        "fresh drafting preparation and full review are infeasible; clarify and freshly propose"
+                    )
+                preparation_cap = min(preparation_cap, remaining - floor)
         elif scope.activity in {AuthoringActivity.DRAFT, AuthoringActivity.REVISE}:
             if action.kind is not LeadRecommendationActionKind.PREPARE_ARTIFACT or source_proposal is None or source_attempt is None:
                 raise reply_contract_values.LeadOutcomeValidationError("v3 authoring requires completed draft synthesis and artifact preparation; clarify or freshly propose")
-            if source_rounds != 1 or source_proposal.authoring_scope is None:
+            if (legacy_budget and source_rounds != 1) or source_proposal.authoring_scope is None:
                 raise reply_contract_values.LeadOutcomeValidationError("final review cannot reset rounds or add round three; clarify or freshly propose")
             authoring_authority.validate_draft_provenance(scope, read_session_authoring_events(source.session_id),
                 pending_attempt_id=source_attempt if preview else None,
@@ -457,11 +463,12 @@ def prepare_recommendation_request_policy(
             inherited_capture = proposal_basis_values.remap_shared_premises(source_proposal.basis, selected_inputs)
             if authoring_capture_identity(scope, source_proposal.basis) != authoring_capture_identity(source_proposal.authoring_scope, source_proposal.basis):
                 raise reply_contract_values.LeadOutcomeValidationError("preparation cannot change the confirmed authoring task")
-            floor = authoring_authority.final_review_floor(scope, selected_inputs, preparation=False)
-            minimum_preparation = 1 + int(authoring_authority.has_present_references(selected_inputs))
-            if remaining < floor + minimum_preparation:
-                raise reply_contract_values.LeadOutcomeValidationError("declared preparation and full final review are infeasible; clarify or freshly propose")
-            preparation_cap = min(preparation_cap, remaining - floor)
+            if preparation_cap is not None:
+                floor = authoring_authority.final_review_floor(scope, selected_inputs, preparation=False)
+                minimum_preparation = 1 + int(authoring_authority.has_present_references(selected_inputs))
+                if remaining < floor + minimum_preparation:
+                    raise reply_contract_values.LeadOutcomeValidationError("declared preparation and full final review are infeasible; clarify or freshly propose")
+                preparation_cap = min(preparation_cap, remaining - floor)
         elif source_proposal is not None and source_proposal.basis.schema_version == 2:
             inherited_capture = proposal_basis_values.remap_shared_premises(source_proposal.basis, selected_inputs)
     return RecommendationRequestPolicyResult(
@@ -493,6 +500,7 @@ def recommendation_basis(
     shared_premises: tuple[CollaborationSharedPremise, ...],
     editorial_refs: tuple[EditorialRecordRef, ...],
     editorial_context_digest: str | None,
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
 ) -> CollaborationProposalBasis:
     return CollaborationProposalBasis(
         core_document_readiness=core_document_readiness,
@@ -501,7 +509,8 @@ def recommendation_basis(
         route_fingerprint=route_fingerprint,
         agent_profiles=agent_profiles,
         context_policy_fingerprint=context_policy_fingerprint,
-        budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(authoring_scope),
+        budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(
+            authoring_scope, budget_policy=budget_policy),
         inputs=inputs, evidence=evidence,
         schema_version=2 if authoring_scope is not None and authoring_scope.schema_version == 3 else 1,
         shared_premises=shared_premises,

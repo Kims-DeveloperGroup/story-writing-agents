@@ -219,12 +219,21 @@ def proposal_disclosure(proposal: CollaborationProposal, message: str) -> str:
         "writing_task_scope": authoring_scope_to_dict(scope),
         "final_reviewers": list(required_authoring_specialists(scope)),
         "shared_premises": shared_premises_to_dict(proposal.basis.shared_premises),
-        "rounds_spent": proposal.budget.rounds_spent,
         "physical_calls_spent": proposal.budget.physical_calls_spent,
-        "max_additional_physical_calls": proposal.budget.max_additional_physical_calls,
-        "reserved_preparation_and_final_review_calls": authoring_authority.future_authoring_floor(scope, proposal.basis.inputs),
     }
-    return message + "\n\nProposed responsibilities, immutable premises and bounded cost: " + json.dumps(
+    if proposal.budget.physical_call_limit is not None:
+        disclosure.update(
+            rounds_spent=proposal.budget.rounds_spent,
+            max_additional_physical_calls=proposal.budget.max_additional_physical_calls,
+            reserved_preparation_and_final_review_calls=authoring_authority.future_authoring_floor(scope, proposal.basis.inputs),
+        )
+        heading = "Proposed responsibilities, immutable premises and bounded cost:"
+    else:
+        if proposal.budget.review_key is not None:
+            disclosure["review_round"] = proposal.budget.rounds_spent + 1
+            disclosure["review_round_limit"] = proposal.budget.round_limit
+        heading = "Proposed responsibilities, immutable premises and recorded call usage:"
+    return message + "\n\n" + heading + "\n" + json.dumps(
         project_agent_task_metadata(disclosure), ensure_ascii=False, sort_keys=True,
     )
 

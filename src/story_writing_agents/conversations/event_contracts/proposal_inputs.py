@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ...agents import (
     LEAD_ORCHESTRATOR,
@@ -55,6 +55,7 @@ from ..event_vocabulary import (
     COLLABORATION_PHYSICAL_CALL_LIMIT,
     COLLABORATION_ROUND_LIMIT,
     CollaborationActorKind,
+    CollaborationBudgetPolicy,
     CollaborationInputKind,
     CollaborationInputState,
 )
@@ -133,52 +134,66 @@ class CollaborationAgentProfile:
 
 @dataclass(frozen=True, slots=True)
 class CollaborationAssignment:
-    """One complete visible and independently budgeted specialist assignment."""
+    """One complete visible specialist assignment under its disclosed policy."""
 
     assignment_id: str
     specialist_id: str
-    round: int
+    round: int | None
     instruction: str
     input_ids: tuple[str, ...]
-    max_physical_calls: int
+    max_physical_calls: int | None
     mode: SpecialistAssignmentMode | None = None
     review_basis: ReviewBasis | None = None
+    budget_policy: CollaborationBudgetPolicy = field(default=CollaborationBudgetPolicy.LEGACY, kw_only=True)
 
     def __post_init__(self) -> None:
         _validate_identifier(self.assignment_id, label="assignment ID")
         if self.specialist_id not in SPECIALIST_IDS:
             raise ValueError("assignment specialist ID must be canonical")
-        _validate_positive_integer(self.round, label="assignment round")
-        if self.round > COLLABORATION_ROUND_LIMIT:
-            raise ValueError("assignment round exceeds the collaboration limit")
+        _require_enum(self.budget_policy, CollaborationBudgetPolicy, "assignment budget policy")
+        if self.budget_policy is CollaborationBudgetPolicy.LEGACY or self.mode is SpecialistAssignmentMode.REVIEW:
+            _validate_positive_integer(self.round, label="assignment round")
+            if self.round > COLLABORATION_ROUND_LIMIT:
+                raise ValueError("assignment round exceeds the collaboration limit")
+        elif self.round is not None:
+            raise ValueError("non-review assignment cannot consume a review round")
         _validate_visible_text(self.instruction, label="assignment instruction")
         if type(self.input_ids) is not tuple:
             raise TypeError("assignment input IDs must be an exact tuple")
         for input_index, input_id in enumerate(self.input_ids):
             _validate_identifier(input_id, label="assignment input ID")
         _require_unique(self.input_ids, label="assignment input IDs")
-        _validate_positive_integer(
-            self.max_physical_calls,
-            label="assignment maximum physical calls",
-        )
+        if self.budget_policy is CollaborationBudgetPolicy.LEGACY:
+            _validate_positive_integer(self.max_physical_calls, label="assignment maximum physical calls")
+        elif self.max_physical_calls is not None:
+            raise ValueError("current specialist assignment cannot reserve physical calls")
         validate_assignment_routing(self.mode, self.input_ids, self.review_basis)
 
 
 @dataclass(frozen=True, slots=True)
 class CollaborationBudget:
-    """Whole-lineage and whole-next-step physical provider-call reservation."""
+    """Legacy call reservations or current exact specialist review-round accounting."""
 
     round_limit: int
-    physical_call_limit: int
+    physical_call_limit: int | None
     rounds_spent: int
     rounds_added: int
     physical_calls_spent: int
-    max_additional_physical_calls: int
-    synthesis_max_physical_calls: int
+    max_additional_physical_calls: int | None
+    synthesis_max_physical_calls: int | None
+    budget_policy: CollaborationBudgetPolicy = field(default=CollaborationBudgetPolicy.LEGACY, kw_only=True)
+    synthesis_required: bool | None = field(default=None, kw_only=True)
+    review_key: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        _require_enum(self.budget_policy, CollaborationBudgetPolicy, "collaboration budget policy")
         if self.round_limit != COLLABORATION_ROUND_LIMIT:
             raise ValueError("collaboration round limit must be exactly two")
+        if self.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            self._validate_review_budget()
+            return
+        if self.synthesis_required is not None or self.review_key is not None:
+            raise ValueError("legacy collaboration budget cannot carry current review fields")
         if self.physical_call_limit != COLLABORATION_PHYSICAL_CALL_LIMIT:
             raise ValueError("collaboration physical-call limit must be exactly twelve")
         _validate_non_negative_integer(self.rounds_spent, label="rounds spent")
@@ -203,6 +218,31 @@ class CollaborationBudget:
             > self.physical_call_limit
         ):
             raise ValueError("collaboration proposal would exceed the call limit")
+
+    def _validate_review_budget(self) -> None:
+        if any(value is not None for value in (
+            self.physical_call_limit, self.max_additional_physical_calls, self.synthesis_max_physical_calls,
+        )):
+            raise ValueError("current collaboration budget cannot reserve physical calls")
+        if type(self.synthesis_required) is not bool:
+            raise ValueError("current collaboration budget must disclose whether it includes synthesis")
+        _validate_non_negative_integer(self.physical_calls_spent, label="physical calls spent")
+        _validate_non_negative_integer(self.rounds_spent, label="review rounds spent")
+        if type(self.rounds_added) is not int or self.rounds_added not in {0, 1}:
+            raise ValueError("current collaboration budget can add at most one review round")
+        if self.rounds_added == 1:
+            _validate_digest(self.review_key, label="specialist review key")
+            if self.rounds_spent + self.rounds_added > self.round_limit:
+                raise ValueError("collaboration proposal would exceed the review round limit")
+        elif self.review_key is not None or self.rounds_spent != 0:
+            raise ValueError("non-review collaboration budget cannot disclose a review key or spent rounds")
+
+    @property
+    def requires_synthesis(self) -> bool:
+        """Report the disclosed synthesis work independently of any call allocation."""
+        if self.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            return self.synthesis_required is True
+        return self.synthesis_max_physical_calls > 0
 
 
 def _decode_contribution(value: object) -> AuthoringContribution:
@@ -376,7 +416,7 @@ def profile_value(profile: CollaborationAgentProfile) -> dict[str, object]:
 
 
 def assignment_value(assignment: CollaborationAssignment) -> dict[str, object]:
-    return {
+    value = {
         "assignment_id": assignment.assignment_id,
         "input_ids": list(assignment.input_ids),
         "instruction": assignment.instruction,
@@ -385,6 +425,9 @@ def assignment_value(assignment: CollaborationAssignment) -> dict[str, object]:
         "specialist_id": assignment.specialist_id,
         **assignment_routing_value(assignment.mode, assignment.review_basis),
     }
+    if assignment.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        value["budget_policy"] = assignment.budget_policy.value
+    return value
 
 
 def assignment_routing_value(
@@ -406,7 +449,7 @@ def authoring_scope_fields(scope: AuthoringScope | None) -> dict[str, object]:
 
 
 def budget_value(budget: CollaborationBudget) -> dict[str, object]:
-    return {
+    value: dict[str, object] = {
         "max_additional_physical_calls": budget.max_additional_physical_calls,
         "physical_call_limit": budget.physical_call_limit,
         "physical_calls_spent": budget.physical_calls_spent,
@@ -415,6 +458,23 @@ def budget_value(budget: CollaborationBudget) -> dict[str, object]:
         "rounds_spent": budget.rounds_spent,
         "synthesis_max_physical_calls": budget.synthesis_max_physical_calls,
     }
+    if budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        value.update(
+            budget_policy=budget.budget_policy.value,
+            review_key=budget.review_key,
+            synthesis_required=budget.synthesis_required,
+        )
+    return value
+
+
+def decode_budget_policy(item: dict[str, object]) -> CollaborationBudgetPolicy:
+    """Decode the optional marker without admitting a second spelling of legacy."""
+    if "budget_policy" not in item:
+        return CollaborationBudgetPolicy.LEGACY
+    policy = _enum(CollaborationBudgetPolicy, item["budget_policy"], label="budget policy")
+    if policy is CollaborationBudgetPolicy.LEGACY:
+        raise ValueError("legacy budget policy marker must be omitted")
+    return policy
 
 
 def decode_actor(value: object) -> CollaborationActor:
@@ -470,39 +530,40 @@ def decode_profile(value: object) -> CollaborationAgentProfile:
 
 
 def decode_assignment(value: object) -> CollaborationAssignment:
+    required = {
+        "assignment_id", "input_ids", "instruction", "max_physical_calls", "round", "specialist_id",
+    }
+    if type(value) is dict and "budget_policy" in value:
+        required.add("budget_policy")
     item = _object_with_extension(
         value,
-        {
-            "assignment_id",
-            "input_ids",
-            "instruction",
-            "max_physical_calls",
-            "round",
-            "specialist_id",
-        },
+        required,
         {"mode", "review_basis"},
         label="collaboration assignment",
     )
+    budget_policy = decode_budget_policy(item)
+    decode_limit = _integer if budget_policy is CollaborationBudgetPolicy.LEGACY else _optional_integer
     return CollaborationAssignment(
         assignment_id=_string(item["assignment_id"], label="assignment ID"),
         specialist_id=_string(item["specialist_id"], label="specialist ID"),
-        round=_integer(item["round"], label="assignment round"),
+        round=decode_limit(item["round"], label="assignment round"),
         instruction=_string(item["instruction"], label="assignment instruction"),
         input_ids=tuple(
             _string(input_id, label="assignment input ID")
             for input_id in _array(item["input_ids"], label="assignment input IDs")
         ),
-        max_physical_calls=_integer(
+        max_physical_calls=decode_limit(
             item["max_physical_calls"],
             label="assignment maximum physical calls",
         ),
         mode=decode_assignment_mode(item),
         review_basis=decode_assignment_review_basis(item),
+        budget_policy=budget_policy,
     )
 
 
 def decode_budget(value: object) -> CollaborationBudget:
-    item = _object(
+    item = _object_with_extension(
         value,
         {
             "max_additional_physical_calls",
@@ -513,11 +574,14 @@ def decode_budget(value: object) -> CollaborationBudget:
             "rounds_spent",
             "synthesis_max_physical_calls",
         },
+        {"budget_policy", "review_key", "synthesis_required"},
         label="collaboration budget",
     )
+    budget_policy = decode_budget_policy(item)
+    decode_limit = _integer if budget_policy is CollaborationBudgetPolicy.LEGACY else _optional_integer
     return CollaborationBudget(
         round_limit=_integer(item["round_limit"], label="round limit"),
-        physical_call_limit=_integer(
+        physical_call_limit=decode_limit(
             item["physical_call_limit"],
             label="physical-call limit",
         ),
@@ -527,14 +591,17 @@ def decode_budget(value: object) -> CollaborationBudget:
             item["physical_calls_spent"],
             label="physical calls spent",
         ),
-        max_additional_physical_calls=_integer(
+        max_additional_physical_calls=decode_limit(
             item["max_additional_physical_calls"],
             label="maximum additional calls",
         ),
-        synthesis_max_physical_calls=_integer(
+        synthesis_max_physical_calls=decode_limit(
             item["synthesis_max_physical_calls"],
             label="synthesis maximum calls",
         ),
+        budget_policy=budget_policy,
+        synthesis_required=item.get("synthesis_required"),
+        review_key=_optional_string(item.get("review_key"), label="specialist review key"),
     )
 
 

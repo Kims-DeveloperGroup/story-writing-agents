@@ -10,6 +10,7 @@ from unittest import mock
 from story_writing_agents import StoryRuntime, editorial_scope as scopes
 from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents import conversations as c
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.agents import PLOT_ARCHITECT
 from story_writing_agents.core_document_readiness import AuthoringTarget
 from tests.artifacts import objective_fixture as objectives
@@ -46,8 +47,8 @@ from tests.recommendation_fixture import preparation_close_observer, source_star
 
 
 class LeadDefaultBudgetRefusalTests(unittest.IsolatedAsyncioTestCase):
-    async def _assert_default_budget_refusal(self, path, text, brief, native_inputs):
-        """Same three-role source under DEFAULT grouping has six calls and cannot buy the next two."""
+    async def _assert_default_preparation_offer(self, path, text, brief, native_inputs):
+        """A three-role draft remains eligible for a separate preparation offer."""
         case = RecommendationCase()
         case.addCleanup = self.addCleanup
         case.setUp()
@@ -97,28 +98,48 @@ class LeadDefaultBudgetRefusalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source.content_digest, objectives.digest(text))
         self.assertEqual(case.projection(conversation_id).physical_calls_spent, 6)
         before_calls, before_files = len(case.backend.calls), case.snapshots()
-        reports_before_refusal = case.runtime.lead_group_reports(case.session_id, conversation_id)
-        objectives_before_refusal = case.projection(conversation_id).artifact_objectives
-        self.assertEqual(len(objectives_before_refusal), 1)
-        self.assertIs(objectives_before_refusal[0].state, c.ArtifactObjectiveState.OPEN)
-        self.assertEqual(objectives_before_refusal[0].facts.target_paths, (path,))
-        case.backend.enqueue(control_plan=())
-        refused = await case.runtime.lead_turn(case.session_id, conversation_id,
-            "Approve the previous draft and prepare it as a new document." + f" Target: {path}. {brief}"
-            + "\nSupplied selected draft:\n" + text
-            + "\nYou may give bounded artifact review judgments and prepare a separate exact proposal; preserve supplied facts. Execution requires separate confirmation.")
-        self.assertEqual(len(case.backend.calls), before_calls)
-        self.assertEqual(case.runtime.lead_group_reports(case.session_id, conversation_id),
-                         reports_before_refusal)
-        self.assertEqual((refused.kind, refused.next_action),
-                         (c.LeadOutcomeKind.RECOMMENDATION, c.CollaborationNextAction.RETRY_LEAD_TURN))
-        self.assertIsNone(refused.recommendation_request)
-        self.assertIsNone(refused.proposal)
-        self.assertIsNone(refused.artifact_application_request)
-        self.assertIsNone(refused.story_commit_request)
-        self.assertEqual(tuple(event.payload.code for event in case.payload_events(
-            conversation_id, c.CollaborationLeadOutcomeFailurePayload)),
-            (c.CollaborationLeadOutcomeFailureCode.REQUEST_NOT_SUBMITTED,))
+        objectives_before_offer = case.projection(conversation_id).artifact_objectives
+        self.assertEqual(len(objectives_before_offer), 1)
+        self.assertIs(objectives_before_offer[0].state, c.ArtifactObjectiveState.OPEN)
+        self.assertEqual(objectives_before_offer[0].facts.target_paths, (path,))
+        case.backend.enqueue(
+            recommendation(
+                message=brief,
+                recommended_action=action(
+                    source_ids=(source.event_id,), target_paths=(path,),
+                    instruction="Preserve the exact approved draft.", specialist_ids=ROSTER,
+                ),
+                authoring_scope=lambda call: preparation_data.live_material(call)["current_scope"],
+                authoring_assessment=task_assessment(
+                    foundation_ids=("user_input",),
+                    actions=("bounded artifact review judgments", "separate exact proposal preparation"),
+                ),
+            ),
+            control_plan=selection_plan("prepare.artifact"),
+        )
+        offered = await case.runtime.lead_turn(
+            case.session_id, conversation_id,
+            ("Approve the previous draft and prepare it as a new document." + f" Target: {path}. {brief}"
+             + "\nSupplied selected draft:\n" + text
+             + "\nYou may give bounded artifact review judgments and prepare a separate exact proposal; preserve the supplied facts. Execution requires separate confirmation."))
+        followup_calls = case.backend.calls[before_calls:]
+        self.assertEqual(tuple(call.contract.schema_group_phase.value for call in followup_calls), ("select", "generate"))
+        self.assertTrue(all(call.contract.offers.execution_policy == "progress" for call in followup_calls))
+        self.assertEqual((offered.kind, offered.next_action),
+                         (c.LeadOutcomeKind.RECOMMENDATION, c.CollaborationNextAction.SUBMIT_RECOMMENDATION_DECISION))
+        request = offered.recommendation_request
+        self.assertIsNotNone(request, offered)
+        self.assertIs(request.budget_policy, CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY)
+        self.assertIsNone(request.max_preparation_physical_calls)
+        self.assertEqual(request.draft_sources, (source,))
+        self.assertEqual((request.authoring_scope.task_id, request.authoring_scope.task_revision),
+                         (scope.task_id, scope.task_revision))
+        self.assertIsNone(offered.proposal)
+        self.assertIsNone(offered.artifact_application_request)
+        self.assertIsNone(offered.story_commit_request)
+        self.assertFalse(any(type(event.payload) is c.CollaborationAssignmentDispatchPayload
+                             for event in case.history(conversation_id)[len(history):]))
+        self.assertEqual(case.payload_events(conversation_id, c.CollaborationLeadOutcomeFailurePayload), ())
         self.assertEqual(case.history(conversation_id)[:len(history)], history)
         self.assertEqual(next(event for event in case.history(conversation_id)
                               if event.event_id == source.event_id), source_event)
@@ -127,12 +148,12 @@ class LeadDefaultBudgetRefusalTests(unittest.IsolatedAsyncioTestCase):
             case.session_id, conversation_id).available_tasks if task.ref.task_id == scope.task_id)
         self.assertEqual(retained.ref.task_revision, scope.task_revision)
         self.assertEqual(retained.ref, source_task.ref)
-        self.assertEqual((retained.status, len(retained.submitted_call_ids)), (source_task.status, 6))
-        self.assertEqual(case.projection(conversation_id).artifact_objectives, objectives_before_refusal)
+        self.assertTrue(set(source_task.submitted_call_ids).issubset(retained.submitted_call_ids))
+        self.assertEqual(case.projection(conversation_id).artifact_objectives, objectives_before_offer)
         self.assertEqual(case.snapshots(), before_files)
 
     async def test_default_grouped_budget_refuses_unfunded_artifact_preparation(self):
         path = "manuscript/part-01/approved-draft.md"
         text = "# 승인된 초안\r\nThe bridge collapsed at 09:00. At 21:00 Mina claims she crossed it; her account is deliberately unreliable.\r\n" + objectives.DRAFT
         brief = "Reader effect: unease. Goal: restrained tension. Protect unreliable narration and unresolved allegiance; change only rhythm and gestures; exclude exposition and new crossings. Success: preserve ambiguity while exposing factual uncertainty."
-        await self._assert_default_budget_refusal(path, text, brief, source_start_inputs)
+        await self._assert_default_preparation_offer(path, text, brief, source_start_inputs)

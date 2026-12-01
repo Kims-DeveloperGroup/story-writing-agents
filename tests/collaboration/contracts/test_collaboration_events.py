@@ -468,6 +468,7 @@ class CollaborationValueContractTests(unittest.TestCase):
                     "max_physical_calls",
                     "mode",
                     "review_basis",
+                    "budget_policy",
                 ),
             ),
             (
@@ -480,6 +481,9 @@ class CollaborationValueContractTests(unittest.TestCase):
                     "physical_calls_spent",
                     "max_additional_physical_calls",
                     "synthesis_max_physical_calls",
+                    "budget_policy",
+                    "synthesis_required",
+                    "review_key",
                 ),
             ),
             (
@@ -590,7 +594,7 @@ class CollaborationValueContractTests(unittest.TestCase):
             (
                 provider_call,
                 ('invocation_id', 'call_id', 'ordinal', 'role', 'invocation_kind', 'call_kind', 'state',
-                 'validation_details', 'document_node', 'document_goal', 'document_budget_task_id', 'usage', 'accounting'),
+                 'validation_details', 'document_node', 'document_goal', 'document_budget_task_id', 'usage', 'accounting', 'budget_policy'),
             ),
         )
         for value, expected_fields in values_and_fields:

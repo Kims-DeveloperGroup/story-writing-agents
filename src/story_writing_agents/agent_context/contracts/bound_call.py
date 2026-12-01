@@ -71,6 +71,7 @@ from .action_schema import (
 )
 from .call_offers import ContextCallOffers
 from .context_values import canonical_bytes
+from .errors import ContextExecutionErrorCode, ContextExecutionErrorDetail, execution_error
 from abc import (
     ABC,
     abstractmethod,
@@ -282,10 +283,10 @@ class BoundCallFactory(ABC):
                                       prepared_compilation=prepared_compilation)
 
     def repair_lineage(self, failure: BaseException) -> BoundCallLineage:
-        contract, _ = _bound_call_failure(failure)
+        contract, rejection = _bound_call_failure(failure)
         if contract.factory is not self:
             raise ValueError("repair belongs to another frozen logical owner")
-        return contract.repair_lineage()
+        return contract.repair_lineage(rejection)
 
     def corrective_input(self, failure: BaseException) -> str:
         contract, rejection = _bound_call_failure(failure)
@@ -304,12 +305,21 @@ class BoundCallFactory(ABC):
 class BoundCallLineage:
     origin: BoundCallContract = field(repr=False, compare=False)
     kind: str
+    rejection_basis: tuple[str, tuple[str, ...]] | None = field(repr=False)
 
-    def __init__(self, origin: BoundCallContract, kind: str, *, seal=None):
+    def __init__(
+        self,
+        origin: BoundCallContract,
+        kind: str,
+        *,
+        rejection_basis: tuple[str, tuple[str, ...]] | None = None,
+        seal=None,
+    ):
         if seal is not _CALL_PROOF_SEAL or type(origin) is not BoundCallContract or kind not in {"repair", "replay"}:
             raise TypeError("lineage is issued only by the frozen current call")
         object.__setattr__(self, "origin", origin)
         object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "rejection_basis", rejection_basis)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -445,7 +455,8 @@ class BoundCallContract:
             object.__setattr__(self, "request_basis", origin.request_basis)
             object.__setattr__(self, "group_workflow", origin.group_workflow)
             object.__setattr__(self, "prepared_compilation", origin.prepared_compilation)
-            if self.offers.scope != origin.offers.scope or self.offers.call_id == origin.offers.call_id:
+            if (self.offers.scope != origin.offers.scope or self.offers.call_id == origin.offers.call_id
+                    or self.offers.execution_policy != origin.offers.execution_policy):
                 raise ValueError("retained lineage requires same scope and a new physical call")
             eligible = origin.eligibility_offers
             if self.lineage.kind == "repair":
@@ -768,6 +779,7 @@ class BoundCallContract:
             if (current.phase != self.schema_group_phase.value or current.call_id != self.offers.call_id
                     or current.contracts != self.outer_inner_schema_ids
                     or current.remaining_provider_calls != self.offers.remaining_provider_calls
+                    or current.execution_policy != self.offers.execution_policy
                     or (json.loads(current.catalog) != catalog.as_object() if current.catalog is not None else current.catalog_id != catalog.catalog_id)
                     or current.active_selection != (None if active is None else (active.catalog.catalog_id, active.group_id))):
                 raise ValueError("schema_selection does not match the exact current bound call")
@@ -782,10 +794,23 @@ class BoundCallContract:
                 stage="provider_payload", actual_utf8_bytes=len(input_json)
             )
 
-    def repair_lineage(self) -> BoundCallLineage:
-        if self.phase in {"repair", "replay_repair"}:
-            raise ValueError("one corrective request cannot grant another corrective request")
-        return BoundCallLineage(self, "repair", seal=_CALL_PROOF_SEAL)
+    def repair_lineage(self, rejection: LeadContractRejection | None = None) -> BoundCallLineage:
+        if self.offers.execution_policy == "legacy":
+            if self.phase in {"repair", "replay_repair"}:
+                raise ValueError("one corrective request cannot grant another corrective request")
+            return BoundCallLineage(self, "repair", seal=_CALL_PROOF_SEAL)
+        if type(rejection) is not LeadContractRejection:
+            raise TypeError("progress repair requires a typed rejection")
+        basis = (rejection.code, tuple(sorted(set(rejection.requirements))))
+        lineage = self.lineage
+        while lineage is not None:
+            if lineage.rejection_basis == basis:
+                raise execution_error(
+                    ContextExecutionErrorCode.ACTION_EXHAUSTED,
+                    ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS,
+                )
+            lineage = lineage.origin.lineage
+        return BoundCallLineage(self, "repair", rejection_basis=basis, seal=_CALL_PROOF_SEAL)
 
     def replay_lineage(self) -> BoundCallLineage:
         return BoundCallLineage(self, "replay", seal=_CALL_PROOF_SEAL)

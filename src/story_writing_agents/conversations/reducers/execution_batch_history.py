@@ -131,7 +131,8 @@ def validate_collaboration_execution_result(
         dispatch = dispatches.get(assignment.assignment_id)
         if dispatch is None:
             raise ValueError("execution result assignment was not dispatched")
-        if outcome.submitted_physical_calls > assignment.max_physical_calls:
+        if (assignment.max_physical_calls is not None
+                and outcome.submitted_physical_calls > assignment.max_physical_calls):
             raise ValueError("assignment result exceeds its call allocation")
         reply = replies.get(assignment.assignment_id)
         if outcome.outcome is CollaborationAssignmentOutcomeKind.SUCCEEDED:
@@ -154,11 +155,11 @@ def validate_collaboration_execution_result(
     if actual_reply_ids != successful_reply_ids:
         raise ValueError("result-batch specialist replies must use proposal order")
     if (
-        result.synthesis_submitted_physical_calls
-        > proposal.budget.synthesis_max_physical_calls
+        proposal.budget.synthesis_max_physical_calls is not None
+        and result.synthesis_submitted_physical_calls > proposal.budget.synthesis_max_physical_calls
     ):
         raise ValueError("execution result exceeds synthesis call allocation")
-    if proposal.budget.synthesis_max_physical_calls == 0:
+    if not proposal.budget.requires_synthesis:
         if (
             result.synthesis_outcome
             is not CollaborationSynthesisOutcomeKind.NOT_ATTEMPTED
@@ -257,11 +258,12 @@ def validate_collaboration_execution_result(
         sum(item.submitted_physical_calls for item in result.assignment_outcomes)
         + result.synthesis_submitted_physical_calls
     )
-    if used > proposal.budget.max_additional_physical_calls:
+    if (proposal.budget.max_additional_physical_calls is not None
+            and used > proposal.budget.max_additional_physical_calls):
         raise ValueError("execution result exceeds the reserved whole-step budget")
     if (
-        proposal.budget.physical_calls_spent + used
-        > proposal.budget.physical_call_limit
+        proposal.budget.physical_call_limit is not None
+        and proposal.budget.physical_calls_spent + used > proposal.budget.physical_call_limit
     ):
         raise ValueError("execution result exceeds the lineage call ceiling")
 

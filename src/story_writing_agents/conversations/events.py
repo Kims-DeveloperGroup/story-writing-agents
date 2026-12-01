@@ -189,6 +189,7 @@ from .event_contracts.proposal_inputs import (
     decode_assignment_mode as _decode_assignment_mode,
     decode_assignment_review_basis as _decode_assignment_review_basis,
     decode_budget as _decode_budget,
+    decode_budget_policy as _decode_budget_policy,
     decode_input as _decode_input,
     decode_optional_authoring_scope as _decode_optional_authoring_scope,
     decode_profile as _decode_profile,
@@ -240,6 +241,7 @@ from .event_vocabulary import (
     ARTIFACT_REVIEW_SCHEMA_VERSION,
     ArtifactObjectiveNextStep,
     LeadObjectiveAction,
+    CollaborationBudgetPolicy,
     CollaborationConfirmationDecision,
     CollaborationDirection,
     CollaborationEventKind,
@@ -1037,7 +1039,7 @@ class LeadRecommendationRequestPayload:
     basis: CollaborationProposalBasis
     source_fingerprint: str
     physical_calls_spent: int
-    max_preparation_physical_calls: int
+    max_preparation_physical_calls: int | None
     tail_sequence: int
     user_impact: str
     source_proposal_id: str | None = None
@@ -1047,6 +1049,7 @@ class LeadRecommendationRequestPayload:
     authoring_scope: AuthoringScope | None = field(default=None, kw_only=True)
     action_digest: str = field(init=False)
     document_node: DocumentNodeBinding | None = field(default=None, kw_only=True)
+    budget_policy: CollaborationBudgetPolicy = field(default=CollaborationBudgetPolicy.LEGACY, kw_only=True)
 
     def __post_init__(self) -> None:
         for value in (self.request_event_id, self.request_id, self.action_id, self.source_recommendation_event_id):
@@ -1067,9 +1070,13 @@ class LeadRecommendationRequestPayload:
         for digest in (self.source_recommendation_digest, self.source_fingerprint):
             _validate_digest(digest, label="recommendation source fingerprint")
         _validate_non_negative_integer(self.physical_calls_spent, label="recommendation spent calls")
-        _validate_positive_integer(self.max_preparation_physical_calls, label="preparation call reservation")
-        if self.physical_calls_spent + self.max_preparation_physical_calls > COLLABORATION_PHYSICAL_CALL_LIMIT:
-            raise ValueError("recommendation exceeds its physical-call lineage")
+        _require_enum(self.budget_policy, CollaborationBudgetPolicy, "recommendation budget policy")
+        if self.budget_policy is CollaborationBudgetPolicy.LEGACY:
+            _validate_positive_integer(self.max_preparation_physical_calls, label="preparation call reservation")
+            if self.physical_calls_spent + self.max_preparation_physical_calls > COLLABORATION_PHYSICAL_CALL_LIMIT:
+                raise ValueError("recommendation exceeds its physical-call lineage")
+        elif self.max_preparation_physical_calls is not None:
+            raise ValueError("current recommendation cannot reserve preparation calls")
         profiles = {profile.agent_id for profile in self.basis.agent_profiles}
         if profiles != {LEAD_ORCHESTRATOR, *self.specialist_ids}:
             raise ValueError("recommendation profiles do not match its exact route")
@@ -1122,6 +1129,8 @@ class LeadRecommendationRequestPayload:
             for item in self.__dataclass_fields__.values()
             if item.name != "action_digest"
         }
+        if self.budget_policy is CollaborationBudgetPolicy.LEGACY:
+            value.pop("budget_policy")
         value.pop("authoring_scope", None)
         value.update(_authoring_scope_fields(self.authoring_scope))
         value["basis"] = _basis_value(self.basis)
@@ -1299,6 +1308,9 @@ class CollaborationProposal:
 
         assignment_ids = tuple(item.assignment_id for item in self.assignments)
         specialists = tuple(item.specialist_id for item in self.assignments)
+        policy = self.budget.budget_policy
+        if any(item.budget_policy is not policy for item in self.assignments):
+            raise ValueError("proposal assignment and budget policies must match")
         _require_unique(assignment_ids, label="proposal assignment IDs")
         _require_unique(specialists, label="proposal specialists")
         _validate_scoped_assignments(
@@ -1310,13 +1322,22 @@ class CollaborationProposal:
         if self.premise_decision is not None:
             if self.step_kind is not CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION:
                 raise ValueError("premise analysis requires a lead-specialist consultation")
-            if type(self.premise_decision) is not PremiseDecisionSpec or self.budget.rounds_spent != 0 or self.budget.rounds_added != 1:
+            if type(self.premise_decision) is not PremiseDecisionSpec or (
+                policy is CollaborationBudgetPolicy.LEGACY
+                and (self.budget.rounds_spent != 0 or self.budget.rounds_added != 1)
+            ):
                 raise ValueError("premise analysis cannot restart a completed analyst round")
             if self.basis.shared_premises or self.side_effects != (CollaborationSideEffect.PROVIDER_INVOCATION,):
                 raise ValueError("premise analysis cannot carry authoring or mutation authority")
         expected_round = self.budget.rounds_spent + 1
         validate_captured_authoring_basis(self)
-        if any(item.round != expected_round for item in self.assignments):
+        if policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            reviews = tuple(item for item in self.assignments if item.mode is SpecialistAssignmentMode.REVIEW)
+            if self.budget.rounds_added != int(bool(reviews)):
+                raise ValueError("each specialist review batch must add exactly one review round")
+            if any(item.round != expected_round for item in reviews):
+                raise ValueError("review assignments must use the next disclosed review round")
+        elif any(item.round != expected_round for item in self.assignments):
             raise ValueError("every assignment must use the next lineage round")
         assigned_inputs = {
             item for assignment in self.assignments for item in assignment.input_ids
@@ -1327,19 +1348,20 @@ class CollaborationProposal:
                 "assignment input IDs must close exactly over proposal inputs"
             )
         expected_profiles = set(specialists)
-        if self.budget.synthesis_max_physical_calls > 0:
+        if self.budget.requires_synthesis:
             expected_profiles.add(LEAD_ORCHESTRATOR)
         actual_profiles = {profile.agent_id for profile in self.basis.agent_profiles}
         if actual_profiles != expected_profiles:
             raise ValueError(
                 "proposal profiles must close exactly over call participants"
             )
-        allocated = sum(item.max_physical_calls for item in self.assignments)
-        allocated += self.budget.synthesis_max_physical_calls
-        if allocated != self.budget.max_additional_physical_calls:
-            raise ValueError(
-                "proposal call allocations do not match the whole-step reservation"
-            )
+        if policy is CollaborationBudgetPolicy.LEGACY:
+            allocated = sum(item.max_physical_calls for item in self.assignments)
+            allocated += self.budget.synthesis_max_physical_calls
+            if allocated != self.budget.max_additional_physical_calls:
+                raise ValueError(
+                    "proposal call allocations do not match the whole-step reservation"
+                )
         if self.step_kind is CollaborationStepKind.SPECIALIST_ADVISORY:
             if self.basis.evidence is not None:
                 raise ValueError("provider-free advisory cannot claim lead evidence")
@@ -1347,7 +1369,7 @@ class CollaborationProposal:
                 raise ValueError(
                     "specialist advisory must contain exactly one assignment"
                 )
-            if self.budget.synthesis_max_physical_calls != 0:
+            if self.budget.requires_synthesis:
                 raise ValueError(
                     "specialist advisory must reserve zero synthesis calls"
                 )
@@ -1358,7 +1380,7 @@ class CollaborationProposal:
                 raise ValueError("specialist advisory cannot disclose mutation effects")
         elif (
             self.step_kind is CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
-            and self.budget.synthesis_max_physical_calls < 1
+            and not self.budget.requires_synthesis
         ):
             raise ValueError(
                 "lead-specialist consultation requires synthesis allocation"
@@ -2235,6 +2257,8 @@ def _payload_value(payload: CollaborationPayload) -> dict[str, object]:
     if type(payload) in recommendation_types:
         value = asdict(payload)
         if type(payload) is LeadRecommendationRequestPayload:
+            if payload.budget_policy is CollaborationBudgetPolicy.LEGACY:
+                value.pop("budget_policy")
             value.pop("document_node", None)
             if payload.document_node is not None:
                 value["document_node"] = document_node_binding_to_dict(payload.document_node)
@@ -2592,11 +2616,13 @@ def _decode_payload(value: object) -> CollaborationPayload:
             document_node=(document_node_binding_from_dict(item["document_node"]) if "document_node" in item else None),
         )
     if payload_type == "lead_recommendation_request_v1":
+        optional = {"authoring_scope", "budget_policy", "document_node"}
         item = _object_with_optional_extensions(value, {
-            "payload_type", *(set(LeadRecommendationRequestPayload.__dataclass_fields__) - {"authoring_scope", "document_node"}),
-        }, {"authoring_scope", "document_node"}, label="recommendation request")
+            "payload_type", *(set(LeadRecommendationRequestPayload.__dataclass_fields__) - optional),
+        }, optional, label="recommendation request")
         fields = {key: item[key] for key in LeadRecommendationRequestPayload.__dataclass_fields__
-                  if key not in {"action_digest", "authoring_scope", "document_node"}}
+                  if key not in optional | {"action_digest"}}
+        fields["budget_policy"] = _decode_budget_policy(item)
         fields["document_node"] = document_node_binding_from_dict(item["document_node"]) if "document_node" in item else None
         fields["authoring_scope"] = (authoring_scope_from_dict(item["authoring_scope"])
                                      if "authoring_scope" in item else None)

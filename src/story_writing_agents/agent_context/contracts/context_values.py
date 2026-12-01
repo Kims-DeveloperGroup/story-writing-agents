@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Literal, TypeGuard
 from ...provider_message_catalog import WIRE_VERSION
 from ...structured_output_validation import validation_failure
 from ..actions import (
@@ -28,6 +29,12 @@ from .planning_inputs import MandatoryReferenceReservation
 
 
 CONTEXT_WIRE_VERSION = WIRE_VERSION
+
+ContextExecutionPolicy = Literal["legacy", "progress"]
+
+
+def is_context_execution_policy(value: object) -> TypeGuard[ContextExecutionPolicy]:
+    return type(value) is str and value in ("legacy", "progress")
 
 
 ACTION_WIRE_CODES = {
@@ -308,6 +315,8 @@ def safe_digest(value: object) -> str:
 
 __all__ = [
     'CONTEXT_WIRE_VERSION',
+    'ContextExecutionPolicy',
+    'is_context_execution_policy',
     'ACTION_WIRE_CODES',
     'SOURCE_KIND_WIRE_CODES',
     'SEARCH_SOURCE_KIND_ORDER',

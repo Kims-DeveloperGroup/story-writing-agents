@@ -14,6 +14,7 @@ from ..core_document_readiness import AuthoringTarget
 from ..core_document_readiness import CoreDocumentReadiness
 from ..core_document_readiness import CoreDocumentReadinessNeeded
 from ..core_document_readiness import require_readiness
+from ..document_plan import CAUSAL_DOCUMENT_ACCOUNTING_VERSION
 from ..document_plan import DocumentCandidateUseIntent
 from ..document_plan import DocumentNodeBinding
 from ..document_plan import DocumentNodeSelection
@@ -103,16 +104,20 @@ def bind_document_selection(
         and event.payload.document_node is not None
         and event.payload.document_node.task_ref.task_id == task.task_id)
     if prior:
-        budget, step = prior[0].budget_lineage_ref, prior[0].budget_origin_step_id
+        existing = prior[0]
+        budget, step = existing.budget_lineage_ref, existing.budget_origin_step_id
+        accounting_version = existing.accounting_version
     else:
         source = next((event for event in events if event.event_id == task.scope_event_id), scope_event)
         if source is None:
             raise ValueError("document budget requires an actual source step")
         budget, step = task, source.step_id
+        accounting_version = CAUSAL_DOCUMENT_ACCOUNTING_VERSION
     conditions = document_value_digest((plan.goal_facts_digest,
         None if plan.planning_goal is None else plan.planning_goal.content_digest,
         node.preservation_conditions, task.scope_digest))
     uses = tuple(DocumentCandidateUseIntent(plan.ref, use.predecessor_node_id, node.node_id,
         use.candidate, task, use.permitted_scope, use.purpose, conditions) for use in selection.candidate_uses)
     return DocumentNodeBinding(plan.ref, node.node_id, task, budget, step, uses,
-        prior_confirmation_event_id=document_prior_confirmation(session_id, plan.ref.plan_id)), (plan if plan.ref != selection.plan_ref else None)
+        prior_confirmation_event_id=document_prior_confirmation(session_id, plan.ref.plan_id),
+        accounting_version=accounting_version), (plan if plan.ref != selection.plan_ref else None)

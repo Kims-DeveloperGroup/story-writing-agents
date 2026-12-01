@@ -4,8 +4,12 @@ from __future__ import annotations
 from tests.lead_fixtures.specialist_routing import SpecialistRoutingRuntimeCase
 from tests.lead_fixtures.specialist_routing import ADMISSION_BRIEF as _ADMISSION_BRIEF
 from dataclasses import replace
+from hashlib import sha256
 from story_writing_agents import StoryRuntime, conversations as c, lead_exploration as exploration
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+from story_writing_agents.conversations.event_contracts.proposal_inputs import budget_value, decode_budget
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
+from story_writing_agents.conversations.reducers.review_round_history import review_round_key
 from story_writing_agents.specialist_routing import AuthoringIntent
 from tests.lead_fixtures.preparation_data import (
     OUTLINE,
@@ -38,6 +42,42 @@ class LeadReviewMaterialValidationTests(SpecialistRoutingRuntimeCase):
         self.assertIs(good.kind, c.LeadOutcomeKind.PROPOSAL)
         self.assertEqual(good.proposal.assignments[0].review_basis.candidate_input_ids, ("user_input",))
         self.assertIs(good.proposal.authoring_scope.intent, AuthoringIntent.REVIEW_ONLY)
+
+        proposal = good.proposal
+        scope, assignment = proposal.authoring_scope, proposal.assignments[0]
+        candidate = next(item for item in proposal.basis.inputs if item.input_id == "user_input")
+
+        def review_key(scope, assignment, candidate):
+            return review_round_key(
+                session_id=self.session_id, scope=scope, assignments=(assignment,), inputs=(candidate,),
+                artifact_candidate=None,
+            )
+
+        key = review_key(scope, assignment, candidate)
+        self.assertIsNotNone(key)
+        reoffered = replace(candidate, input_id="new_candidate_alias", locator="conversation/new_user_event")
+        reassigned = replace(
+            assignment, assignment_id="new_review_assignment", input_ids=(reoffered.input_id,),
+            review_basis=replace(assignment.review_basis, candidate_input_ids=(reoffered.input_id,)),
+        )
+        revised_scope = replace(scope, task_revision=scope.task_revision + 1)
+        self.assertEqual(review_key(revised_scope, reassigned, reoffered), key)
+
+        changed_text = original + "New scene.\r\n"
+        changed_candidate = replace(candidate, revision_digest="sha256:" + sha256(changed_text.encode()).hexdigest())
+        self.assertNotEqual(review_key(scope, assignment, changed_candidate), key)
+        changed_scope = replace(scope, target_paths=(OUTLINE,))
+        self.assertNotEqual(review_key(changed_scope, assignment, candidate), key)
+
+        budget = c.CollaborationBudget(
+            round_limit=2, physical_call_limit=None, rounds_spent=1, rounds_added=1, physical_calls_spent=19,
+            max_additional_physical_calls=None, synthesis_max_physical_calls=None,
+            budget_policy=CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY, synthesis_required=True, review_key=key,
+        )
+        self.assertEqual(decode_budget(budget_value(budget)), budget)
+        with self.assertRaises(ValueError):
+            replace(budget, rounds_spent=2)
+
         self.backend.enqueue_for(PLOT_ARCHITECT, lead_specialist_outcome())
         self.backend.enqueue_for(LEAD_ORCHESTRATOR, _synthesis_outcome(message="Suggested edits remain findings until a fresh authoring request."))
         reviewed = await self.runtime.decide_lead_step(lead_confirmation_decision(good, c.CollaborationConfirmationDecision.CONFIRM))

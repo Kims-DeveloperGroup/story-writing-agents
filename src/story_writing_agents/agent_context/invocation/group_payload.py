@@ -29,7 +29,7 @@ from collections.abc import Mapping
 def render_group_context_payload(
     payload: dict[str, object], component_paths: Mapping[JsonPath, ContextComponentKind],
     mandatory_paths: tuple[JsonPath, ...], *, schema: Mapping[str, object],
-    contract: BoundCallContract, state: ContextGroupInvocationState, remaining: int,
+    contract: BoundCallContract, state: ContextGroupInvocationState, remaining: int | None,
     observation: str | None, conditions: ContextPlanningConditions, fresh: bool,
     ledger_verified: bool, provider_thread_id: str | None,
 ) -> tuple[dict, dict, tuple, bytes]:
@@ -113,7 +113,8 @@ def render_group_context_payload(
         remaining, context_ref, accepted.context_ref if delta else None,
         canonical_provider_json(catalog) if include_catalog else None,
         None if include_catalog else catalog["catalog_id"],
-        None if active is None else (active.catalog.catalog_id, active.group_id))
+        None if active is None else (active.catalog.catalog_id, active.group_id),
+        execution_policy=contract.offers.execution_policy)
     current["response_contract"]["schema_selection"] = selection.as_object()
     # 현재 제어 슬롯은 공유 pool에 넘기지 않아 정확한 닫힌 타입을 보존한다.
     control = current["response_contract"].pop("schema_selection")

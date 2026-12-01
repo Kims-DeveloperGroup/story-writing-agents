@@ -54,6 +54,7 @@ from ..event_contracts.story_commits import (
 from ..event_vocabulary import (
     ArtifactProposalState,
     COLLABORATION_PHYSICAL_CALL_LIMIT,
+    CollaborationBudgetPolicy,
     CollaborationConfirmationDecision,
     CollaborationDirection,
     CollaborationEventKind as CollaborationEventKindV2,
@@ -133,6 +134,12 @@ from .recommendation_history import (
     is_fresh_drafting_preparation as _is_fresh_drafting_preparation,
     project_lead_recommendation_history as _project_lead_recommendation_history,
     recommendation_origin as _recommendation_origin,
+)
+from .review_round_history import (
+    review_rounds_started,
+    review_start_is_pinned,
+    unsubmitted_review_start,
+    validate_review_round_key,
 )
 from .stored_batches import (
     retained_collaboration_batch as _retained_collaboration_batch,
@@ -376,11 +383,14 @@ def _project_validated_collaboration_history(
     result_events: dict[str, CollaborationEventV2] = {}
     running_attempts: dict[str, int] = {}
     running_sequences: dict[str, int] = {}
+    running_turns: dict[str, str] = {}
     spent_calls: dict[str, int] = {}
     prepared_calls: dict[str, tuple[str, CollaborationProviderCallPayload]] = {}
     submitted_call_ids: set[str] = set()
     invocation_ordinals: dict[str, int] = {}
-    invocation_facts: dict[str, tuple[str, str, str, CollaborationInvocationKind]] = {}
+    invocation_facts: dict[
+        str, tuple[str, str, str, CollaborationInvocationKind, CollaborationBudgetPolicy]
+    ] = {}
     provider_call_events: list[
         tuple[CollaborationEventV2, CollaborationProviderCallPayload]
     ] = []
@@ -431,7 +441,8 @@ def _project_validated_collaboration_history(
                 if payload.document_node is not None:
                     causal = tuple(item for item in events if item.sequence <= event.sequence)
                     inherited_calls, inherited_rounds, _ = document_lineage_cost(
-                        causal, payload.document_node, current_step_id=event.step_id)
+                        causal, payload.document_node,
+                        current_step_id=event.step_id, current_conversation_id=event.conversation_id)
                     if payload.document_node.budget_lineage_ref.conversation_id != event.conversation_id:
                         # The session owner requalifies foreign source records before dispatch.
                         # This owner-local reducer retains the exact disclosed source counters.
@@ -444,7 +455,8 @@ def _project_validated_collaboration_history(
                 scope = payload.authoring_scope
                 if scope is not None and scope.schema_version == 3 and scope.activity in {
                     AuthoringActivity.DRAFT, AuthoringActivity.REVISE,
-                } and running_attempts.get(event.step_id, 0):
+                } and (payload.budget.budget_policy is CollaborationBudgetPolicy.LEGACY
+                       and running_attempts.get(event.step_id, 0)):
                     raise ValueError("scope3 round two is reserved for final review")
                 if scope is not None and scope.schema_version == 3 and scope.activity in {
                     AuthoringActivity.DRAFT, AuthoringActivity.REVISE,
@@ -490,7 +502,18 @@ def _project_validated_collaboration_history(
                         raise ValueError(
                             "a new proposal cannot replace an active proposal"
                         )
-                if payload.budget.rounds_spent != running_attempts.get(
+                if payload.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+                    validate_review_round_key(
+                        payload, event.session_id, events[: batch[-1].sequence],
+                        allow_external_document_candidate=True,
+                    )
+                    review_key = payload.budget.review_key
+                    # A session-wide count can include starts in another conversation.
+                    if review_key is not None and payload.budget.rounds_spent < review_rounds_started(
+                        (prior for prior in events if prior.sequence < event.sequence), review_key
+                    ):
+                        raise ValueError("review rounds-spent does not match the candidate and scope history")
+                elif payload.budget.rounds_spent != running_attempts.get(
                     event.step_id, 0
                 ):
                     raise ValueError(
@@ -577,7 +600,8 @@ def _project_validated_collaboration_history(
                     floor = (
                     len(payload.specialist_ids) + len(required_authoring_specialists(scope)) + 4
                 ) * (1 + int(read))
-                    if (source_spent + payload.max_preparation_physical_calls + floor
+                    if (payload.max_preparation_physical_calls is not None
+                            and source_spent + payload.max_preparation_physical_calls + floor
                             > COLLABORATION_PHYSICAL_CALL_LIMIT):
                         raise ValueError("fresh preparation must reserve all current drafting and final-review calls")
                 if event.step_id != source.step_id:
@@ -634,6 +658,20 @@ def _project_validated_collaboration_history(
                 continue
 
             if type(payload) is CollaborationProviderCallPayload:
+                if payload.invocation_kind in {
+                    CollaborationInvocationKind.SPECIALIST_ASSIGNMENT,
+                    CollaborationInvocationKind.SPECIALIST_ADVISORY,
+                    CollaborationInvocationKind.LEAD_SYNTHESIS,
+                } and (
+                    payload.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                    or (proposal is not None
+                        and proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY)
+                ):
+                    if (proposal is None
+                            or states.get(event.step_id) is not CollaborationStepState.RUNNING
+                            or running_turns.get(event.step_id) != event.turn_id
+                            or payload.budget_policy is not proposal.budget.budget_policy):
+                        raise ValueError("provider call policy must match its authorized running proposal")
                 if event.step_id in blocked_lineages:
                     raise ValueError("provider calls cannot continue a blocked lineage")
                 if (
@@ -653,6 +691,7 @@ def _project_validated_collaboration_history(
                         event.turn_id,
                         payload.role,
                         payload.invocation_kind,
+                        payload.budget_policy,
                     )
                     stable_facts = invocation_facts.setdefault(
                         payload.invocation_id,
@@ -690,14 +729,17 @@ def _project_validated_collaboration_history(
                     admission = next((prior.payload.admission for prior in event_by_id.values()
                         if type(prior.payload) is CollaborationPremiseFreshWorkAdmissionPayload
                         and prior.payload.admission.provider_invocation_id == payload.invocation_id), None)
-                    if admission is not None:
+                    if admission is not None and payload.budget_policy is CollaborationBudgetPolicy.LEGACY:
                         actual_front = sum(call.state is CollaborationProviderCallState.SUBMITTED
                             and call.invocation_id == payload.invocation_id for _, call in provider_call_events)
                         if actual_front + 1 > admission.front_physical_call_limit:
                             raise ValueError("fresh-work front exceeds its immutable admission cap")
                     submitted_call_ids.add(payload.call_id)
                     spent_calls[event.step_id] = spent_calls.get(event.step_id, 0) + 1
-                    if spent_calls[event.step_id] > COLLABORATION_PHYSICAL_CALL_LIMIT:
+                    if (
+                        spent_calls[event.step_id] > COLLABORATION_PHYSICAL_CALL_LIMIT
+                        and payload.budget_policy is CollaborationBudgetPolicy.LEGACY
+                    ):
                         raise ValueError(
                             "provider call lineage exceeds the physical-call limit"
                         )
@@ -791,7 +833,33 @@ def _project_validated_collaboration_history(
 
             if type(payload) is CollaborationStepStatePayload:
                 previous_state = states.get(event.step_id)
-                validate_collaboration_transition(previous_state, payload.state)
+                unsubmitted = (
+                    previous_state is CollaborationStepState.RUNNING
+                    and payload.state is CollaborationStepState.RECONFIRMATION_REQUIRED
+                    and event.step_id not in results
+                    and unsubmitted_review_start(tuple(event_by_id.values()), proposal) is not None
+                )
+                validate_collaboration_transition(previous_state, payload.state, unsubmitted_review=unsubmitted)
+                if unsubmitted:
+                    candidate = next(
+                        (old.payload for old in event_by_id.values()
+                         if type(old.payload) is ArtifactReviewCandidatePayload
+                         and old.step_id == event.step_id
+                         and old.payload.consultation_proposal_digest == proposal.proposal_digest),
+                        None,
+                    )
+                    if candidate is None:
+                        if len(batch) != 1:
+                            raise ValueError("unsubmitted review reconfirmation must stand alone")
+                    elif (len(batch) != 2 or type(batch[0].payload) is not ArtifactProposalStatePayload
+                          or batch[0].payload.state is not ArtifactProposalState.AWAITING_CONSULTATION_CONFIRMATION):
+                        raise ValueError("artifact review reconfirmation must restore the exact candidate")
+                elif payload.state is CollaborationStepState.RECONFIRMATION_REQUIRED and any(
+                    type(item.payload) is ArtifactProposalStatePayload
+                    and item.payload.state is ArtifactProposalState.AWAITING_CONSULTATION_CONFIRMATION
+                    for item in batch
+                ):
+                    raise ValueError("artifact review restoration requires an unsubmitted running review")
                 if payload.state is CollaborationStepState.AWAITING_CONFIRMATION:
                     if not batch_proposals:
                         raise ValueError(
@@ -810,6 +878,12 @@ def _project_validated_collaboration_history(
                     request_events[event.step_id] = event
                 if payload.state is CollaborationStepState.RUNNING:
                     assert payload.execution_attempt_id is not None
+                    review_key = proposal.budget.review_key
+                    if review_key is not None:
+                        prior_events = tuple(prior for prior in events if prior.sequence < event.sequence)
+                        if (not review_start_is_pinned(prior_events, proposal)
+                                and proposal.budget.rounds_spent < review_rounds_started(prior_events, review_key)):
+                            raise ValueError("review count changed before the confirmed review started")
                     if payload.execution_attempt_id in attempt_ids:
                         raise ValueError("execution attempt ID must be globally fresh")
                     attempt_ids.add(payload.execution_attempt_id)
@@ -818,6 +892,7 @@ def _project_validated_collaboration_history(
                         running_attempts.get(event.step_id, 0) + 1
                     )
                     running_sequences[event.step_id] = event.sequence
+                    running_turns[event.step_id] = event.turn_id
                     results.pop(event.step_id, None)
                 if payload.state is CollaborationStepState.OUTCOME_UNKNOWN:
                     if payload.execution_attempt_id != attempts.get(event.step_id):
@@ -1055,7 +1130,8 @@ def _project_validated_collaboration_history(
                         or not set(prior_scope.domains).issubset(next_scope.domains)
                     ):
                         raise ValueError("continuation cannot omit current authoring targets or domains")
-                    if proposal.budget.rounds_spent + 1 >= proposal.budget.round_limit:
+                    if (proposal.budget.budget_policy is CollaborationBudgetPolicy.LEGACY
+                            and proposal.budget.rounds_spent + 1 >= proposal.budget.round_limit):
                         raise ValueError(
                             "round two synthesis cannot request round three"
                         )
@@ -1162,15 +1238,15 @@ def _project_validated_collaboration_history(
                     if terminal_assignment is None:
                         raise ValueError("terminal outcome assignment is not proposed")
                     if (
-                        payload.submitted_physical_calls
-                        > terminal_assignment.max_physical_calls
+                        terminal_assignment.max_physical_calls is not None
+                        and payload.submitted_physical_calls > terminal_assignment.max_physical_calls
                     ):
                         raise ValueError(
                             "assignment exceeded its physical-call allocation"
                         )
                 elif (
-                    payload.submitted_physical_calls
-                    > proposal.budget.synthesis_max_physical_calls
+                    proposal.budget.synthesis_max_physical_calls is not None
+                    and payload.submitted_physical_calls > proposal.budget.synthesis_max_physical_calls
                 ):
                     raise ValueError("synthesis exceeded its physical-call allocation")
                 continue
@@ -1209,6 +1285,7 @@ def _project_validated_collaboration_history(
             if item.step_kind is CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
             and (
                 item.budget.rounds_spent == 0
+                or item.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
                 or item in batch_inherited_reviews
             )
         )

@@ -34,13 +34,20 @@ from ..contracts.bound_call import BoundCallFactory, BoundCallLineage
 from ..contracts.checkpoints import ContextCheckpointView
 from ..contracts.context_values import (
     CONTEXT_WIRE_VERSION,
+    ContextExecutionPolicy,
     canonical_bytes,
     digest,
+    is_context_execution_policy,
     manifest_fingerprint,
     safe_digest,
     safe_identity,
 )
-from ..contracts.errors import ContextExecutionError, ContextExecutionErrorCode, execution_error
+from ..contracts.errors import (
+    ContextExecutionError,
+    ContextExecutionErrorCode,
+    ContextExecutionErrorDetail,
+    execution_error,
+)
 from ..contracts.events import (
     ContextExecutionEvent,
     ContextExecutionEventKind,
@@ -432,6 +439,14 @@ class AgentContextService:
 
         return self._execution_policy_fingerprint
 
+    def policy_fingerprint_for(self, execution_policy: ContextExecutionPolicy) -> str:
+        """Resolve the exact fingerprint without changing legacy policy bytes."""
+        if not is_context_execution_policy(execution_policy):
+            raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
+        if execution_policy == "legacy":
+            return self.policy_fingerprint
+        return digest(canonical_bytes([self.policy_fingerprint, "context-execution-progress-v1"]))
+
     def scope(
         self,
         session_id: str,
@@ -761,20 +776,18 @@ class AgentContextService:
             raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
         if request.execution_workspace is not None:
             request.execution_workspace.require_current()
-        physical_call_limit = (
-            self._action_policy.max_provider_calls
-            if request.physical_call_limit is None
-            else request.physical_call_limit
-        )
-        if (
-            physical_call_limit > self._action_policy.max_provider_calls
-            or physical_call_limit <= 0
-        ):
-            raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
+        physical_call_limit = request.physical_call_limit
+        if request.execution_policy == "legacy":
+            physical_call_limit = physical_call_limit or self._action_policy.max_provider_calls
+            if not 0 < physical_call_limit <= self._action_policy.max_provider_calls:
+                raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
         _validate_sync_callback(answer_validator)
         _validate_sync_callback(answer_diagnostic)
         if contract_lineage is not None and type(contract_lineage) is not BoundCallLineage:
             raise TypeError("corrective request requires a bound lineage capability")
+        if (contract_lineage is not None
+                and contract_lineage.origin.offers.execution_policy != request.execution_policy):
+            raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
         if request.agent_id == LEAD_ORCHESTRATOR and not isinstance(request.result_contract, BoundCallFactory):
             raise TypeError("Lead invocation requires its typed logical-owner capability")
         if isinstance(request.result_contract, BoundCallFactory):
@@ -819,7 +832,7 @@ class AgentContextService:
         ):
             raise execution_error(ContextExecutionErrorCode.INVALID_VALUE)
         lock = self._lock_for(scope, provider_id, definition_fingerprint)
-        policy_fingerprint = self._execution_policy_fingerprint
+        policy_fingerprint = self.policy_fingerprint_for(request.execution_policy)
         if request.execution_workspace is None:
             context_manager = (
                 provider.invocation(scope, policy_fingerprint)
@@ -900,6 +913,7 @@ class AgentContextService:
                         active_debate=active_debate,
                         own_agent_state=own_agent_state,
                         physical_call_limit=physical_call_limit,
+                        policy_fingerprint=policy_fingerprint,
                         answer_validator=answer_validator,
                         answer_diagnostic=answer_diagnostic,
                         contract_lineage=contract_lineage,
@@ -962,7 +976,8 @@ class AgentContextService:
         focused_conversation: FocusedConversationSourceAdapter,
         active_debate: ActiveDebateSourceAdapter,
         own_agent_state: OwnAgentStateSourceAdapter,
-        physical_call_limit: int,
+        physical_call_limit: int | None,
+        policy_fingerprint: str,
         answer_validator: Callable[[str, ContextAnswerAuthorization], object] | None,
         answer_diagnostic: Callable[[str], tuple[DomainValidationRule, ...]] | None,
         contract_lineage: BoundCallLineage | None,
@@ -984,7 +999,6 @@ class AgentContextService:
         pending_group_input: bytes | None = None
         pending_group_payload: bytes | None = None
         current_lineage = contract_lineage
-        policy_fingerprint = self._execution_policy_fingerprint
         operation_id = request.operation_id
 
         last_native_check: NativeContextCheck | None = None
@@ -1348,6 +1362,7 @@ class AgentContextService:
                 ),
                 allowed_search_source_kinds=(request.allowed_search_source_kinds),
                 physical_call_limit=physical_call_limit,
+                execution_policy=request.execution_policy,
                 core_statuses=core_statuses,
             )
 
@@ -1430,6 +1445,7 @@ class AgentContextService:
             )
             plan = ContextLedgerAttemptPlan(
                 attempt_id=attempt_id,
+                execution_policy=request.execution_policy,
                 operation_id=request.operation_id,
                 result_correlation_id=request.result_correlation_id,
                 proposal_digest=proposal_digest,
@@ -1501,12 +1517,28 @@ class AgentContextService:
             previous_action: str | None = None
             previous_search_had_hits = False
             phase_contract = invocation_phase_contract(request)
-            substantive_call_limit = physical_call_limit - len(calls)
+
+            def remaining_calls() -> int | None:
+                return None if physical_call_limit is None else physical_call_limit - len(calls)
+
+            def no_semantic_progress() -> ContextExecutionError:
+                nonlocal stage, group_state
+                stage = "exhausted"
+                if (group_state is not None and group_state.workflow is not None
+                        and group_state.workflow.phase not in {LeadGroupPhase.DONE, LeadGroupPhase.STOP}):
+                    group_state = replace(group_state, workflow=group_state.workflow.stop("no_semantic_progress"))
+                return execution_error(
+                    ContextExecutionErrorCode.ACTION_EXHAUSTED,
+                    ContextExecutionErrorDetail.NO_SEMANTIC_PROGRESS,
+                )
+
+            substantive_call_limit = remaining_calls()
+            searched_queries = set()
+            searched_hits = set()
+            read_boundaries = set()
             call_contract = None
             call_decoded = None
-            for _round in range(substantive_call_limit):
-                if len(calls) >= physical_call_limit:
-                    break
+            while physical_call_limit is None or len(calls) < physical_call_limit:
                 action_index = action_session.next_action_index
                 if group_state is not None:
                     call_decoded = None
@@ -1523,9 +1555,10 @@ class AgentContextService:
                             and group_state.workflow.phase in {LeadGroupPhase.STOP, LeadGroupPhase.DONE}):
                         stage = "exhausted"
                         raise execution_error(ContextExecutionErrorCode.ACTION_EXHAUSTED)
-                    if group_state is not None:
+                    remaining = remaining_calls()
+                    if group_state is not None and remaining is not None:
                         action_session.set_remaining_provider_calls(
-                            physical_call_limit - len(calls), minimum_completion_calls=(
+                            remaining, minimum_completion_calls=(
                                 2 if group_state.workflow is None
                                 else group_state.workflow.minimum_remaining_calls))
                         if lineage is None:
@@ -1550,15 +1583,15 @@ class AgentContextService:
                                 call_contract.request_basis, call_contract.group_workflow,
                                 call_contract.prepared_compilation,
                                 transport_delivery=group_state.transport_delivery, accepted_delivery=group_state.accepted_delivery)
-                            remaining = physical_call_limit - len(calls)
                             minimum = group_state.workflow.minimum_remaining_calls
-                            action_session.set_remaining_provider_calls(
-                                remaining, minimum_completion_calls=minimum)
+                            if remaining is not None:
+                                action_session.set_remaining_provider_calls(
+                                    remaining, minimum_completion_calls=minimum)
                             if lineage is not None and any(
                                     value in {"search", "read"}
                                     for value in call_contract.eligibility_offers.allowed_actions):
                                 minimum += 1
-                            if remaining < minimum:
+                            if remaining is not None and remaining < minimum:
                                 group_state = replace(group_state, workflow=group_state.workflow.stop(
                                     "frozen_contract_budget_exhausted" if lineage is not None
                                     else "provider_call_budget_exhausted"))
@@ -1637,7 +1670,7 @@ class AgentContextService:
                     if group_state is not None:
                         payload, component_paths, reference_paths, pending_group_input = render_group_context_payload(
                             payload, component_paths, reference_paths, schema=schema, contract=call_contract,
-                            state=group_state, remaining=physical_call_limit - len(calls), observation=observation, conditions=planning_conditions, fresh=request.fresh,
+                            state=group_state, remaining=remaining_calls(), observation=observation, conditions=planning_conditions, fresh=request.fresh,
                             ledger_verified=group_delivery_ledger_verified(), provider_thread_id=current_thread_id)
                     else:
                         payload, component_paths, reference_paths = render_context_payload(
@@ -1663,10 +1696,11 @@ class AgentContextService:
                 call_decoded = None
                 stage = "provider"
                 provider_failure = True
-                for auth_attempt in range(2):
+                auth_failure: ProviderAuthenticationRequiredError | None = None
+                while True:
                     call_id = call_request.call_id
                     try:
-                        if auth_attempt:
+                        if auth_failure is not None:
                             with authentication_replay(auth_failure, replay_sources_unchanged):
                                 if call_contract is not None:
                                     call_contract.require_current_offer(
@@ -1701,7 +1735,7 @@ class AgentContextService:
                             )
                         if (
                             not isinstance(failure, ProviderAuthenticationRequiredError)
-                            or auth_attempt
+                            or auth_failure is not None
                         ):
                             raise
                         if group_state is not None and group_state.workflow is not None:
@@ -1710,7 +1744,8 @@ class AgentContextService:
                                     value in {"search", "read"}
                                     for value in call_contract.eligibility_offers.allowed_actions):
                                 replay_minimum += 1
-                            if physical_call_limit - len(calls) < replay_minimum:
+                            available = remaining_calls()
+                            if available is not None and available < replay_minimum:
                                 group_state = replace(group_state, workflow=group_state.workflow.stop(
                                     "authentication_replay_budget_exhausted"))
                                 raise
@@ -1724,7 +1759,7 @@ class AgentContextService:
                             and not facts.timed_out and not facts.submission_uncertain
                             and not facts.taint_existing_thread
                             and len(calls) == recorded_before + 1
-                            and len(calls) < physical_call_limit
+                                and (physical_call_limit is None or len(calls) < physical_call_limit)
                         ):
                             raise
                         if not failure.validate_replay() or not replay_sources_unchanged():
@@ -1955,7 +1990,9 @@ class AgentContextService:
                         raise execution_error(ContextExecutionErrorCode.PROVIDER_CONTRACT)
                     record = call_contract.record_group_control(call_decoded)
                     group_state = replace(group_state, workflow=group_state.workflow.accept(
-                        record, remaining_calls=physical_call_limit - len(calls)))
+                        record, remaining_calls=remaining_calls()))
+                    if group_state.workflow.stop_reason == "no_semantic_progress":
+                        raise no_semantic_progress()
                     observe_group(LeadGroupObservationKind.CONTROL_ACCEPTED)
                     action_session.advance_group_control(correlation)
                     history_advanced = True
@@ -2000,6 +2037,19 @@ class AgentContextService:
                     )
                     stage = "action"
                     search_observation = action_session.search(action)
+                    if physical_call_limit is None:
+                        queries = {
+                            (query.normalized_text, query.source_kinds, query.artifact_path_prefix)
+                            for query in action.queries
+                        }
+                        hits = {
+                            (hit.source_id, hit.revision, hit.boundary, hit.boundary_digest)
+                            for hit in search_observation.hits
+                        }
+                        if queries <= searched_queries and hits <= searched_hits:
+                            raise no_semantic_progress()
+                        searched_queries.update(queries)
+                        searched_hits.update(hits)
                     observation = action_session.serialize_observation(
                         search_observation
                     )
@@ -2067,6 +2117,14 @@ class AgentContextService:
                     )
                     stage = "action"
                     read_observation, pending_read = action_session.read(action)
+                    if physical_call_limit is None:
+                        boundaries = {
+                            (evidence.source_id, evidence.revision, evidence.boundary, evidence.boundary_digest)
+                            for evidence in pending_read.evidence
+                        }
+                        if boundaries <= read_boundaries:
+                            raise no_semantic_progress()
+                        read_boundaries.update(boundaries)
                     observation = action_session.serialize_observation(read_observation)
                     previous_action = "read"
                     if group_state is not None:

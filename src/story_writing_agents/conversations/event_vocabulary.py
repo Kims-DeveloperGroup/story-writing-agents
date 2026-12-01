@@ -99,6 +99,13 @@ class CollaborationStepKind(StrEnum):
     GIT_OPERATION = "git_operation"
 
 
+class CollaborationBudgetPolicy(StrEnum):
+    """Durable execution accounting policy for a disclosed action."""
+
+    LEGACY = "legacy"
+    REVIEW_ROUNDS_ONLY = "review_rounds_only"
+
+
 class CollaborationSideEffect(StrEnum):
     """Only side effects that a proposal may disclose."""
 
@@ -428,6 +435,7 @@ __all__ = [
     "CollaborationAppendFailure",
     "CollaborationAppendStatus",
     "CollaborationAssignmentOutcomeKind",
+    "CollaborationBudgetPolicy",
     "CollaborationConfirmationDecision",
     "CollaborationDirection",
     "CollaborationEvidenceAcquisition",

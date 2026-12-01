@@ -144,7 +144,7 @@ class CollaborationResultPublication:
         if (
             assignments_succeeded
             and proposal.step_kind is CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
-            and proposal.budget.synthesis_max_physical_calls > 0
+            and proposal.budget.requires_synthesis
         ):
             synthesis_result = required_synthesis_result(synthesis_result)
         uncertain = any(item.submission_uncertain for item in assignment_results) or (

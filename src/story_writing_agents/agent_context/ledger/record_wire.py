@@ -105,9 +105,13 @@ def _attempt_plan_value(value: ContextLedgerAttemptPlan) -> dict[str, object]:
         "proposed_delta_depth": value.proposed_delta_depth,
         "reference_operation_id": value.reference_operation_id,
         "result_correlation_id": value.result_correlation_id,
+        **({"execution_policy": value.execution_policy} if value.execution_policy == "progress" else {}),
     }
 
 def _decode_attempt_plan(value: object) -> ContextLedgerAttemptPlan:
+    current_policy = type(value) is dict and "execution_policy" in value
+    if current_policy and value["execution_policy"] != "progress":
+        raise LedgerDecodeError()
     item = ledger_decoded_dict(
         value,
         frozenset(
@@ -123,7 +127,7 @@ def _decode_attempt_plan(value: object) -> ContextLedgerAttemptPlan:
                 "planned_provider_thread_id",
                 "reference_operation_id",
                 "projection_accounting",
-            }
+            } | ({"execution_policy"} if current_policy else set())
         ),
     )
     reason = (
@@ -151,6 +155,7 @@ def _decode_attempt_plan(value: object) -> ContextLedgerAttemptPlan:
         projection_accounting=ledger_decode_projection_accounting(
             item["projection_accounting"]
         ),
+        execution_policy="progress" if current_policy else "legacy",
     )
 
 def _attempt_value(value: ContextLedgerAttempt) -> dict[str, object]:

@@ -2,6 +2,7 @@
 
 from typing import cast
 
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 from ..agents import SPECIALIST_IDS
 from ..collaboration_execution_results import ArtifactSynthesisResult, LeadSynthesisResult
 from ..conversations.event_vocabulary import (
@@ -237,7 +238,8 @@ def decode_lead_synthesis(
         if raw_intent is None:
             intent = None
         else:
-            if proposal.budget.rounds_spent != 0:
+            if (proposal.budget.budget_policy is CollaborationBudgetPolicy.LEGACY
+                    and proposal.budget.rounds_spent != 0):
                 raise validation_failure(
                     ValueError(),
                     '$.next_intent',

@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from story_writing_agents import StoryRuntime, Workspace
 from story_writing_agents import conversations as c
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.specialist_routing import AuthoringActivity
 from story_writing_agents.workspace.session_resources import provision_session_resources
 from story_writing_agents.writing_artifacts.catalog import CORE_ARTIFACT_PATHS
@@ -212,19 +213,36 @@ class ObjectiveCase(runtime_setup.LeadOrchestrationTestCase):
         prompt = f"Prepare the next revision using ${{{OUTLINE}}}." if attached else "네, 그 초안 그대로 문서로 준비해 줘."
         offered = await self.runtime.lead_turn(self.session_id, conversation_id, ("Finished candidate:\n" + text + "\nYou may prepare this candidate and a separate proposal; preserve supplied facts.\n" + prompt))
         self.assertIs(offered.kind, c.LeadOutcomeKind.RECOMMENDATION, offered)
+        request = offered.recommendation_request
+        self.assertIsNotNone(request, offered)
         prepare_current_task = artifact.artifact_review_outcome(operations=lambda call, material, *, input_payload: [{"kind": "replace",
                 "evidence_id": evidence(call, material, input_payload=input_payload)[0], "new_text": text}],
             evidence_status='verified' if attached else 'empty', evidence_ids=evidence,
             objective_intent=intent,authoring_scope=c.authoring_scope_to_dict(scope),
             authoring_assessment=asdict(
-                offered.recommendation_request.basis.authoring_admission.assessment),)
+                request.basis.authoring_admission.assessment),)
         self.backend.enqueue(prepare_current_task)
         result = await self.runtime.decide_lead_recommendation(decision(offered))
         self.assertIs(result.kind, c.LeadOutcomeKind.PROPOSAL, result)
         self.assertIsNotNone(result.artifact_proposal)
-        self.assertEqual(result.proposal.budget.rounds_spent, 1)
-        self.assertLessEqual(offered.recommendation_request.physical_calls_spent + offered.recommendation_request.max_preparation_physical_calls +
-            (len(result.proposal.participants) + 1) * (1 + int(attached)), 12)
+        budget = result.proposal.budget
+        self.assertIs(budget.budget_policy, request.budget_policy)
+        self.assertEqual(budget.rounds_added, 1)
+        if request.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            self.assertEqual(budget.rounds_spent, 0)
+            self.assertIsNotNone(budget.review_key)
+            self.assertIsNone(request.max_preparation_physical_calls)
+            self.assertEqual(
+                (budget.physical_call_limit, budget.max_additional_physical_calls, budget.synthesis_max_physical_calls),
+                (None, None, None),
+            )
+        else:
+            self.assertEqual(budget.rounds_spent, 1)
+            review_calls = (len(result.proposal.participants) + 1) * (1 + int(attached))
+            self.assertLessEqual(
+                request.physical_calls_spent + request.max_preparation_physical_calls + review_calls,
+                budget.physical_call_limit,
+            )
         return result
 
     async def review(self, proposed, *, expect_apply=True):

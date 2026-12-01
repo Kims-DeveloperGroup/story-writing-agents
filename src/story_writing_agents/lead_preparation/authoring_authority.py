@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import replace
 from typing import cast
 
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 from ..agent_context.contracts.planning_inputs import MandatoryReferenceReservation
 from ..agent_context.manifest import ContextAuthorityKind, ContextProvenance
 from ..agent_context.sources.capture_values import writing_artifact_source_id
@@ -24,6 +25,7 @@ from ..conversations import (
     COLLABORATION_PHYSICAL_CALL_LIMIT,
     CollaborationAssignment,
     CollaborationAssignmentDispatchPayload,
+    CollaborationConfirmationDecision,
     CollaborationEvent,
     CollaborationEvidenceAcquisition,
     CollaborationExecutionResult,
@@ -45,6 +47,7 @@ from ..conversations import (
     LeadObjectiveAction,
     LeadProviderOutcome,
     LeadRecommendationRequestPayload,
+    LeadRecommendationStartedPayload,
     project_collaboration_history,
 )
 from ..conversations.context import ArtifactObjective, document_lineage_cost
@@ -55,6 +58,7 @@ from ..conversations.events import (
     confirmed_authoring_proposals,
     validate_authoring_capture_pin,
 )
+from ..conversations.reducers.recommendation_history import recommendation_origin
 from ..errors import BackendProtocolError
 from ..lead_provider_contracts import PREPARATION_INPUT_IDS, preparation_original_input_ids
 from ..lead_task_transitions import LeadTaskAction
@@ -329,7 +333,13 @@ def future_authoring_floor(scope: AuthoringScope | None,
     return final_review_floor(scope, inputs, preparation=True)
 
 
-def basis_budget_fingerprint(scope: AuthoringScope | None) -> str:
+def basis_budget_fingerprint(
+    scope: AuthoringScope | None,
+    *,
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
+) -> str:
+    if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        return "sha256:" + hashlib.sha256(b"two-rounds-per-specialist-review-candidate-and-scope-v1").hexdigest()
     if scope is not None and scope.schema_version == 3:
         return "sha256:" + hashlib.sha256(b"scope-v3:read-aware-full-union-final-review:two-rounds:twelve-calls").hexdigest()
     return reply_contract_values.BUDGET_POLICY_FINGERPRINT
@@ -468,23 +478,37 @@ def authoring_tasks(
 
 def completed_authoring_source(
     scope: AuthoringScope, events: tuple[CollaborationEvent, ...],
+    *,
+    expected_source: CollaborationProposal | None = None,
+    expected_attempt_id: str | None = None,
 ) -> tuple[CollaborationProposal, CollaborationEvent, CollaborationHistoryProjection]:
     confirmed = confirmed_authoring_proposals(scope, events)
     for event in reversed(events):
         if type(event.payload) is not CollaborationLeadSynthesisPayload:
+            continue
+        if expected_attempt_id is not None and event.payload.execution_attempt_id != expected_attempt_id:
             continue
         source = next((item for item in confirmed if (
             item.proposal_id, item.proposal_revision, item.proposal_digest
         ) == (event.payload.proposal_id, event.payload.proposal_revision, event.payload.proposal_digest)), None)
         if (
             source is None or source.authoring_scope is None
+            or (expected_source is not None and source != expected_source)
             or source.authoring_scope.schema_version != 3
             or source.authoring_scope.intent is not AuthoringIntent.AUTHORING
             or source.authoring_scope.activity not in {AuthoringActivity.DRAFT, AuthoringActivity.REVISE}
         ):
             continue
+        current_policy = source.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+        source_events = events
+        if current_policy or expected_source is not None or expected_attempt_id is not None:
+            source_events = tuple(item for item in events if (
+                item.session_id, item.conversation_id
+            ) == (event.session_id, event.conversation_id))
+            if source not in confirmed_authoring_proposals(scope, source_events):
+                continue
         result_event = next((
-            item for item in events
+            item for item in source_events
             if item.batch_id == event.batch_id
             and type(item.payload) is CollaborationExecutionResult
             and (
@@ -505,7 +529,7 @@ def completed_authoring_source(
         if result_event is None:
             continue
         terminal_event = next((
-            item for item in events
+            item for item in source_events
             if item.sequence >= result_event.sequence
             and item.conversation_id == event.conversation_id
             and type(item.payload) is CollaborationStepStatePayload
@@ -525,8 +549,8 @@ def completed_authoring_source(
             continue
         # An ordinary synthesis result is finalized in a later batch;
         # direct synthesis recommendations publish their terminal atomically.
-        prefix = tuple(item for item in events if item.sequence <= max(
-            prior.sequence for prior in events
+        prefix = tuple(item for item in source_events if item.sequence <= max(
+            prior.sequence for prior in source_events
             if prior.batch_id == terminal_event.batch_id
         ))
         projected = project_collaboration_history(prefix)
@@ -537,18 +561,24 @@ def completed_authoring_source(
                     and type(item.payload) is CollaborationProviderCallPayload
                     and item.payload.state is CollaborationProviderCallState.SUBMITTED)
         if source.document_node is not None:
-            spent, _, _ = document_lineage_cost(prefix, source.document_node, current_step_id=source.step_id)
-            if source.document_node.budget_lineage_ref.conversation_id != event.conversation_id:
+            spent, _, _ = document_lineage_cost(
+                prefix, source.document_node,
+                current_step_id=source.step_id, current_conversation_id=event.conversation_id)
+            if current_policy or source.document_node.budget_lineage_ref.conversation_id != event.conversation_id:
                 declaration = next(item for item in prefix if item.payload is source)
                 declared_calls, _, _ = document_lineage_cost(
                     tuple(item for item in prefix if item.sequence <= declaration.sequence),
-                    source.document_node, current_step_id=source.step_id)
+                    source.document_node, current_step_id=source.step_id,
+                    current_conversation_id=declaration.conversation_id)
                 spent += max(0, source.budget.physical_calls_spent - declared_calls)
-        if rounds != 1 or authoring_capture_identity(scope, source.basis) != authoring_capture_identity(source.authoring_scope, source.basis):
+        if ((not current_policy and rounds != 1)
+                or authoring_capture_identity(scope, source.basis) != authoring_capture_identity(
+                    source.authoring_scope, source.basis)):
             raise BackendProtocolError("completed authoring source capture or round is not current")
         projected = replace(projected, current_step_id=source.step_id, current_proposal=source,
                             current_state=CollaborationStepState.COMPLETED,
-                            rounds_spent=rounds, physical_calls_spent=spent)
+                            rounds_spent=source.budget.rounds_spent if current_policy else rounds,
+                            physical_calls_spent=spent)
         return source, event, projected
     raise reply_contract_values.LeadOutcomeValidationError("completed draft source is unavailable here; focus its source conversation to prepare final review, or clarify and freshly propose")
 
@@ -566,7 +596,13 @@ def validate_final_review_handoff(
                     })
     if not sources:
         return  # Fresh user-supplied candidate review has no draft lineage to inherit.
-    requests = [event.payload for event in events if event.step_id == proposal.step_id
+    current_policy = proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+    owner_events = events
+    if current_policy:
+        owner_events = tuple(event for event in events if (
+            event.session_id, event.conversation_id
+        ) == (projection.session_id, projection.conversation_id))
+    requests = [event.payload for event in owner_events if event.step_id == proposal.step_id
                 and type(event.payload) is LeadRecommendationRequestPayload
                 and event.payload.authoring_scope is not None
                 and event.payload.authoring_scope.schema_version == 3]
@@ -584,7 +620,18 @@ def validate_final_review_handoff(
         source.authoring_scope, source.basis
     ):
         raise BackendProtocolError("final review must inherit the exact source capture")
-    if projection.rounds_spent != 1 or projection.physical_calls_spent < request.physical_calls_spent:
+    if current_policy:
+        starts = tuple(event for event in owner_events if event.step_id == proposal.step_id
+                       and type(event.payload) is LeadRecommendationStartedPayload
+                       and event.payload.request_event_id == request.request_event_id)
+        origin = recommendation_origin(owner_events, starts[0].turn_id, proposal.step_id) if len(starts) == 1 else None
+        if (origin is None or origin[0].payload != request
+                or origin[1].payload.decision.kind is not CollaborationConfirmationDecision.CONFIRM):
+            raise BackendProtocolError("final review requires its exact confirmed preparation")
+        completed_authoring_source(
+            scope, events, expected_source=source, expected_attempt_id=request.source_execution_attempt_id,
+        )
+    elif projection.rounds_spent != 1 or projection.physical_calls_spent < request.physical_calls_spent:
         raise BackendProtocolError("final review must inherit physical calls and the single completed round")
 
 

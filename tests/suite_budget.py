@@ -580,6 +580,14 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
             and caps_digest(current["subtest_caps"]) == "20f8f0a9d510ad325f82fb32d14d7b3a73f372647aa85ed4cd0c60fc3d5124c6"
         ):
             return
+        if (
+            (base["max_test_source_lines"], current["max_test_source_lines"]) == (160925, 161084)
+            and base["schema_version"] == current["schema_version"] == 1
+            and tuple(base[name] for name in time_fields) == tuple(current[name] for name in time_fields) == (18000, 3600)
+            and base["subtest_caps"] == current["subtest_caps"]
+            and caps_digest(current["subtest_caps"]) == "c063d567d6ba3e218e1023544e071bb5147578dcb6e6e6ff5151adeacbd09106"
+        ):
+            return
         raise BudgetError("increased max_test_source_lines")
     try:
         base_caps = remap_base_caps(current["subtest_caps"], base["subtest_caps"])

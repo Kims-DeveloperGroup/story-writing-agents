@@ -16,6 +16,7 @@ from dataclasses import replace, asdict
 from unittest import mock
 from story_writing_agents import RuntimeSession, StoryRuntime
 from story_writing_agents import orchestrator as orchestrator_module
+from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.lead_execution import confirmed_step_execution as confirmed_execution
 from story_writing_agents.lead_preparation import call_rule_factory, outcome_decoding, reply_contract_values
 from story_writing_agents.agent_context.accounting import ProviderCallState
@@ -985,7 +986,8 @@ class LeadRecoveryAndAccountingTests(LeadOrchestrationTestCase):
                 # Fixed-owner unit boundary; the other row exercises ordinary SELECT to GENERATE.
                 boundary = (mock.patch.object(call_rule_factory, "lead_call_contract_factory",
                     side_effect=fixed_business_factory) if label == 'action_exhausted' else nullcontext())
-                with _object_positional_patch(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", 2), boundary:
+                with mock.patch.object(orchestrator_module, "_FRESH_LEAD_BUDGET_POLICY", CollaborationBudgetPolicy.LEGACY), \
+                        _object_positional_patch(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", 2), boundary:
                     result = await runtime.lead_turn(self.session_id, conversation_id,
                         'Do not exceed the remaining capacity.')
                 self.assertIs(result.next_action, CollaborationNextAction.RETRY_LEAD_TURN,)
@@ -1015,7 +1017,8 @@ class LeadRecoveryAndAccountingTests(LeadOrchestrationTestCase):
                 outer_schema_id=outer, inner_schema_id=inner, contract=_call.contract)
 
         self.backend.enqueue(malformed, control_plan=selection_plan("answer.workflow"))
-        with _object_positional_patch(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", 2), \
+        with mock.patch.object(orchestrator_module, "_FRESH_LEAD_BUDGET_POLICY", CollaborationBudgetPolicy.LEGACY), \
+                _object_positional_patch(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", 2), \
                 mock.patch.object(reply_contract_values, "CONTEXT_INVOCATION_CALL_LIMIT", 2):
             result = await self._lead_turn(conversation_id, 'Reject an invalid result without another provider call.')
         self.assertIs(result.next_action, CollaborationNextAction.RETRY_LEAD_TURN)
@@ -1082,6 +1085,7 @@ class LeadRecoveryAndAccountingTests(LeadOrchestrationTestCase):
                 self.backend.enqueue()
             with mock.patch.object(call_rule_factory, "lead_call_contract_factory", side_effect=grouped_factory), \
                     mock.patch.object(AgentContextService, "invoke", retain_failure), \
+                    mock.patch.object(orchestrator_module, "_FRESH_LEAD_BUDGET_POLICY", CollaborationBudgetPolicy.LEGACY), \
                     mock.patch.object(orchestrator_module, "COLLABORATION_PHYSICAL_CALL_LIMIT", limit):
                 exhausted = await self.runtime.lead_turn(self.session_id, conversation, "Explain bounded group workflow.")
 

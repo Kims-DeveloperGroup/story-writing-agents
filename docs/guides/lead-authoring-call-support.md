@@ -1,16 +1,27 @@
 # Authoring call support
 
-The current runtime admits authoring only when it can reserve drafting, preparation, and every required final reviewer within two rounds and twelve submitted provider calls. A lower observed count on a particular route does not change that admission rule. This guide records current supported and unsupported paths at source commit `e9a1978645bf2b1eed873ef2282935b7e519acd2`.
+New authoring work records each submitted provider call and uses progress,
+cancellation, and timeout checks to end execution. Each candidate and approved
+review scope can start two specialist reviews within its authoring task.
+A changed candidate or scope has its own count, and returning to a previous
+combination preserves that count. A new review requires its own Confirm.
+Drafting, preparation, and continuation of an existing review preserve the
+review count. All required specialists must review the exact candidate before
+Apply is offered.
+
+The measurements below describe the legacy 12-call authoring policy at source
+commit `e9a1978645bf2b1eed873ef2282935b7e519acd2`. Existing records retain their
+original accounting and approval contract.
 
 ## Calls and reservations
 
 Count durable provider-call events in SUBMITTED state once per exact call identity. Lead answers, specialist responses, preparation, synthesis, READ/SEARCH responses, and corrections can submit provider calls. Host rendering, confirmation, storage, and artifact controls are separate operations. A READ operation can lead to another provider submission; a control click alone is not a provider call.
 
-Let F be front submissions already charged, r_i the current PRESENT-reference flag for each assignment, R whether the basis contains such a reference, and N the required final reviewer count. The current authoring reservation is:
+Let F be front submissions already charged, r_i the current PRESENT-reference flag for each assignment, R whether the basis contains such a reference, and N the required final reviewer count. The legacy authoring reservation is:
 
 `F + sum(1 + r_i) + (1 + R) + (N + 3) * (1 + R) <= 12`.
 
-This is a conservative admission calculation, not measured provider usage. With uniform PRESENT references, one domain reserves F+12 and three reserve F+20. Both currently reject after any front submission. The rejected route is unsupported by the current guard; that does not prove that every possible direct handoff is mathematically impossible.
+This is a conservative admission calculation, not measured provider usage. With uniform PRESENT references, one domain reserves F+12 and three reserve F+20. Both rejected under that policy after any front submission. The rejected route is unsupported by the legacy guard; that does not prove that every possible direct handoff is mathematically impossible.
 
 ## Representative READ paths
 

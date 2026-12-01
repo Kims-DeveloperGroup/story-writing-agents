@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass
 from .events import (
     CollaborationProposal,
 )
+from .event_vocabulary import CollaborationBudgetPolicy
 from .event_vocabulary import (
     CollaborationConfirmationDecision,
     CollaborationInputKind,
@@ -233,8 +234,9 @@ class LeadDecisionResult:
             is not CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
             or replacement.proposal_id == self.proposal.proposal_id
             or replacement.proposal_revision != self.proposal.proposal_revision + 1
-            or self.proposal.budget.rounds_spent != 0
-            or replacement.budget.rounds_spent != 1
+            or replacement.budget.budget_policy is not self.proposal.budget.budget_policy
+            or (self.proposal.budget.budget_policy is CollaborationBudgetPolicy.LEGACY
+                and (self.proposal.budget.rounds_spent != 0 or replacement.budget.rounds_spent != 1))
             or replacement.budget.physical_calls_spent
             <= self.proposal.budget.physical_calls_spent
             or replacement.basis.route != self.proposal.basis.route

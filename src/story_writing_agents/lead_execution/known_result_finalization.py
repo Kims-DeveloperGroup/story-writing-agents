@@ -48,6 +48,8 @@ from ..conversations import (
     project_collaboration_history,
 )
 from ..core_document_readiness import CoreDocumentReadinessBasis, CoreDocumentReadinessNeeded
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
+from ..conversations.reducers.review_round_history import review_round_key, review_rounds_started
 from ..errors import BackendProtocolError
 from ..lead_control_events import terminal_state_draft
 from ..lead_preparation import authoring_authority, reply_contract_values
@@ -60,6 +62,68 @@ from ..workspace.session_artifact_binding import SessionArtifactBinding
 
 __all__ = ("KnownResultFinalization",)
 
+_ContinuationBudgetQualifier = Callable[
+    [str, CollaborationProposal, LeadProposalIntent, tuple[CollaborationInputRevision, ...], int],
+    CollaborationBudget | None,
+]
+
+
+class _ContinuationReviewUnavailable(BackendProtocolError):
+    """The continuation needs a new exact candidate review disclosure."""
+
+
+def _current_continuation_budget(
+    session_id: str,
+    result: CollaborationExecutionResult,
+    intent: LeadProposalIntent,
+    inputs: tuple[CollaborationInputRevision, ...],
+    physical_calls_spent: int,
+    read_review_events: Callable[[str], tuple[CollaborationEvent, ...]],
+) -> CollaborationBudget | None:
+    if any(item.kind is CollaborationInputKind.ARTIFACT_CANDIDATE for item in inputs):
+        # A follow-up artifact review needs a fresh candidate disclosure, owned by preparation.
+        return None
+    policy = CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+    review_assignments = tuple(
+        CollaborationAssignment(
+            assignment_id=event_journal.deterministic_id(
+                "a", result.execution_attempt_id, assignment.agent_id, "continuation_review_key",
+            ),
+            specialist_id=assignment.agent_id,
+            round=1,
+            instruction=assignment.instruction,
+            input_ids=assignment.input_ids,
+            mode=assignment.mode,
+            review_basis=assignment.review_basis,
+            max_physical_calls=None,
+            budget_policy=policy,
+        )
+        for assignment in intent.assignments
+        if assignment.mode is SpecialistAssignmentMode.REVIEW
+    )
+    key = review_round_key(
+        session_id=session_id,
+        scope=intent.authoring_scope,
+        assignments=review_assignments,
+        inputs=inputs,
+        artifact_candidate=None,
+    )
+    spent = review_rounds_started(read_review_events(session_id), key) if key is not None else 0
+    if spent >= COLLABORATION_ROUND_LIMIT:
+        raise LeadCallBudgetExceeded("continuation reached the two-round candidate and scope limit")
+    return CollaborationBudget(
+        round_limit=COLLABORATION_ROUND_LIMIT,
+        physical_call_limit=None,
+        rounds_spent=spent,
+        rounds_added=int(key is not None),
+        physical_calls_spent=physical_calls_spent,
+        max_additional_physical_calls=None,
+        synthesis_max_physical_calls=None,
+        budget_policy=policy,
+        synthesis_required=True,
+        review_key=key,
+    )
+
 
 class KnownResultFinalization:
     def __init__(
@@ -67,9 +131,11 @@ class KnownResultFinalization:
         *,
         storage: ConversationStorageServices,
         artifact_authority: ArtifactApplicationAuthority,
+        read_review_events: Callable[[str], tuple[CollaborationEvent, ...]] | None = None,
     ) -> None:
         self._storage = storage
         self._artifact_authority = artifact_authority
+        self._read_review_events = read_review_events
 
     def finalize_known_result(
         self,
@@ -90,6 +156,7 @@ class KnownResultFinalization:
         validate_review_material: Callable[..., None],
         qualify_readiness_targets: Callable[..., CoreDocumentReadinessBasis | CoreDocumentReadinessNeeded | None],
         qualify_authoring_inputs: Callable[..., AuthoringAdmissionBasis | AuthoringAdmissionNeeded],
+        qualify_continuation_budget: _ContinuationBudgetQualifier | None = None,
     ) -> LeadTurnResult:
         if projection.current_recommendation_state is LeadRecommendationState.PENDING:
             request = projection.current_recommendation_request
@@ -153,6 +220,7 @@ class KnownResultFinalization:
             )
         next_proposal: CollaborationProposal | None = None
         continuation_exceeds_budget = False
+        continuation_requires_disclosure = False
         if (
             result.overall_outcome is CollaborationExecutionOutcomeKind.SUCCEEDED
             and next_intent is not None
@@ -173,9 +241,12 @@ class KnownResultFinalization:
                     validate_review_material=validate_review_material,
                     qualify_readiness_targets=qualify_readiness_targets,
                     qualify_authoring_inputs=qualify_authoring_inputs,
+                    qualify_continuation_budget=qualify_continuation_budget,
                 )
             except LeadCallBudgetExceeded:
                 continuation_exceeds_budget = True
+            except _ContinuationReviewUnavailable:
+                continuation_requires_disclosure = True
         if next_proposal is not None:
             assert synthesis_event is not None
             request_id = event_journal.deterministic_id(
@@ -189,6 +260,11 @@ class KnownResultFinalization:
                 f"{synthesis_message}\n\nA second specialist round is proposed for "
                 "the unresolved points. Confirm, reject, or revise it."
             )
+            if next_proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+                notice = (
+                    f"{synthesis_message}\n\nA follow-up specialist proposal covers "
+                    "the unresolved points. Confirm, reject, or revise it."
+                )
             drafts = (
                 event_journal.draft_with_id(
                     event_id=event_journal.deterministic_id("e", result_event_id, "notice"),
@@ -302,12 +378,28 @@ class KnownResultFinalization:
                 "with the lead to continue. The completed replies and synthesis "
                 "remain in the conversation history."
             )
+            if proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+                budget_notice = (
+                    "The requested review reached the two-round limit for this candidate and scope. "
+                    "The completed synthesis and specialist replies are available in conversation history."
+                )
             combined_message = f"{message}\n\n{budget_notice}"
             message = (
                 combined_message
                 if len(combined_message.encode("utf-8"))
                 <= COLLABORATION_VISIBLE_TEXT_MAX_UTF8_BYTES
                 else budget_notice
+            )
+        if continuation_requires_disclosure:
+            disclosure_notice = (
+                "The completed synthesis and specialist replies are available in conversation history. "
+                "Ask the lead to prepare a fresh proposal for the exact follow-up work."
+            )
+            combined_message = f"{message}\n\n{disclosure_notice}"
+            message = (
+                combined_message
+                if len(combined_message.encode("utf-8")) <= COLLABORATION_VISIBLE_TEXT_MAX_UTF8_BYTES
+                else disclosure_notice
             )
         final_drafts: list[CollaborationEventDraft] = [
             event_journal.draft_with_id(
@@ -389,11 +481,15 @@ class KnownResultFinalization:
         validate_review_material: Callable[..., None],
         qualify_readiness_targets: Callable[..., CoreDocumentReadinessBasis | CoreDocumentReadinessNeeded | None],
         qualify_authoring_inputs: Callable[..., AuthoringAdmissionBasis | AuthoringAdmissionNeeded],
+        qualify_continuation_budget: _ContinuationBudgetQualifier | None = None,
     ) -> CollaborationProposal:
-        if proposal.authoring_scope is not None and proposal.authoring_scope.schema_version == 3 and proposal.authoring_scope.activity in {AuthoringActivity.DRAFT, AuthoringActivity.REVISE}:
+        policy = proposal.budget.budget_policy
+        if (policy is CollaborationBudgetPolicy.LEGACY
+                and proposal.authoring_scope is not None and proposal.authoring_scope.schema_version == 3
+                and proposal.authoring_scope.activity in {AuthoringActivity.DRAFT, AuthoringActivity.REVISE}):
             raise LeadCallBudgetExceeded("round two is reserved for exact final review; clarify or freshly propose")
-        if proposal.budget.rounds_spent != 0 or next_intent.relation is not (
-            LeadProposalRelation.CONTINUE_LINEAGE
+        if next_intent.relation is not LeadProposalRelation.CONTINUE_LINEAGE or (
+            policy is CollaborationBudgetPolicy.LEGACY and proposal.budget.rounds_spent != 0
         ):
             raise BackendProtocolError("a third specialist round is unreachable")
         if proposal.authoring_scope is None or next_intent.authoring_scope is None:
@@ -454,35 +550,63 @@ class KnownResultFinalization:
             raise BackendProtocolError(
                 "round-two intent is not canonical or input-complete"
             )
-        authoring_authority.validate_required_reviewers(
-            tuple(inputs),
-            tuple(
-                CollaborationAssignment(
-                    assignment_id=event_journal.deterministic_id(
-                        "a",
-                        result.execution_attempt_id,
-                        assignment.agent_id,
-                        "continuation_validation",
-                    ),
-                    specialist_id=assignment.agent_id,
-                    round=2,
-                    instruction=assignment.instruction,
-                    input_ids=assignment.input_ids,
-                    mode=assignment.mode,
-                    review_basis=assignment.review_basis,
-                    max_physical_calls=1,
+        call_limits: tuple[int | None, ...]
+        if policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            if qualify_continuation_budget is None:
+                budget = _current_continuation_budget(
+                    session_id, result, next_intent, tuple(inputs), projection.physical_calls_spent,
+                    self._read_review_events if self._read_review_events is not None else read_authoring_events,
                 )
-                for assignment in next_intent.assignments
-            ),
-        )
-        call_limits, synthesis_calls, required_calls = authoring_authority.proposal_call_reservations(
-            inputs=tuple(inputs),
-            assignment_input_ids=tuple(
-                assignment.input_ids for assignment in next_intent.assignments
-            ),
-            physical_calls_spent=projection.physical_calls_spent,
-            authoring_scope=next_intent.authoring_scope,
-        )
+            else:
+                budget = qualify_continuation_budget(
+                    session_id, proposal, next_intent, tuple(inputs), projection.physical_calls_spent,
+                )
+            if budget is None:
+                raise _ContinuationReviewUnavailable("continuation needs a fresh exact review disclosure")
+            if (type(budget) is not CollaborationBudget or budget.budget_policy is not policy
+                    or budget.physical_calls_spent != projection.physical_calls_spent
+                    or not budget.requires_synthesis):
+                raise BackendProtocolError("continuation budget differs from its exact current execution")
+            call_limits = (None,) * len(next_intent.assignments)
+        else:
+            authoring_authority.validate_required_reviewers(
+                tuple(inputs),
+                tuple(
+                    CollaborationAssignment(
+                        assignment_id=event_journal.deterministic_id(
+                            "a",
+                            result.execution_attempt_id,
+                            assignment.agent_id,
+                            "continuation_validation",
+                        ),
+                        specialist_id=assignment.agent_id,
+                        round=2,
+                        instruction=assignment.instruction,
+                        input_ids=assignment.input_ids,
+                        mode=assignment.mode,
+                        review_basis=assignment.review_basis,
+                        max_physical_calls=1,
+                    )
+                    for assignment in next_intent.assignments
+                ),
+            )
+            call_limits, synthesis_calls, required_calls = authoring_authority.proposal_call_reservations(
+                inputs=tuple(inputs),
+                assignment_input_ids=tuple(
+                    assignment.input_ids for assignment in next_intent.assignments
+                ),
+                physical_calls_spent=projection.physical_calls_spent,
+                authoring_scope=next_intent.authoring_scope,
+            )
+            budget = CollaborationBudget(
+                round_limit=COLLABORATION_ROUND_LIMIT,
+                physical_call_limit=COLLABORATION_PHYSICAL_CALL_LIMIT,
+                rounds_spent=projection.rounds_spent,
+                rounds_added=1,
+                physical_calls_spent=projection.physical_calls_spent,
+                max_additional_physical_calls=required_calls,
+                synthesis_max_physical_calls=synthesis_calls,
+            )
         proposal_id = event_journal.deterministic_id(
             "p", result.execution_attempt_id, "continuation"
         )
@@ -492,18 +616,24 @@ class KnownResultFinalization:
                     "a", proposal_id, assignment.agent_id, str(index)
                 ),
                 specialist_id=assignment.agent_id,
-                round=2,
+                round=(
+                    2 if policy is CollaborationBudgetPolicy.LEGACY else
+                    budget.rounds_spent + 1 if assignment.mode is SpecialistAssignmentMode.REVIEW else None
+                ),
                 instruction=assignment.instruction,
                 input_ids=assignment.input_ids,
                 mode=assignment.mode,
                 review_basis=assignment.review_basis,
                 max_physical_calls=call_limit,
+                budget_policy=policy,
             )
             for index, (assignment, call_limit) in enumerate(
                 zip(next_intent.assignments, call_limits, strict=True),
                 start=1,
             )
         )
+        if policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            authoring_authority.validate_required_reviewers(tuple(inputs), runtime_assignments)
         participant_ids = {LEAD_ORCHESTRATOR, *specialist_ids}
         artifact_binding = bind_session_artifacts(session_id)
         definitions = {
@@ -558,15 +688,7 @@ class KnownResultFinalization:
             assignments=runtime_assignments,
             user_impact=reply_contract_values.LEAD_PROPOSAL_USER_IMPACT,
             side_effects=(CollaborationSideEffect.PROVIDER_INVOCATION,),
-            budget=CollaborationBudget(
-                round_limit=COLLABORATION_ROUND_LIMIT,
-                physical_call_limit=COLLABORATION_PHYSICAL_CALL_LIMIT,
-                rounds_spent=projection.rounds_spent,
-                rounds_added=1,
-                physical_calls_spent=projection.physical_calls_spent,
-                max_additional_physical_calls=required_calls,
-                synthesis_max_physical_calls=synthesis_calls,
-            ),
+            budget=budget,
             basis=CollaborationProposalBasis(
                 core_document_readiness=core_document_readiness,
                 authoring_admission=authoring_admission,
@@ -574,9 +696,12 @@ class KnownResultFinalization:
                 route_fingerprint=reply_contract_values.canonical_digest(route_value),
                 agent_profiles=profiles,
                 context_policy_fingerprint=(
-                    context_service.policy_fingerprint
+                    context_service.policy_fingerprint_for("progress")
+                    if policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+                    else context_service.policy_fingerprint
                 ),
-                budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(next_intent.authoring_scope),
+                budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(
+                    next_intent.authoring_scope, budget_policy=policy),
                 inputs=tuple(inputs),
                 evidence=proposal.basis.evidence,
                 schema_version=proposal.basis.schema_version,

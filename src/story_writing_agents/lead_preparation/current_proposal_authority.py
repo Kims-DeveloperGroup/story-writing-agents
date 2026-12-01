@@ -8,6 +8,7 @@ from ..authoring_admission import AuthoringAdmissionNeeded
 from ..conversations import COLLABORATION_PHYSICAL_CALL_LIMIT
 from ..conversations import COLLABORATION_ROUND_LIMIT
 from collections.abc import Callable
+from dataclasses import replace
 from ..conversations import CollaborationAgentProfile
 from ..conversations import CollaborationAssignment
 from ..conversations import CollaborationBudget
@@ -17,6 +18,7 @@ from ..conversations import CollaborationInputRevision
 from ..conversations import CollaborationProposal
 from ..conversations import CollaborationProposalBasis
 from ..conversations import CollaborationStepKind
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 from ..core_document_readiness import CoreDocumentReadinessNeeded
 from ..agents import LEAD_ORCHESTRATOR
 from ..agents import SPECIALIST_IDS
@@ -53,7 +55,7 @@ def validate_current_premise_authority(
             AuthoringActivity.DRAFT, AuthoringActivity.REVISE,
         }:
             authoring_authority.validate_draft_provenance(current_task, task_events)
-    elif projection.rounds_spent != 0:
+    elif proposal.budget.budget_policy is CollaborationBudgetPolicy.LEGACY and projection.rounds_spent != 0:
         raise ValueError("premise analysis cannot reopen a completed analyst round")
 
 
@@ -105,7 +107,8 @@ def qualify_current_dispatch_authority(
         artifact_binding=artifact_binding,
     )
     authoring_authority.validate_required_reviewers(inputs, proposal.assignments, stage_plan=proposal.stage_plan)
-    if projection.rounds_spent >= COLLABORATION_ROUND_LIMIT:
+    if (proposal.budget.budget_policy is CollaborationBudgetPolicy.LEGACY
+            and projection.rounds_spent >= COLLABORATION_ROUND_LIMIT):
         raise ValueError("proposal no longer fits the round budget")
     return specialist_ids
 
@@ -117,7 +120,15 @@ def prepare_current_execution_authority(
     projection: CollaborationHistoryProjection,
     specialist_ids: tuple[str, ...],
     narrative_rule_impact: bool = False,
-) -> tuple[tuple[int, ...], int, int, tuple[CollaborationAssignment, ...], tuple[str, ...]]:
+) -> tuple[tuple[int | None, ...], int | None, int | None, tuple[CollaborationAssignment, ...], tuple[str, ...]]:
+    participant_sequence = (
+        (LEAD_ORCHESTRATOR, *specialist_ids)
+        if proposal.step_kind is CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
+        else specialist_ids
+    )
+    if proposal.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        return (None,) * len(proposal.assignments), None, None, proposal.assignments, participant_sequence
+
     call_limits, synthesis_calls, required_calls = (
         authoring_authority.proposal_call_reservations(
             inputs=inputs,
@@ -150,12 +161,6 @@ def prepare_current_execution_authority(
             strict=True,
         )
     )
-    participant_sequence = (
-        (LEAD_ORCHESTRATOR, *specialist_ids)
-        if proposal.step_kind
-        is CollaborationStepKind.LEAD_SPECIALIST_CONSULTATION
-        else specialist_ids
-    )
     return call_limits, synthesis_calls, required_calls, runtime_assignments, participant_sequence
 
 
@@ -166,8 +171,8 @@ def build_current_authority_basis(
     projection: CollaborationHistoryProjection,
     specialist_ids: tuple[str, ...],
     profiles: tuple[CollaborationAgentProfile, ...],
-    required_calls: int,
-    synthesis_calls: int,
+    required_calls: int | None,
+    synthesis_calls: int | None,
     context_service: AgentContextService,
 ) -> tuple[CollaborationProposalBasis, CollaborationBudget]:
     route_name = proposal.step_kind.value
@@ -183,6 +188,7 @@ def build_current_authority_basis(
             for item in profiles
         ],
     }
+    policy = proposal.budget.budget_policy
     basis = CollaborationProposalBasis(
         core_document_readiness=proposal.basis.core_document_readiness,
         authoring_admission=proposal.basis.authoring_admission,
@@ -190,15 +196,21 @@ def build_current_authority_basis(
         route_fingerprint=reply_contract_values.canonical_digest(route_value),
         agent_profiles=profiles,
         context_policy_fingerprint=(
-            context_service.policy_fingerprint
+            context_service.policy_fingerprint_for("progress")
+            if policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+            else context_service.policy_fingerprint
         ),
-        budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(proposal.authoring_scope),
+        budget_policy_fingerprint=authoring_authority.basis_budget_fingerprint(
+            proposal.authoring_scope, budget_policy=policy),
         inputs=inputs,
         evidence=proposal.basis.evidence,
         schema_version=proposal.basis.schema_version,
         shared_premises=proposal.basis.shared_premises,
         editorial_refs=proposal.basis.editorial_refs, editorial_context_digest=proposal.basis.editorial_context_digest,
     )
+    if policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        # The caller qualifies the exact review key and spent rounds against durable history.
+        return basis, replace(proposal.budget, physical_calls_spent=projection.physical_calls_spent)
     budget = CollaborationBudget(
         round_limit=COLLABORATION_ROUND_LIMIT,
         physical_call_limit=COLLABORATION_PHYSICAL_CALL_LIMIT,

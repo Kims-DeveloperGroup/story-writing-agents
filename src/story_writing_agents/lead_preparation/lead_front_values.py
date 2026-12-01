@@ -145,7 +145,7 @@ def front_budget_limits(ordinary_front_cap: int | None, task_receipt: LeadTaskTr
     if (document_node is None and document_goal is not None and task_receipt is None
             and projection is not None):
         current_view = next((view for view in projection.document_plans if view.plan.ref.plan_id == document_goal.plan_id), None)
-        if current_view is not None:
+        if current_view is not None and current_view.remaining_physical_calls is not None:
             ordinary_front_cap = min(reply_contract_values.CONTEXT_INVOCATION_CALL_LIMIT if ordinary_front_cap is None else ordinary_front_cap,
                                      current_view.remaining_physical_calls)
     successor_only = (document_node is None and document_goal is None and

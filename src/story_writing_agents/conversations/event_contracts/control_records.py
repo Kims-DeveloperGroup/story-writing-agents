@@ -31,6 +31,7 @@ from ..event_value_validation import (
 )
 from ..event_vocabulary import (
     CollaborationAssignmentOutcomeKind,
+    CollaborationBudgetPolicy,
     CollaborationConfirmationDecision,
     CollaborationInvocationKind,
     CollaborationProviderCallKind,
@@ -189,8 +190,10 @@ class CollaborationProviderCallPayload:
 
     usage: ProviderUsage | None = field(default=None, kw_only=True)
     accounting: ProviderCallAccounting | None = field(default=None, kw_only=True, repr=False, compare=False)
+    budget_policy: CollaborationBudgetPolicy = field(default=CollaborationBudgetPolicy.LEGACY, kw_only=True)
 
     def __post_init__(self) -> None:
+        _require_enum(self.budget_policy, CollaborationBudgetPolicy, "provider call budget policy")
         if self.document_goal is not None and type(self.document_goal) is not DocumentPlanRef:
             raise TypeError("document call funding requires an exact source plan reference")
         if self.document_budget_task_id is not None:

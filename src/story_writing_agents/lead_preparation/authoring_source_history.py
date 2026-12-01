@@ -22,6 +22,7 @@ from ..conversations import CollaborationProviderCallState
 from ..conversations import CollaborationStepState
 from ..conversations import CollaborationStepStatePayload
 from ..conversations import LeadRecommendationRequestPayload
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 from ..lead_task_transitions import LeadTaskAction
 from ..conversations.session_context import SessionContextCapacityError
 from ..lead_preparation import authoring_authority
@@ -55,8 +56,11 @@ def ordinary_front_call_cap(
     minimum_completion_calls: int = 1,
     read_collaboration_events: Callable[[str, str], tuple[CollaborationEventV2, ...]],
     read_session_authoring_events: Callable[[str], tuple[CollaborationEvent, ...]],
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
 ) -> int | None:
     """Keep every offered completed v3 task's preparation/review floor intact."""
+    if budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+        return None
     events = read_collaboration_events(session_id, conversation_id)
     tasks = authoring_authority.authoring_tasks(read_session_authoring_events(session_id))
     caps = []
@@ -67,6 +71,8 @@ def ordinary_front_call_cap(
             source, _synthesis, projected = authoring_authority.completed_authoring_source(scope, events)
         except BackendProtocolError:
             continue  # Foreign/uncompleted execution authority is never imported.
+        if source.budget.budget_policy is CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY:
+            continue
         related_steps = {event.step_id for event in events
                          if type(event.payload) is LeadRecommendationRequestPayload
                          and event.payload.source_proposal_id == source.proposal_id

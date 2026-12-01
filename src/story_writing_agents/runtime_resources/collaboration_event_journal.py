@@ -25,6 +25,7 @@ from typing import Callable
 from ..document_plan import DocumentNodeBinding
 from ..agents import LEAD_ORCHESTRATOR, SPECIALIST_IDS
 from ..agent_context.accounting import ProviderCallAccounting, ProviderUsage
+from ..conversations.event_vocabulary import CollaborationBudgetPolicy
 
 
 USER_ACTOR = CollaborationActor(CollaborationActorKind.USER)
@@ -56,6 +57,7 @@ def append_provider_call_fact(*,
     document_node: DocumentNodeBinding | None=None,
     document_goal=None,
     document_budget_task_id=None,
+    budget_policy: CollaborationBudgetPolicy = CollaborationBudgetPolicy.LEGACY,
     read_context: Callable[[str,
             str
         ],
@@ -92,6 +94,7 @@ def append_provider_call_fact(*,
                     validation_details=validation_details,
                     usage=usage,
                     accounting=accounting,
+                    budget_policy=budget_policy,
                 ),
             ),
         ),
