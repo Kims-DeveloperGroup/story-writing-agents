@@ -59,6 +59,8 @@ from story_writing_agents.conversations.reducers.review_round_history import (
     review_rounds_started,
     validate_current_review_start,
 )
+from story_writing_agents.lead_preparation.lead_consultation_planning import current_review_budget
+from story_writing_agents.runtime_resources.provider_call_accounting import LeadCallBudgetExceeded
 from story_writing_agents.specialist_routing import (
     ArtifactReviewDomain, AuthoringActivity, AuthoringScope, AuthoringIntent, ReviewBasis, SpecialistAssignmentMode,
 )
@@ -66,6 +68,7 @@ from story_writing_agents.specialist_routing import (
 from tests.collaboration_contract_fixture import (ATTEMPT_ID,
     CHARACTER_CUSTODIAN,
     CONVERSATION_ID,
+    DIGEST_B,
     LEAD,
     PROPOSAL_ID,
     REQUEST_EVENT_ID,
@@ -85,6 +88,7 @@ from tests.collaboration_contract_fixture import (ATTEMPT_ID,
     provider_call_drafts,
     replace_proposal,
     result_batch,
+    retarget_batch,
     running_history,
     store_batch,
 )
@@ -201,6 +205,20 @@ class CollaborationTransitionTests(unittest.TestCase):
             validate_collaboration_transition(None, "running")  # type: ignore[arg-type]
 
 
+def _review_recovery_fixture():
+    baseline = make_proposal(step_kind=CollaborationStepKind.SPECIALIST_ADVISORY)
+    policy = CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
+    scope = AuthoringScope(
+        AuthoringActivity.REVIEW, (), (ArtifactReviewDomain.PLOT_STRUCTURE,),
+        "Review the supplied outline.", "review_recovery_task", 1, intent=AuthoringIntent.REVIEW_ONLY,
+    )
+    assignment = replace(
+        baseline.assignments[0], mode=SpecialistAssignmentMode.REVIEW,
+        review_basis=ReviewBasis(("input_outline",), "Review the exact supplied range."),
+        max_physical_calls=None, budget_policy=policy,
+    )
+    return baseline, scope, assignment
+
 
 class CollaborationBudgetAndOutcomeTests(unittest.TestCase):
     def test_first_second_and_third_round_boundaries_use_durable_lineage(self) -> None:
@@ -244,6 +262,62 @@ class CollaborationBudgetAndOutcomeTests(unittest.TestCase):
             ),
         )
         _assert_invalid(self, history, drift_batch)
+
+        baseline, scope, assignment = _review_recovery_fixture()
+        dispatch_history, _ = running_history(baseline)
+        dispatch = next(event.to_draft() for event in dispatch_history if event.kind is CollaborationEventKind.ASSIGNMENT_DISPATCH)
+        inputs = baseline.basis.inputs
+
+        def start_review(session_history, conversation_id, selected_scope=scope, selected_inputs=inputs):
+            budget, assignments = current_review_budget(
+                session_id=SESSION_ID, scope=selected_scope, inputs=selected_inputs,
+                assignments=(assignment,), history=session_history, physical_calls_spent=0,
+                synthesis_required=False,
+            )
+            proposal = replace_proposal(
+                baseline, proposal_id=conversation_id + "_proposal", budget=budget, assignments=assignments,
+                authoring_scope=selected_scope, basis=replace(baseline.basis, inputs=selected_inputs),
+            )
+            confirmed, _ = confirmed_history(proposal)
+            local_history = ()
+            for batch_id in dict.fromkeys(event.batch_id for event in confirmed):
+                batch = retarget_batch(batch_from_history(confirmed, batch_id), conversation_id)
+                local_history = store_batch(local_history, batch)
+            validate_current_review_start(proposal, local_history, session_history)
+            started = make_batch(
+                local_history, "batch_current_review_start",
+                _state_draft("current_review_running", proposal, CollaborationStepState.RUNNING, execution_attempt_id=ATTEMPT_ID),
+                replace(dispatch, payload=replace(
+                    dispatch.payload, proposal_id=proposal.proposal_id, proposal_digest=proposal.proposal_digest,
+                    assignment=assignments[0],
+                )),
+            )
+            return proposal, store_batch(local_history, retarget_batch(started, conversation_id))
+
+        review_a, first_start = start_review((), "review_a")
+        review_b, second_start = start_review(first_start, "review_b")
+        two_starts = (*first_start, *second_start)
+        key = review_a.budget.review_key
+        self.assertEqual(review_b.budget.review_key, key)
+        self.assertEqual((review_a.assignments[0].round, review_b.assignments[0].round), (1, 2))
+        self.assertEqual(review_rounds_started(two_starts, key), 2)
+        with self.assertRaises(LeadCallBudgetExceeded):
+            start_review(two_starts, "review_third")
+
+        changed_inputs = (replace(inputs[0], revision_digest=DIGEST_B), *inputs[1:])
+        changed_candidate, candidate_start = start_review(two_starts, "new_candidate", selected_inputs=changed_inputs)
+        changed_scope, scope_start = start_review(
+            (*two_starts, *candidate_start), "new_scope",
+            selected_scope=replace(scope, target_paths=("core_documents/global_outline.md",)),
+        )
+        all_starts = (*two_starts, *candidate_start, *scope_start)
+        new_keys = (changed_candidate.budget.review_key, changed_scope.budget.review_key)
+        self.assertEqual(len({key, *new_keys}), 3)
+        self.assertEqual((changed_candidate.assignments[0].round, changed_scope.assignments[0].round), (1, 1))
+        self.assertEqual(tuple(review_rounds_started(all_starts, new_key) for new_key in new_keys), (1, 1))
+        self.assertEqual(review_rounds_started(all_starts, key), 2)
+        with self.assertRaises(LeadCallBudgetExceeded):
+            start_review(all_starts, "review_original_again")
 
     def test_twelve_calls_are_accepted_and_possible_thirteenth_is_rejected(self,
     ) -> None:
@@ -705,18 +779,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             CollaborationNextAction.REPAIR_AUTHORITATIVE_HISTORY,
         )
 
-
-        baseline = make_proposal(step_kind=CollaborationStepKind.SPECIALIST_ADVISORY)
-        policy = CollaborationBudgetPolicy.REVIEW_ROUNDS_ONLY
-        scope = AuthoringScope(
-            AuthoringActivity.REVIEW, (), (ArtifactReviewDomain.PLOT_STRUCTURE,),
-            "Review the supplied outline.", "review_recovery_task", 1, intent=AuthoringIntent.REVIEW_ONLY,
-        )
-        assignment = replace(
-            baseline.assignments[0], mode=SpecialistAssignmentMode.REVIEW,
-            review_basis=ReviewBasis(("input_outline",), "Review the exact supplied range."),
-            max_physical_calls=None, budget_policy=policy,
-        )
+        baseline, scope, assignment = _review_recovery_fixture()
+        policy = assignment.budget_policy
         key = review_round_key(
             session_id=SESSION_ID, scope=scope, assignments=(assignment,),
             inputs=baseline.basis.inputs, artifact_candidate=None,
