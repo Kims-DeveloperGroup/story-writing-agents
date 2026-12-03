@@ -142,6 +142,7 @@ their original scope.
 
 Validate native profile TOML and discovery in a fresh Codex session, skill
 frontmatter, document paths/anchors, template headings, and the final diff.
-The CI allowlist must contain exactly `runtime_implementer`, `test_engineer`, and
-`designer`. Changes to the validation workflow select its existing full CI gate;
+The CI allowlist must match the roles in the
+[subagent routing policy](../../.agents/skills/subagent-routing/SKILL.md).
+Changes to the validation workflow select its existing full CI gate;
 this procedure does not alter test inventory, selection, or time budgets.
