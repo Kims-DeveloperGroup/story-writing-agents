@@ -2,7 +2,8 @@
 name: subagent-routing
 description: >-
   Route and validate scoped development subagents for clear parallel gain or specialized
-  runtime/test/design work; excludes story-runtime agents and root-only GitHub workflow.
+  runtime, test, design, and response-schema work. Excludes story-runtime agents
+  and root-only GitHub workflow.
 ---
 
 Root handles requirements, workflow/general documentation, GitHub orchestration,
@@ -15,6 +16,7 @@ reviewer role, or split one file across owners.
 | `runtime_implementer` | Production/configuration implementation; modularity decisions and review; module-index updates. | Tests or root-only GitHub operations. |
 | `test_engineer` | Runtime-test design/edit/run/coverage; regression reproduction and diagnosis. | Production edits or documentation ownership. |
 | `designer` | Assigned Figma/UI/design-system work and design documents; read-only design analysis/review. | Production/configuration/test edits, workflow/general docs, GitHub lifecycle operations. |
+| `response_schema_reviewer` | Required read-only review of structured agent responses and related discussions. | Implementation, test ownership, or GitHub lifecycle operations. |
 
 Use `designer` only after Root identifies design work under the
 [Figma workflow](../../../docs/design/figma-workflow.md). General development and
@@ -60,6 +62,29 @@ Require a concise result:
 Root validates the packet and diff before integration. Retry only a transient delivery failure
 once; never retry a policy, capability, identity, schema, or scope conflict. Preserve possible
 writes and resume the same thread after a safe interruption.
+
+## Agent response schema review
+
+Root assigns `response_schema_reviewer` whenever work changes or can affect
+structured response behavior, or when a discussion asks about that behavior.
+This covers provider requests, response prompts and schemas, validation and
+decoding, and prerequisite, repair, or fallback paths that affect the response.
+Apply the rule to read-only design, diagnosis, and explanation. Subagents that
+find an indirect impact report it to root for routing.
+
+Use `mode = review` and read-only ownership. Include the question or current
+diff, affected providers, versions and stages when known, and available
+schema, guide, validator, and example evidence in the existing packet.
+Wait for the specialist's findings before concluding the discussion or marking
+implementation complete. For implementation, review the actual candidate and
+recheck relevant changes since the last review. Reuse reviews for identical inputs.
+
+Root requires official evidence for the affected provider surface, schema
+enforcement of validator-required keys and values, and a reachable action
+path with guidance or enforcement for every required prerequisite. Resolve
+failed criteria before completion. If the specialist result is unavailable or
+a material dependency lacks official support evidence, keep the affected
+implementation incomplete and disclose verified facts and gaps in discussion.
 
 ## Test impact handoff
 

@@ -42,6 +42,10 @@ worktree creation or tracked-file edits. Load `$github-task-lifecycle` and follo
 
 ## Code Review Rules
 
+Use [subagent routing](.agents/skills/subagent-routing/SKILL.md#agent-response-schema-review)
+to get a `response_schema_reviewer` review for work that changes or affects
+structured agent responses and for related discussions, including read-only work.
+
 Follow [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md#asynchronous-review-and-ci) for the current
 numbered round, severity threshold, provider selection, and verified closure.
 
