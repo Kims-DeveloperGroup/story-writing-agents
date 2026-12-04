@@ -11,12 +11,29 @@ schema, response decoding, validation, and agent-visible guidance. Check every
 affected provider, including Codex and Antigravity for changes to shared
 contracts. Open official provider documentation for the actual interface and
 applicable CLI and model scope. Verify request syntax, output format, supported
-schema keywords and combinations, and relevant limits. Start with the
-[Codex CLI reference](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
-and [Antigravity CLI headless guide](https://antigravity.google/docs/cli/headless/).
-Use API or SDK specifications as CLI evidence only when official sources
-establish that they apply to the invocation. Local CLI help, fixtures, and
-observed behavior may supplement official documentation.
+schema keywords and combinations, and relevant limits.
+
+- For Codex CLI or product behavior, read and apply the inherited `$openai-docs`
+  skill. Search the OpenAI Docs MCP with `search_openai_docs` for the actual
+  command, flag, and execution mode. Read the relevant official section with
+  `fetch_openai_doc`, using its anchor when available. For `--output-schema`,
+  consult the [Codex non-interactive guide](https://learn.chatgpt.com/docs/non-interactive-mode#create-structured-outputs-with-a-schema).
+- For an OpenAI HTTP API request, use the same MCP search and fetch. Check
+  endpoint fields and required values with `get_openapi_spec` and the API
+  reference. Check model-enforced schema keywords in the
+  [Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs).
+- For Antigravity CLI, check flags in the
+  [CLI reference](https://antigravity.google/docs/cli/reference/), response
+  format in the [headless guide](https://antigravity.google/docs/cli/headless/),
+  and version-specific changes in the
+  [CLI changelog](https://antigravity.google/docs/changelog?tab=cli).
+  Record conflicting sources and establish which rule applies to the version
+  being reviewed.
+
+If OpenAI Docs MCP is unavailable or its results omit the needed rule, read the
+relevant official page directly. Use API or SDK specifications as CLI evidence
+only when official sources establish that they apply to the invocation. Local
+CLI help, fixtures, and observed behavior may supplement official documentation.
 
 Compare the final wire schema and validator in both directions for each affected
 branch. Every key or value constraint the validator requires from the model,
@@ -36,9 +53,12 @@ actions to an accepted response. If the evidence cannot be obtained, verify
 that the agent can report the gap or request the needed material through a
 valid response. A generic list of actions does not explain a prerequisite.
 
-Report severity, affected provider, stage, code location or JSON path, official
-documentation URL and applicable rule, a minimal example, and the user impact
-for each finding. Identify the exact reviewed scope and any unverified inputs.
+Report severity, affected provider, stage, code location or JSON path, a
+minimal example, and the user impact for each finding. In the existing evidence
+field, record the interface, CLI version and model when known, official URL
+and section, the applicable rule, and how you retrieved it. Note when you used
+the official site because the MCP was unavailable or lacked the needed rule.
+Identify the exact reviewed scope and any unverified inputs.
 Fail the applicable criterion when schema enforcement is missing, a
 prerequisite action is unreachable, or a reachable prerequisite lacks both
 guidance and enforcement. Return a blocked outcome for any material
