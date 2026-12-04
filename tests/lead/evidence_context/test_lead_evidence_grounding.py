@@ -417,7 +417,7 @@ class RuntimeLeadEvidenceGroundingTests(LeadOrchestrationTestCase):
             if conflict:
                 self.assertIsNone(result.recommendation_request)
                 diagnostic = "\n".join(result.validation_details)
-                self.assertIn("$.agent_action.task_result.response_details.proposal_drafting_request.unique_source_ids", diagnostic)
+                self.assertIn("$.agent_action.task_result.response_details.proposal_drafting_request.source_ids", diagnostic)
                 self.assertIn("conflicts with existing input: revision_digest", diagnostic)
                 self.assertNotIn("specialist_consultation_proposal.assignments", diagnostic)
             else:
