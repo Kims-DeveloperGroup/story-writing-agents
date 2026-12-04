@@ -520,7 +520,7 @@ async def invoke_provider_structured(
         declared_lowering = "codex_ref_descriptions"
     elif bound_agent.vendor == "antigravity":
         bound_native_schema = AntigravityAdapter.native_output_schema(schema)
-        declared_lowering = "integer_singleton_bounds"
+        declared_lowering = "antigravity_native_output"
     else:
         bound_native_schema = schema
         declared_lowering = "identity"

@@ -252,8 +252,7 @@ class ArtifactCandidateRevisionDefinitions:
                 if choices['preparation_targets'] and 'target_artifact_paths' in drafting:
                     drafting['target_artifact_paths'] = finite_fixture_selection(
                         choices['preparation_targets'], tuple(drafting['target_artifact_paths']))
-                native['authoring_assessment'] = lead_fixture_assessment(
-                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True)
+                native['authoring_assessment'] = lead_fixture_assessment(native['authoring_assessment'], array_sources=True)
                 return self._require_revision_fixture(call, lead_fixture_response(call, lead_fixture_result(native), family=0),
                     first.proposal.authoring_scope, artifact=True)
             return encode_current(

@@ -225,7 +225,7 @@ class LeadOrchestrationTestCase(unittest.IsolatedAsyncioTestCase):
         declared = bound.schema_value()
         native_projections = (('codex', declared), ('antigravity', AntigravityAdapter.native_output_schema(declared)))
         for vendor, schema in native_projections:
-            bound.require_projection(schema, declared_lowering='integer_singleton_bounds' if vendor == 'antigravity' else 'identity')
+            bound.require_projection(schema, declared_lowering='antigravity_native_output' if vendor == 'antigravity' else 'identity')
 
         def require_text_graph(neighbor, valid, path, *, native_valid=None):
             native_valid = valid if native_valid is None else native_valid
@@ -352,7 +352,7 @@ class LeadOrchestrationTestCase(unittest.IsolatedAsyncioTestCase):
             native_projections = (('codex', declared),
                 ('antigravity', AntigravityAdapter.native_output_schema(declared)))
         native_projections = tuple(row if len(row) == 3 else (*row, bound.rule_graph.provider_projection(
-            row[1], declared_lowering='integer_singleton_bounds' if row[0] == 'antigravity' else 'identity'))
+            row[1], declared_lowering='antigravity_native_output' if row[0] == 'antigravity' else 'identity'))
             for row in native_projections)
         def property_orders(value, path=()):
             if type(value) is dict:
@@ -362,7 +362,7 @@ class LeadOrchestrationTestCase(unittest.IsolatedAsyncioTestCase):
                 for index, child in enumerate(value): yield from property_orders(child, path + (index,))
         for provider, schema, owner in native_projections:
             self.assertIs(owner.owner, bound.rule_graph)
-            bound.require_projection(schema, declared_lowering='integer_singleton_bounds'
+            bound.require_projection(schema, declared_lowering='antigravity_native_output'
                                      if provider == 'antigravity' else 'identity')
             self.assertEqual(owner.canonical_bytes, json.dumps(schema, ensure_ascii=False,
                 separators=(",", ":"), sort_keys=True, allow_nan=False).encode("utf-8", "strict"))

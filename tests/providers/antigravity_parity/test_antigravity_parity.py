@@ -784,21 +784,26 @@ class AntigravityParityTests(unittest.IsolatedAsyncioTestCase):
         from story_writing_agents.antigravity_adapter import AntigravityAdapter
         from story_writing_agents.provider_process import ProcessResult
         from story_writing_agents.structured_output_validation import (
-            SchemaRules, strict_json_value)
+            SchemaRules, nonblank_text_rule, strict_json_value)
 
         schema = {'type': 'object',
             'description': 'Return the selected owner value with exact invocation counters.',
             'properties': {'round_number': {'type': 'null', 'enum': [None]}, 'invocation_ordinal': {
             'type': 'integer', 'enum': [1]}, 'attempt': {'type': 'integer', 'enum': [1]},
+            'message': {**nonblank_text_rule(maximum_characters=128), 'description': 'Exact message text.'},
             'owner/path~choice': {'anyOf': [{'type': 'string', 'enum': ['symbol'],
             'description': 'Use symbol when selecting the named owner option.'}, {'type': 'string',
             'enum': ['literal'],
             'description': 'Use literal when the owner requests its literal label.'}]}}}
         assert_schema_descriptions(self, schema)
         original_schema = canonical_provider_json(schema)
+        pattern = schema["properties"]["message"]["pattern"]
+        native_pattern = pattern.encode("ascii").decode("unicode_escape")
+        pattern_delta = len(canonical_provider_json(native_pattern)) - len(canonical_provider_json(pattern))
         payload = {"q": "schema accounting 한🙂"}
         original_payload = canonical_provider_json(payload)
-        output = {"round_number": None, "invocation_ordinal": 1, "attempt": 1, "owner/path~choice": "symbol"}
+        output = {"round_number": None, "invocation_ordinal": 1, "attempt": 1,
+                  "message": "한🙂", "owner/path~choice": "symbol"}
         for vendor in ("antigravity", "codex"):
             with self.subTest(vendor=vendor, contextual=contextual):
                 session = "schema-" + vendor + ("-context" if contextual else "-standard")
@@ -809,7 +814,7 @@ class AntigravityParityTests(unittest.IsolatedAsyncioTestCase):
                 adapter = backend._adapter_for(vendor)
                 expected = AntigravityAdapter.native_output_schema(schema) if vendor == "antigravity" else schema
                 expected_bytes = canonical_provider_json(expected)
-                self.assertEqual(len(expected_bytes) - len(original_schema), 12 if vendor == "antigravity" else 0)
+                self.assertEqual(len(expected_bytes) - len(original_schema), 12 + pattern_delta if vendor == "antigravity" else 0)
                 captured = []
                 submitted = []
                 actual_invoke = adapter.invoke
@@ -936,7 +941,7 @@ class AntigravityParityTests(unittest.IsolatedAsyncioTestCase):
         declared = request.contract.schema_value()
         projected = (AntigravityAdapter.native_output_schema(declared)
                      if vendor == 'antigravity' else declared)
-        lowering = 'integer_singleton_bounds' if vendor == 'antigravity' else 'identity'
+        lowering = 'antigravity_native_output' if vendor == 'antigravity' else 'identity'
         request.contract.require_projection(projected, declared_lowering=lowering if projected != declared else 'identity')
         with self.assertRaises(WireShapeError) as caught:
             request.contract.require_projection(projected, declared_lowering='unknown')

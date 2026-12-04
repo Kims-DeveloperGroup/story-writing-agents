@@ -558,7 +558,7 @@ def finite_fixture_selection(choices, selected):
     return tree(choices)
 
 
-def lead_fixture_assessment(value, *, source_choices, array_sources=False):
+def lead_fixture_assessment(value, *, source_choices=(), array_sources=False):
     """Encode supplied assessment rows; preserve omissions and malformed values."""
     encoded = copy.deepcopy(value)
     if type(encoded) is not dict:

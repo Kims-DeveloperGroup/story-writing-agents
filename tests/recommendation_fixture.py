@@ -532,8 +532,7 @@ def recommendation(*, message=DRAFT, recommended_action=None, mutate=None,
                 drafting['target_artifact_paths'] = finite_fixture_selection(
                     choices['preparation_targets'], tuple(drafting['target_artifact_paths']))
             if 'authoring_assessment' in native:
-                native['authoring_assessment'] = lead_fixture_assessment(
-                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True)
+                native['authoring_assessment'] = lead_fixture_assessment(native['authoring_assessment'], array_sources=True)
             return lead_fixture_response(call, lead_fixture_result(native), family=0)
         return preparation_data.provider_envelope(call, value)
     return respond
@@ -636,8 +635,7 @@ def preparation(turn, *, text=DRAFT, mutate=None, read_evidence=False):
                 call, body['authoring_scope'], record=True)
             choices = dict(call.contract.semantic_index.policy.choices)
             if 'authoring_assessment' in native:
-                native['authoring_assessment'] = lead_fixture_assessment(
-                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True)
+                native['authoring_assessment'] = lead_fixture_assessment(native['authoring_assessment'], array_sources=True)
             rows = (
                 [{'agent_id': row['agent_id'], 'assignment_type': 'review_content',
                 'task_instructions': row['instruction'],

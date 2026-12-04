@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .agent_context.accounting import canonical_provider_json
+from .provider_schema_patterns import antigravity_schema_pattern
 
 
 def render_native_output_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
@@ -47,6 +48,9 @@ def render_native_output_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     def visit(node: object) -> None:
         if type(node) is not dict:
             return
+        pattern = node.get("pattern")
+        if type(pattern) is str:
+            node["pattern"] = antigravity_schema_pattern(pattern)
         enumeration = node.get("enum")
         if type(enumeration) is list and len(enumeration) == 1:
             value = enumeration[0]

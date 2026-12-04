@@ -208,8 +208,6 @@ def premise_native_contract(summary=False):
 
 
 def selected_premise_proposal(selection, *, authoring_assessment=None):
-    from tests.lead_fixtures.preparation_data import scoped_proposal
-    from tests.provider_wire_fixture import lead_fixture_assessment
     inputs = ("user_input", "selected_premise")
 
     def captured_scope(value, material):
@@ -220,9 +218,6 @@ def selected_premise_proposal(selection, *, authoring_assessment=None):
         value["proposal"]["shared_premises"] = [{"slot_id": captured["slot_id"],
             "selected_premise": captured["selected_text"],
             "basis_input_ids": finite_fixture_selection(inputs, ("selected_premise",))}]
-        if "authoring_assessment" in value:
-            value["authoring_assessment"] = lead_fixture_assessment(
-                value["authoring_assessment"], source_choices=tuple(material["provider_constraints"]["offered_admission_source_ids"]), array_sources=True)
         for assignment in value["proposal"]["assignments"]:
             assignment["input_ids"].append("selected_premise")
             assignment["mode"] = "constraint_assessment" if assignment["agent_id"] == EXECUTION_SPECIALIST else "draft"
@@ -495,9 +490,8 @@ def current_proposal_outcome(assignments, *, domains, relation='new_step',
         supplied = {'response_type': 'specialist_consultation_proposal',
                     'response_text': 'Specialist review would resolve the open question.',
                     'response_details': {'task_scope': native_scope,
-                        'authoring_assessment': (lead_fixture_assessment(authoring_assessment,
-                source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True) if type(authoring_assessment) is dict
-                else authoring_assessment), 'specialist_consultation_proposal': {'shared_premises': [], **allocated}}}
+                        'authoring_assessment': lead_fixture_assessment(authoring_assessment, array_sources=True),
+                        'specialist_consultation_proposal': {'shared_premises': [], **allocated}}}
         return lead_fixture_response(call, supplied, family=0)
     return respond
 

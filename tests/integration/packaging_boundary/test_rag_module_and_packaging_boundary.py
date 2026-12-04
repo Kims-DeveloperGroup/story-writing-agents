@@ -571,7 +571,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 {"story_writing_agents.backend"},
             ),
             "story_writing_agents.antigravity_native_output_schema": (
-                {"story_writing_agents.agent_context.accounting"},
+                {"story_writing_agents.agent_context.accounting", "story_writing_agents.provider_schema_patterns"},
                 {"story_writing_agents.antigravity_adapter"},
             ),
             "story_writing_agents.provider_invocation_routing": (

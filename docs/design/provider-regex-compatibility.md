@@ -20,6 +20,17 @@ its original host meaning.
 No adapter-level or per-invocation schema syntax scan is added. Existing payload
 validation, provider launch paths, accounting and cleanup remain unchanged.
 
+## Antigravity nonblank text
+
+Antigravity CLI 1.5.24 rejected `\uXXXX` escapes in the built-in nonblank text
+pattern during the native calls recorded in
+[Issue #961](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/961).
+The Antigravity native schema renders that exact character class with literal
+code points, preserving which strings satisfy the rule. Both invocation paths
+apply the projection before accounting for the payload. Existing Lead binding
+checks verify that the projected schema preserves the bound restrictions.
+Codex and runtime validation keep the canonical pattern.
+
 ## Development guardrail
 
 The stdlib-only `tests/providers/fixtures/test_provider_schema_spec.py` harness checks final projected output

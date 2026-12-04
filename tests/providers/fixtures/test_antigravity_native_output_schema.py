@@ -2,6 +2,7 @@
 
 from story_writing_agents.agent_context import canonical_provider_json
 from story_writing_agents.antigravity_adapter import AntigravityAdapter
+from story_writing_agents.structured_output_validation import nonblank_text_rule
 
 
 def _singleton_correlation_schema():
@@ -53,6 +54,12 @@ class AntigravitySchemaRenderingCases:
         targets = {"type": "integer", "enum": [1]}
         annotations = {name: targets for name in ("const", "default", "examples", "custom")}
         annotations["enum"] = [targets]
+        nonblank = nonblank_text_rule()
+        pattern = nonblank["pattern"]
+        annotations["properties"] = {"nearby": {
+            **nonblank, "pattern": pattern.replace(r"\u001c", r"\u001d"),
+            "enum": [pattern], "description": pattern, "examples": [nonblank], "default": nonblank,
+        }}
         self.assertEqual(canonical_provider_json(AntigravityAdapter.native_output_schema(annotations)),
                          canonical_provider_json(annotations))
         cases = [
@@ -70,12 +77,17 @@ class AntigravitySchemaRenderingCases:
 
     def test_rendering_is_deeply_immutable_idempotent_and_order_preserving(self):
         shared = {"description": "first", "enum": [2], "type": "integer", "title": "last"}
-        original = {"properties": {"a": shared, "b": shared}, "default": shared}
+        nonblank = nonblank_text_rule(maximum_characters=128)
+        original = {"properties": {"a": shared, "b": shared, "text": nonblank}, "default": shared}
         before = canonical_provider_json(original)
         rendered = AntigravityAdapter.native_output_schema(original)
         self.assertEqual(canonical_provider_json(original), before)
         self.assertEqual(list(rendered["properties"]["a"]),
                          ["description", "minimum", "maximum", "type", "title"])
+        self.assertEqual(rendered["properties"]["text"], {
+            **nonblank, "pattern": "[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680"
+            "\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]",
+        })
         self.assertEqual(canonical_provider_json(AntigravityAdapter.native_output_schema(rendered)),
                          canonical_provider_json(rendered))
         rendered["properties"]["a"]["title"] = "changed"

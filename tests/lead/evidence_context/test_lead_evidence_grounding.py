@@ -143,15 +143,13 @@ def _missing_outcome(*, proposal: bool = False, authoring_assessment=None, input
             native = result(compact, 'lead-response-v9')
             native.pop('writing_task_scope')
             native['task_scope'] = lead_fixture_scope_record(value['authoring_scope'])
-            choices = dict(call.contract.semantic_index.policy.choices)
             drafting = native['proposal_drafting_request']
             drafting['unique_source_ids'] = drafting.pop('source_ids')
             drafting['specialist_ids'] = finite_fixture_selection(
                 (PLOT_ARCHITECT, 'character_custodian', EXECUTION_SPECIALIST),
                 tuple(drafting['specialist_ids']))
             if 'authoring_assessment' in native:
-                native['authoring_assessment'] = lead_fixture_assessment(
-                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True)
+                native['authoring_assessment'] = lead_fixture_assessment(native['authoring_assessment'], array_sources=True)
             return lead_fixture_response(call, lead_fixture_result(native), family=0)
         from tests.provider_wire_fixture import (
             lead_fixture_assignments, lead_fixture_bound_scope,
@@ -174,8 +172,7 @@ def _missing_outcome(*, proposal: bool = False, authoring_assessment=None, input
             "response_text": value["message"], "response_details": {
                 "task_scope": lead_fixture_bound_scope(
                     call, value["authoring_scope"], record=True),
-                "authoring_assessment": lead_fixture_assessment(
-                    value.get("authoring_assessment"), source_choices=choices["input_ids"] + choices["historical_user_source_ids"], array_sources=True),
+                "authoring_assessment": lead_fixture_assessment(value.get("authoring_assessment"), array_sources=True),
                 "specialist_consultation_proposal": {
                     "shared_premises": value["proposal"]["shared_premises"], **allocated}}},
             family=0)
@@ -251,8 +248,7 @@ def _referenced_outcome(*, status: str, evidence_ids: list[str], factual=False,
             'response_type': 'specialist_consultation_proposal',
             'response_text': value['message'], 'response_details': {
                 'task_scope': lead_fixture_bound_scope(call, value['authoring_scope'], record=True),
-                'authoring_assessment': lead_fixture_assessment(
-                    value.get('authoring_assessment'), source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True),
+                'authoring_assessment': lead_fixture_assessment(value.get('authoring_assessment'), array_sources=True),
                 'specialist_consultation_proposal': {
                     'shared_premises': value['proposal']['shared_premises'], **allocated}}},
             family=0)
