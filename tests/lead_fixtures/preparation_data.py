@@ -29,6 +29,7 @@ from story_writing_agents.specialist_routing import (
 from tests.provider_wire_fixture import (
     finite_fixture_selection,
     fixture_schema_node,
+    lead_fixture_assessment,
     lead_fixture_response,
     lead_fixture_result,
     selection_plan,
@@ -221,7 +222,7 @@ def selected_premise_proposal(selection, *, authoring_assessment=None):
             "basis_input_ids": finite_fixture_selection(inputs, ("selected_premise",))}]
         if "authoring_assessment" in value:
             value["authoring_assessment"] = lead_fixture_assessment(
-                value["authoring_assessment"], source_choices=tuple(material["provider_constraints"]["offered_admission_source_ids"]))
+                value["authoring_assessment"], source_choices=tuple(material["provider_constraints"]["offered_admission_source_ids"]), array_sources=True)
         for assignment in value["proposal"]["assignments"]:
             assignment["input_ids"].append("selected_premise")
             assignment["mode"] = "constraint_assessment" if assignment["agent_id"] == EXECUTION_SPECIALIST else "draft"
@@ -495,7 +496,7 @@ def current_proposal_outcome(assignments, *, domains, relation='new_step',
                     'response_text': 'Specialist review would resolve the open question.',
                     'response_details': {'task_scope': native_scope,
                         'authoring_assessment': (lead_fixture_assessment(authoring_assessment,
-                source_choices=choices['input_ids'] + choices['historical_user_source_ids']) if type(authoring_assessment) is dict
+                source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True) if type(authoring_assessment) is dict
                 else authoring_assessment), 'specialist_consultation_proposal': {'shared_premises': [], **allocated}}}
         return lead_fixture_response(call, supplied, family=0)
     return respond
@@ -538,8 +539,7 @@ def synthesis_outcome(*, message: str = "The specialist evidence supports procee
                 and recommended_action is not None and recommendation_family is not None):
             native = wire_result(value, 'consultation-summary-v4')
             request = native['proposal_drafting_request']
-            choices = dict(call.contract.semantic_index.policy.choices)['source_ids']
-            request['source_ids'] = finite_fixture_selection(choices, request['source_ids'])
+            request['unique_source_ids'] = request.pop('source_ids')
             outer, inner = offered_fixture_bindings(
                 call, action_type='submit_result', response_type='consultation_summary', family=0,
                 branch_key=f'consultation-summary-v4:family:{recommendation_family}')
@@ -733,18 +733,10 @@ def scoped_proposal(*agents, authoring_assessment=None, activity='draft', paths=
             return encoded
         if type(body.get('writing_task_scope')) is dict and 'task_scope' not in body:
             body['task_scope'] = lead_fixture_bound_scope( call, body.pop('writing_task_scope'), record=True)
-        assessment = body.get('authoring_assessment')
-        if type(assessment) is dict:
-            for key in ('creative_scope', 'direction', 'foundations', 'decisions'):
-                value = assessment.get(key)
-                records = value if type(value) in (list, tuple) else (value,)
-                for record in records:
-                    if type(record) is dict and 'source_ids' in record:
-                        cells = record['source_ids']
-                        choices = native_inputs['source_choices']
-                        if (type(cells) in (list, tuple) and all(type(item) is str for item in cells)
-                                and len(set(cells)) == len(cells) and set(cells) <= set(choices)):
-                            record['source_ids'] = finite_fixture_selection(choices, tuple(cells))
+        if type(body.get('authoring_assessment')) is dict:
+            body['authoring_assessment'] = lead_fixture_assessment(
+                body['authoring_assessment'], source_choices=native_inputs['source_choices'],
+                array_sources=body.get('response_type') == 'specialist_consultation_proposal')
         proposal = body.get('specialist_consultation_proposal')
         if type(proposal) is dict and 'assignments' in proposal:
             choices = dict(call.contract.semantic_index.policy.choices)

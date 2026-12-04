@@ -967,7 +967,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
                     'response_details': {'task_scope': scope,'authoring_assessment': lead_fixture_assessment(
                         asdict(task_assessment(foundation_ids=('user_input',),
                     actions=('bounded story-direction review judgments',))),
-                        source_choices=dict(call.contract.semantic_index.policy.choices)["input_ids"] + dict(call.contract.semantic_index.policy.choices)["historical_user_source_ids"]),
+                        source_choices=dict(call.contract.semantic_index.policy.choices)["input_ids"] + dict(call.contract.semantic_index.policy.choices)["historical_user_source_ids"], array_sources=True),
                     'specialist_consultation_proposal': {
 
                     'assignments': {PLOT_ARCHITECT: leaf}, 'shared_premises': [],
@@ -1036,7 +1036,7 @@ class LeadOutcomeAndProposalTests(LeadOrchestrationTestCase):
                         'authoring_assessment': lead_fixture_assessment(asdict(task_assessment(
                             foundation_ids=('user_input',),
                             actions=('bounded story-direction review judgments',))),
-                            source_choices=offered["input_ids"] + offered["historical_user_source_ids"]), 'specialist_consultation_proposal': {
+                            source_choices=offered["input_ids"] + offered["historical_user_source_ids"], array_sources=True), 'specialist_consultation_proposal': {
 
 
                             'assignments': wire_assignments, 'shared_premises': [],

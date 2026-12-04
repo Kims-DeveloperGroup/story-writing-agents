@@ -22,7 +22,8 @@ def _document_plan_native_response(call, value):
     native["task_scope"] = lead_fixture_bound_scope(call, logical["authoring_scope"], record=True)
     choices = dict(call.contract.semantic_index.policy.choices)
     if isinstance(native.get("authoring_assessment"), dict):
-        native["authoring_assessment"] = lead_fixture_assessment(native["authoring_assessment"], source_choices=choices["input_ids"])
+        native["authoring_assessment"] = lead_fixture_assessment(native["authoring_assessment"], source_choices=choices["input_ids"],
+            array_sources=native["response_type"] == "specialist_consultation_proposal")
     proposal = native.get("specialist_consultation_proposal")
     if isinstance(proposal, dict):
         proposal.setdefault("shared_premises", [])

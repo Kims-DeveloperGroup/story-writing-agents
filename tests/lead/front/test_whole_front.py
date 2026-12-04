@@ -1437,14 +1437,14 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
         recommendation_seed = response_rules.lead_front_result_contract(
             orchestrator_module.LeadProposalRelation.NEW_STEP, ('user_input',), constraints=recommendation_facts)
         complete_assessment = json.loads(json.dumps(asdict(_fixture_assessment())))
-        complete_native_assessment = lead_fixture_assessment(complete_assessment, source_choices=('user_input',))
+        complete_native_assessment = lead_fixture_assessment(complete_assessment, source_choices=('user_input',), array_sources=True)
         recommendation_native = lead_fixture_scope_record(recommendation_record, fixed_targets=True, fixed_dependencies=True)
         for kind, native_kind, selector, selected, choices in (('prepare_artifact', 'draft_document_change_proposal',
                  'target_artifact_paths', [future_path], None),
                 ('prepare_consultation', 'draft_specialist_consultation_proposal',
                  'specialist_ids', [EXECUTION_SPECIALIST], tuple(SPECIALIST_IDS))):
             request = {'action_type': native_kind, 'task_instructions': 'Use supplied concern.',
-                       'source_ids': finite_fixture_selection(('user_input',), ('user_input',)),
+                       'unique_source_ids': ['user_input'],
                        selector: (selected if choices is None else finite_fixture_selection(choices, selected))}
             selected_bound, selected_packet = require_final_case( recommendation_seed,
                 {'response_type': 'proposal_drafting_recommendation',
@@ -1477,14 +1477,19 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                 bad = copy.deepcopy(selected_packet)
                 bad['agent_action']['task_result']['response_details']['task_scope'][field] = []
                 self.assertTrue(selected_bound.rule_graph.findings(bad))
-            for empty_field in ('source_ids', selector):
+            for empty_field in ('unique_source_ids', selector):
                 empty = copy.deepcopy(selected_packet)
                 member = empty['agent_action']['task_result']['response_details'][ 'proposal_drafting_request']
-                member[empty_field] = ([] if empty_field == 'target_artifact_paths' else
-                    finite_fixture_selection(('user_input',) if empty_field == 'source_ids'
-                                             else tuple(SPECIALIST_IDS), ()))
+                member[empty_field] = (finite_fixture_selection(tuple(SPECIALIST_IDS), ())
+                                       if empty_field == 'specialist_ids' else [])
                 self.assertTrue(selected_bound.rule_graph.findings(empty))
                 with self.assertRaises(ValueError): selected_bound.decode_response(json.dumps(empty))
+            too_many = copy.deepcopy(selected_packet)
+            too_many['agent_action']['task_result']['response_details'][
+                'proposal_drafting_request']['unique_source_ids'] = ['user_input', 'user_input']
+            self.assertTrue(selected_bound.rule_graph.findings(too_many))
+            with self.assertRaises(LeadContractRejection):
+                selected_bound.decode_response(json.dumps(too_many))
             if choices is not None:
                 maximum = copy.deepcopy(selected_packet)
                 maximum['agent_action']['task_result']['response_details'][
@@ -1509,14 +1514,13 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                 group={'prepare_artifact': 'prepare.artifact', 'prepare_consultation': 'prepare.consultation.authoring'}[kind])
         recommendation_bound = current_group(bound.factory, bound.offers, "prepare.consultation.authoring")
         recommendation_call = SimpleNamespace(contract=recommendation_bound)
-        issued_sources = dict(recommendation_bound.semantic_index.policy.choices)['source_ids']
         actual_recommendation = json.loads(lead_fixture_response(recommendation_call, {
             'response_type': 'proposal_drafting_recommendation',
             'response_text': 'Retain the supplied recommendation.', 'response_details': {
                 'task_scope': lead_fixture_bound_scope(recommendation_call, recommendation_record, record=True),
                 'proposal_drafting_request': { 'action_type': 'draft_specialist_consultation_proposal',
                     'task_instructions': 'Use supplied concern.',
-                    'source_ids': finite_fixture_selection(issued_sources, ('user_input',)),
+                    'unique_source_ids': ['user_input'],
                     'specialist_ids': finite_fixture_selection(tuple(SPECIALIST_IDS), (EXECUTION_SPECIALIST,))},
                 'authoring_assessment': complete_native_assessment}}, family=0, logical_root=3))
         self.assertFalse(recommendation_bound.rule_graph.findings(actual_recommendation))
@@ -1528,6 +1532,27 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                 'source_ids': ['user_input'], 'specialist_ids': [EXECUTION_SPECIALIST]}})
         recommendation_bound.require_authorized_answer(actual_decoded, front_authorization)
         self._require_fixture_text_boundaries(recommendation_bound, actual_recommendation, authorization=front_authorization)
+        source_path = '$.agent_action.task_result.response_details.proposal_drafting_request.unique_source_ids'
+        for replacement in ({'user_input': True}, [True], ['foreign_input']):
+            bad = copy.deepcopy(actual_recommendation)
+            request = bad['agent_action']['task_result']['response_details']['proposal_drafting_request']
+            request['unique_source_ids'] = replacement
+            self.assertTrue(recommendation_bound.rule_graph.findings(bad))
+            with self.assertRaises(LeadContractRejection) as rejected:
+                recommendation_bound.decode_response(json.dumps(bad))
+            correction = recommendation_bound.corrective_input(rejected.exception)
+            self.assertIn(source_path, correction)
+            self.assertNotIn('proposal_drafting_request.source_ids', correction)
+        changed = copy.deepcopy(actual_recommendation)
+        request = changed['agent_action']['task_result']['response_details']['proposal_drafting_request']
+        request['source_ids'] = {'foreign_input': True}
+        self.assertTrue(recommendation_bound.rule_graph.findings(changed))
+        self.assertEqual(recommendation_bound.decode_response(json.dumps(changed)).domain_value(),
+                         actual_decoded.domain_value())
+        del request['unique_source_ids']
+        self.assertTrue(recommendation_bound.rule_graph.findings(changed))
+        with self.assertRaises(LeadContractRejection):
+            recommendation_bound.decode_response(json.dumps(changed))
         replacement_calls, before_authorization_calls = [], len(self.backend.calls)
         def replaced_authorization(_result, _authorization): replacement_calls.append(True)
         original_authorization = bound.factory.authorized_validator
@@ -1642,9 +1667,11 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                 'explanation': 'No substantive writing decision was supplied.'}],
             'missing_information': ['Authoring direction and creative scope are not supplied.'],
             'rationale': 'The workflow request grants no creative delegation.'}
-        native_assessment = lead_fixture_assessment(incomplete_assessment, source_choices=free_inputs + free_choices['historical_user_source_ids'])
+        assessed_sources = free_inputs + free_choices['historical_user_source_ids']
+        native_assessment = lead_fixture_assessment(incomplete_assessment, source_choices=assessed_sources)
+        array_assessment = lead_fixture_assessment(incomplete_assessment, source_choices=assessed_sources, array_sources=True)
         complete_profile_assessment = lead_fixture_assessment(complete_assessment,
-            source_choices=free_inputs + free_choices['historical_user_source_ids'])
+            source_choices=assessed_sources, array_sources=True)
         native_modes = {'draft': 'draft_content', 'review': 'review_content', 'constraint_assessment': 'assess_constraints'}
         domain_order = ('plot_structure', 'character_world', 'tone_execution')
         role_order = ('draft_owner', 'constraint_assessor')
@@ -1751,8 +1778,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                         profile_cases.append((3 if intent == 'authoring' else 4, 'proposal_drafting_recommendation',
                             'recommendation', {'proposal_drafting_request': {
                                 'action_type': 'draft_specialist_consultation_proposal',
-                                'task_instructions': 'Use supplied concern.', 'source_ids': finite_fixture_selection(
-                                    ('user_input',), ('user_input',)),
+                                'task_instructions': 'Use supplied concern.', 'unique_source_ids': ['user_input'],
                                 'specialist_ids': (dict.fromkeys(required_agents, True)
                                     if required_agents == tuple(profile_roster.values()) else
                                     finite_fixture_selection(tuple(profile_roster.values()), selected_agents))}},
@@ -1784,7 +1810,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                             extra = {'specialist_consultation_proposal': native_proposal}
                             semantic_extra = {'proposal': {'assignments': assignments, 'shared_premises': []}}
                             if intent == 'authoring':
-                                extra['authoring_assessment'] = native_assessment
+                                extra['authoring_assessment'] = array_assessment
                                 semantic_extra['authoring_assessment'] = incomplete_assessment
                             if active != required_agents:
                                 if (required_reviewers.issubset(required_agents) and (not preparation_specialists
@@ -1848,7 +1874,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                                 else: self.assertFalse(compatible_types)
                                 continue
                             if semantic_kind == 'recommendation' and intent == 'authoring':
-                                extra['authoring_assessment'] = native_assessment if activity == 'workflow' else complete_profile_assessment
+                                extra['authoring_assessment'] = array_assessment if activity == 'workflow' else complete_profile_assessment
                                 semantic_extra['authoring_assessment'] = incomplete_assessment if activity == 'workflow' else complete_assessment
                             profile_group = ({'answer': 'answer.workflow', 'critique': 'critique.workflow',
                                 'question': 'question.workflow'}[semantic_kind] if activity == 'workflow'
@@ -1870,7 +1896,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                                     with self.assertRaises(ValueError): profile_binding.decode_response(json.dumps(packet))
                                     continue
                                 incomplete = copy.deepcopy(packet)
-                                incomplete['agent_action']['task_result']['response_details']['authoring_assessment'] = native_assessment
+                                incomplete['agent_action']['task_result']['response_details']['authoring_assessment'] = array_assessment
                                 self.assertTrue(profile_binding.rule_graph.findings(incomplete))
                                 with self.assertRaises(ValueError): profile_binding.decode_response(json.dumps(incomplete))
                             if requires_current_paths:
@@ -2156,20 +2182,19 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
         mixed_facts = replace(consultation_facts, scope=mixed_scope, scope_rule=None)
         mixed_seed = response_rules.lead_front_result_contract( orchestrator_module.LeadProposalRelation.NEW_STEP, ('user_input',), constraints=mixed_facts)
         evidence_values = {'justification': 'The user supplied the bounded material.', 'requirement': 'Supplied brief'}
-        wire_evidence = {**evidence_values, 'source_ids': {'user_input': True}}
+        wire_evidence = {**evidence_values, 'unique_source_ids': ['user_input']}
         typed_evidence = {**evidence_values, 'source_ids': ['user_input']}
         assessment_values = {'allowed_creative_actions': ['bounded description'],
          'missing_information': ['The ending choice is missing.'], 'protected_constraints': ['preserve supplied facts'],
          'rationale': 'Literal mixed-row selection fixture.', 'status': 'needs_information'}
-        mixed_rows = (('Supplied setting', 'supplied', {'user_input': True},
-          ['user_input'], 'The user supplied this choice.'), ('Delegated voice', 'delegated', {'user_input': True},
-          ['user_input'], 'The user delegated this bounded choice.'), ('Missing ending', 'missing',
-          {'user_input': False}, [], 'The required choice remains missing.'), ('Missing choice identified', 'missing',
-          {'user_input': True}, ['user_input'], 'The supplied request identifies an unresolved choice.'))
-        wire_decisions = [{'decision': decision, 'coverage': coverage, 'source_ids': wire, 'explanation': explanation}
-                          for decision, coverage, wire, typed, explanation in mixed_rows]
-        typed_decisions = [{'decision': decision, 'coverage': coverage, 'source_ids': typed, 'explanation': explanation}
-                           for decision, coverage, wire, typed, explanation in mixed_rows]
+        mixed_rows = (('Supplied setting', 'supplied', ['user_input'], 'The user supplied this choice.'),
+            ('Delegated voice', 'delegated', ['user_input'], 'The user delegated this bounded choice.'),
+            ('Missing ending', 'missing', [], 'The required choice remains missing.'),
+            ('Missing choice identified', 'missing', ['user_input'], 'The supplied request identifies an unresolved choice.'))
+        wire_decisions, typed_decisions = (
+            [{'decision': decision, 'coverage': coverage, key: selected, 'explanation': explanation}
+             for decision, coverage, selected, explanation in mixed_rows]
+            for key in ('unique_source_ids', 'source_ids'))
         wire_assessment = {**assessment_values, 'foundations': [wire_evidence], 'direction': wire_evidence, 'creative_scope': wire_evidence, 'decisions': wire_decisions}
         typed_assessment = {**assessment_values, 'foundations': [typed_evidence],
                             'direction': typed_evidence, 'creative_scope': typed_evidence, 'decisions': typed_decisions}
@@ -2198,16 +2223,21 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
         zero_expected['proposal']['shared_premises'][0]['basis_input_ids'] = []
         self.assertFalse(mixed_selected.rule_graph.findings(zero_native))
         self.assertEqual(json.loads(mixed_selected.decode_response( json.dumps(zero_native, ensure_ascii=False)).answer_json), zero_expected)
-        for location, row, field, replacement in (('assessment', 0, 'source_ids', {'user_input': False}),
-            ('assessment', 1, 'source_ids', {'user_input': False}), ('assessment', 0, 'source_ids',
-            {'user_input': 'true'}), ('assessment', 0, 'source_ids', {'user_input': True, 'foreign_input': True}),
+        for location, row, field, replacement in (('assessment', 0, 'unique_source_ids', []),
+            ('assessment', 1, 'unique_source_ids', []), ('assessment', 0, 'unique_source_ids', [True]),
+            ('assessment', 0, 'unique_source_ids', ['foreign_input']),
             ('shared', 0, 'basis_input_ids', 'user_input'), ('shared', 0, 'basis_input_ids', {'user_input': True,
             'foreign_input': True})):
             bad = copy.deepcopy(mixed_native); details = bad['agent_action']['task_result']['response_details']
             target_rows = (details['authoring_assessment']['decisions'] if location == 'assessment' else details['specialist_consultation_proposal']['shared_premises'])
             target_rows[row][field] = replacement
             self.assertTrue(mixed_selected.rule_graph.findings(bad))
-            with self.assertRaises(ValueError): mixed_selected.decode_response(json.dumps(bad, ensure_ascii=False))
+            with self.assertRaises(LeadContractRejection) as rejected:
+                mixed_selected.decode_response(json.dumps(bad, ensure_ascii=False))
+            if location == 'assessment':
+                correction = mixed_selected.corrective_input(rejected.exception)
+                self.assertIn('authoring_assessment.decisions', correction)
+                self.assertIn('.unique_source_ids', correction)
         readiness_facts = replace(declared, readiness_source_basis_ref='fixture-readiness-basis')
         readiness_seed = response_rules.lead_front_result_contract( orchestrator_module.LeadProposalRelation.NEW_STEP, ('user_input',), constraints=readiness_facts)
         criterion_groups = ( ('core_documents/global_outline.md',
@@ -2460,7 +2490,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
              'response_details': {'proposal_drafting_request': {
                  'action_type': 'draft_specialist_consultation_proposal',
                  'task_instructions': 'Retain the exact remaining concern.',
-                 'source_ids': finite_fixture_selection(('user_input',), ('user_input',)),
+                 'unique_source_ids': ['user_input'],
                  'specialist_ids': finite_fixture_selection( tuple(SPECIALIST_IDS), (EXECUTION_SPECIALIST,))}}},
             {'message': 'Confirm one exact consultation preparation next.',
              'recommended_action': {'kind': 'prepare_consultation',
@@ -2612,6 +2642,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                             guide_descriptions.extend(guide_record.get('properties', {}).items())
                 guide_seen = set()
                 for guide_name, guide_rule in guide_descriptions:
+                    if guide_name == 'unique_source_ids': guide_name = 'source_ids'
                     if guide_name not in guide_specs: continue
                     guide_variants = tuple(frozen_leaves(guide_decoded, guide_rule)); self.assertTrue(guide_variants, guide_name)
                     for guide_resolved in guide_variants:
@@ -2644,7 +2675,7 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
             generic_assessment_rules = SchemaRules.declare(admission.assessment_schema(choices))
             for value, valid in assessment_cases:
                 packet = copy.deepcopy(original); details = packet['agent_action']['task_result']['response_details']
-                details['authoring_assessment'] = lead_fixture_assessment(value, source_choices=choices)
+                details['authoring_assessment'] = lead_fixture_assessment(value, source_choices=choices, array_sources=True)
                 wire_valid = valid and (group != 'prepare.consultation.authoring' or (
                     value.get('status') == 'sufficient' and value.get('creative_scope') is not None and bool(value.get('allowed_creative_actions'))))
                 self.assertEqual(not bool(generic_assessment_rules.findings(value)), valid, value)
@@ -2661,14 +2692,14 @@ class LeadOutcomeAndProposalTests(runtime_setup.LeadOrchestrationTestCase):
                 else:
                     with self.assertRaises(ValueError): admission.assessment_from_dict(value)
             utf8 = copy.deepcopy(sufficient); utf8['direction']['requirement'] = '한' * 86
-            packet = copy.deepcopy(original); packet['agent_action']['task_result']['response_details']['authoring_assessment'] = lead_fixture_assessment(utf8, source_choices=choices)
+            packet = copy.deepcopy(original); packet['agent_action']['task_result']['response_details']['authoring_assessment'] = lead_fixture_assessment(utf8, source_choices=choices, array_sources=True)
             self.assertFalse(current.rule_graph.findings(packet))
             for _vendor, _schema, owner in native_projections: self.assertFalse(owner.findings(packet))
             with self.assertRaises(ValueError): admission.assessment_from_dict(utf8)
             with self.assertRaises(ValueError): current.decode_response(json.dumps(packet))
             foreign = copy.deepcopy(original); details = foreign['agent_action']['task_result']['response_details']
-            details['authoring_assessment'] = lead_fixture_assessment(sufficient, source_choices=choices)
-            details['authoring_assessment']['direction']['source_ids'] = {'unoffered_source': True}
+            details['authoring_assessment'] = lead_fixture_assessment(sufficient, source_choices=choices, array_sources=True)
+            details['authoring_assessment']['direction']['unique_source_ids'] = ['unoffered_source']
             self.assertTrue(current.rule_graph.findings(foreign))
             for _vendor, _schema, owner in native_projections: self.assertTrue(owner.findings(foreign))
             with self.assertRaises(ValueError): current.decode_response(json.dumps(foreign))

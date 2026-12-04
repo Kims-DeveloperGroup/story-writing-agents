@@ -20,6 +20,7 @@ from .review_contracts import (ReviewTarget, ReviewTargetAvailability, LeadPreli
 import json
 import hashlib
 import inspect
+import re
 from copy import deepcopy
 from itertools import combinations
 from collections.abc import Callable, Mapping
@@ -118,6 +119,24 @@ class LeadWireVariant:
     decode: Callable[[dict[str, object]], dict[str, object]] = field(repr=False, compare=False)
     group_id: str | None = field(default=None, kw_only=True)
     logical_root: int | None = field(default=None, kw_only=True)
+    unique_source_parents: tuple[tuple[str, ...], ...] = field(default=(), kw_only=True)
+
+    def _source_finding(self, finding: ValidationFinding) -> ValidationFinding:
+        """Translate only the source fields offered by this result member."""
+        path = finding.path
+        if path == "$.authoring_assessment" and any(
+            parent[0] == "authoring_assessment" for parent in self.unique_source_parents
+        ):
+            return ValidationFinding("$.response_details.authoring_assessment", finding.requirement)
+        parent, separator, suffix = path.partition(".source_ids")
+        if not separator or (suffix and not suffix.startswith(("[", "."))):
+            return finding
+        parent = ("proposal_drafting_request" if parent == "$.recommended_action"
+                  else parent.removeprefix("$."))
+        slots = tuple(re.sub(r"\[(?:\d+|\*)\]", ".*", parent).split("."))
+        if slots not in self.unique_source_parents:
+            return finding
+        return ValidationFinding(f"$.response_details.{parent}.unique_source_ids{suffix}", finding.requirement)
 
 
 def _small_nonempty_selection(
@@ -531,7 +550,7 @@ class LeadResultContractOwner(ContractOwner[LeadDecodedResult]):
                       *(item for check in self._declared_checks
                         for item in (check, check.check, check.dependencies)))
         values = (self.owner_id, self.owner_revision, self.variant.branch_key,
-                  self.variant.group_id, self.variant.logical_root,
+                  self.variant.group_id, self.variant.logical_root, self.variant.unique_source_parents,
                   self.variant.rules.canonical_bytes, self.variant.rules.maximum_bytes,
                   COLLABORATION_VISIBLE_TEXT_MAX_UTF8_BYTES,
                   tuple((check.name, check.revision, check.phase, check.context_type,
@@ -749,7 +768,10 @@ class LeadContractIndex(Generic[_LeadValue]):
         except (TypeError, ValueError) as failure:
             if isinstance(failure, LeadContractRejection):
                 raise
-            findings = tuple(item.path + ": " + item.requirement for item in failure_findings(failure))
+            found = failure_findings(failure)
+            if type(member.owner) is LeadResultContractOwner and member.owner.variant.unique_source_parents:
+                found = tuple(member.owner.variant._source_finding(item) for item in found)
+            findings = tuple(item.path + ": " + item.requirement for item in found)
             raise LeadContractRejection("LEAD_OWNER_RULE_REJECTED", member.schema_id,
                                         findings or ("$: current authorized owner requirements",)) from None
 
@@ -1207,8 +1229,11 @@ def _compile_lead_families(
                 branch_key += ":group:" + selected_group_id
             if len(family_partitions) > 1:
                 branch_key += f":partition:{part_number}"
-            families.append(LeadWireVariant(branch_key, family_rules, family_decode,
-                                            group_id=selected_group_id, logical_root=root_number))
+            unique_source_parents = tuple(dict.fromkeys(
+                path for member in members for path in member.unique_source_parents))
+            families.append(LeadWireVariant(
+                branch_key, family_rules, family_decode, group_id=selected_group_id,
+                logical_root=root_number, unique_source_parents=unique_source_parents))
     return tuple(families)
 
 
@@ -2115,6 +2140,12 @@ class LeadProviderConstraints:
                     if not available(offered):
                         continue
                     selectors = []
+                    unique_source_parents = []
+                    consultation = properties.get("specialist_consultation_proposal")
+                    compact_assessment_sources = preparation or (
+                        rule is not None and rule.intent is AuthoringIntent.AUTHORING
+                        and type(consultation) is dict
+                        and "premise_decision" not in consultation.get("properties", {}))
                     def selections(node: object, path: tuple[str, ...] = (),
                                    schema_path: tuple[str | int, ...] = (), guards=()) -> None:
                         if type(node) is not dict:
@@ -2127,7 +2158,30 @@ class LeadProviderConstraints:
                                 choices, minimum, maximum = choice
                                 if minimum > maximum:
                                     raise ValueError("current finite source field has no legal choice")
-                                if (name == "specialist_ids" and rule is not None
+                                compact_sources = name == "source_ids" and (
+                                    path == ("proposal_drafting_request",)
+                                    or (compact_assessment_sources and path in {
+                                        ("authoring_assessment", "foundations", "*"),
+                                        ("authoring_assessment", "direction"),
+                                        ("authoring_assessment", "creative_scope"),
+                                        ("authoring_assessment", "decisions", "*"),
+                                    }))
+                                if compact_sources:
+                                    if minimum not in {0, 1} or name not in node["required"]:
+                                        raise ValueError("compact source selection requires a required field with minimum 0 or 1")
+                                    selection = string_array(choices, minimum=minimum, maximum=maximum)
+                                    meaning = field_description("unique_source_ids")
+                                    if description := child.get("description"):
+                                        meaning += " " + description
+                                    selection["description"] = meaning
+                                    del props[name]
+                                    props["unique_source_ids"] = selection
+                                    node["required"] = ["unique_source_ids" if field == name else field
+                                                        for field in node["required"]]
+                                    selectors.append((path + ("unique_source_ids",), choices,
+                                                      (minimum, maximum), guards))
+                                    unique_source_parents.append(path)
+                                elif (name == "specialist_ids" and rule is not None
                                         and set(rule.required_specialists) == set(choices)):
                                     props[name] = _fixed_selection(choices)
                                     selectors.append((child_path, choices, None, guards))
@@ -2212,10 +2266,17 @@ class LeadProviderConstraints:
                         for path, (choices, counts) in selection_plan.items():
                             parent = at(result, path[:-1])
                             name = path[-1]
-                            parent[name] = (
-                                _ordered_selection(parent[name], choices) if counts is None
-                                            else list(decode_finite_selection(parent[name], choices,
-                                                minimum=counts[0], maximum=counts[1])))
+                            if name == "unique_source_ids":
+                                selected = set(parent.pop(name))
+                                sources = [choice for choice in choices if choice in selected]
+                                if not counts[0] <= len(sources) <= counts[1]:
+                                    raise ValueError("compact source selection count rejected")
+                                parent["source_ids"] = sources
+                            else:
+                                parent[name] = (
+                                    _ordered_selection(parent[name], choices) if counts is None
+                                    else list(decode_finite_selection(parent[name], choices,
+                                                                      minimum=counts[0], maximum=counts[1])))
                         def decode_keyed(node, path, order):
                             name, *rest = path
                             if name == "*":
@@ -2248,8 +2309,9 @@ class LeadProviderConstraints:
                     branch_key = f"{contract.contract_id}:{root_number}:{scope_number}:{roster_number}"
                     if grouped:
                         branch_key += ":group:" + group_id
-                    variants.append(LeadWireVariant(branch_key, encoded_rules, decode,
-                                                    group_id=group_id, logical_root=root_number))
+                    variants.append(LeadWireVariant(
+                        branch_key, encoded_rules, decode, group_id=group_id, logical_root=root_number,
+                        unique_source_parents=tuple(dict.fromkeys(unique_source_parents))))
         if not variants:
             raise ValueError("current Lead stage has no eligible response branch")
         if collect_schema_groups:
@@ -2328,7 +2390,7 @@ class LeadProviderConstraints:
                 "AUTHORING DRAFT/REVISE consultation preparation. Their event, owner, scope and digest "
                 "remain historical; they never satisfy current owner drafts, candidate review or Apply. "
                 "Artifact preparation still requires the exact current completed authoring source. "
-                "Recommendation source_ids select only the offered preparation recommendation sources"
+                "For proposal drafting, select only the offered preparation recommendation sources"
                 + (" or evidence IDs from completed authorized READs. " if self.allow_read_sources else ". ")
                 + "These sources are not extra assignment inputs. To prepare a document from an approved historical draft, "
                 "select its exact offered draft ID and preserve its authoring task and specialist provenance. "
@@ -2477,7 +2539,7 @@ class LeadProviderConstraints:
         sources = None if self.allow_read_sources else self.source_ids
         source_schema = string_array(sources, minimum=1, maximum=len(sources) if sources else None)
         source_schema["description"] = (
-            "Recommendation source_ids select only offered preparation recommendation sources"
+            "Select only offered preparation recommendation sources"
             + (" or evidence IDs from completed authorized READs. " if self.allow_read_sources else ". ")
             + "Select the exact approved historical draft to prepare its document; preserve its task and provenance. "
             "This selection does not make it an ordinary assignment input or authorize a write."
@@ -2794,7 +2856,8 @@ class LeadGroupCompilation:
                 tuple(tuple(item.snapshot_value().items()) for item in self.read_facts),
                 repr(self.core_status_facts), self.group_ids, self._root_source,
                 tuple((id(item), item.branch_key, item.group_id, item.logical_root,
-                       id(item.rules), item.rules.canonical_bytes, item.rules.maximum_bytes, id(item.decode))
+                       id(item.rules), item.rules.canonical_bytes, item.rules.maximum_bytes, id(item.decode),
+                       item.unique_source_parents)
                       for item in self.semantic_variants),
                 json.dumps(tuple((group.card(), group.membership_identity()) for group in LEAD_SCHEMA_GROUPS),
                            ensure_ascii=False, sort_keys=True, separators=(",", ":")))

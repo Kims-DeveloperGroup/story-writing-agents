@@ -388,6 +388,16 @@ missing information, and creative-scope evidence or named allowed actions.
 The same owner feeds the final native schema, typed decoding and repair facts.
 Provider character limits accompany the existing exact UTF-8 byte checks.
 
+Preparation recommendations and authoring specialist consultation proposals
+use `unique_source_ids` in their `authoring_assessment` evidence and decision
+records. Cite the offered IDs that support the record and list each selected ID
+once. The schema binds the offered IDs and raw array length. The decoder
+collects distinct selected IDs in the call's offered order and restores the
+internal `source_ids` field before qualifying the evidence. For example, an
+offered order of `["user_input", "reference_1", "read_2"]` and a valid
+`unique_source_ids` value of `["read_2", "user_input", "read_2"]` decode to
+`source_ids` of `["user_input", "read_2"]`.
+
 Executable authoring draft/revise assignment and artifact branches require an
 actual nonempty target selection. Questions, workflow, review-only work and
 preparation recommendations keep their applicable scope contracts. Existing
@@ -671,7 +681,8 @@ required.
 ## Drafting a proposal and tracking a document change
 
 `task_input.available_proposal_drafting_source_ids` lists the sources a proposal
-drafting request may select. Copy the offered identifiers exactly. The reserved
+drafting request may select in `proposal_drafting_request.unique_source_ids`.
+Use each selected ID once, with its exact offered spelling. The reserved
 `current_response` choice refers to this response's complete visible text; other
 choices identify offered prior messages or input sources. These source choices
 provide context and do not replace current document evidence.

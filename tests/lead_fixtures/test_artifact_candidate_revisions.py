@@ -248,13 +248,12 @@ class ArtifactCandidateRevisionDefinitions:
                 native['task_scope'] = lead_fixture_scope_record(value['authoring_scope'])
                 drafting = native['proposal_drafting_request']
                 self.assertEqual(drafting['source_ids'], ['current_response'])
-                drafting['source_ids'] = finite_fixture_selection(
-                    choices['source_ids'], tuple(drafting['source_ids']))
+                drafting['unique_source_ids'] = drafting.pop('source_ids')
                 if choices['preparation_targets'] and 'target_artifact_paths' in drafting:
                     drafting['target_artifact_paths'] = finite_fixture_selection(
                         choices['preparation_targets'], tuple(drafting['target_artifact_paths']))
                 native['authoring_assessment'] = lead_fixture_assessment(
-                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'])
+                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'], array_sources=True)
                 return self._require_revision_fixture(call, lead_fixture_response(call, lead_fixture_result(native), family=0),
                     first.proposal.authoring_scope, artifact=True)
             return encode_current(
