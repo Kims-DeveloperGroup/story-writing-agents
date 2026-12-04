@@ -589,7 +589,7 @@ def assert_resumed_call_chain(calls, previous_thread, audit):
 def audit_case_exchanges(case, calls=None):
     exchanges = [json.loads(line)
                  for path in case.workspace.path('debug_logs/agent_exchanges/live').glob('*.jsonl')
-                 for line in path.read_text().splitlines()]
+                 for line in path.read_bytes().splitlines()]
     return audit_exchanges(exchanges, case.observer.calls if calls is None else calls, case.history())
 
 
@@ -1102,7 +1102,7 @@ class ConversationCase:
                 require(digest(self.workspace.path(name).read_bytes()) == before, 'Conversation changed an artifact')
         exchanges = []
         for path in self.workspace.path('debug_logs/agent_exchanges/live').glob('*.jsonl'):
-            records = [json.loads(line) for line in path.read_text().splitlines()]
+            records = [json.loads(line) for line in path.read_bytes().splitlines()]
             exchanges.extend(records)
             require(all(not r['content_truncated'] for r in records),
                     'Live evidence was truncated')
@@ -1465,7 +1465,7 @@ class ConversationCase:
             assert_workflow_judgment(self.history(), result)
             exchanges = [json.loads(line)
                          for path in self.workspace.path('debug_logs/agent_exchanges/live').glob('*.jsonl')
-                         for line in path.read_text().splitlines()]
+                         for line in path.read_bytes().splitlines()]
             audit = audit_exchanges(exchanges, self.observer.calls, self.history())
             accepted = {row['number'] for row in audit if row['outcome'] == 'accepted'}
             require([c.get('action') for c in self.observer.calls if c['number'] in accepted]

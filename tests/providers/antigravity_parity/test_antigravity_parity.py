@@ -79,8 +79,8 @@ def _agent_exchange_records(workspace: object) -> list[dict[str, object]]:
     directory = workspace.path("debug_logs/agent_exchanges")  # type: ignore[attr-defined]
     if not directory.exists():
         return []
-    records = [json.loads(line) for path in directory.rglob('*.jsonl') for line in path.read_text(
-        encoding='utf-8').splitlines()]
+    records = [json.loads(line) for path in directory.rglob('*.jsonl')
+               for line in path.read_bytes().splitlines()]
     return sorted(records, key=lambda record: record["workspace_sequence"])
 
 
@@ -885,7 +885,7 @@ class AntigravityParityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sum(c.serialized_utf8_bytes for c in invocation.payload_accounting.components),
                                  len(expected_bytes) + len(original_payload))
                 paths = list((self.workspace.path("debug_logs/agent_exchanges") / session).glob("*.jsonl"))
-                records = [json.loads(line) for path in paths for line in path.read_text().splitlines()]
+                records = [json.loads(line) for path in paths for line in path.read_bytes().splitlines()]
                 requests = [json.loads(row["content"]) for row in records if row["request_type"] == "request"]
                 self.assertEqual(len(requests), 1)
                 self.assertEqual(requests[0]["schema"], expected)
