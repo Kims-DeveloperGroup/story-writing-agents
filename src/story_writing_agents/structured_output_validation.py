@@ -27,7 +27,7 @@ from operator import is_ as _hook_is
 from typing import Callable, Generic, NoReturn, TypeVar
 from types import MappingProxyType
 
-from .provider_schema_patterns import compile_schema_pattern
+from .provider_schema_patterns import NONBLANK_TEXT_PATTERN, antigravity_schema_pattern, compile_schema_pattern
 from .validation_findings import (
     DomainValidationRule as DomainValidationRule,
     MAX_VALIDATION_ISSUES as _MAX_ISSUES,
@@ -445,7 +445,7 @@ def unicode_category_exclusion(categories: tuple[str, ...]) -> str:
 
 
 def nonblank_text_rule(*, maximum_characters: int | None = None) -> dict[str, object]:
-    rule = {"type": "string", "pattern": r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"}
+    rule = {"type": "string", "pattern": NONBLANK_TEXT_PATTERN}
     if maximum_characters is not None:
         rule["maxLength"] = maximum_characters
     return rule
@@ -749,13 +749,16 @@ def require_native_schema_projection(
     """Verify that the native schema applies only the declared equivalent rewrite."""
     if declared_lowering == "codex_ref_descriptions":
         expected = codex_native_schema(bound_schema)
-    elif declared_lowering in {"identity", "integer_singleton_bounds"}:
+    elif declared_lowering in {"identity", "integer_singleton_bounds", "antigravity_native_output"}:
         expected = deepcopy(dict(bound_schema))
     else:
         raise ValueError("undeclared schema lowering")
 
-    if declared_lowering == "integer_singleton_bounds":
+    if declared_lowering in {"integer_singleton_bounds", "antigravity_native_output"}:
         for node in _native_schema_nodes(expected):
+            pattern = node.get("pattern")
+            if declared_lowering == "antigravity_native_output" and type(pattern) is str:
+                node["pattern"] = antigravity_schema_pattern(pattern)
             enum = node.get("enum")
             if enum == [None] and node.get("type") == "null":
                 node.pop("enum")

@@ -7,6 +7,20 @@ import re
 import unicodedata
 
 
+NONBLANK_TEXT_PATTERN = (
+    r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680"
+    r"\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+)
+_ANTIGRAVITY_NONBLANK_TEXT_PATTERN = NONBLANK_TEXT_PATTERN.encode("ascii").decode("unicode_escape")
+
+
+def antigravity_schema_pattern(pattern: str) -> str:
+    """Give agy literal code points for the built-in nonblank character class."""
+    if pattern == NONBLANK_TEXT_PATTERN:
+        return _ANTIGRAVITY_NONBLANK_TEXT_PATTERN
+    return pattern
+
+
 def _schema_pattern_tokens(pattern: str) -> Iterator[tuple[int, str, bool]]:
     """Locate syntax without treating literal/class/comment text as assertions."""
     in_class = False

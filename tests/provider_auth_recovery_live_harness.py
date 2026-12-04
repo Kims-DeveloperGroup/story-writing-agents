@@ -427,7 +427,7 @@ class Case:
 
     def verify_exchanges(self):
         records = [json.loads(line) for p in self.workspace.path("debug_logs/agent_exchanges/live").glob("*.jsonl")
-                   for line in p.read_text().splitlines()]
+                   for line in p.read_bytes().splitlines()]
         groups = {}
         for row in records:
             groups.setdefault(row["exchange_id"], []).append(row)

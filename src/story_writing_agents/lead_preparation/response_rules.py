@@ -672,7 +672,7 @@ def lead_front_result_contract(
                                                                                                                                                   'full '
                                                                                                                                                   'specialist/document-change '
                                                                                                                                                   'proposal.',
-     'Recommendation source_ids select only offered preparation recommendation sources or evidence IDs from completed authorized READs. Select the exact approved historical draft to prepare its document; preserve its task and provenance. This selection does not make it an ordinary assignment input or authorize a write.': 'Select '
+     'Select only offered preparation recommendation sources or evidence IDs from completed authorized READs. Select the exact approved historical draft to prepare its document; preserve its task and provenance. This selection does not make it an ordinary assignment input or authorize a write.': 'Select '
                                                                                                                                                                                                                                                                                                                                    'only '
                                                                                                                                                                                                                                                                                                                                    'offered '
                                                                                                                                                                                                                                                                                                                                    'preparation '
@@ -802,7 +802,7 @@ def lead_front_result_contract(
                         " when addressed; copy the exact ID/revision pair.")
                 if description.startswith("Assignment sources use only offered assignment inputs") or description.startswith("Only offered inputs or completed authorized READ IDs;"):
                     description = "Assignment source rule; keep every required/own-reviewer input."
-                elif description.startswith("Select only offered preparation sources or completed authorized READ IDs.") or description.startswith("Recommendation source_ids select only offered preparation recommendation sources"):
+                elif description.startswith("Select only offered preparation sources or completed authorized READ IDs.") or description.startswith("Select only offered preparation recommendation sources"):
                     description = "Recommendation source rule; selection grants no input/write authority."
                 elif description.startswith("Concrete deliverable and success criteria;") or description.startswith("State the concrete deliverable and success criteria;"):
                     description = "Specialist instruction rule; exact deliverable/success criteria."
@@ -821,7 +821,7 @@ def lead_front_result_contract(
         "Assignment source rule (specialist_consultation_proposal.assignments[*].input_source_ids): "
         "use offered assignment inputs" + (" or completed authorized READ IDs" if facts.allow_read_sources else "") +
         "; recommendation sources need confirmed materialization/offering. Keep all required inputs and each reviewer's own source. "
-        "Recommendation source rule (proposal_drafting_request.source_ids): select offered preparation sources" +
+        "Recommendation source rule (proposal_drafting_request.unique_source_ids): select offered preparation sources" +
         (" or completed authorized READ IDs" if facts.allow_read_sources else "") +
         ". Use the exact approved historical draft to prepare its document, preserving task/provenance; selection is not an assignment input or write authority. "
         "Specialist instruction rule (specialist_consultation_proposal.assignments[*].task_instructions): "

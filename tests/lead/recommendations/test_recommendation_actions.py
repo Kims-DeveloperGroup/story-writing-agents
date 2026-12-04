@@ -133,7 +133,7 @@ class RecommendationActionContractTests(RecommendationCase):
         self.assertEqual((request.source_proposal_id, request.source_proposal_revision,
                           request.source_proposal_digest, request.source_execution_attempt_id), (None,) * 4)
         # Ordered offered sources remain whole-message snapshots, including the new reply.
-        self.backend.enqueue(recommendation(message="Second whole reply", recommended_action=action( source_ids=(source.event_id, "current_response")), authoring_scope=c.authoring_scope_to_dict(request.authoring_scope),
+        self.backend.enqueue(recommendation(message="Second whole reply", recommended_action=action( source_ids=(source.event_id, "current_response", source.event_id)), authoring_scope=c.authoring_scope_to_dict(request.authoring_scope),
             authoring_assessment=task_assessment(foundation_ids=("user_input",), actions=('bounded review judgments', 'separate proposal preparation'))), control_plan=selection_plan("prepare.artifact"))
         second = await self.runtime.lead_turn(self.session_id, conversation_id, ("Finished candidate:\n" + message + "\nYou may make bounded review judgments and prepare a separate proposal; preserve supplied facts.\n" + "Offer another plan."))
         self.assertEqual(second.recommendation_request.authoring_scope, request.authoring_scope)
@@ -149,16 +149,14 @@ class RecommendationActionContractTests(RecommendationCase):
                 def bad(call, provider, encode=bad, sources=sources):
                     native = json.loads(encode(call, provider))
                     details = native["agent_action"]["task_result"]["response_details"]
-                    selected = json.dumps(details["proposal_drafting_request"]["source_ids"])
-                    member = '"current_response": true'
-                    self.assertEqual(selected.count(member), 1)
-                    replacement = ('"foreign_event": true' if sources == ("foreign_event",)
-                                   else member + "," + member)
-                    text = json.dumps(native)
-                    field = '"source_ids": ' + selected
-                    self.assertEqual(text.count(field), 1)
-                    return text.replace(field, '"source_ids": ' + selected.replace(
-                        member, replacement, 1), 1)
+                    request = details["proposal_drafting_request"]
+                    self.assertEqual(request["unique_source_ids"], ["current_response"])
+                    if sources == ("foreign_event",):
+                        request["unique_source_ids"] = list(sources)
+                        return json.dumps(native)
+                    field = '"unique_source_ids": ["current_response"]'
+                    self.assertEqual(json.dumps(request).count(field), 1)
+                    return json.dumps(native).replace(field, field + ", " + field, 1)
             if bad_route:
                 bad = recommendation(recommended_action=action(source_ids=sources, kind="prepare_consultation", specialist_ids=("plot_architect",)),
                     authoring_scope=lambda call: preparation_data.lead_fixture_authoring_scope(

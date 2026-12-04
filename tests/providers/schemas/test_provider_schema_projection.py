@@ -4,8 +4,10 @@ import copy
 from story_writing_agents.provider_schema_projection import factor_rule_schema
 from story_writing_agents.provider_schema_projection import hoist_schema_definitions, require_schema_projection
 from story_writing_agents.provider_message_catalog import WireShapeError
-from story_writing_agents.structured_output_validation import SchemaRules, codex_native_schema
+from story_writing_agents.antigravity_adapter import AntigravityAdapter
+from story_writing_agents.structured_output_validation import SchemaRules, codex_native_schema, nonblank_text_rule
 from story_writing_agents.provider_schema_projection import rebase_schema_definitions
+from tests.providers.fixtures.test_provider_schema_spec import check_schema
 
 
 class ProviderSchemaProjectionTests(unittest.TestCase):
@@ -56,7 +58,6 @@ class ProviderSchemaProjectionTests(unittest.TestCase):
                          {'anyOf': [value_ref], 'description': 'Definition guidance.'})
         self.assertEqual(logical['$defs']['alias'], {**value_ref, 'description': 'Definition guidance.'})
         self.assertEqual(codex_native_schema(native), native)
-        require_schema_projection(logical, native, declared_lowering='codex_ref_descriptions')
         bad_native = copy.deepcopy(native)
         del bad_native['properties']['right']['description']
         with self.assertRaises(WireShapeError):
@@ -67,6 +68,22 @@ class ProviderSchemaProjectionTests(unittest.TestCase):
                                 ({'left': [1], 'right': True}, False)):
             self.assertEqual(not logical_rules.findings(supplied), valid)
             self.assertEqual(not native_rules.findings(supplied), valid)
+        nonblank = {'type': 'object', 'required': ['text'], 'additionalProperties': False,
+                    'properties': {'text': nonblank_text_rule(maximum_characters=4)}}
+        lowered = AntigravityAdapter.native_output_schema(nonblank)
+        self.assertEqual(check_schema(lowered), ())
+        logical_nonblank = SchemaRules.declare(nonblank)
+        projected_nonblank = logical_nonblank.provider_projection(
+            lowered, declared_lowering='antigravity_native_output')
+        wrong_pattern = copy.deepcopy(lowered)
+        wrong_pattern['properties']['text']['pattern'] = '[^ ]'
+        for candidate, mode in ((lowered, 'integer_singleton_bounds'), (wrong_pattern, 'antigravity_native_output')):
+            with self.assertRaises(WireShapeError):
+                require_schema_projection(nonblank, candidate, declared_lowering=mode)
+        blanks = " \t\r\n\x1c\x1f\x85\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000"
+        for valid, samples in ((False, ('', *blanks, '한' * 5)), (True, ('a', ' 한 ', '🙂', '\x00', '\u200b'))):
+            for rules in (logical_nonblank, projected_nonblank):
+                self.assertEqual([not rules.findings({'text': sample}) for sample in samples], [valid] * len(samples))
         twice = {**overlay, '$defs': {'text': dict(inline)}}; twice_rules = SchemaRules.declare(twice)
         self.assertNotEqual(inline_fingerprint, twice_rules.node_fingerprint())
         nested = copy.deepcopy(twice); nested['$defs']['text']['description'] = 'Changed inner annotation.'

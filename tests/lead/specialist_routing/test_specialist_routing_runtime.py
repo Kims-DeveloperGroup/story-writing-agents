@@ -1713,7 +1713,7 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
             self.assertEqual((receipt.target_task_id, receipt.target_task_revision), (negative_task_id, 3))
             frame = json.loads(drifted_writer(call, provider))
             details = frame["agent_action"]["task_result"]["response_details"]
-            details["proposal_drafting_request"]["source_ids"] = {negative_old_source: True}
+            details["proposal_drafting_request"]["unique_source_ids"] = [negative_old_source]
             self.assertNotIn("task", details["task_scope"])
             details["task_scope"]["intent"] = "review_only"
             raw = json.dumps(frame, ensure_ascii=False)
@@ -1789,8 +1789,8 @@ class SpecialistRoutingRuntimeTests(SpecialistRoutingRuntimeCase):
                 mutate=lambda value: value.update(authoring_assessment=assessment),
             )(call, provider)
             frame = json.loads(raw)
-            self.assertEqual(frame["agent_action"]["task_result"]["response_details"]["proposal_drafting_request"]["source_ids"],
-                finite_fixture_selection(source_choices["source_ids"], (current_source,)))
+            self.assertEqual(frame["agent_action"]["task_result"]["response_details"]["proposal_drafting_request"]["unique_source_ids"],
+                                 [current_source])
             self.assertTrue(call.contract.structural_findings(raw), raw)
             return raw
         self.backend.enqueue(stale)

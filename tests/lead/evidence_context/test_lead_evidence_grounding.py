@@ -143,18 +143,13 @@ def _missing_outcome(*, proposal: bool = False, authoring_assessment=None, input
             native = result(compact, 'lead-response-v9')
             native.pop('writing_task_scope')
             native['task_scope'] = lead_fixture_scope_record(value['authoring_scope'])
-            choices = dict(call.contract.semantic_index.policy.choices)
-            sources = (choices['input_ids'] if choices['source_binding'] == ('unbound',)
-                       else choices['source_ids'])
             drafting = native['proposal_drafting_request']
-            drafting['source_ids'] = finite_fixture_selection(
-                sources, tuple(drafting['source_ids']))
+            drafting['unique_source_ids'] = drafting.pop('source_ids')
             drafting['specialist_ids'] = finite_fixture_selection(
                 (PLOT_ARCHITECT, 'character_custodian', EXECUTION_SPECIALIST),
                 tuple(drafting['specialist_ids']))
             if 'authoring_assessment' in native:
-                native['authoring_assessment'] = lead_fixture_assessment(
-                    native['authoring_assessment'], source_choices=choices['input_ids'] + choices['historical_user_source_ids'])
+                native['authoring_assessment'] = lead_fixture_assessment(native['authoring_assessment'], array_sources=True)
             return lead_fixture_response(call, lead_fixture_result(native), family=0)
         from tests.provider_wire_fixture import (
             lead_fixture_assignments, lead_fixture_bound_scope,
@@ -177,8 +172,7 @@ def _missing_outcome(*, proposal: bool = False, authoring_assessment=None, input
             "response_text": value["message"], "response_details": {
                 "task_scope": lead_fixture_bound_scope(
                     call, value["authoring_scope"], record=True),
-                "authoring_assessment": lead_fixture_assessment(
-                    value.get("authoring_assessment"), source_choices=choices["input_ids"] + choices["historical_user_source_ids"]),
+                "authoring_assessment": lead_fixture_assessment(value.get("authoring_assessment"), array_sources=True),
                 "specialist_consultation_proposal": {
                     "shared_premises": value["proposal"]["shared_premises"], **allocated}}},
             family=0)
@@ -254,8 +248,7 @@ def _referenced_outcome(*, status: str, evidence_ids: list[str], factual=False,
             'response_type': 'specialist_consultation_proposal',
             'response_text': value['message'], 'response_details': {
                 'task_scope': lead_fixture_bound_scope(call, value['authoring_scope'], record=True),
-                'authoring_assessment': lead_fixture_assessment(
-                    value.get('authoring_assessment'), source_choices=choices['input_ids'] + choices['historical_user_source_ids']),
+                'authoring_assessment': lead_fixture_assessment(value.get('authoring_assessment'), array_sources=True),
                 'specialist_consultation_proposal': {
                     'shared_premises': value['proposal']['shared_premises'], **allocated}}},
             family=0)
@@ -666,44 +659,17 @@ class RuntimeLeadEvidenceGroundingTests(LeadOrchestrationTestCase):
                                         'source_ids': base_sources},
                     authoring_scope=authored_scope,
                     authoring_assessment=assessment)(call, _provider))
-                source_path = ('agent_action', 'task_result', 'response_details',
-                               'proposal_drafting_request', 'source_ids')
-                selector = packet
-                for key in source_path:
-                    selector = selector[key]
+                request = packet['agent_action']['task_result']['response_details']['proposal_drafting_request']
                 if foreign:
-                    self.assertTrue(all(identity not in choices['source_ids'] for identity in ids))
-                    pending = [selector]
-                    while pending:
-                        node = pending.pop()
-                        for key, item in node.items():
-                            if type(item) is dict:
-                                pending.append(item)
-                            else:
-                                node[key] = False
-                    selector[ids[0]] = True
+                    request['unique_source_ids'] = ids
                 if duplicate:
                     self.assertEqual(ids, ['reference_1', 'reference_1'])
-                    leaves = [(selector, source_path)]
-                    while leaves:
-                        node, path = leaves.pop()
-                        if ids[0] in node:
-                            duplicate_path = path
-                            break
-                        leaves.extend((item, (*path, key)) for key, item in node.items()
-                                      if type(item) is dict)
-                    else:
-                        raise AssertionError('the offered source leaf must exist')
-
-                    def encode_at(value, path):
-                        pairs = list(value.items())
-                        if not path:
-                            pairs.append((ids[1], value[ids[0]]))
-                        return '{' + ','.join(json.dumps(key) + ':' + (
-                            encode_at(item, path[1:]) if path and key == path[0]
-                            else json.dumps(item, ensure_ascii=False)) for key, item in pairs) + '}'
-
-                    return encode_at(packet, duplicate_path)
+                    field = '"unique_source_ids": ["reference_1"]'
+                    encoded = json.dumps(packet, ensure_ascii=False)
+                    request_json = json.dumps(request, ensure_ascii=False)
+                    self.assertEqual(encoded.count(request_json), 1)
+                    self.assertEqual(request_json.count(field), 1)
+                    return encoded.replace(request_json, request_json.replace(field, field + ", " + field, 1), 1)
                 return json.dumps(packet, ensure_ascii=False)
             return respond
 
@@ -752,10 +718,8 @@ class RuntimeLeadEvidenceGroundingTests(LeadOrchestrationTestCase):
                     self.assertIs(result.next_action, CollaborationNextAction.CONTINUE_WITH_LEAD)
                     self.assertIs(failure_payloads[0].code,
                         CollaborationLeadOutcomeFailureCode.PROVIDER_RESULT_REJECTED)
-                    source_rule = ("$: duplicate object key" if index == 1
-                        else "$.agent_action.task_result.response_details."
-                             "proposal_drafting_request.source_ids: "
-                             "contains 1 unexpected properties (names withheld)")
+                    source_rule = ("$: duplicate object key" if index == 1 else
+                        "$.agent_action.task_result.response_details.proposal_drafting_request.unique_source_ids[0]")
                     self.assertIn(source_rule, "\n".join(result.validation_details))
 
 
@@ -819,8 +783,7 @@ class RuntimeLeadEvidenceGroundingTests(LeadOrchestrationTestCase):
                        if event.turn_id == stale.turn_id and type(
                            event.payload) is CollaborationLeadOutcomeFailurePayload)
         self.assertIs(failure.code, CollaborationLeadOutcomeFailureCode.PROVIDER_RESULT_REJECTED)
-        self.assertIn("$.agent_action.task_result.response_details.proposal_drafting_request.source_ids: "
-                      "contains 1 unexpected properties (names withheld)",
+        self.assertIn("$.agent_action.task_result.response_details.proposal_drafting_request.unique_source_ids[0]",
                       "\n".join(stale.validation_details))
 
     async def test_unread_and_truncated_search_fall_back_while_reads_attach_locally(

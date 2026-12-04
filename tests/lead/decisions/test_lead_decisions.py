@@ -326,10 +326,7 @@ class LeadDecisionAuthorityTests(LeadOrchestrationTestCase):
                         drafting = wire_result({'kind': 'recommendation',
                             'recommended_action': _compact_recommended(requested)},
                             'lead-response-v9')['proposal_drafting_request']
-                        choices = dict(call.contract.semantic_index.policy.choices)
-                        sources = (choices['input_ids'] if choices['source_binding'] == ('unbound',)
-                                   else choices['source_ids'])
-                        drafting['source_ids'] = finite_fixture_selection(sources, tuple(drafting['source_ids']))
+                        drafting['unique_source_ids'] = drafting.pop('source_ids')
                         agents = (PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST)
                         drafting['specialist_ids'] = finite_fixture_selection(agents, tuple(drafting['specialist_ids']))
                         body['response_details']['proposal_drafting_request'] = drafting

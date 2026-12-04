@@ -558,7 +558,7 @@ def finite_fixture_selection(choices, selected):
     return tree(choices)
 
 
-def lead_fixture_assessment(value, *, source_choices):
+def lead_fixture_assessment(value, *, source_choices=(), array_sources=False):
     """Encode supplied assessment rows; preserve omissions and malformed values."""
     encoded = copy.deepcopy(value)
     if type(encoded) is not dict:
@@ -570,6 +570,10 @@ def lead_fixture_assessment(value, *, source_choices):
         if type(supplied) in (list, tuple):
             rows.extend(row for row in supplied if type(row) is dict)
     for row in rows:
+        if array_sources:
+            if 'source_ids' in row and 'unique_source_ids' not in row:
+                row['unique_source_ids'] = row.pop('source_ids')
+            continue
         selected = row.get('source_ids')
         if (type(selected) in (list, tuple)
                 and all(type(item) is str for item in selected)
