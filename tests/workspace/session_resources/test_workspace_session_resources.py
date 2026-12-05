@@ -148,6 +148,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             if result.status is writing.CommandStatus.AWAITING_DECISION:
                 _, result = ignored(result)
             self.assertIs(result.status, writing.CommandStatus.COMPLETED)
+            readiness_warnings = result.warnings
             self.assertFalse(saved_path.exists())
             self.assertIsNone(load_session_writing_document(binding, path).sha256)
 
@@ -180,8 +181,10 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             (session.root / link).write_bytes(b"Notes\r\n[Draft](manual.md)")
             rename = writing.RenameManuscript(path, destination, current.sha256)
             pending = editor.submit(rename)
+            broken = tuple(warning for warning in pending.warnings if warning.code is writing.WarningCode.BROKEN_REFERENCE)
+            self.assertEqual(tuple(warning for warning in pending.warnings if warning not in broken), readiness_warnings)
             self.assertEqual(
-                tuple((warning.code, warning.path, warning.line, warning.related_path) for warning in pending.warnings),
+                tuple((warning.code, warning.path, warning.line, warning.related_path) for warning in broken),
                 ((writing.WarningCode.BROKEN_REFERENCE, link, 2, path),),
             )
             self.assertTrue(saved_path.exists())
