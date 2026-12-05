@@ -14,6 +14,7 @@ from .advisory_native_read import (
     NativeReadReceipt,
     NativeReadRevisionMismatch,
     NativeReadSourceProof,
+    NativeReadSourceReader,
     run_codex_native_advice,
 )
 from .agents import (
@@ -23,7 +24,6 @@ from .agents import (
     LEAD_ORCHESTRATOR,
     PLOT_ARCHITECT,
 )
-from .blocking_work import run_blocking
 from .errors import WorkspaceFormatError, WorkspaceSecurityError
 from .provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from .structured_output_validation import diagnose_value
@@ -35,7 +35,6 @@ from .writing_artifacts.references import (
     ArtifactReference,
     coalesce_reference_aliases,
 )
-from .writing_artifacts.repository import WritingArtifactRepository
 from .writing_commands import AskSpecialist, ReviewDocument, WritingWarning
 
 __all__ = (
@@ -148,11 +147,15 @@ class AdviceMessage:
 
 
 class WritingAdviceService:
-    """Bind writing-domain requests to the enabled native provider and verify results."""
+    """Run native advice with saved source observations on the caller's owning thread.
+
+    The source reader owns any guard for each observation. Provider work does
+    not hold the source reader's guard across the asynchronous turn.
+    """
 
     def __init__(
         self,
-        repository: WritingArtifactRepository,
+        repository: NativeReadSourceReader,
         *,
         bindings: Mapping[str, AdviceProviderBinding],
     ) -> None:
@@ -222,8 +225,8 @@ class WritingAdviceService:
     ) -> AdviceMessage:
         assert binding.executable is not None
         try:
-            invocation = await run_blocking(
-                NativeReadInvocation.capture, self._repository, approved,
+            invocation = NativeReadInvocation.capture(
+                self._repository, approved,
                 max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
                 expected_sha256=expected_sha256,
             )
@@ -264,7 +267,7 @@ class WritingAdviceService:
         if purpose is AdvicePurpose.SPECIALIST_REVIEW and not cited:
             raise AdviceSourceFailure("A review requires at least one verified citation.")
         read_sources = tuple(reads.values())
-        previous = await run_blocking(self._previous_revision, read_sources)
+        previous = self._previous_revision(read_sources)
         return AdviceMessage(
             agent_id, purpose, response_text, read_sources, cited, previous,
         )

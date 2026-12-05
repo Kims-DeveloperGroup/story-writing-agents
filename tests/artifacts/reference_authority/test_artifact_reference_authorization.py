@@ -1164,7 +1164,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertNotIn("Private pacing fixture", user_request)
             self.assertNotIn("gamma", user_request)
             scopes = (target, ArtifactReference(core))
-            self.assertEqual(tuple(s.reference for s in invocation.approved_sources), scopes)
+            self.assertEqual(tuple(proof.source.reference for proof in invocation.source_proofs), scopes)
             self.assertEqual(set(options["output_schema"]["required"]), {"response_text", "cited_read_ids"})
             observed_reads = tuple(
                 NativeReadReceipt(

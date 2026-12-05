@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .provider_adapter import AgentExecutionProfile
+from .workspace.session_artifact_binding import SessionArtifactBinding
 from .writing_advice import (
     AdviceMessage,
     AdviceProviderBinding,
@@ -16,7 +17,7 @@ from .writing_advice import (
     AdviceUnavailable,
     WritingAdviceService,
 )
-from .writing_artifacts.repository import WritingArtifactRepository
+from .writing_artifacts.references import ArtifactContentSnapshot
 from .writing_commands import (
     AdvisoryClaim,
     AdvisoryJob,
@@ -38,6 +39,17 @@ class AdvisoryCommandOutcome:
     advice: AdviceMessage | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _SessionAdviceSources:
+    """Read an exact saved snapshot while the bound repository lease is active."""
+
+    binding: SessionArtifactBinding
+
+    def read_current(self, paths: tuple[str, ...]) -> tuple[ArtifactContentSnapshot, ...]:
+        with self.binding.open_ready_resources() as access:
+            return access.repository.read_current(paths)
+
+
 class WritingAdvisoryHost:
     """Explicit v3 composition for synchronous preflight and asynchronous advice."""
 
@@ -49,7 +61,7 @@ class WritingAdvisoryHost:
     def from_profiles(
         cls,
         commands: WritingCommandSession,
-        repository: WritingArtifactRepository,
+        binding: SessionArtifactBinding,
         profiles: Mapping[str, AgentExecutionProfile],
         *,
         codex_executable: Path | None,
@@ -67,7 +79,7 @@ class WritingAdvisoryHost:
             )
             for agent_id, profile in profiles.items()
         }
-        return cls(commands, WritingAdviceService(repository, bindings=bindings))
+        return cls(commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings))
 
     async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
         return await self._resolve(self._commands.begin(arguments))

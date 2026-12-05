@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Protocol
 
 from ..writing_artifacts.authorization import (
     ReferenceAuthorizationError,
@@ -13,10 +14,17 @@ from ..writing_artifacts.authorization import (
 from ..writing_artifacts.references import (
     MAX_REFERENCE_COUNT,
     MAX_VIEWER_UTF8_BYTES,
+    ArtifactContentSnapshot,
     ArtifactLineRange,
     ArtifactReference,
 )
-from ..writing_artifacts.repository import WritingArtifactRepository
+
+class NativeReadSourceReader(Protocol):
+    """Read saved source snapshots on the caller's owning thread."""
+
+    def read_current(self, paths: tuple[str, ...]) -> tuple[ArtifactContentSnapshot, ...]:
+        """Return stable snapshots through any authority acquired for this operation."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +96,7 @@ class CapturedNativeSource:
 
 
 def capture_native_sources(
-    repository: WritingArtifactRepository,
+    repository: NativeReadSourceReader,
     approved: tuple[ArtifactReference, ...],
     *,
     expected_sha256: Mapping[str, str] | None = None,

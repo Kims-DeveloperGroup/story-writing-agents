@@ -18,11 +18,11 @@ from ..writing_artifacts.references import (
     ArtifactLineRange,
     ArtifactReference,
 )
-from ..writing_artifacts.repository import WritingArtifactRepository
 from ._snapshot import (
     CapturedNativeSource,
     NativeReadSource,
     NativeReadSourceProof,
+    NativeReadSourceReader,
     capture_native_sources,
 )
 from ._wire import armor_frame
@@ -101,7 +101,7 @@ class NativeReadInvocation:
     @classmethod
     def capture(
         cls,
-        repository: WritingArtifactRepository,
+        repository: NativeReadSourceReader,
         approved: tuple[ArtifactReference, ...],
         *,
         max_output_utf8_bytes: int,
