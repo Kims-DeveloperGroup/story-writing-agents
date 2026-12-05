@@ -272,6 +272,11 @@ completion to the same round/attempt and records the original reservation commen
 SHA-256 of both original comment bodies. Preserve prior automation failures. It sends no
 new provider request and does not close the round or waive current validation and merge gates.
 
+[#1235](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1235) also allows the exact
+omission of both `is` and `and` from the priority sentence on PR #1233,
+round 1, attempt 1. This recovery is bound to its original request and
+commit-bound Codex receipt. All other verification checks still apply.
+
 Replace every uppercase placeholder with the reservation's exact value. For rounds 1–2,
 SEVERITY_CONSTRAINTS is `Prioritize confirmed defects. Medium feedback is optional and never blocks completion.`
 For round 3 onward, it is `Only confirmed High/Critical bugs, missing or incorrect agreed requirements, and material defects. Exclude enhancements, Medium feedback, and minor improvements.`
