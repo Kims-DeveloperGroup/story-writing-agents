@@ -9,12 +9,13 @@ import pickle
 import threading
 import unittest
 from contextlib import contextmanager
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from unittest import mock
 
 import story_writing_agents
 from story_writing_agents.advisory_native_read import (
+    AntigravityNativeReadStream,
     CodexNativeReadStream,
     NativeReadInvocation,
     NativeReadReceipt,
@@ -62,6 +63,10 @@ _CORE_PATH = "core_documents/global_outline.md"
 _MANUSCRIPT_PATH = "manuscript/part-01/seed.md"
 _STATE = Path("agent_states/orchestrator_state/writing_artifacts")
 _SNAPSHOTS = _STATE / "input_snapshots"
+_AGY_CONVERSATION = "12345678-1234-1234-1234-1234567890ab"
+_AGY_STEP = 7
+_AGY_STARTUP = {"cwd": "/advisory-snapshot", "model": "gemini-fixture"}
+_AGY_COMMAND_OUTPUT = "Command exited with code 0.\n\nCommand output:\n"
 _ERROR_MESSAGES = {
     ReferenceAuthorizationErrorCode.INVALID_IDENTITY: "reference authorization identity is invalid",
     ReferenceAuthorizationErrorCode.NOT_FOUND: "referenced artifact is unavailable",
@@ -881,6 +886,31 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         for event in events:
             stream.observe_line(json.dumps(event).encode("utf-8") + b"\n")
 
+    @staticmethod
+    def _observe_completed_antigravity_read(
+        stream: AntigravityNativeReadStream,
+        request: NativeReadRequest,
+        output: str,
+        *,
+        completion_request: NativeReadRequest | None = None,
+    ) -> None:
+        correlation = {"conversation_id": _AGY_CONVERSATION}
+        step = {**correlation, "step_index": _AGY_STEP, "step_type": "tool", "tool_name": "run_command"}
+        active_tool = {"name": "run_command", "parameters": {"CommandLine": request.command}}
+        completed_tool = {
+            **active_tool,
+            "parameters": {"CommandLine": (completion_request or request).command},
+            "output": output,
+        }
+        events = (
+            {"event": "init", **correlation, "init": {**_AGY_STARTUP, "permission_mode": "request-review"}},
+            {"event": "step_update", "step_update": {**step, "state": "ACTIVE", "tool_info": active_tool}},
+            {"event": "step_update", "step_update": {**step, "state": "DONE", "tool_info": completed_tool}},
+            {"event": "result", "result": {**correlation, "status": "SUCCESS"}},
+        )
+        for event in events:
+            stream.observe_line(json.dumps(event).encode("utf-8") + b"\n")
+
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
     ) -> None:
@@ -960,6 +990,33 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 ),
             ),
         )
+
+        with NativeReadInvocation.capture(
+            self.repository, approved, max_output_utf8_bytes=1024
+        ) as agy_native:
+            agy = AntigravityNativeReadStream(agy_native, **_AGY_STARTUP)
+            armored = agy.serve(request)
+            label, encoded = armored.split(" ", 1)
+            self.assertEqual(label, "STORY-READ-V1")
+            self.assertEqual(armored.count("\n"), 1)
+            self.assertEqual(json.loads(encoded).split("\n", 1)[1].encode("utf-8"), expected_bytes)
+            tool_output = _AGY_COMMAND_OUTPUT + armored
+            self._observe_completed_antigravity_read(agy, request, tool_output[:-1] + "\r\n")
+            agy.observe_model_delivery(
+                call_id=agy_native.call_id,
+                conversation_id=_AGY_CONVERSATION,
+                step_index=_AGY_STEP,
+                output=tool_output,
+            )
+            agy.finish(0)
+            with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                agy_native.receipts
+        expected_agy_receipt = replace(
+            native.receipts[0],
+            call_id=agy_native.call_id,
+            execution_id=f"{_AGY_CONVERSATION}:{_AGY_STEP}",
+        )
+        self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
 
     def test_exact_request_is_one_use_even_when_delivery_validation_fails(self) -> None:
         references = (
@@ -1084,6 +1141,38 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         )
                 stream.finish(0)
             self.assertEqual(native.receipts, (), scenario)
+
+        for scenario in (
+            "stdout-only", "truncated-terminal", "truncated-witness", "different-witness",
+            "foreign-conversation", "wrong-step", "command-mismatch",
+        ):
+            with NativeReadInvocation.capture(
+                self.repository, requested, max_output_utf8_bytes=1024
+            ) as native:
+                agy = AntigravityNativeReadStream(native, **_AGY_STARTUP)
+                tool_output = _AGY_COMMAND_OUTPUT + agy.serve(request)
+                completion_request = (
+                    replace(request, line_range=ArtifactLineRange(1, 1))
+                    if scenario == "command-mismatch" else request
+                )
+                self._observe_completed_antigravity_read(
+                    agy,
+                    request,
+                    tool_output[:-1] if scenario == "truncated-terminal" else tool_output,
+                    completion_request=completion_request,
+                )
+                if scenario != "stdout-only":
+                    agy.observe_model_delivery(
+                        call_id=native.call_id,
+                        conversation_id="foreign" if scenario == "foreign-conversation" else _AGY_CONVERSATION,
+                        step_index=_AGY_STEP + 1 if scenario == "wrong-step" else _AGY_STEP,
+                        output={
+                            "truncated-witness": tool_output[:-1],
+                            "different-witness": tool_output.replace("beta", "BETA", 1),
+                        }.get(scenario, tool_output),
+                    )
+                agy.finish(0)
+            self.assertEqual(native.receipts, (), f"Antigravity {scenario}")
 
     def test_retry_uses_new_capability_and_same_captured_snapshot(self) -> None:
         requested = (ArtifactReference(_MANUSCRIPT_PATH),)

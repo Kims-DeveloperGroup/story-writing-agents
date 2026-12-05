@@ -19,6 +19,7 @@ from ..writing_artifacts.references import (
 )
 from ..writing_artifacts.repository import WritingArtifactRepository
 from ._snapshot import CapturedNativeSource, NativeReadSource, capture_native_sources
+from ._wire import armor_frame
 
 READ_IDS = tuple(f"r{ordinal:02d}" for ordinal in range(1, MAX_REFERENCE_COUNT + 1))
 _SOURCE_ID = re.compile(r"s(?:0[1-9]|1[0-6])")
@@ -177,6 +178,9 @@ class NativeReadInvocation:
 
     def serve(self, request: NativeReadRequest) -> str:
         """Return snapshotted bytes to the trusted helper, with a call-bound frame."""
+        return self._serve(request, armored=False)
+
+    def _serve(self, request: NativeReadRequest, *, armored: bool) -> str:
         if type(request) is not NativeReadRequest:
             raise TypeError("native read requires a validated request")
         with self._lock:
@@ -204,9 +208,10 @@ class NativeReadInvocation:
                 separators=(",", ":"),
             ).encode("ascii")
             framed = header + b"\n" + selected
-            if len(framed) > limit:
+            output = armor_frame(framed) if armored else framed
+            if len(output) > limit:
                 raise ValueError("native read exceeds its output limit")
-            self._total_output_utf8_bytes += len(framed)
+            self._total_output_utf8_bytes += len(output)
             self._served[request.read_id] = _ServedRead(
                 request,
                 hashlib.sha256(framed).digest(),
@@ -215,7 +220,7 @@ class NativeReadInvocation:
                 line_range,
                 whole,
             )
-            return framed.decode("utf-8", errors="strict")
+            return output.decode("utf-8", errors="strict")
 
     def _observe_completion(
         self,

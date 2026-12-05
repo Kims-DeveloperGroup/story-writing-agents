@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 
 from ..writing_artifacts.references import MAX_REFERENCE_COUNT, MAX_REFERENCE_UTF8_BYTES
 from ._invocation import NativeReadInvocation, NativeReadRequest
+from ._wire import decode_evidence_line
 
 _MAX_EVENT_BYTES = 6 * MAX_REFERENCE_UTF8_BYTES + 8192
 _ITEM_ID = re.compile(r"item_[0-9]{1,16}")
@@ -35,17 +35,9 @@ class CodexNativeReadStream:
             raise RuntimeError("native read stream already terminated")
         if self._invalid:
             return
-        if type(line) is not bytes or not line.endswith(b"\n") or len(line) > _MAX_EVENT_BYTES:
-            self._invalid = True
-            return
         try:
-            event = json.loads(
-                line.decode("utf-8", errors="strict"),
-                object_pairs_hook=_unique_object,
-                parse_constant=_invalid_constant,
-            )
-            self._observe_event(event)
-        except (ValueError, RecursionError):
+            self._observe_event(decode_evidence_line(line, _MAX_EVENT_BYTES))
+        except ValueError:
             self._invalid = True
 
     def observe_model_delivery(
@@ -71,9 +63,7 @@ class CodexNativeReadStream:
         self._invocation._record_native_outcome(success=success)
         self._finished = True
 
-    def _observe_event(self, event: object) -> None:
-        if type(event) is not dict:
-            raise ValueError("invalid Codex native event")
+    def _observe_event(self, event: dict[str, object]) -> None:
         event_type = event.get("type")
         if type(event_type) is not str:
             raise ValueError("Codex native event lacks a type")
@@ -143,16 +133,3 @@ class CodexNativeReadStream:
                 raise ValueError("Codex completed a command outside the native read allowlist")
             return
         self._invocation._observe_completion(request, execution_id, output, success=success)
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate Codex native event field")
-        result[key] = value
-    return result
-
-
-def _invalid_constant(value: str) -> object:
-    raise ValueError("invalid JSON number")
