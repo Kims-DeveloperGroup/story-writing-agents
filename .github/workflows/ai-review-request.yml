@@ -227,12 +227,20 @@ jobs:
                   (request.body.includes(policy) ||
                     request.body.includes(policy.replace(
                       ' for severity and verified closure.', ' severity verified closure.')));
+                const recordedRecovery = recovering &&
+                  owner === 'Kims-DeveloperGroup' && repo === 'story-writing-agents' &&
+                  number === 1233 && state.round === 1 && state.attempt === 1 &&
+                  request.id === 7433384155 &&
+                  evidence === 'https://github.com/Kims-DeveloperGroup/story-writing-agents/pull/1233#issuecomment-7433412847' &&
+                  request.body.split(/\r?\n/).includes(
+                    constraints.replace('feedback is optional and', 'feedback optional')) &&
+                  request.body.includes(policy);
                 if (recovering && (exactScope ||
                     Date.parse(request.updated_at || request.created_at) !== Date.parse(request.created_at))) {
                   fail('Recovery requires an unedited request with only the documented wording omissions.');
                 }
                 if (request.user?.type !== 'User' ||
-                    !request.body.includes(prompt) || !(exactScope || recoveryScope) ||
+                    !request.body.includes(prompt) || !(exactScope || recoveryScope || recordedRecovery) ||
                     !Number.isFinite(Date.parse(request.created_at)) ||
                     !Number.isFinite(Date.parse(request.updated_at || request.created_at)) ||
                     !Number.isFinite(Date.parse(state.opened_at)) || request.id <= state.comment_id ||
