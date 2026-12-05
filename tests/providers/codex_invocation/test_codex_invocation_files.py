@@ -471,6 +471,23 @@ class CodexInvocationFilesTests(CodexNativeProcessFixture, unittest.IsolatedAsyn
                     )
                 backend.close()
 
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, run_codex_native_advice
+
+        invocation = mock.Mock(spec=NativeReadInvocation)
+        with mock.patch("story_writing_agents.advisory_native_read._codex_app_server.asyncio.create_subprocess_exec") as launch:
+            with self.assertRaisesRegex(RuntimeError, "Codex native advisory launch"):
+                await run_codex_native_advice(
+                    invocation,
+                    executable=Path("relative-codex"),
+                    user_request="Review the outline.",
+                    instructions="Provide advice.",
+                    output_schema={"type": "object"},
+                    model=None,
+                    timeout_seconds=1,
+                )
+        launch.assert_not_called()
+        self.assertEqual(invocation.mock_calls, [])
+
     async def test_timeout_terminates_the_codex_process(self) -> None:
         backend = AgentBackend(
             self.workspace,
