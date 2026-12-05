@@ -1,0 +1,301 @@
+"""Host-only read authority and provisional delivery evidence for one advice call."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from threading import RLock
+from types import TracebackType
+from uuid import uuid4
+
+from ..writing_artifacts.references import (
+    MAX_REFERENCE_COUNT,
+    MAX_REFERENCE_TOTAL_BYTES,
+    MAX_REFERENCE_UTF8_BYTES,
+    ArtifactLineRange,
+    ArtifactReference,
+)
+from ..writing_artifacts.repository import WritingArtifactRepository
+from ._snapshot import CapturedNativeSource, NativeReadSource, capture_native_sources
+
+READ_IDS = tuple(f"r{ordinal:02d}" for ordinal in range(1, MAX_REFERENCE_COUNT + 1))
+_SOURCE_ID = re.compile(r"s(?:0[1-9]|1[0-6])")
+_READ_COMMAND = re.compile(
+    r"\./story-read (r[0-9]{2}) (s[0-9]{2})(?: ([1-9][0-9]{0,7}) ([1-9][0-9]{0,7}))?"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeReadRequest:
+    """One command over an approved source and optional original line numbers."""
+
+    read_id: str
+    source_id: str
+    line_range: ArtifactLineRange | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.read_id) is not str or self.read_id not in READ_IDS:
+            raise ValueError("unknown native read ID")
+        if type(self.source_id) is not str or _SOURCE_ID.fullmatch(self.source_id) is None:
+            raise ValueError("unknown native source ID")
+        if self.line_range is not None and type(self.line_range) is not ArtifactLineRange:
+            raise TypeError("native read range must use exact artifact lines")
+
+    @property
+    def command(self) -> str:
+        prefix = f"./story-read {self.read_id} {self.source_id}"
+        if self.line_range is None:
+            return prefix
+        return f"{prefix} {self.line_range.start} {self.line_range.end}"
+
+    @classmethod
+    def from_command(cls, command: str) -> NativeReadRequest | None:
+        match = _READ_COMMAND.fullmatch(command)
+        if match is None:
+            return None
+        read_id, source_id, start, end = match.groups()
+        try:
+            line_range = ArtifactLineRange(int(start), int(end)) if start is not None else None
+            return cls(read_id, source_id, line_range)
+        except ValueError:
+            return None
+
+
+@dataclass(frozen=True, slots=True)
+class NativeReadReceipt:
+    """Content-free evidence from a successful, fully observed current call."""
+
+    call_id: str
+    read_id: str
+    path: str
+    line_range: ArtifactLineRange | None
+    whole: bool
+    source_sha256: str
+    selected_sha256: str
+    selected_utf8_bytes: int
+    execution_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ServedRead:
+    request: NativeReadRequest
+    digest: bytes
+    selected_sha256: str
+    selected_utf8_bytes: int
+    line_range: ArtifactLineRange | None
+    whole: bool
+
+
+class NativeReadInvocation:
+    """Single owner of saved excerpts and pending receipts. No process launch authority."""
+
+    @classmethod
+    def capture(
+        cls,
+        repository: WritingArtifactRepository,
+        approved: tuple[ArtifactReference, ...],
+        *,
+        max_output_utf8_bytes: int,
+    ) -> NativeReadInvocation:
+        """Use a trusted provider output limit, including the receipt header."""
+        if type(max_output_utf8_bytes) is not int or not 1 <= max_output_utf8_bytes <= (
+            MAX_REFERENCE_UTF8_BYTES
+        ):
+            raise ValueError("invalid native read output limit")
+        return cls(capture_native_sources(repository, approved), max_output_utf8_bytes)
+
+    def __init__(
+        self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int
+    ) -> None:
+        self._call_id = uuid4().hex
+        self._sources = {item.source.source_id: item for item in captured}
+        self._max_output_utf8_bytes = max_output_utf8_bytes
+        self._total_output_utf8_bytes = 0
+        self._lock = RLock()
+        self._used_ids: set[str] = set()
+        self._served: dict[str, _ServedRead] = {}
+        self._completed_reads: dict[str, NativeReadReceipt] = {}
+        self._delivered: dict[str, NativeReadReceipt] = {}
+        self._rejected: set[str] = set()
+        self._receipts: tuple[NativeReadReceipt, ...] = ()
+        self._active = False
+        self._closed = False
+        self._stream_bound = False
+        self._native_finished = False
+        self._native_success = False
+
+    def __enter__(self) -> NativeReadInvocation:
+        with self._lock:
+            if self._active or self._closed:
+                raise RuntimeError("native read invocation cannot be reopened")
+            self._active = True
+            return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        with self._lock:
+            if exc_type is None and self._native_success:
+                self._receipts = tuple(
+                    self._delivered[read_id] for read_id in self._served
+                    if read_id in self._delivered
+                )
+            self._closed = True
+            self._active = False
+            self._sources.clear()
+            self._served.clear()
+            self._completed_reads.clear()
+            self._delivered.clear()
+
+    @property
+    def call_id(self) -> str:
+        return self._call_id
+
+    @property
+    def approved_sources(self) -> tuple[NativeReadSource, ...]:
+        """Exact ordered approved manifest, with no document characters."""
+        with self._lock:
+            self._require_active()
+            return tuple(item.source for item in self._sources.values())
+
+    @property
+    def read_ids(self) -> tuple[str, ...]:
+        return READ_IDS
+
+    @property
+    def receipts(self) -> tuple[NativeReadReceipt, ...]:
+        """Publish results only after successful process completion and scope exit."""
+        with self._lock:
+            if not self._closed:
+                raise RuntimeError("native read evidence is still provisional")
+            return self._receipts
+
+    def serve(self, request: NativeReadRequest) -> str:
+        """Return snapshotted bytes to the trusted helper, with a call-bound frame."""
+        if type(request) is not NativeReadRequest:
+            raise TypeError("native read requires a validated request")
+        with self._lock:
+            self._require_active()
+            if self._native_finished or request.read_id in self._used_ids:
+                raise ValueError("native read already consumed")
+            self._used_ids.add(request.read_id)
+            source = self._sources.get(request.source_id)
+            if source is None:
+                raise ValueError("native source was not approved")
+            limit = min(
+                self._max_output_utf8_bytes,
+                MAX_REFERENCE_TOTAL_BYTES - self._total_output_utf8_bytes,
+            )
+            selected, line_range, whole = source.select(request.line_range, max_bytes=limit)
+            header = json.dumps(
+                {
+                    "call_id": self.call_id,
+                    "read_id": request.read_id,
+                    "source_id": request.source_id,
+                    "start": line_range.start if line_range is not None else None,
+                    "end": line_range.end if line_range is not None else None,
+                    "whole": whole,
+                },
+                separators=(",", ":"),
+            ).encode("ascii")
+            framed = header + b"\n" + selected
+            if len(framed) > limit:
+                raise ValueError("native read exceeds its output limit")
+            self._total_output_utf8_bytes += len(framed)
+            self._served[request.read_id] = _ServedRead(
+                request,
+                hashlib.sha256(framed).digest(),
+                hashlib.sha256(selected).hexdigest(),
+                len(selected),
+                line_range,
+                whole,
+            )
+            return framed.decode("utf-8", errors="strict")
+
+    def _observe_completion(
+        self,
+        request: NativeReadRequest,
+        execution_id: str,
+        output: str,
+        *,
+        success: bool,
+    ) -> None:
+        with self._lock:
+            self._require_active()
+            read_id = request.read_id
+            served = self._served.get(read_id)
+            if read_id in self._rejected:
+                return
+            if (
+                not success
+                or read_id in self._completed_reads
+                or served is None
+                or served.request != request
+                or hashlib.sha256(output.encode("utf-8", errors="strict")).digest() != served.digest
+            ):
+                self._reject_read(read_id)
+                return
+
+            source = self._sources[request.source_id]
+            self._completed_reads[read_id] = NativeReadReceipt(
+                call_id=self.call_id,
+                read_id=read_id,
+                path=source.source.reference.path,
+                line_range=served.line_range,
+                whole=served.whole,
+                source_sha256=source.source_sha256,
+                selected_sha256=served.selected_sha256,
+                selected_utf8_bytes=served.selected_utf8_bytes,
+                execution_id=execution_id,
+            )
+
+    def _observe_model_delivery(self, call_id: str, execution_id: str, output: bytes) -> None:
+        with self._lock:
+            self._require_active()
+            if call_id != self.call_id or self._native_finished:
+                return
+            completed = next(
+                (read for read in self._completed_reads.values() if read.execution_id == execution_id),
+                None,
+            )
+            if completed is None:
+                return
+            read_id = completed.read_id
+            if (
+                read_id in self._delivered
+                or type(output) is not bytes
+                or len(output) > self._max_output_utf8_bytes
+                or hashlib.sha256(output).digest() != self._served[read_id].digest
+            ):
+                self._reject_read(read_id)
+                return
+            self._delivered[read_id] = completed
+
+    def _reject_read(self, read_id: str) -> None:
+        self._rejected.add(read_id)
+        self._completed_reads.pop(read_id, None)
+        self._delivered.pop(read_id, None)
+
+    def _bind_stream(self) -> None:
+        with self._lock:
+            self._require_active()
+            if self._stream_bound:
+                raise RuntimeError("a native read invocation owns exactly one provider stream")
+            self._stream_bound = True
+
+    def _record_native_outcome(self, *, success: bool) -> None:
+        with self._lock:
+            self._require_active()
+            if self._native_finished:
+                raise RuntimeError("native read invocation already terminated")
+            self._native_finished = True
+            self._native_success = success
+
+    def _require_active(self) -> None:
+        if not self._active or self._closed:
+            raise RuntimeError("native read invocation is not active")

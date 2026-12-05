@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pickle
 import threading
@@ -13,6 +14,12 @@ from pathlib import Path
 from unittest import mock
 
 import story_writing_agents
+from story_writing_agents.advisory_native_read import (
+    CodexNativeReadStream,
+    NativeReadInvocation,
+    NativeReadReceipt,
+    NativeReadRequest,
+)
 from story_writing_agents.agents import EXECUTION_SPECIALIST
 from story_writing_agents.writing_artifacts import (
     MAX_REFERENCE_TOTAL_BYTES,
@@ -841,6 +848,39 @@ class ReferenceCaptureAndEligibilityTests(ReferenceRepositoryTestCase):
 
 
 class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
+    @staticmethod
+    def _observe_completed_native_read(
+        stream: CodexNativeReadStream,
+        request: NativeReadRequest,
+        output: str,
+        *,
+        exit_code: object = 0,
+    ) -> None:
+        item = {
+            "type": "command_execution",
+            "id": "item_1",
+            "command": f"/bin/zsh -c '{request.command}'",
+        }
+        events = (
+            {"type": "turn.started"},
+            {
+                "type": "item.started",
+                "item": {**item, "status": "in_progress", "exit_code": None},
+            },
+            {
+                "type": "item.completed",
+                "item": {
+                    **item,
+                    "status": "completed",
+                    "exit_code": exit_code,
+                    "aggregated_output": output,
+                },
+            },
+            {"type": "turn.completed"},
+        )
+        for event in events:
+            stream.observe_line(json.dumps(event).encode("utf-8") + b"\n")
+
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
     ) -> None:
@@ -878,6 +918,48 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         with _expect_error(self, ReferenceAuthorizationErrorCode.CLOSED):
             authorization.authorized_references
+
+        approved = (ArtifactReference(_MANUSCRIPT_PATH, ArtifactLineRange(2, 4)),)
+        selected_range = ArtifactLineRange(3, 4)
+        request = NativeReadRequest("r01", "s01", selected_range)
+        expected_bytes = b"gamma\rfour\xe2\x80\xa8five"
+        with NativeReadInvocation.capture(
+            self.repository, approved, max_output_utf8_bytes=1024
+        ) as native:
+            self.assertEqual(
+                tuple(source.describe() for source in native.approved_sources),
+                (
+                    {"source_id": "s01", "path": _MANUSCRIPT_PATH, "range": {"start": 2, "end": 4}},
+                ),
+            )
+            stream = CodexNativeReadStream(native)
+            full_output = native.serve(request)
+            self.assertEqual(full_output.split("\n", 1)[1].encode("utf-8"), expected_bytes)
+            self._observe_completed_native_read(stream, request, full_output)
+            stream.observe_model_delivery(
+                call_id=native.call_id,
+                execution_id="item_1",
+                output_utf8=full_output.encode("utf-8"),
+            )
+            stream.finish(0)
+            with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                native.receipts
+        self.assertEqual(
+            native.receipts,
+            (
+                NativeReadReceipt(
+                    call_id=native.call_id,
+                    read_id="r01",
+                    path=_MANUSCRIPT_PATH,
+                    line_range=selected_range,
+                    whole=False,
+                    source_sha256=hashlib.sha256(self.manuscript_bytes).hexdigest(),
+                    selected_sha256=hashlib.sha256(expected_bytes).hexdigest(),
+                    selected_utf8_bytes=len(expected_bytes),
+                    execution_id="item_1",
+                ),
+            ),
+        )
 
     def test_exact_request_is_one_use_even_when_delivery_validation_fails(self) -> None:
         references = (
@@ -975,6 +1057,33 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         authorization.close()
         with _expect_error(self, ReferenceAuthorizationErrorCode.CLOSED):
             self.repository.deliver_authorized_references(capability, requested)
+
+        request = NativeReadRequest("r01", "s01", ArtifactLineRange(2, 2))
+        for scenario in (
+            "stdout-only", "truncated", "foreign", "different-stdout", "duplicate", "malformed-exit"
+        ):
+            with NativeReadInvocation.capture(
+                self.repository, requested, max_output_utf8_bytes=1024
+            ) as native:
+                stream = CodexNativeReadStream(native)
+                full_output = native.serve(request)
+                self._observe_completed_native_read(
+                    stream,
+                    request,
+                    full_output[:-1] if scenario == "different-stdout" else full_output,
+                    exit_code=False if scenario == "malformed-exit" else 0,
+                )
+                if scenario != "stdout-only":
+                    witness_call_id = "0" * 32 if scenario == "foreign" else native.call_id
+                    witness_output = full_output[:-1] if scenario == "truncated" else full_output
+                    for _ in range(2 if scenario == "duplicate" else 1):
+                        stream.observe_model_delivery(
+                            call_id=witness_call_id,
+                            execution_id="item_1",
+                            output_utf8=witness_output.encode("utf-8"),
+                        )
+                stream.finish(0)
+            self.assertEqual(native.receipts, (), scenario)
 
     def test_retry_uses_new_capability_and_same_captured_snapshot(self) -> None:
         requested = (ArtifactReference(_MANUSCRIPT_PATH),)
