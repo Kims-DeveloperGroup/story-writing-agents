@@ -355,6 +355,23 @@ def project_manual_link_breaks(
     return tuple(broken)
 
 
+def project_selected_link_breaks(
+    base_state: Mapping[str, bytes],
+    projected_state: Mapping[str, bytes],
+) -> tuple[ArtifactRelationshipEdge, ...]:
+    """Find newly dangling links in the complete tree selected for Commit."""
+    base = _bounded_state(base_state)
+    projected = _bounded_state(projected_state)
+    existing = {
+        edge for edge in _parse_state_relationships(base, ignore_existing_path_escapes=True)
+        if edge.target_path not in base
+    }
+    return tuple(
+        edge for edge in _parse_state_relationships(projected, ignore_existing_path_escapes=True)
+        if edge.target_path not in projected and edge not in existing
+    )
+
+
 def _require_digest(value: object) -> str:
     if type(value) is not str or _SHA256.fullmatch(value) is None:
         raise ArtifactRelationshipError(ArtifactRelationshipErrorCode.INVALID_SCHEMA)

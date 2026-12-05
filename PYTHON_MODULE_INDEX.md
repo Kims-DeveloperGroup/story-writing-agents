@@ -73,7 +73,7 @@ depend on terminal presentation or concrete persistence.
 - `specialist_routing`, `review_contracts`, `authoring_task_lifecycle`, `agent_task_projection`, `document_plan`, `authoring_admission`, `core_document_readiness`, `reply_trace`, `run_inputs`
 
 Primary access is the root facade. `specialist_routing` separates identity-free scope/stage specifications from compatible bound records; `authoring_task_lifecycle` owns pure host task binding without persistence or execution authority. `agent_task_projection` shares typed runtime-metadata agent views across wire/history owners, preserves literal bodies, and owns no lifecycle state. `specialist_routing` owns pure shared `AuthoringIntent`, independent of activity; conversation codecs preserve its immutable task lineage. `config` owns configuration loading. Scope-v3 contribution/dependency declarations and consistent per-specialist roles remain pure routing contracts; historical scope constructors retain default version 2. Historical drafting-input eligibility is pure routing policy; current execution proof remains host-owned. `core_document_readiness` owns pure whole-book assessment and current-source projection, using criteria and dependencies from `document_modes`; adapters qualify actual USER/READ origins and retain causal captures in existing event stores. Completion grants no execution or write authority. Scope duties and exact legal rosters share immutable pure declarations; admission, readiness, exploration and premise owners declare their intrinsic result rules and current finite coverage codecs.
-The `writing_commands` facade depends on `document_modes` and artifact path/range contracts, shares CLI/editor/Python validation and Markdown preflight, and owns editor-session warning decisions and dispatch. Host adapters own snapshots, hard guards, and execution. `writing_document_host` binds user file commands to the guarded session worktree and artifact repository without provider or Git mutation authority.
+The `writing_commands` facade shares file and preflight validation across entry points. `writing_document_host` binds user file commands to a guarded session. `writing_commit_host` binds exact user confirmation to a preview and keeps Ignore separate. `writing_commit_view` presents selection, preview, and warnings through borrowed terminal input.
 `prompts` owns captured policy bytes, stable fingerprints and runtime authority invariants; stages remain invocation data without provider execution.
 `models` carries optional diagnostics and keyword-only `AgentRequest.expected_reviewed_proposal` and `review_only` hints, without next-action authority. Frozen scope rules own stage-specific participants without losing semantic domains. `review_contracts` owns immutable preliminary coverage and final-basis comparison; orchestration/conversation owners retain actual USER/READ freshness, reuse and Apply authority. `document_plan` owns bounded immutable document windows, untrusted node/candidate selections, host-derived binding values and closed codecs; existing conversation/session owners replay goals, Confirm/Apply evidence and cumulative costs, while orchestration owns live readiness and authority.
 
@@ -205,7 +205,7 @@ relationships, read sources, and apply/persist artifacts through a repository bo
 Session callers borrow descriptor-bound repositories from the workspace binding; root configuration remains the control plane.
 Runtime references retain exact session-owned evidence and release their generation pin at terminal use. `references.coalesce_reference_aliases` owns physical alias coverage; `authorization` projects exact logical-alias proofs from captured bytes through the public `runtime_references` facade without another READ.
 `_application_store` owns locked Apply, recovery, and publication. `application_journal` owns persisted values, strict codecs, and shape validation and depends on value contracts.
-`_manual_documents` binds user Save preconditions to descriptor-relative storage. Replacing a saved file exchanges it atomically with staged bytes under the existing lease, independently of Apply. Callers must not import `_storage`, `_application_store`, or `_reference_evidence`.
+`_manual_documents` binds user Save to descriptor-relative storage and atomic replacement. `_manual_document_custody` qualifies exact saved revisions and rename groups from the bounded `_manual_custody_log`. The relationship policy compares link failures in the selected result tree. Callers use the repository facade.
 
 ### Git resources, history, checkpoints, and story commits
 
@@ -221,8 +221,8 @@ only their intentional contract paths.
 `session_provisioning` owns restart-safe ref and worktree mutation. `session_generation` owns creator-bound descriptors and pins. `repository_lock` serializes repository operations.
 Locked generation admission verifies the literal top-level `.agents` namespace and every case variant, plus the exact linked-worktree effective-ignore proof.
 `session_history` and `session_checkpoints` own durable history and checkpoint operations under their typed contracts.
-`story_commit_candidates` owns immutable Git baselines, prospective tree planning, and revalidation against live qualification. `story_commits` owns single-use confirmation and durable execution transitions.
-`story_commit_git` owns fixed Git reads, isolated staging and branch CAS. `story_commit_recovery` inspects and completes exact durable operations using lower command and session contracts.
+`story_commit_candidates` owns legacy candidate qualification, and `story_commits` owns its durable execution. `story_commit_data` supplies bounded tree and identity reads. `selected_story_commits` projects exact approved user commits and publishes through a guarded index and session ref.
+`story_commit_git` and `story_commit_recovery` own the legacy execution and recovery. `_selected_commit_storage` owns the manual index lock and durable records. `selected_commit_recovery` reads topology and reconciles exact recorded outcomes without another ref write.
 Resource, history, checkpoint, and commit owners depend inward. General Git contracts have no workflow dependencies.
 
 ### Workspace, runtime state, and session lifecycle
@@ -270,7 +270,7 @@ live composition, reference activation, collaboration presentation, and the term
 - `interactive_terminal._advisory_progress`, `interactive_terminal._collaboration_view`, `interactive_terminal._progress_process`
 - `interactive_terminal._external_view`, `interactive_terminal._transcript_view`, `interactive_terminal._live_composer`
 - `interactive_terminal._reference_activation`, `interactive_terminal._viewer_model`
-- `interactive_terminal._viewer_controls`, `interactive_terminal._viewer_render`
+- `interactive_terminal._viewer_controls`, `interactive_terminal._viewer_render`, `interactive_terminal.selected_commit_view`
 
 `_startup_welcome_render` owns fixed startup frame layout and decoration. It uses terminal models and the shared reset and decorative SGR vocabulary from `_ansi`.
 Presentation consumes domain contracts without owning runtime state. `interactive_terminal._core`는 공개 `conversations.CollaborationEventKind`로 비공개 Lead 그룹 trace를 건너뛰며 검증한 이력 cursor를 전진시킨다. 일반 상세 이력은 공개 이벤트 panel을 표시하고, 명시적 전체 감사 projection은 모든 typed 이벤트를 보존한다. Private `_box.Box` shares Unicode cell geometry. The unlisted confirmation adapter composes existing semantic values, safe scoped decisions and normal/dense Box rendering through the same driver; generic pickers and legacy yes/no input remain separate.

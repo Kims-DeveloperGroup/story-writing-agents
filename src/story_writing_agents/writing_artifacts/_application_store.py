@@ -214,6 +214,13 @@ class ArtifactApplicationStore:
                 )
 
     @_typed_store_failures
+    def require_quiescent(self) -> None:
+        """Check that an observer can proceed without recovering legacy Apply."""
+        blocked = self._storage.read_bytes_if_exists(ARTIFACT_RECOVERY_BLOCK_PATH) is not None
+        if blocked or self._storage.list_names(ARTIFACT_TRANSACTIONS_DIRECTORY):
+            _raise_store_failure(ArtifactApplicationStoreFailureCode.RECOVERY_REQUIRED)
+
+    @_typed_store_failures
     def catalog(self) -> ArtifactCatalog:
         """Return the exact ledger-audited current catalog image."""
 

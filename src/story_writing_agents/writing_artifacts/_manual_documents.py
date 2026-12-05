@@ -5,24 +5,27 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from ..errors import WorkspaceFormatError
+from ._manual_document_custody import (
+    ManualDocumentConflict,
+    ManualDocumentCustody,
+    SavedDocumentChange,
+)
 from ._storage import SecureWorkspaceStorage
 from .catalog import ArtifactKind, canonical_artifact_kind
 from .relationship_policy import (
+    MAX_RELATIONSHIP_ARTIFACTS,
     MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+    MAX_RELATIONSHIP_STATE_UTF8_BYTES,
     project_manual_link_breaks,
 )
 
 
 _LINE_END = re.compile(rb"\r\n|\r|\n")
-
-
-class ManualDocumentConflict(RuntimeError):
-    """A precondition changed before the operation could be applied."""
 
 
 class ManualDocumentAction(StrEnum):
@@ -99,10 +102,22 @@ class ManualDocumentStore:
         canonical_state: Callable[[], dict[str, bytes]],
         *,
         staging_directory: str,
+        custody_path: str,
     ) -> None:
         self._storage = storage
         self._canonical_state = canonical_state
         self._staging_directory = staging_directory
+        self._custody = ManualDocumentCustody(
+            storage, custody_path, staging_directory,
+            max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+            max_paths=MAX_RELATIONSHIP_ARTIFACTS,
+            max_state_bytes=MAX_RELATIONSHIP_STATE_UTF8_BYTES,
+        )
+
+    def capture_saved_changes(
+        self, base_documents: Mapping[str, bytes], selected_paths: tuple[str, ...] | None
+    ) -> tuple[SavedDocumentChange, ...]:
+        return self._custody.capture(base_documents, selected_paths)
 
     def inspect(
         self,
@@ -164,36 +179,41 @@ class ManualDocumentStore:
         if edit.destination is not None and observed[edit.destination] is not None:
             raise ManualDocumentConflict("the destination already exists")
         try:
-            if edit.action is ManualDocumentAction.SAVE:
-                assert edit.content is not None
-                if edit.expected_sha256 is None:
-                    self._storage.publish_bytes(
-                        edit.path, edit.content,
-                        expected_sha256=None,
-                        expected_exists=False,
-                        create_only=True,
-                        staging_directory=self._staging_directory,
+            with self._custody.mutation(edit.action.value, edit.path, edit.destination) as record:
+                if edit.action is ManualDocumentAction.SAVE:
+                    assert edit.content is not None
+                    if edit.expected_sha256 is None:
+                        self._storage.publish_bytes(
+                            edit.path, edit.content,
+                            expected_sha256=None,
+                            expected_exists=False,
+                            create_only=True,
+                            staging_directory=self._staging_directory,
+                            before_create=lambda staged: record(None, staged, None),
+                        )
+                    else:
+                        self._storage.replace_manual_document(
+                            edit.path, edit.content,
+                            expected_sha256=edit.expected_sha256,
+                            staging_directory=self._staging_directory,
+                            max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+                            before_exchange=lambda original, staged: record(original, staged, None),
+                        )
+                elif edit.action is ManualDocumentAction.RENAME:
+                    assert edit.expected_sha256 is not None and edit.destination is not None
+                    self._storage.rename_document(
+                        edit.path, edit.destination, expected_sha256=edit.expected_sha256,
+                        max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+                        before_move=lambda original: record(original, original, None),
                     )
                 else:
-                    self._storage.replace_manual_document(
-                        edit.path, edit.content,
+                    assert edit.expected_sha256 is not None
+                    self._storage.unlink(
+                        edit.path,
                         expected_sha256=edit.expected_sha256,
-                        staging_directory=self._staging_directory,
-                        max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+                        retirement_directory=self._staging_directory,
+                        before_retire=lambda original, retired: record(original, None, retired),
                     )
-            elif edit.action is ManualDocumentAction.RENAME:
-                assert edit.expected_sha256 is not None and edit.destination is not None
-                self._storage.rename_document(
-                    edit.path, edit.destination, expected_sha256=edit.expected_sha256,
-                    max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
-                )
-            else:
-                assert edit.expected_sha256 is not None
-                self._storage.unlink(
-                    edit.path,
-                    expected_sha256=edit.expected_sha256,
-                    retirement_directory=self._staging_directory,
-                )
         except (FileExistsError, FileNotFoundError) as exc:
             raise ManualDocumentConflict("saved document preconditions changed") from exc
         return inspection
