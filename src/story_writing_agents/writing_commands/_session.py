@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from hashlib import sha256
 from threading import Lock
-from typing import Protocol
+from typing import Protocol, cast
 from uuid import uuid4
 
 from ..document_modes import AuthoringTarget
@@ -14,6 +15,8 @@ from ..writing_artifacts.authorization import (
     select_reference_bytes,
 )
 from ._contracts import (
+    AdvisoryClaim,
+    AdvisoryJob,
     AskSpecialist,
     CommandDecision,
     CommandInspection,
@@ -59,7 +62,17 @@ class WritingCommandHost(Protocol):
 
 _WarningGroup = tuple[tuple[str, ...], tuple[WritingWarning, ...]]
 _STALE = "The pending command is no longer current. Reissue the command to continue."
+_ADVISORY_STALE = "The advisory request is no longer current. Reissue the command to continue."
 _HOST_WARNING = "Some writing criteria need attention before this command."
+
+
+@dataclass(slots=True)
+class _AdvisoryDispatch:
+    job: AdvisoryJob
+    proof: tuple[object, ...]
+    warnings: tuple[WritingWarning, ...]
+    acknowledge: tuple[_WarningGroup, ...] = ()
+    claimed: bool = False
 
 
 class WritingCommandSession:
@@ -83,6 +96,7 @@ class WritingCommandSession:
         self._explain = explain
         self._lock = Lock()
         self._pending: PendingCommand | None = None
+        self._advisory: _AdvisoryDispatch | None = None
         self._unresolved: CommandResult | None = None
         self._acknowledged: dict[tuple[str, ...], set[WritingWarning]] = {}
         self._closed = False
@@ -108,6 +122,16 @@ class WritingCommandSession:
     def submit(self, arguments: WritingArguments) -> CommandResult:
         """Bind a Python request to the app's session and run host preflight."""
 
+        return cast(CommandResult, self._submit(arguments, advisory=False))
+
+    def begin(self, arguments: WritingArguments) -> CommandResult | AdvisoryJob:
+        """Admit a command and return any advisory work separately from execution."""
+
+        return self._submit(arguments, advisory=True)
+
+    def _submit(
+        self, arguments: WritingArguments, *, advisory: bool
+    ) -> CommandResult | AdvisoryJob:
         try:
             command = WritingCommand(self._session_id, self._worktree_id, uuid4().hex, arguments)
         except (TypeError, ValueError) as exc:
@@ -122,6 +146,11 @@ class WritingCommandSession:
                 return CommandResult(
                     CommandStatus.NEEDS_INPUT, command.request_id,
                     message="Resolve the pending command before submitting another.",
+                )
+            if self._advisory is not None:
+                return CommandResult(
+                    CommandStatus.NEEDS_INPUT, command.request_id,
+                    message="Finish or cancel the active advisory request first.",
                 )
             try:
                 inspected = self._host.inspect(command)
@@ -143,24 +172,49 @@ class WritingCommandSession:
             if novel:
                 pending_id = uuid4().hex
                 self._pending = PendingCommand(pending_id, command, inspected, warnings)
+                provider_free = isinstance(arguments, CommitDocuments)
+                if advisory and not provider_free:
+                    return self._queue_advisory(
+                        AdvisoryJob(command, pending_id, novel), inspected, warnings
+                    )
                 return CommandResult(
                     CommandStatus.AWAITING_DECISION, command.request_id,
-                    pending_id=pending_id, warnings=warnings, advisory_text=self._advice(novel),
+                    pending_id=pending_id, warnings=warnings,
+                    advisory_text=None if provider_free else self._advice(novel),
                     message=_HOST_WARNING,
                 )
+            if advisory and isinstance(arguments, (AskSpecialist, ReviewDocument)):
+                return self._queue_advisory(AdvisoryJob(command), inspected, warnings)
             return self._execute(command, inspected, warnings)
 
     def decide(self, decision: CommandDecision) -> CommandResult:
         """Consume the exact active pending ID before rechecking or dispatching."""
 
+        return cast(CommandResult, self._decide(decision, advisory=False))
+
+    def begin_decision(self, decision: CommandDecision) -> CommandResult | AdvisoryJob:
+        """Apply a decision and return advisory work only for an admitted request."""
+
+        return self._decide(decision, advisory=True)
+
+    def _decide(
+        self, decision: CommandDecision, *, advisory: bool
+    ) -> CommandResult | AdvisoryJob:
         if type(decision) is not CommandDecision:
             return CommandResult(CommandStatus.NEEDS_INPUT, message="Submit an Ignore or Cancel decision.")
         with self._lock:
             pending = self._pending
             if self._closed or pending is None or pending.pending_id != decision.pending_id:
                 return CommandResult(CommandStatus.STALE, message=_STALE)
-            self._pending = None
             command = pending.command
+            if self._advisory is not None:
+                if decision.choice is DecisionChoice.IGNORE:
+                    return CommandResult(
+                        CommandStatus.NEEDS_INPUT, command.request_id,
+                        message="Wait for the Lead explanation or cancel the pending command.",
+                    )
+                self._advisory = None
+            self._pending = None
             if decision.choice is DecisionChoice.CANCEL:
                 return CommandResult(CommandStatus.CANCELLED, command.request_id)
             try:
@@ -179,20 +233,113 @@ class WritingCommandSession:
             warnings = _warnings(groups)
             if warnings != pending.warnings:
                 return CommandResult(CommandStatus.STALE, command.request_id, message=_STALE)
+            if advisory and isinstance(command.arguments, (AskSpecialist, ReviewDocument)):
+                return self._queue_advisory(AdvisoryJob(command), inspected, warnings, groups)
             result = self._execute(command, inspected, warnings)
             if result.status is CommandStatus.COMPLETED:
-                for key, findings in groups:
-                    if findings:
-                        self._acknowledged.setdefault(key, set()).update(findings)
+                self._acknowledge(groups)
             return result
+
+    def claim_advisory(self, job: AdvisoryJob) -> AdvisoryClaim:
+        """Claim the exact job once before the owner starts native work outside this lock."""
+
+        with self._lock:
+            dispatch = self._advisory
+            if dispatch is None or dispatch.job is not job:
+                return AdvisoryClaim.STALE
+            if dispatch.claimed:
+                return AdvisoryClaim.ALREADY_CLAIMED
+            if not self._advisory_current(dispatch):
+                self._discard_advisory(dispatch)
+                return AdvisoryClaim.STALE
+            dispatch.claimed = True
+            return AdvisoryClaim.CLAIMED
+
+    def finish_advisory(
+        self, job: AdvisoryJob, *, text: str | None = None, stale: bool = False
+    ) -> CommandResult:
+        """Accept one response for the claimed job while the owning session remains active."""
+
+        with self._lock:
+            dispatch = self._advisory
+            if dispatch is None or dispatch.job is not job or not dispatch.claimed:
+                return CommandResult(CommandStatus.STALE, message=_ADVISORY_STALE)
+            request_id = job.command.request_id
+            # Lead could expose a pending decision, while specialist advice describes
+            # a captured saved revision and remains valid as advice about that revision.
+            if (job.pending_id is not None and not self._advisory_current(dispatch)) or (
+                job.pending_id is None and stale
+            ):
+                self._discard_advisory(dispatch)
+                return CommandResult(CommandStatus.STALE, request_id, message=_ADVISORY_STALE)
+            self._advisory = None
+            if job.pending_id is not None:
+                return CommandResult(
+                    CommandStatus.AWAITING_DECISION, request_id,
+                    pending_id=job.pending_id, warnings=dispatch.warnings,
+                    advisory_text=_advisory_text(text, limit=500), message=_HOST_WARNING,
+                )
+            message = _advisory_text(text)
+            if message is None:
+                return CommandResult(
+                    CommandStatus.FAILED, request_id, message="Specialist advice was unavailable."
+                )
+            self._acknowledge(dispatch.acknowledge)
+            return CommandResult(
+                CommandStatus.COMPLETED, request_id, warnings=dispatch.warnings, message=message
+            )
+
+    def cancel_advisory(self, job: AdvisoryJob) -> CommandResult:
+        """Withdraw a job and revoke its associated warning decision, if any."""
+
+        with self._lock:
+            dispatch = self._advisory
+            if dispatch is None or dispatch.job is not job:
+                return CommandResult(CommandStatus.STALE, message=_ADVISORY_STALE)
+            self._discard_advisory(dispatch)
+            return CommandResult(CommandStatus.CANCELLED, job.command.request_id)
 
     def close(self) -> None:
         """Discard all outstanding decision authority when the owner detaches."""
 
         with self._lock:
             self._pending = None
+            self._advisory = None
             self._acknowledged.clear()
             self._closed = True
+
+    def _queue_advisory(
+        self,
+        job: AdvisoryJob,
+        inspected: CommandInspection,
+        warnings: tuple[WritingWarning, ...],
+        acknowledge: tuple[_WarningGroup, ...] = (),
+    ) -> AdvisoryJob:
+        self._advisory = _AdvisoryDispatch(
+            job, _inspection_proof(job.command.arguments, inspected), warnings, acknowledge
+        )
+        return job
+
+    def _advisory_current(self, dispatch: _AdvisoryDispatch) -> bool:
+        command = dispatch.job.command
+        try:
+            inspected = self._host.inspect(command)
+            return (
+                _inspection_proof(command.arguments, inspected) == dispatch.proof
+                and _blocked(command, inspected) is None
+            )
+        except Exception:
+            return False
+
+    def _discard_advisory(self, dispatch: _AdvisoryDispatch) -> None:
+        self._advisory = None
+        if dispatch.job.pending_id is not None:
+            self._pending = None
+
+    def _acknowledge(self, groups: tuple[_WarningGroup, ...]) -> None:
+        for key, findings in groups:
+            if findings:
+                self._acknowledged.setdefault(key, set()).update(findings)
 
     def _warning_groups(
         self, command: WritingCommand, inspected: CommandInspection
@@ -264,13 +411,20 @@ class WritingCommandSession:
     def _advice(self, warnings: tuple[WritingWarning, ...]) -> str | None:
         if self._explain is not None:
             try:
-                text = self._explain(warnings)
-                if type(text) is str and text.strip() and len(text) <= 500:
-                    text.encode("utf-8")
-                    return text
+                return _advisory_text(self._explain(warnings), limit=500)
             except Exception:
                 pass
         return None
+
+
+def _advisory_text(text: object, *, limit: int | None = None) -> str | None:
+    if type(text) is not str or not text.strip() or (limit is not None and len(text) > limit):
+        return None
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return text
 
 
 def _warnings(groups: tuple[_WarningGroup, ...]) -> tuple[WritingWarning, ...]:

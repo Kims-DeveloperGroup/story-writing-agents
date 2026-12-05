@@ -819,6 +819,110 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(host.execute.call_count, 1)
         self.assertEqual(host.inspect.call_count, 1)
 
+        import asyncio
+        from hashlib import sha256
+        from unittest.mock import AsyncMock
+
+        from story_writing_agents.advisory_native_read import NativeReadReceipt
+        from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+        from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
+        from story_writing_agents.writing_advisory_host import WritingAdvisoryHost
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+
+        async def exercise_advisory():
+            host.reset_mock(side_effect=True)
+            status = commands.CommandStatus
+            reviewed = inspection.documents[0]
+            assert reviewed.sha256 is not None and completed_outline.sha256 is not None
+            span = ArtifactLineRange(2, 2)
+            target = ArtifactReference(outline_path, span)
+            review = commands.ReviewDocument(PLOT_ARCHITECT, target, reviewed.sha256)
+            excerpt = b"A sequence.\n"
+            receipt = NativeReadReceipt(
+                "a" * 32, "r01", outline_path, span, False, reviewed.sha256,
+                sha256(excerpt).hexdigest(), len(excerpt), "fixture-tool",
+            )
+            lead_message = AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Consider the missing ending.")
+            previous_review = AdviceMessage(
+                PLOT_ARCHITECT, AdvicePurpose.SPECIALIST_REVIEW, "The saved sequence is clear.",
+                (receipt,), (receipt,), previous_revision=True,
+            )
+            changed = replace(inspection, documents=(completed_outline, part_revision))
+            service = Mock(spec=WritingAdviceService)
+
+            def gated_reply(reply):
+                entered, release = asyncio.Event(), asyncio.Event()
+
+                async def deliver(_request):
+                    entered.set()
+                    await release.wait()
+                    return reply
+
+                return AsyncMock(side_effect=deliver), entered, release
+
+            def advisory_session():
+                return WritingAdvisoryHost(commands.WritingCommandSession("advice", "worktree", host), service)
+
+            host.inspect.return_value = inspection
+            advisory = advisory_session()
+            service.explain, entered_lead, release_lead = gated_reply(lead_message)
+            lead_task = asyncio.create_task(advisory.submit(review))
+            await asyncio.wait_for(entered_lead.wait(), timeout=5)
+            self.assertIs((await advisory.submit(review)).result.status, status.NEEDS_INPUT)
+            service.explain.assert_awaited_once_with((warning,))
+            service.advise.assert_not_awaited()
+            host.execute.assert_not_called()
+            release_lead.set()
+            warned = await asyncio.wait_for(lead_task, timeout=5)
+            self.assertIs(warned.result.status, status.AWAITING_DECISION)
+            self.assertEqual((warned.advice, warned.result.advisory_text), (lead_message, lead_message.response_text))
+            assert warned.result.pending_id is not None
+            ignore = commands.CommandDecision(warned.result.pending_id, commands.DecisionChoice.IGNORE)
+
+            service.advise, entered_specialist, release_specialist = gated_reply(previous_review)
+            specialist_task = asyncio.create_task(advisory.decide(ignore))
+            await asyncio.wait_for(entered_specialist.wait(), timeout=5)
+            self.assertIs((await advisory.decide(ignore)).result.status, status.STALE)
+            self.assertIs((await advisory.submit(review)).result.status, status.NEEDS_INPUT)
+            host.inspect.return_value = changed
+            release_specialist.set()
+            finished = await asyncio.wait_for(specialist_task, timeout=5)
+            self.assertIs(finished.result.status, status.COMPLETED)
+            self.assertEqual(finished.result.request_id, warned.result.request_id)
+            self.assertIsNone(finished.result.pending_id)
+            self.assertIsNone(finished.result.advisory_text)
+            self.assertEqual(finished.advice, previous_review)
+            self.assertTrue(finished.advice.previous_revision)
+            self.assertEqual(finished.advice.cited_sources, (receipt,))
+            service.advise.assert_awaited_once_with(review)
+
+            host.inspect.return_value = inspection
+            stale = advisory_session()
+            service.explain, entered_lead, release_lead = gated_reply(lead_message)
+            stale_task = asyncio.create_task(stale.submit(review))
+            await asyncio.wait_for(entered_lead.wait(), timeout=5)
+            host.inspect.return_value = changed
+            release_lead.set()
+            dropped = await asyncio.wait_for(stale_task, timeout=5)
+            self.assertEqual((dropped.result.status, dropped.result.pending_id, dropped.advice), (status.STALE, None, None))
+            self.assertIs((await stale.submit(review)).result.status, status.STALE)
+            service.explain.assert_awaited_once_with((warning,))
+
+            closed = advisory_session()
+            service.advise, entered_specialist, release_specialist = gated_reply(previous_review)
+            fresh_review = replace(review, expected_sha256=completed_outline.sha256)
+            closed_task = asyncio.create_task(closed.submit(fresh_review))
+            await asyncio.wait_for(entered_specialist.wait(), timeout=5)
+            closed.close()
+            release_specialist.set()
+            discarded = await asyncio.wait_for(closed_task, timeout=5)
+            self.assertEqual((discarded.result.status, discarded.advice), (status.STALE, None))
+            self.assertIs((await closed.submit(fresh_review)).result.status, status.STALE)
+            service.advise.assert_awaited_once_with(fresh_review)
+            host.execute.assert_not_called()
+
+        asyncio.run(exercise_advisory())
+
         from terminal_markdown_editor import Advice, Ask, ChangeMode, Decide, ReplyStatus, Review, SourceScope
 
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, PLOT_ARCHITECT

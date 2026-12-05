@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from .workspace.session_artifact_binding import SessionArtifactBinding, SessionArtifactBindingError
 from .writing_artifacts.repository import ManualDocumentAction, ManualDocumentConflict, ManualDocumentEdit
 from .writing_commands import (
+    AskSpecialist,
     CommandInspection,
     CommandResult,
     CommandStatus,
@@ -13,6 +16,7 @@ from .writing_commands import (
     DocumentRevision,
     OpenDocument,
     RenameManuscript,
+    ReviewDocument,
     SaveDocument,
     WarningCode,
     WritingArguments,
@@ -23,13 +27,22 @@ from .writing_commands import (
 )
 
 
-_BindingArguments = OpenDocument | CreateManuscript | SaveDocument | RenameManuscript | DeleteManuscript
+_BindingArguments = (
+    OpenDocument | CreateManuscript | SaveDocument | RenameManuscript | DeleteManuscript
+    | AskSpecialist | ReviewDocument
+)
 _FILE_COMMANDS = (OpenDocument, CreateManuscript, SaveDocument, RenameManuscript, DeleteManuscript)
+_ADVISORY_COMMANDS = (AskSpecialist, ReviewDocument)
 
 
-def open_session_writing_documents(binding: SessionArtifactBinding) -> WritingCommandSession:
-    """Bind user document decisions to the exact ready worktree and branch tip."""
-    host = _SessionWritingDocumentHost(binding)
+def open_session_writing_documents(
+    binding: SessionArtifactBinding,
+    *,
+    allow_advice: bool = False,
+    on_opened: Callable[[str, DocumentRevision], None] | None = None,
+) -> WritingCommandSession:
+    """Bind file commands and optional advice preflight to the ready worktree."""
+    host = _SessionWritingDocumentHost(binding, allow_advice=allow_advice, on_opened=on_opened)
     return WritingCommandSession(host.session_id, host.worktree_id, host)
 
 
@@ -43,8 +56,16 @@ def load_session_writing_document(binding: SessionArtifactBinding, path: str) ->
 class _SessionWritingDocumentHost:
     """Resolve authority and map canonical saved-file outcomes to writing commands."""
 
-    def __init__(self, binding: SessionArtifactBinding) -> None:
+    def __init__(
+        self,
+        binding: SessionArtifactBinding,
+        *,
+        allow_advice: bool,
+        on_opened: Callable[[str, DocumentRevision], None] | None,
+    ) -> None:
         self._binding = binding
+        self._allow_advice = allow_advice
+        self._on_opened = on_opened
         self.session_id = binding.resources.identity.session_id
         self.worktree_id = str(binding.resources.identity.worktree_root)
         head = binding.resources.current_branch_tip
@@ -56,7 +77,9 @@ class _SessionWritingDocumentHost:
         if not self._matches(command):
             return self._blocked(CommandStatus.STALE, "The writing worktree changed.")
         arguments = command.arguments
-        if not isinstance(arguments, _FILE_COMMANDS):
+        if not isinstance(arguments, _FILE_COMMANDS) and not (
+            self._allow_advice and isinstance(arguments, _ADVISORY_COMMANDS)
+        ):
             return self._blocked(CommandStatus.NEEDS_INPUT, "Choose a document file command.")
         try:
             edit = _document_edit(arguments)
@@ -91,6 +114,17 @@ class _SessionWritingDocumentHost:
                 )
         except ManualDocumentConflict:
             return CommandResult(CommandStatus.STALE, message="The saved document or destination changed.")
+        if isinstance(arguments, OpenDocument) and self._on_opened is not None:
+            document = next(
+                (item for item in inspected.documents if item.path == arguments.document_path), None
+            )
+            if document is None:
+                return CommandResult(CommandStatus.FAILED, message="The opened document could not be verified.")
+            try:
+                # The repository just revalidated these exact bytes by fingerprint.
+                self._on_opened(command.request_id, document)
+            except Exception:
+                return CommandResult(CommandStatus.FAILED, message="The opened document could not be presented.")
         if isinstance(arguments, CreateManuscript):
             return CommandResult(CommandStatus.COMPLETED, message="The new manuscript buffer is ready for Save.")
         return CommandResult(CommandStatus.COMPLETED)
@@ -107,6 +141,10 @@ def _document_paths(arguments: _BindingArguments) -> tuple[str, ...]:
         targets = (arguments.document_path,)
     elif isinstance(arguments, RenameManuscript):
         targets = (arguments.path, arguments.new_path)
+    elif isinstance(arguments, ReviewDocument):
+        targets = (arguments.target.path,)
+    elif isinstance(arguments, AskSpecialist):
+        targets = ()
     else:
         targets = (arguments.path,)
     return tuple(dict.fromkeys((*targets, *command_readiness_paths(arguments))))

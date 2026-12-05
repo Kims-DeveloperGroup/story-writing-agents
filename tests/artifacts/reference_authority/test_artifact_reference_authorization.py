@@ -1118,6 +1118,88 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             (replace(native.receipts[0], call_id=app_native.call_id, execution_id=_CODEX_EXECUTION),),
         )
 
+        with NativeReadInvocation.capture(
+            self.repository, approved, max_output_utf8_bytes=1024
+        ) as enveloped_native:
+            enveloped_native._bind_stream()
+            executor = CodexReadExecutor(enveloped_native)
+            executor.bind_thread(_CODEX_THREAD)
+            start = self._codex_read_rpc(executor, request)
+            _, read = executor._dispatch("process/start", start, initializing=False)
+            assert read is not None
+            wrapped = json.dumps({"status": "fulfilled", "value": {
+                "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
+                "exit_code": 0, "original_token_count": 47, "output": read.stdout,
+            }})
+            asyncio.run(self._read_advisory_stdio(enveloped_native, executor, read, model_output=wrapped))
+            enveloped_native._record_native_outcome(success=True)
+        self.assertEqual(
+            enveloped_native.receipts,
+            (replace(native.receipts[0], call_id=enveloped_native.call_id, execution_id=_CODEX_EXECUTION),),
+        )
+
+        from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.writing_advice import (
+            AdviceProviderBinding,
+            AdviceSourceFailure,
+            AdviceStale,
+            AdviceUnavailable,
+            WritingAdviceService,
+        )
+        from story_writing_agents.writing_commands import ReviewDocument
+
+        core = "core_documents/narrative_rules.md"
+        (self.root / core).write_bytes(b"Private pacing fixture\n")
+        target = ArtifactReference(_MANUSCRIPT_PATH, selected_range)
+        review = ReviewDocument(
+            EXECUTION_SPECIALIST, target, hashlib.sha256(self.manuscript_bytes).hexdigest(),
+            (ArtifactReference(_MANUSCRIPT_PATH),),
+        )
+        bindings = {EXECUTION_SPECIALIST: AdviceProviderBinding("codex", Path("/fixture/codex"))}
+        service = WritingAdviceService(self.repository, bindings=bindings)
+        observed_reads = ()
+
+        async def deliver(invocation, *, user_request, **options):
+            nonlocal observed_reads
+            self.assertNotIn("Private pacing fixture", user_request)
+            self.assertNotIn("gamma", user_request)
+            scopes = (target, ArtifactReference(core))
+            self.assertEqual(tuple(proof.source.reference for proof in invocation.source_proofs), scopes)
+            self.assertEqual(set(options["output_schema"]["required"]), {"response_text", "cited_read_ids"})
+            observed_reads = tuple(
+                NativeReadReceipt(
+                    invocation.call_id, "r01" if proof.source.reference == target else "r02",
+                    proof.source.reference.path, proof.line_range, proof.source.reference != target,
+                    proof.source_sha256, hashlib.sha256(expected_bytes).hexdigest(), len(expected_bytes),
+                    proof.source.source_id,
+                )
+                for proof in invocation.source_proofs
+            )
+            (self.root / _MANUSCRIPT_PATH).write_bytes(b"Saved after the invocation\n")
+            return CodexNativeAdviceResult({"response_text": "Consider pacing.", "cited_read_ids": ["r01"]}, observed_reads)
+
+        boundary = "story_writing_agents.writing_advice.run_codex_native_advice"
+        with mock.patch(boundary, side_effect=deliver) as api:
+            answer = asyncio.run(service.advise(review))
+            self.assertEqual(answer.read_sources, observed_reads)
+            self.assertEqual(answer.cited_sources, observed_reads[:1])
+            self.assertTrue(answer.previous_revision)
+            with self.assertRaises(AdviceStale):
+                asyncio.run(service.advise(review))
+            self.assertEqual(api.await_count, 1)
+        (self.root / _MANUSCRIPT_PATH).write_bytes(self.manuscript_bytes)
+        with mock.patch(boundary, return_value=CodexNativeAdviceResult(
+            {"response_text": "Required source unavailable.", "cited_read_ids": []}, ()
+        )):
+            with self.assertRaises(AdviceSourceFailure):
+                asyncio.run(service.advise(review))
+        disabled = WritingAdviceService(self.repository, bindings={
+            EXECUTION_SPECIALIST: AdviceProviderBinding("antigravity"),
+        })
+        with mock.patch(boundary) as api, self.assertRaises(AdviceUnavailable):
+            asyncio.run(disabled.advise(review))
+        api.assert_not_called()
+
     def test_exact_request_is_one_use_even_when_delivery_validation_fails(self) -> None:
         references = (
             ArtifactReference(_MANUSCRIPT_PATH, ArtifactLineRange(1, 1)),
@@ -1274,7 +1356,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 agy.finish(0)
             self.assertEqual(native.receipts, (), f"Antigravity {scenario}")
 
-        for scenario in ("stdout-only", "truncated-witness", "wrong-model-call", "missing-response-id"):
+        for scenario in (
+            "stdout-only", "truncated-witness", "wrong-model-call", "missing-response-id",
+            "wrapped-truncated", "wrapped-extra-key", "wrapped-duplicate", "wrapped-rejected",
+        ):
             with NativeReadInvocation.capture(
                 self.repository, requested, max_output_utf8_bytes=1024
             ) as app_native:
@@ -1302,11 +1387,25 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 self.assertIsNone(executor.admitted_read(_CODEX_EXECUTION))
                 _, read = executor._dispatch("process/start", start, initializing=False)
                 assert read is not None
+                model_output = {"stdout-only": None, "truncated-witness": read.stdout[:-1]}.get(scenario, read.stdout)
+                if scenario.startswith("wrapped-"):
+                    envelope = {
+                        "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
+                        "exit_code": 0, "original_token_count": 47,
+                        "output": read.stdout[:-1] if scenario == "wrapped-truncated" else read.stdout,
+                    }
+                    if scenario == "wrapped-extra-key":
+                        envelope["truncated"] = True
+                    model_output = json.dumps(envelope)
+                    if scenario == "wrapped-duplicate":
+                        model_output = '{"output":"other",' + model_output[1:]
+                    elif scenario == "wrapped-rejected":
+                        model_output = json.dumps({"status": "rejected", "value": envelope})
                 witness = self._read_advisory_stdio(
                     app_native,
                     executor,
                     read,
-                    model_output={"stdout-only": None, "truncated-witness": read.stdout[:-1]}.get(scenario, read.stdout),
+                    model_output=model_output,
                     model_call_id="other-model-call" if scenario == "wrong-model-call" else "model-call",
                     response_id=None if scenario == "missing-response-id" else "followup-response",
                 )

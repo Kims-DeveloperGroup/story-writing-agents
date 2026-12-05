@@ -7,8 +7,10 @@ from importlib import import_module
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
-from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, PLOT_ARCHITECT
+from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from .interactive_terminal import InteractiveExternalViewer, InteractiveTerminal
+from .writing_advice import AdviceMessage, AdvicePurpose
+from .writing_advisory_host import AdvisoryCommandOutcome
 from .writing_artifacts import ArtifactLineRange, ArtifactReference
 from .writing_commands import (
     AskSpecialist,
@@ -21,12 +23,17 @@ from .writing_commands import (
     OpenDocument,
     ReviewDocument,
     SaveDocument,
-    WritingCommandSession,
+    WritingArguments,
     WritingWarning,
 )
 
 if TYPE_CHECKING:
+    from asyncio import Runner
+
     from terminal_markdown_editor import Advice, EditorDocument, EditorEvent, EditorReply, EditorSession, EditorTerminal, SourceScope
+
+    from .advisory_native_read import NativeReadReceipt
+    from .writing_advisory_host import WritingAdvisoryHost
 
 
 _MODE_LABELS = {
@@ -66,6 +73,28 @@ class WritingEditorWorkspace(Protocol):
         """Return the sanitized presentation of the completed advisory request."""
 
 
+class WritingEditorCommands(Protocol):
+    """Synchronous command boundary used by the borrowed terminal."""
+
+    def submit(self, arguments: WritingArguments) -> CommandResult | AdvisoryCommandOutcome: ...
+
+    def decide(self, decision: CommandDecision) -> CommandResult | AdvisoryCommandOutcome: ...
+
+
+class WritingEditorAdvisoryBridge:
+    """Run the already-bound advisory host on the caller's event loop."""
+
+    def __init__(self, host: WritingAdvisoryHost, runner: Runner) -> None:
+        self._host = host
+        self._runner = runner
+
+    def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
+        return self._runner.run(self._host.submit(arguments))
+
+    def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
+        return self._runner.run(self._host.decide(decision))
+
+
 _EditorCommand = OpenDocument | SaveDocument | AskSpecialist | ReviewDocument
 
 
@@ -73,7 +102,7 @@ class WritingEditor:
     """Retain one editor and its unsaved drafts across borrowed terminal views."""
 
     def __init__(
-        self, commands: WritingCommandSession, workspace: WritingEditorWorkspace, initial: OpenDocument
+        self, commands: WritingEditorCommands, workspace: WritingEditorWorkspace, initial: OpenDocument
     ) -> None:
         self._api = import_module("terminal_markdown_editor")
         self._commands = commands
@@ -181,11 +210,7 @@ class WritingEditor:
         return references
 
     def _submit(self, arguments: _EditorCommand) -> EditorReply:
-        result = self._commands.submit(arguments)
-        if result.status is CommandStatus.AWAITING_DECISION:
-            assert result.pending_id is not None
-            self._pending = (result.pending_id, arguments)
-        return self._project(arguments, result)
+        return self._project(arguments, self._commands.submit(arguments))
 
     def _decide(self, pending_id: str, ignore: bool) -> EditorReply:
         if self._pending is None or self._pending[0] != pending_id:
@@ -197,13 +222,26 @@ class WritingEditor:
         decision = DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL
         return self._project(arguments, self._commands.decide(CommandDecision(pending_id, decision)))
 
-    def _project(self, arguments: _EditorCommand, result: CommandResult) -> EditorReply:
+    def _project(
+        self, arguments: _EditorCommand, outcome: CommandResult | AdvisoryCommandOutcome
+    ) -> EditorReply:
+        if isinstance(outcome, AdvisoryCommandOutcome):
+            native, result = outcome, outcome.result
+        else:
+            native, result = None, outcome
         status = self._api.ReplyStatus(result.status.value)
+        lead_explanation = f"Lead · {result.advisory_text}" if result.advisory_text else None
         message = "\n".join(filter(None, (
-            result.message, *(_warning_text(warning) for warning in result.warnings), result.advisory_text,
-        )))
+            result.message, *(_warning_text(warning) for warning in result.warnings), lead_explanation,
+        ))) or None
+        advice = self._display_advice(arguments, native, message) if native is not None else None
+        if result.status is CommandStatus.AWAITING_DECISION:
+            assert result.pending_id is not None
+            self._pending = (result.pending_id, arguments)
+            return self._api.EditorReply(status, message, pending_id=result.pending_id, advice=advice)
         if result.status is not CommandStatus.COMPLETED:
-            return self._api.EditorReply(status, message, pending_id=result.pending_id)
+            footer = "Advice unavailable · F7" if advice is not None else message
+            return self._api.EditorReply(status, footer, advice=advice)
         if result.request_id is None:
             return self._missing_projection()
         if isinstance(arguments, SaveDocument):
@@ -215,10 +253,68 @@ class WritingEditor:
             if not isinstance(document, DocumentRevision) or document.path != arguments.document_path:
                 return self._missing_projection()
             return self._api.EditorReply(status, message, document=self._editor_document(arguments.mode, document))
+        if native is not None:
+            if advice is None:
+                return self._api.EditorReply(
+                    self._api.ReplyStatus.FAILED,
+                    "Advice unavailable · F7",
+                    advice=self._api.Advice(
+                        "No matching advice was returned for this request.", kind="Advice unavailable"
+                    ),
+                )
+            return self._api.EditorReply(status, "Advice available · F7", advice=advice)
         advice = self._workspace.advice_for(result.request_id)
         if not isinstance(advice, self._api.Advice):
             return self._missing_projection()
         return self._api.EditorReply(status, message, advice=advice)
+
+    def _display_advice(
+        self, arguments: _EditorCommand, outcome: AdvisoryCommandOutcome, message: str | None
+    ) -> Advice | None:
+        status = outcome.result.status
+        advice = outcome.advice
+        if status is CommandStatus.AWAITING_DECISION:
+            if (
+                isinstance(advice, AdviceMessage) and advice.agent_id == LEAD_ORCHESTRATOR
+                and advice.purpose is AdvicePurpose.WORKFLOW_ADVICE
+                and outcome.result.advisory_text == advice.response_text
+            ):
+                return self._api.Advice(advice.response_text, kind="Lead workflow advice")
+            return self._api.Advice(message, kind="Workflow warning") if message else None
+        if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
+            return None
+        specialist = dict(_SPECIALIST_LABELS).get(arguments.agent_id)
+        if status in (CommandStatus.FAILED, CommandStatus.STALE, CommandStatus.RECOVERY_REQUIRED):
+            return self._api.Advice(
+                message or "The advice request could not be completed.", specialist, kind="Advice unavailable"
+            )
+        expected = (
+            AdvicePurpose.SPECIALIST_ANSWER if isinstance(arguments, AskSpecialist)
+            else AdvicePurpose.SPECIALIST_REVIEW
+        )
+        if (
+            status is not CommandStatus.COMPLETED or not isinstance(advice, AdviceMessage)
+            or advice.purpose is not expected or advice.agent_id != arguments.agent_id
+            or outcome.result.message != advice.response_text
+        ):
+            return None
+        kind = "Review" if expected is AdvicePurpose.SPECIALIST_REVIEW else "Advice"
+        if advice.previous_revision:
+            kind += " · previous saved revision"
+        return self._api.Advice(
+            advice.response_text,
+            specialist,
+            tuple(self._receipt_scope(receipt) for receipt in advice.read_sources),
+            tuple(self._receipt_scope(receipt) for receipt in advice.cited_sources),
+            kind,
+        )
+
+    def _receipt_scope(self, receipt: NativeReadReceipt) -> SourceScope:
+        lines = receipt.line_range
+        return self._api.SourceScope(
+            receipt.path, None if lines is None else lines.start, None if lines is None else lines.end,
+            revision=receipt.source_sha256,
+        )
 
     def _editor_document(self, mode: AuthoringTarget, revision: DocumentRevision) -> EditorDocument:
         title = PurePosixPath(revision.path).name if mode is AuthoringTarget.MANUSCRIPT else _MODE_LABELS[mode]

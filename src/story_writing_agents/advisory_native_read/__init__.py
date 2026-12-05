@@ -4,7 +4,12 @@ from ._antigravity import AntigravityNativeReadStream
 from ._codex import CodexNativeReadStream
 from ._codex_app_server import CodexNativeAdviceResult, run_codex_native_advice
 from ._invocation import NativeReadInvocation, NativeReadReceipt, NativeReadRequest
-from ._snapshot import NativeReadSource
+from ._snapshot import (
+    NativeReadRevisionMismatch,
+    NativeReadSource,
+    NativeReadSourceProof,
+    NativeReadSourceReader,
+)
 
 __all__ = [
     "AntigravityNativeReadStream",
@@ -13,6 +18,9 @@ __all__ = [
     "NativeReadInvocation",
     "NativeReadReceipt",
     "NativeReadRequest",
+    "NativeReadRevisionMismatch",
     "NativeReadSource",
+    "NativeReadSourceProof",
+    "NativeReadSourceReader",
     "run_codex_native_advice",
 ]

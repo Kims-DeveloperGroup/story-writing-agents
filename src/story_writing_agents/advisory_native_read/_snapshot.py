@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Protocol
 
 from ..writing_artifacts.authorization import (
     ReferenceAuthorizationError,
@@ -12,10 +14,17 @@ from ..writing_artifacts.authorization import (
 from ..writing_artifacts.references import (
     MAX_REFERENCE_COUNT,
     MAX_VIEWER_UTF8_BYTES,
+    ArtifactContentSnapshot,
     ArtifactLineRange,
     ArtifactReference,
 )
-from ..writing_artifacts.repository import WritingArtifactRepository
+
+class NativeReadSourceReader(Protocol):
+    """Read saved source snapshots on the caller's owning thread."""
+
+    def read_current(self, paths: tuple[str, ...]) -> tuple[ArtifactContentSnapshot, ...]:
+        """Return stable snapshots through any authority acquired for this operation."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +44,19 @@ class NativeReadSource:
                 if line_range is not None else "whole"
             ),
         }
+
+
+class NativeReadRevisionMismatch(RuntimeError):
+    """An approved source changed before its native read snapshot was captured."""
+
+
+@dataclass(frozen=True, slots=True)
+class NativeReadSourceProof:
+    """Exact approved view and saved revision, with no source content."""
+
+    source: NativeReadSource
+    source_sha256: str
+    line_range: ArtifactLineRange | None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -74,8 +96,10 @@ class CapturedNativeSource:
 
 
 def capture_native_sources(
-    repository: WritingArtifactRepository,
+    repository: NativeReadSourceReader,
     approved: tuple[ArtifactReference, ...],
+    *,
+    expected_sha256: Mapping[str, str] | None = None,
 ) -> tuple[CapturedNativeSource, ...]:
     if type(approved) is not tuple or len(approved) > MAX_REFERENCE_COUNT:
         raise ValueError("native read approval exceeds its source limit")
@@ -83,12 +107,21 @@ def capture_native_sources(
         raise TypeError("native read requires exact artifact references")
 
     paths = tuple(dict.fromkeys(reference.path for reference in approved))
-    snapshots = dict(zip(paths, repository.read_current(paths), strict=True)) if paths else {}
+    expected = dict(expected_sha256) if expected_sha256 is not None else {}
+    if not expected.keys() <= set(paths):
+        raise ValueError("expected source revision is outside the approved scope")
+    observed = repository.read_current(paths) if paths else ()
+    snapshots = {item.path: item for item in observed}
+    if any(
+        path not in snapshots or snapshots[path].source.source_sha256 != digest
+        for path, digest in expected.items()
+    ):
+        raise NativeReadRevisionMismatch("An approved source changed before the read.")
+    if len(observed) != len(paths) or snapshots.keys() != set(paths):
+        raise ValueError("an approved saved source is unavailable")
     captured: list[CapturedNativeSource] = []
     for ordinal, reference in enumerate(approved, start=1):
         document = snapshots[reference.path]
-        if document.path != reference.path:
-            raise ValueError("saved source does not match its approved path")
         selected, line_count = select_reference_bytes(
             document.content, reference.line_range, max_selected_bytes=MAX_VIEWER_UTF8_BYTES
         )

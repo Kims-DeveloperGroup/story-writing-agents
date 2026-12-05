@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import math
 import re
 
 from ._codex_executor import CodexReadExecutor, CodexVirtualRead
 from ._invocation import NativeReadInvocation
+from ._wire import decode_evidence_line
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
+_CHUNK_ID = re.compile(r"[0-9a-f]{6}")
+_EXEC_OUTPUT_KEYS = {"chunk_id", "wall_time_seconds", "exit_code", "original_token_count", "output"}
+_MAX_EXEC_ENVELOPE_BYTES = 1024 * 1024
 _MAX_OFFERS = 64
 
 
@@ -138,15 +143,53 @@ class CodexTurnWitness:
             if type(part) is not dict or part.get("type") != "input_text" or type(part.get("text")) is not str:
                 continue
             observed = part["text"]
-            identifier = expected.get(observed)
-            if identifier is None:
+            if observed not in expected:
+                observed = _exec_output_text(observed)
+            if observed is None or observed not in expected:
                 continue
+            identifier = expected[observed]
             if identifier in matched:
                 raise RuntimeError("Codex native tool output repeated a read frame")
             matched.add(identifier)
             self._invocation._observe_model_delivery(self._invocation.call_id, identifier, observed.encode("utf-8"))
         if matched:
             self._awaiting_followup = True
+
+
+def _exec_output_text(text: str) -> str | None:
+    """Unwrap the pinned Codex exec result without accepting partial stdout."""
+    if not text.startswith("{"):
+        return None
+    try:
+        value = decode_evidence_line(text.encode("utf-8") + b"\n", _MAX_EXEC_ENVELOPE_BYTES)
+    except ValueError:
+        return None
+    if value.keys() == {"status", "value"}:
+        result = value["value"]
+        if value["status"] != "fulfilled" or type(result) is not dict:
+            return None
+        value = result
+    if value.keys() != _EXEC_OUTPUT_KEYS:
+        return None
+    chunk = value["chunk_id"]
+    duration = value["wall_time_seconds"]
+    status = value["exit_code"]
+    token_count = value["original_token_count"]
+    output = value["output"]
+    if (
+        type(chunk) is not str
+        or _CHUNK_ID.fullmatch(chunk) is None
+        or type(duration) not in (int, float)
+        or (type(duration) is float and not math.isfinite(duration))
+        or duration < 0
+        or type(status) is not int
+        or status != 0
+        or type(token_count) is not int
+        or token_count < 0
+        or type(output) is not str
+    ):
+        return None
+    return output
 
 
 def object_id(value: object) -> str:
