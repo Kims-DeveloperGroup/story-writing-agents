@@ -220,6 +220,16 @@ def capture_locked_git_session_generation(
         _close_generation_descriptors(descriptors, failure=failure)
 
 
+def capture_locked_git_session_recovery_generation(
+    lease: GitRepositoryLease, session: GitSessionIdentity
+) -> GitSessionGenerationIdentity:
+    """Bind physical topology for recovery even when the session index is not ready."""
+
+    identity, descriptors = _capture_git_session_generation(lease, session)
+    _close_generation_descriptors(descriptors, failure=None)
+    return identity
+
+
 def acquire_git_session_generation_pin(
     identity: GitSessionGenerationIdentity,
 ) -> GitSessionGenerationPin:

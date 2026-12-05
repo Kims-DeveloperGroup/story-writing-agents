@@ -23,6 +23,7 @@ from ._manual_documents import (
     ManualDocumentEdit,
     ManualDocumentSnapshot,
     ManualDocumentStore,
+    SavedDocumentChange,
 )
 from ._reference_evidence import ReferenceEvidenceStore
 from ._storage import ArtifactEntrySecurityError, SecureWorkspaceStorage
@@ -30,6 +31,7 @@ from ._application_store import (
     ARTIFACT_LOCK_PATH,
     ARTIFACT_SNAPSHOTS_DIRECTORY,
     ARTIFACT_STAGING_DIRECTORY,
+    ARTIFACT_STATE_DIRECTORY,
     ArtifactApplicationStore,
     ArtifactApplicationStoreFailure,
     ArtifactApplicationStoreFailureCode,
@@ -121,6 +123,7 @@ class WritingArtifactRepository:
         self._manual_documents = ManualDocumentStore(
             self._storage, self._applications.current_state,
             staging_directory=ARTIFACT_STAGING_DIRECTORY,
+            custody_path=f"{ARTIFACT_STATE_DIRECTORY}/manual_documents.jsonl",
         )
         self._lock = threading.RLock()
         self._reference_authorization_owner = object()
@@ -289,6 +292,16 @@ class WritingArtifactRepository:
         """Apply only the verified user-led operation under the repository lease."""
         with self._locked_repository():
             self._manual_documents.apply(paths, edit, expected_fingerprint=expected_fingerprint)
+
+    def capture_saved_document_changes(
+        self,
+        base_documents: Mapping[str, bytes],
+        *,
+        selected_paths: tuple[str, ...] | None = None,
+    ) -> tuple[SavedDocumentChange, ...]:
+        """Observe user-published revisions and whole rename groups against the canonical HEAD."""
+        with self._locked_repository(recover=False):
+            return self._manual_documents.capture_saved_changes(base_documents, selected_paths)
 
     def capture_reference_authorization(
         self,
@@ -903,8 +916,8 @@ class WritingArtifactRepository:
             raise WorkspaceSecurityError(f"{label} is unsafe")
         return value
 
-    def _locked_repository(self):
-        return _RepositoryLock(self)
+    def _locked_repository(self, *, recover: bool = True):
+        return _RepositoryLock(self, recover=recover)
 
     def _locked_sources(self, *, evidence: bool = False):
         return _RepositorySourceLock(self, evidence=evidence)
@@ -1085,8 +1098,9 @@ class _RepositoryReferenceReadInvocation:
 class _RepositoryLock:
     """Acquire the process and workspace repository locks in fixed order."""
 
-    def __init__(self, repository: WritingArtifactRepository) -> None:
+    def __init__(self, repository: WritingArtifactRepository, *, recover: bool) -> None:
         self._repository = repository
+        self._recover = recover
         self._file_lock = None
         self._operation_context = None
         self._operation_entered = False
@@ -1104,7 +1118,10 @@ class _RepositoryLock:
                 ARTIFACT_LOCK_PATH
             )
             self._file_lock.__enter__()
-            self._repository._applications.recover()
+            if self._recover:
+                self._repository._applications.recover()
+            else:
+                self._repository._applications.require_quiescent()
         except BaseException as failure:
             self._cleanup_failed_enter(failure)
             raise
