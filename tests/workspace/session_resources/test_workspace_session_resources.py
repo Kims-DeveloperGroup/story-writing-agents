@@ -120,6 +120,107 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             GitSessionResourceState.READY,
         )
 
+        from story_writing_agents import writing_commands as writing
+        from story_writing_agents.writing_document_host import (
+            load_session_writing_document,
+            open_session_writing_documents,
+        )
+
+        with (
+            mock.patch.dict(os.environ, self.session_environment(), clear=True),
+            mock.patch("story_writing_agents.provider_process.run_process") as provider,
+        ):
+            snapshot = self.repository_snapshot(root)
+            binding = compose_session_artifact_binding(root, ready.identity.session_id)
+            editor = open_session_writing_documents(binding)
+            self.addCleanup(editor.close)
+
+            def ignored(result):
+                self.assertIs(result.status, writing.CommandStatus.AWAITING_DECISION)
+                assert result.pending_id is not None
+                decision = writing.CommandDecision(result.pending_id, writing.DecisionChoice.IGNORE)
+                return decision, editor.decide(decision)
+
+            index_before = self.run_git(session.root, "ls-files", "--stage", "-z").stdout
+            path = "manuscript/part-01/manual.md"
+            saved_path = session.root / path
+            result = editor.submit(writing.CreateManuscript(path))
+            if result.status is writing.CommandStatus.AWAITING_DECISION:
+                _, result = ignored(result)
+            self.assertIs(result.status, writing.CommandStatus.COMPLETED)
+            readiness_warnings = result.warnings
+            self.assertFalse(saved_path.exists())
+            self.assertIsNone(load_session_writing_document(binding, path).sha256)
+
+            buffer = "First line\r\n둘째 줄\rLast line"
+            self.assertIs(
+                editor.submit(writing.SaveDocument(path, None, buffer)).status,
+                writing.CommandStatus.COMPLETED,
+            )
+            self.assertEqual(saved_path.read_bytes(), buffer.encode("utf-8"))
+            opened = load_session_writing_document(binding, path)
+            self.assertEqual(opened.text, buffer)
+            assert opened.sha256 is not None
+
+            occupied = "manuscript/part-01/occupied.md"
+            self.assertIs(editor.submit(writing.CreateManuscript(occupied)).status, writing.CommandStatus.COMPLETED)
+            self.assertFalse((session.root / occupied).exists())
+            (session.root / occupied).write_bytes(b"external first save")
+            saved_path.write_bytes(b"external revision")
+            for save, content in (
+                (writing.SaveDocument(occupied, None, buffer), b"external first save"),
+                (writing.SaveDocument(path, opened.sha256, buffer), b"external revision"),
+            ):
+                self.assertIs(editor.submit(save).status, writing.CommandStatus.STALE)
+                self.assertEqual((session.root / save.path).read_bytes(), content)
+
+            unrelated_document = "manuscript/part-01/unrelated-link.md"
+            escaping_link = "[Existing link](../../../outside.md)"
+            self.assertIs(
+                editor.submit(writing.SaveDocument(unrelated_document, None, escaping_link)).status,
+                writing.CommandStatus.COMPLETED,
+            )
+            current = load_session_writing_document(binding, path)
+            assert current.sha256 is not None
+            destination = "manuscript/part-02/renamed.md"
+            link = "manuscript/part-01/link.md"
+            (session.root / link).write_bytes(b"Notes\r\n[Draft](manual.md)")
+            rename = writing.RenameManuscript(path, destination, current.sha256)
+            pending = editor.submit(rename)
+            broken = tuple(warning for warning in pending.warnings if warning.code is writing.WarningCode.BROKEN_REFERENCE)
+            self.assertEqual(tuple(warning for warning in pending.warnings if warning not in broken), readiness_warnings)
+            self.assertEqual(
+                tuple((warning.code, warning.path, warning.line, warning.related_path) for warning in broken),
+                ((writing.WarningCode.BROKEN_REFERENCE, link, 2, path),),
+            )
+            self.assertTrue(saved_path.exists())
+            self.assertFalse((session.root / destination).exists())
+
+            updated_link = b"Changed notes\r\n[Draft](manual.md)"
+            (session.root / link).write_bytes(updated_link)
+            _, stale = ignored(pending)
+            self.assertIs(stale.status, writing.CommandStatus.STALE)
+            self.assertTrue(saved_path.exists())
+            decision, renamed = ignored(editor.submit(rename))
+            self.assertIs(renamed.status, writing.CommandStatus.COMPLETED)
+            self.assertIs(editor.decide(decision).status, writing.CommandStatus.STALE)
+            self.assertFalse(saved_path.exists())
+            self.assertEqual((session.root / destination).read_bytes(), b"external revision")
+            self.assertEqual((session.root / link).read_bytes(), updated_link)
+            self.assertIs(
+                editor.submit(writing.DeleteManuscript(destination, current.sha256, confirmed=True)).status,
+                writing.CommandStatus.COMPLETED,
+            )
+            self.assertFalse((session.root / destination).exists())
+            self.assertEqual((session.root / unrelated_document).read_bytes(), escaping_link.encode("utf-8"))
+            self.assertEqual(self.run_git(session.root, "ls-files", "--stage", "-z").stdout, index_before)
+            self.assertEqual(
+                self.run_git(session.root, "rev-parse", "HEAD").stdout.decode("ascii").strip(),
+                ready.current_branch_tip,
+            )
+            self.assertEqual(self.repository_snapshot(root), snapshot)
+            provider.assert_not_called()
+
         unrelated = self.test_root / "unrelated"
         self.run_git(
             root,

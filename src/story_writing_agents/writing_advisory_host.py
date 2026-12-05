@@ -18,6 +18,7 @@ from .writing_advice import (
     WritingAdviceService,
 )
 from .writing_artifacts.references import ArtifactContentSnapshot
+from .writing_document_host import open_session_writing_documents
 from .writing_commands import (
     AdvisoryClaim,
     AdvisoryJob,
@@ -58,9 +59,8 @@ class WritingAdvisoryHost:
         self._service = service
 
     @classmethod
-    def from_profiles(
+    def open_session(
         cls,
-        commands: WritingCommandSession,
         binding: SessionArtifactBinding,
         profiles: Mapping[str, AgentExecutionProfile],
         *,
@@ -79,6 +79,7 @@ class WritingAdvisoryHost:
             )
             for agent_id, profile in profiles.items()
         }
+        commands = open_session_writing_documents(binding, allow_advice=True)
         return cls(commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings))
 
     async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:

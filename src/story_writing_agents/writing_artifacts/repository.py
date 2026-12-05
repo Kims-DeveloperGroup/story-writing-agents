@@ -17,6 +17,13 @@ from ..errors import (
     WorkspaceFormatError,
     WorkspaceSecurityError,
 )
+from ._manual_documents import (
+    ManualDocumentAction,
+    ManualDocumentConflict,
+    ManualDocumentEdit,
+    ManualDocumentSnapshot,
+    ManualDocumentStore,
+)
 from ._reference_evidence import ReferenceEvidenceStore
 from ._storage import ArtifactEntrySecurityError, SecureWorkspaceStorage
 from ._application_store import (
@@ -111,6 +118,10 @@ class WritingArtifactRepository:
         )
         self._applications = ArtifactApplicationStore(self._storage)
         self._sources = CanonicalArtifactFilesystem(self._storage)
+        self._manual_documents = ManualDocumentStore(
+            self._storage, self._applications.current_state,
+            staging_directory=ARTIFACT_STAGING_DIRECTORY,
+        )
         self._lock = threading.RLock()
         self._reference_authorization_owner = object()
         self._reference_evidence = ReferenceEvidenceStore(
@@ -258,6 +269,26 @@ class WritingArtifactRepository:
                     continue
                 return False
             return True
+
+    def inspect_manual_documents(
+        self,
+        paths: tuple[str, ...],
+        edit: ManualDocumentEdit | None = None,
+    ) -> ManualDocumentSnapshot:
+        """Capture exact user-led document preconditions under the repository lease."""
+        with self._locked_repository():
+            return self._manual_documents.inspect(paths, edit)
+
+    def apply_manual_document(
+        self,
+        paths: tuple[str, ...],
+        edit: ManualDocumentEdit | None,
+        *,
+        expected_fingerprint: str,
+    ) -> None:
+        """Apply only the verified user-led operation under the repository lease."""
+        with self._locked_repository():
+            self._manual_documents.apply(paths, edit, expected_fingerprint=expected_fingerprint)
 
     def capture_reference_authorization(
         self,
