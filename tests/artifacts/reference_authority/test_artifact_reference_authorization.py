@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -21,6 +22,8 @@ from story_writing_agents.advisory_native_read import (
     NativeReadReceipt,
     NativeReadRequest,
 )
+from story_writing_agents.advisory_native_read._codex_app_server import _AppServer
+from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor, CodexVirtualRead
 from story_writing_agents.agents import EXECUTION_SPECIALIST
 from story_writing_agents.writing_artifacts import (
     MAX_REFERENCE_TOTAL_BYTES,
@@ -67,6 +70,9 @@ _AGY_CONVERSATION = "12345678-1234-1234-1234-1234567890ab"
 _AGY_STEP = 7
 _AGY_STARTUP = {"cwd": "/advisory-snapshot", "model": "gemini-fixture"}
 _AGY_COMMAND_OUTPUT = "Command exited with code 0.\n\nCommand output:\n"
+_CODEX_THREAD = "advisory-thread"
+_CODEX_TURN = "advisory-turn"
+_CODEX_EXECUTION = "advisory-execution"
 _ERROR_MESSAGES = {
     ReferenceAuthorizationErrorCode.INVALID_IDENTITY: "reference authorization identity is invalid",
     ReferenceAuthorizationErrorCode.NOT_FOUND: "referenced artifact is unavailable",
@@ -911,6 +917,73 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         for event in events:
             stream.observe_line(json.dumps(event).encode("utf-8") + b"\n")
 
+    @staticmethod
+    def _codex_read_rpc(executor: CodexReadExecutor, request: NativeReadRequest) -> dict:
+        return {
+            "cwd": f"file://{executor.cwd}",
+            "argv": ["/bin/zsh", "-c", request.command],
+            "processId": "advisory-read",
+            "metadata": {"threadId": _CODEX_THREAD, "toolCallId": _CODEX_EXECUTION},
+        }
+
+    async def _read_advisory_stdio(
+        self,
+        invocation: NativeReadInvocation,
+        executor: CodexReadExecutor,
+        read: CodexVirtualRead,
+        *,
+        model_output: str | None,
+        model_call_id: str = "model-call",
+        response_id: str | None = "followup-response",
+    ) -> None:
+        correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+        model_call = {"name": "exec", "type": "custom_tool_call", "call_id": "model-call"}
+        completion = {
+            "type": "commandExecution",
+            "id": read.execution_id,
+            "cwd": executor.cwd,
+            "command": f"/bin/zsh -c '{read.request.command}'",
+            "status": "completed",
+            "exitCode": 0,
+            "aggregatedOutput": read.stdout,
+        }
+        model_witness = {
+            "type": "custom_tool_call_output",
+            "call_id": model_call_id,
+            "output": [] if model_output is None else [{"type": "input_text", "text": model_output}],
+        }
+        answer = {"message": "Check the saved outline."}
+        events = (
+            {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}},
+            {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_call}},
+            {"method": "item/completed", "params": {**correlation, "item": completion}},
+            {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_witness}},
+            {"method": "rawResponse/completed", "params": {**correlation, "responseId": response_id}},
+            {
+                "method": "item/completed",
+                "params": {**correlation, "item": {"type": "agentMessage", "text": json.dumps(answer)}},
+            },
+            {
+                "method": "turn/completed",
+                "params": {**correlation, "turn": {"id": _CODEX_TURN, "status": "completed"}},
+            },
+        )
+        process = mock.Mock()
+        process.stdin.drain = mock.AsyncMock()
+        process.stdout.readline = mock.AsyncMock(
+            side_effect=[json.dumps(event).encode("utf-8") + b"\n" for event in events],
+        )
+        schema = {
+            "type": "object",
+            "properties": {"message": {"type": "string"}},
+            "required": ["message"],
+            "additionalProperties": False,
+        }
+        result = await _AppServer(process).turn(_CODEX_THREAD, "Review the outline.", schema, invocation, executor)
+        self.assertEqual(result, answer)
+        sent = json.loads(process.stdin.write.call_args.args[0])
+        self.assertEqual((sent["method"], sent["params"]["outputSchema"]), ("turn/start", schema))
+
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
     ) -> None:
@@ -1017,6 +1090,26 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             execution_id=f"{_AGY_CONVERSATION}:{_AGY_STEP}",
         )
         self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
+
+        with NativeReadInvocation.capture(
+            self.repository, approved, max_output_utf8_bytes=1024
+        ) as app_native:
+            app_native._bind_stream()
+            executor = CodexReadExecutor(app_native)
+            executor.bind_thread(_CODEX_THREAD)
+            start = self._codex_read_rpc(executor, request)
+            response, read = executor._dispatch("process/start", start, initializing=False)
+            self.assertEqual(response, {"processId": start["processId"]})
+            assert read is not None
+            self.assertEqual(read.stdout.split("\n", 1)[1].encode("utf-8"), expected_bytes)
+            asyncio.run(self._read_advisory_stdio(app_native, executor, read, model_output=read.stdout))
+            app_native._record_native_outcome(success=True)
+            with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                app_native.receipts
+        self.assertEqual(
+            app_native.receipts,
+            (replace(native.receipts[0], call_id=app_native.call_id, execution_id=_CODEX_EXECUTION),),
+        )
 
     def test_exact_request_is_one_use_even_when_delivery_validation_fails(self) -> None:
         references = (
@@ -1173,6 +1266,53 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     )
                 agy.finish(0)
             self.assertEqual(native.receipts, (), f"Antigravity {scenario}")
+
+        for scenario in ("stdout-only", "truncated-witness", "wrong-model-call", "missing-response-id"):
+            with NativeReadInvocation.capture(
+                self.repository, requested, max_output_utf8_bytes=1024
+            ) as app_native:
+                app_native._bind_stream()
+                executor = CodexReadExecutor(app_native)
+                executor.bind_thread(_CODEX_THREAD)
+                start = self._codex_read_rpc(executor, request)
+                uri = start["cwd"]
+                folder, no_read = executor._dispatch("fs/readDirectory", {"path": uri}, initializing=False)
+                self.assertEqual((folder, no_read), ({"entries": []}, None))
+                denied_rpc = (
+                    ("fs/getMetadata", {"path": str(self.root)}),
+                    ("fs/readDirectory", {"path": f"{uri}/manuscript"}),
+                    ("fs/readFile", {"path": f"{uri}/seed.md"}),
+                    ("fs/writeFile", {"path": f"{uri}/seed.md"}),
+                    ("process/start", {**start, "cwd": str(self.root)}),
+                    ("process/start", {**start, "argv": ["/bin/zsh", "-c", "printf fixture"]}),
+                    ("process/start", {**start, "argv": [*start["argv"], "extra"]}),
+                    ("process/start", {**start, "metadata": {**start["metadata"], "threadId": "other-thread"}}),
+                    ("process/start", {**start, "argv": ["/bin/zsh", "-c", "./story-read r02 s02"]}),
+                    ("process/start", {**start, "argv": ["/bin/zsh", "-c", "./story-read r03 s01 99 99"]}),
+                )
+                for method, params in denied_rpc:
+                    self.assertEqual(executor._dispatch(method, params, initializing=False), (None, None), method)
+                self.assertIsNone(executor.admitted_read(_CODEX_EXECUTION))
+                _, read = executor._dispatch("process/start", start, initializing=False)
+                assert read is not None
+                witness = self._read_advisory_stdio(
+                    app_native,
+                    executor,
+                    read,
+                    model_output={"stdout-only": None, "truncated-witness": read.stdout[:-1]}.get(scenario, read.stdout),
+                    model_call_id="other-model-call" if scenario == "wrong-model-call" else "model-call",
+                    response_id=None if scenario == "missing-response-id" else "followup-response",
+                )
+                if scenario == "wrong-model-call":
+                    with self.assertRaisesRegex(RuntimeError, "no matching call"):
+                        asyncio.run(witness)
+                elif scenario == "missing-response-id":
+                    with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
+                        asyncio.run(witness)
+                else:
+                    asyncio.run(witness)
+                    app_native._record_native_outcome(success=True)
+            self.assertEqual(app_native.receipts, (), scenario)
 
     def test_retry_uses_new_capability_and_same_captured_snapshot(self) -> None:
         requested = (ArtifactReference(_MANUSCRIPT_PATH),)

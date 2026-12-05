@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "markdown-it-py>=4.2,<5",
+    "websockets>=17.4,<18",
     "jsonl-viewer @ git+https://github.com/Kims-DeveloperGroup/jsonl-viewer.git@09f2ca76b2b5bc15badc39ced256875bc16669b8",
 ]
 
