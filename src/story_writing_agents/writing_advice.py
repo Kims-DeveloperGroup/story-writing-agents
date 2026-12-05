@@ -93,6 +93,10 @@ class AdvicePurpose(StrEnum):
 class AdviceUnavailable(RuntimeError):
     """The configured provider has no enabled native advice route."""
 
+    def __init__(self, message: str, *, provider: str | None = None) -> None:
+        super().__init__(message)
+        self.provider = provider
+
 
 class AdviceFailure(RuntimeError):
     """The single advisory request did not produce a usable result."""
@@ -205,8 +209,10 @@ class WritingAdviceService:
 
     def _binding(self, agent_id: str) -> AdviceProviderBinding:
         binding = self._bindings.get(agent_id)
-        if type(binding) is not AdviceProviderBinding or binding.provider != "codex":
-            raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.")
+        if type(binding) is not AdviceProviderBinding:
+            raise AdviceUnavailable("No writing advice provider is configured.")
+        if binding.provider != "codex":
+            raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.", provider=binding.provider)
         if binding.executable is None:
             raise AdviceUnavailable("The configured Codex executable is unavailable.")
         return binding

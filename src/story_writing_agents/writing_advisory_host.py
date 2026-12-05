@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from asyncio import CancelledError
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from .writing_commands import (
     CommandDecision,
     CommandResult,
     CommandStatus,
+    DocumentRevision,
     ReviewDocument,
     WritingArguments,
     WritingCommandSession,
@@ -67,6 +68,7 @@ class WritingAdvisoryHost:
         codex_executable: Path | None,
         language_by_agent: Mapping[str, str],
         timeout_seconds: float,
+        on_opened: Callable[[str, DocumentRevision], None] | None = None,
     ) -> WritingAdvisoryHost:
         """Use the workspace's resolved provider choices for explicit advice."""
         bindings = {
@@ -79,7 +81,7 @@ class WritingAdvisoryHost:
             )
             for agent_id, profile in profiles.items()
         }
-        commands = open_session_writing_documents(binding, allow_advice=True)
+        commands = open_session_writing_documents(binding, allow_advice=True, on_opened=on_opened)
         return cls(commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings))
 
     async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
@@ -113,8 +115,9 @@ class WritingAdvisoryHost:
         except CancelledError:
             self._commands.cancel_advisory(job)
             raise
-        except AdviceUnavailable:
-            return self._fail(job, "The selected provider cannot verify delivery of the required sources.")
+        except AdviceUnavailable as error:
+            provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"
+            return self._fail(job, f"{provider} cannot verify delivery of the required sources.")
         except AdviceStale:
             return AdvisoryCommandOutcome(self._commands.finish_advisory(job, stale=True))
         except AdviceSourceFailure:

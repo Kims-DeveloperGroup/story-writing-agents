@@ -162,6 +162,21 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertEqual(opened.text, buffer)
             assert opened.sha256 is not None
 
+            from asyncio import Runner
+
+            from story_writing_agents.writing_editor_session import open_writing_editor
+
+            terminal = mock.Mock()
+            with Runner() as runner, mock.patch(
+                "story_writing_agents.writing_editor_session.WritingEditor.open",
+            ) as open_view:
+                connected_editor = open_writing_editor(
+                    terminal, binding, writing.OpenDocument(writing.AuthoringTarget.MANUSCRIPT, path), {},
+                    runner=runner, codex_executable=None, language_by_agent={}, timeout_seconds=1,
+                )
+            open_view.assert_called_once_with(terminal)
+            self.assertIn(path, tuple(source.path for source in connected_editor.session.available_sources))
+
             occupied = "manuscript/part-01/occupied.md"
             self.assertIs(editor.submit(writing.CreateManuscript(occupied)).status, writing.CommandStatus.COMPLETED)
             self.assertFalse((session.root / occupied).exists())

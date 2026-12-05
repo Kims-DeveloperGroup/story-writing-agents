@@ -1,1 +1,2 @@
 prune vendor/jsonl-viewer
+prune vendor/terminal-markdown-editor
