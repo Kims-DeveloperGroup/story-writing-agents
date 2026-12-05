@@ -11,6 +11,7 @@ import signal
 import sys
 import threading
 import time
+import unicodedata
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -241,6 +242,20 @@ class _TerminalSignalState:
     terminal_restoration_failure: BaseException | None = None
 
 
+_EDITOR_VIEW_CONTROLS = {"\t": "tab", "\x11": "ctrl_q", "\x13": "ctrl_s"}
+_EDITOR_VIEW_ESCAPES = {
+    "\x1bOQ": "f2", "\x1b[12~": "f2",
+    "\x1bOR": "f3", "\x1b[13~": "f3",
+    "\x1bOS": "f4", "\x1b[14~": "f4",
+    "\x1b[15~": "f5", "\x1b[17~": "f6",
+    "\x1b[18~": "f7", "\x1b[20~": "f9",
+    "\x1b[1;2A": "shift_up", "\x1b[1;2B": "shift_down",
+    "\x1b[1;2C": "shift_right", "\x1b[1;2D": "shift_left",
+    "\x1b[1;2H": "shift_home", "\x1b[1;2F": "shift_end",
+    "\x1b[5;2~": "shift_page_up", "\x1b[6;2~": "shift_page_down",
+}
+
+
 class _RawExternalViewerHost:
     """Implement one borrowed viewer host inside the raw driver's lifecycle."""
 
@@ -249,6 +264,7 @@ class _RawExternalViewerHost:
         "_closed",
         "_configuration",
         "_driver",
+        "_editor_keys",
         "_last_physical_size",
     )
 
@@ -257,8 +273,11 @@ class _RawExternalViewerHost:
         driver: RawTerminalDriver,
         capabilities: TerminalCapabilities,
         configuration: _TerminalConfiguration,
+        *,
+        editor_keys: bool = False,
     ) -> None:
         self._driver = driver
+        self._editor_keys = editor_keys
         self._capabilities = capabilities
         self._configuration = configuration
         self._closed = False
@@ -294,6 +313,7 @@ class _RawExternalViewerHost:
         validated = _require_external_view_frame(
             frame,
             color_enabled=self._capabilities.decorative_sgr,
+            editor_keys=self._editor_keys,
         )
         columns, rows = self._physical_size()
         lines = validated.split("\n")[:rows]
@@ -302,7 +322,9 @@ class _RawExternalViewerHost:
             painted.append(f"\x1b[{row};1H\x1b[2K")
             if row <= len(lines):
                 capacity = columns - (1 if row == rows else 0)
-                painted.append(_clip_external_view_line(lines[row - 1], capacity))
+                painted.append(
+                    _clip_external_view_line(lines[row - 1], capacity, editor_keys=self._editor_keys)
+                )
         painted.append("\x1b[H")
         self._driver._write_live_text("".join(painted))
 
@@ -310,7 +332,7 @@ class _RawExternalViewerHost:
         if self._closed:
             return None
         return self._driver._read_live_external_view_event(
-            self._configuration,
+            self._configuration, editor_keys=self._editor_keys,
         )
 
     def close_view(self) -> None:
@@ -324,7 +346,7 @@ class _RawExternalViewerHost:
         )
 
 
-def _clip_external_view_line(line: str, capacity: int) -> str:
+def _clip_external_view_line(line: str, capacity: int, *, editor_keys: bool = False) -> str:
     """Clip validated text by cells while preserving combining marks and SGR."""
     retained: list[str] = []
     cells = 0
@@ -339,13 +361,15 @@ def _clip_external_view_line(line: str, capacity: int) -> str:
             styled = True
             offset = match.end()
             continue
-        character = line[offset]
-        character_cells = display_character_width(character)
-        if cells + character_cells > capacity:
+        fragment, fragment_cells = (
+            _editor_view_glyph(line, offset)
+            if editor_keys else (line[offset], display_character_width(line[offset]))
+        )
+        if cells + fragment_cells > capacity:
             break
-        retained.append(character)
-        cells += character_cells
-        offset += 1
+        retained.append(fragment)
+        cells += fragment_cells
+        offset += len(fragment)
     if styled:
         retained.append(_SGR_RESET)
     return "".join(retained)
@@ -353,6 +377,45 @@ def _clip_external_view_line(line: str, capacity: int) -> str:
 
 class _PromptCancelled(Exception):
     """Carry one raw Escape through the shared line cleanup boundary."""
+
+
+_EDITOR_EXTENDING_MARKS = {"Mn", "Mc", "Me"}
+
+
+def _editor_view_glyph(line: str, start: int) -> tuple[str, int]:
+    """Scan one rendered glyph group without splitting it at the terminal boundary."""
+    cursor = start + 1
+    leading = line[start]
+    bases = [leading]
+    regional_pair = (
+        "\U0001f1e6" <= leading <= "\U0001f1ff"
+        and cursor < len(line)
+        and "\U0001f1e6" <= line[cursor] <= "\U0001f1ff"
+    )
+    if regional_pair:
+        bases.append(line[cursor])
+        cursor += 1
+    while cursor < len(line):
+        value = line[cursor]
+        if unicodedata.category(value) in _EDITOR_EXTENDING_MARKS or "\U0001f3fb" <= value <= "\U0001f3ff":
+            cursor += 1
+        elif value == "\u200d" and cursor + 1 < len(line) and line[cursor + 1] != "\x1b":
+            bases.append(line[cursor + 1])
+            cursor += 2
+        else:
+            break
+    fragment = line[start:cursor]
+    widths = [display_character_width(base) for base in bases]
+    if regional_pair or "\ufe0f" in fragment or "\u20e3" in fragment:
+        return fragment, 2
+    if len(bases) > 1 and all(_editor_emoji_symbol(base) for base in bases):
+        return fragment, max(widths)
+    return fragment, sum(widths)
+
+
+def _editor_emoji_symbol(character: str) -> bool:
+    value = ord(character)
+    return 0x1F000 <= value <= 0x1FAFF or 0x2300 <= value <= 0x27FF or character in "©®‼⁉™ℹ"
 
 
 _ControlState: TypeAlias = (
@@ -4028,11 +4091,14 @@ class RawTerminalDriver:
         operation: ExternalViewOperation,
         *,
         transient_only: bool = False,
+        editor_keys: bool = False,
     ) -> None:
         """Run one injected viewer while retaining sole terminal ownership."""
 
         if type(transient_only) is not bool:
             raise TypeError("transient_only must be a bool")
+        if type(editor_keys) is not bool:
+            raise TypeError("editor_keys must be a bool")
         if not callable(operation):
             raise TypeError("operation must be callable")
         if self._progress_active:
@@ -4043,7 +4109,7 @@ class RawTerminalDriver:
             observed_capabilities = self._observe_input_capabilities()
             capabilities, configuration = self._prepare_input(observed_capabilities)
             if configuration is None:
-                if transient_only:
+                if transient_only or editor_keys:
                     raise ExternalViewUnavailableError(
                         "external viewer requires an alternate screen"
                     )
@@ -4058,6 +4124,7 @@ class RawTerminalDriver:
                 operation,
                 configuration,
                 capabilities,
+                editor_keys=editor_keys,
             )
 
     def _run_external_view_operation(
@@ -4087,9 +4154,17 @@ class RawTerminalDriver:
         operation: ExternalViewOperation,
         configuration: _TerminalConfiguration,
         capabilities: TerminalCapabilities,
+        *,
+        editor_keys: bool = False,
     ) -> None:
         """Own raw mode and alternate screen around one external operation."""
 
+        if editor_keys:
+            # IXON consumes Ctrl+S/Ctrl+Q before the editor can read them.
+            # Preserve both the driver baseline and exact restoration snapshot.
+            editor_attributes = list(configuration.editor_attributes)
+            editor_attributes[0] &= ~getattr(configuration.termios_module, "IXON", 0)
+            configuration = replace(configuration, editor_attributes=editor_attributes)
         active_failure: BaseException | None = None
         screen_failure: BaseException | None = None
         lifecycle_failure: BaseException | None = None
@@ -4108,6 +4183,7 @@ class RawTerminalDriver:
                             self,
                             capabilities,
                             configuration,
+                            editor_keys=editor_keys,
                         )
                         self._run_external_view_operation(operation, host)
                     except BaseException as failure:
@@ -4133,6 +4209,8 @@ class RawTerminalDriver:
     def _read_live_external_view_event(
         self,
         configuration: _TerminalConfiguration,
+        *,
+        editor_keys: bool = False,
     ) -> str | None:
         """Deliver physical input or a resumable idle interval to the viewer."""
         deadline = time.monotonic() + _EXTERNAL_VIEW_IDLE_SECONDS
@@ -4166,7 +4244,9 @@ class RawTerminalDriver:
         ):
             return "key\teof"
         if character == "\x1b":
-            return self._read_external_view_escape(configuration)
+            return self._read_external_view_escape(configuration, editor_keys=editor_keys)
+        if editor_keys and character in _EDITOR_VIEW_CONTROLS:
+            return "key\t" + _EDITOR_VIEW_CONTROLS[character]
         controls = {
             "\r": "enter",
             "\n": "enter",
@@ -4187,6 +4267,8 @@ class RawTerminalDriver:
     def _read_external_view_escape(
         self,
         configuration: _TerminalConfiguration,
+        *,
+        editor_keys: bool = False,
     ) -> str:
         """Decode bounded physical CSI/SS3 input with a total lookahead deadline."""
 
@@ -4249,6 +4331,8 @@ class RawTerminalDriver:
             return "key\tunknown_escape"
         if received + 1 > _MAX_ESCAPE_SEQUENCE_LENGTH:
             return "key\tunknown_escape"
+        if editor_keys and sequence in _EDITOR_VIEW_ESCAPES:
+            return "key\t" + _EDITOR_VIEW_ESCAPES[sequence]
         if sequence == "\x1b[5~":
             return "key\tpage_up"
         if sequence == "\x1b[6~":
