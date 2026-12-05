@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import errno
-import json
 import os
 import stat
 import threading
@@ -27,12 +26,14 @@ from ..conversation_search import (
     CollaborationHistorySearchScope,
 )
 from ..workspace.core import Workspace
+from .storage_activation_codec import (
+    CONVERSATION_STORAGE_ACTIVATION_STATE_PATH, decode_storage_activation,
+)
 from .filesystem import (
     FilesystemCollaborationEventStore,
     FilesystemConversationCatalog,
 )
 from .contracts import (
-    CONVERSATION_STORAGE_ACTIVATION_SCHEMA_VERSION,
     ConversationStorageActivationConflictError,
     ConversationStorageActivationError,
     ConversationStorageActivationOutcome,
@@ -51,16 +52,8 @@ from .contracts import (
 )
 
 
-CONVERSATION_STORAGE_ACTIVATION_STATE_PATH = "config/conversation_storage_state.json"
 CONVERSATION_STORAGE_MUTATION_GUARD_PATH = "config/.conversation_storage.lock"
 
-_ACTIVATION_STATE_FIELDS = frozenset(
-    {
-        "schema_version",
-        "backend",
-        "generation",
-    }
-)
 _MUTATION_LOCK_RETRY_SECONDS = 0.05
 _FILESYSTEM_MUTATION_TIMEOUT_SECONDS = 30.0
 
@@ -601,30 +594,9 @@ def _load_conversation_storage_activation_state(
             )
         if not target.is_file():
             raise ConversationStorageActivationStateError()
-        value = json.loads(
-            workspace.read_text(CONVERSATION_STORAGE_ACTIVATION_STATE_PATH),
-            object_pairs_hook=_reject_duplicate_fields,
+        return decode_storage_activation(
+            workspace.read_text(CONVERSATION_STORAGE_ACTIVATION_STATE_PATH)
         )
-        if type(value) is not dict:
-            raise ConversationStorageActivationStateError()
-        raw_version = value.get("schema_version")
-        if type(raw_version) is int and (
-            raw_version != CONVERSATION_STORAGE_ACTIVATION_SCHEMA_VERSION
-        ):
-            raise ConversationStorageActivationVersionError()
-        if set(value) != _ACTIVATION_STATE_FIELDS or type(raw_version) is not int:
-            raise ConversationStorageActivationStateError()
-        raw_backend = value["backend"]
-        if type(raw_backend) is not str:
-            raise ConversationStorageActivationStateError()
-        try:
-            return ConversationStorageActivationState(
-                schema_version=raw_version,
-                backend=ConversationStorageBackend(raw_backend),
-                generation=value["generation"],
-            )
-        except (TypeError, ValueError):
-            raise ConversationStorageActivationStateError() from None
     except ConversationStorageActivationVersionError:
         raise
     except ConversationStorageActivationStateError:
@@ -701,17 +673,6 @@ def compare_and_set_conversation_storage_activation(
         previous=current,
         current=next_state,
     )
-
-
-def _reject_duplicate_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Build an activation object while rejecting duplicate JSON fields."""
-
-    value: dict[str, Any] = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("duplicate activation-state field")
-        value[key] = item
-    return value
 
 
 __all__ = [

@@ -417,8 +417,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 466)
-        self.assertEqual(len(edges), 2951)
+        self.assertEqual(len(modules), 471)
+        self.assertEqual(len(edges), 2976)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -980,6 +980,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 "story_writing_agents.workspace.policy_material",
             },
             "story_writing_agents.conversation_storage.filesystem": {
+                "story_writing_agents.conversation_storage.filesystem_metadata_codec",
                 "story_writing_agents.conversation_storage.filesystem_history_codec",
                 "story_writing_agents.conversations",
                 "story_writing_agents.conversations.events",
@@ -1232,6 +1233,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             self.assertEqual(actual, expected, owner)
         changed_storage_dependencies = {
             "story_writing_agents.conversation_storage.composition": {
+                "story_writing_agents.conversation_storage.storage_activation_codec",
                 "story_writing_agents.collaboration_history_search",
                 "story_writing_agents.conversation_search",
                 "story_writing_agents.conversation_storage.contracts",
@@ -1239,6 +1241,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 "story_writing_agents.workspace.core",
             },
             "story_writing_agents.conversation_storage.filesystem_archive": {
+                "story_writing_agents.conversation_storage.filesystem_archive_inventory",
                 "story_writing_agents.conversation_storage.archive",
                 "story_writing_agents.conversation_storage.contracts",
                 "story_writing_agents.conversation_storage.filesystem",
