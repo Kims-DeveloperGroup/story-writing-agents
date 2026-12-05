@@ -112,7 +112,7 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 
 ### #1242 v2 아카이브 읽기 검증
 
-[#1242](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1242)의 기존 파일·SQLite 아카이브 사례에 전체 원본 바이트 및 경로 비교, 이력 투영, 파일 변경 거절과 SQLite 보조 파일 부재 검증을 추가했다. 부모 `915eaac6` 기준 유효 소스는 162,133행이었다. 에디터가 병합된 `7f77b605`와 통합 후 실측 162,421행이며 상한 예외는 `162351 → 162421` 및 직전 후보 `162133 → 162421`이다. 기존 ID, subTest와 시간·worker 상한은 유지한다.
+[#1242](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1242)의 기존 파일·SQLite 아카이브 사례에 전체 원본 바이트 및 경로 비교, 이력 투영, 파일 변경 거절과 SQLite 보조 파일 부재 검증을 추가했다. 부모 `915eaac6` 기준 유효 소스는 162,133행이었다. 에디터가 병합된 `7f77b605`와 통합 후 실측 162,421행이며 상한 예외는 `162351 → 162421` 및 직전 후보 `162133 → 162421`이다. 기존 ID, subTest와 시간·worker 상한은 유지한다. 전체 CI에서 새 코드의 기존 저장소 계층에 대한 정확한 import 계약 세 줄을 반영해 현재 실측은 162,424행이다. 추가 전이는 `162351 162424`와 `162421 162424`다.
 
 ## 테스트 예산 정책 Case의 시간 판정 — 2026-11-16
 
