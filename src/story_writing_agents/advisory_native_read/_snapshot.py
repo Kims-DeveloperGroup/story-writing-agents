@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..writing_artifacts.authorization import select_reference_bytes
+from ..writing_artifacts.authorization import (
+    ReferenceAuthorizationError,
+    ReferenceAuthorizationErrorCode,
+    select_reference_bytes,
+)
 from ..writing_artifacts.references import (
     MAX_REFERENCE_COUNT,
     MAX_VIEWER_UTF8_BYTES,
@@ -58,9 +62,14 @@ class CapturedNativeSource:
 
         offset = self.line_range.start - 1
         relative_range = ArtifactLineRange(requested.start - offset, requested.end - offset)
-        selected, _ = select_reference_bytes(
-            self.content, relative_range, max_selected_bytes=max_bytes
-        )
+        try:
+            selected, _ = select_reference_bytes(
+                self.content, relative_range, max_selected_bytes=max_bytes
+            )
+        except ReferenceAuthorizationError as exc:
+            if exc.code is not ReferenceAuthorizationErrorCode.READ_LIMIT_EXCEEDED:
+                raise
+            raise ValueError("native read exceeds its output limit") from None
         return selected, requested, False
 
 

@@ -1091,12 +1091,19 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
 
+        (self.root / _CORE_PATH).write_bytes(b"x" * 1100 + b"\n")
         with NativeReadInvocation.capture(
-            self.repository, approved, max_output_utf8_bytes=1024
+            self.repository, (*approved, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024
         ) as app_native:
             app_native._bind_stream()
             executor = CodexReadExecutor(app_native)
             executor.bind_thread(_CODEX_THREAD)
+            over_limit = NativeReadRequest("r02", "s02", ArtifactLineRange(1, 1))
+            denied = self._codex_read_rpc(executor, over_limit)
+            denied["metadata"]["toolCallId"] = "denied-limit"
+            self.assertEqual(executor._dispatch("process/start", denied, initializing=False), (None, None))
+            self.assertIsNone(executor.admitted_read("denied-limit"))
+
             start = self._codex_read_rpc(executor, request)
             response, read = executor._dispatch("process/start", start, initializing=False)
             self.assertEqual(response, {"processId": start["processId"]})
