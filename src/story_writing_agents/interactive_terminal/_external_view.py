@@ -74,18 +74,22 @@ class ExternalViewUnavailableError(RuntimeError):
     """A transient view cannot open without an alternate screen."""
 
 
-def _require_external_view_frame(frame: object, *, color_enabled: bool) -> str:
+def _require_external_view_frame(
+    frame: object, *, color_enabled: bool, editor_keys: bool = False
+) -> str:
     """Accept printable text, newlines, and optionally ANSI SGR only."""
 
     if type(frame) is not str:
         raise TypeError("external viewer frame must be text")
     if type(color_enabled) is not bool:
         raise TypeError("color_enabled must be a bool")
+    if type(editor_keys) is not bool:
+        raise TypeError("editor_keys must be bool")
     plain = _SGR.sub("", frame)
     if "\x1b" in plain or (not color_enabled and plain != frame):
         raise ValueError("external viewer frame contains unauthorized controls")
     for character in plain:
-        if character == "\n":
+        if character == "\n" or (editor_keys and character == "\u200d"):
             continue
         if unicodedata.category(character) in {"Cc", "Cf", "Cs"} or character in {
             "\u2028",

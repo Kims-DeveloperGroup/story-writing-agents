@@ -432,7 +432,8 @@ jobs:
               path === "MANIFEST.in" ||
               path === ".gitmodules" ||
               path === "vendor/generic-rag" ||
-              path === "vendor/jsonl-viewer";
+              path === "vendor/jsonl-viewer" ||
+              path === "vendor/terminal-markdown-editor";
             const runtimePaths = truncated || paths.some(isRuntime);
             const isTest = path => path.startsWith("tests/") || path.startsWith(".github/scripts/package_shard_") ||
               path === ".github/workflows/pr-validation.yml" || path === "TEST_POLICY.md";
@@ -586,12 +587,14 @@ jobs:
           import tomllib
           from pathlib import Path
 
-          if Path("MANIFEST.in").read_text(encoding="utf-8") != "prune vendor/jsonl-viewer\n":
-              raise SystemExit("MANIFEST.in must exclude vendored jsonl-viewer source")
+          if Path("MANIFEST.in").read_text(encoding="utf-8") != (
+              "prune vendor/jsonl-viewer\nprune vendor/terminal-markdown-editor\n"
+          ):
+              raise SystemExit("MANIFEST.in must exclude both vendored terminal packages")
 
           with open("uv.lock", "rb") as source:
               packages = {package["name"]: package for package in tomllib.load(source)["package"]}
-          for name in ("generic-rag", "jsonl-viewer"):
+          for name in ("generic-rag", "jsonl-viewer", "terminal-markdown-editor"):
               pinned = packages[name]["source"]["git"].rsplit("#", 1)[-1]
               gitlink = subprocess.check_output(
                   ["git", "rev-parse", f"HEAD:vendor/{name}"], text=True

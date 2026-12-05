@@ -819,6 +819,87 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(host.execute.call_count, 1)
         self.assertEqual(host.inspect.call_count, 1)
 
+        from terminal_markdown_editor import Advice, Ask, ChangeMode, Decide, ReplyStatus, Review, SourceScope
+
+        from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, PLOT_ARCHITECT
+        from story_writing_agents.document_modes import CRITERIA
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+        from story_writing_agents.writing_editor import WritingEditor, WritingEditorWorkspace
+
+        manuscript = "manuscript/part-01/opening.md"
+        draft = commands.DocumentRevision(manuscript, "Saved first\r\nSaved second")
+        revisions = {
+            path: commands.DocumentRevision(
+                path, "\n".join(f"## {heading.replace('_', ' ').title()}\nFixture." for heading in (*criteria, "evidence")),
+            )
+            for path, criteria in CRITERIA.items()
+        }
+        revisions[manuscript] = draft
+        workspace = Mock(spec=WritingEditorWorkspace)
+        selected = ArtifactReference(outline_path, ArtifactLineRange(1, 2))
+        workspace.available_references.return_value = (selected,)
+        workspace.manuscripts.return_value = (manuscript,)
+        workspace.advice_for.return_value = Advice("Fixture review", EXECUTION_SPECIALIST)
+        host = Mock(spec=commands.WritingCommandHost)
+        inspection = commands.CommandInspection("head", "editor-proof", tuple(revisions.values()))
+        host.inspect.return_value = inspection
+        host.execute.return_value = commands.CommandResult(commands.CommandStatus.COMPLETED)
+        composer = WritingEditor(
+            commands.WritingCommandSession("editor", "worktree", host),
+            workspace,
+            commands.OpenDocument(commands.AuthoringTarget.GLOBAL_OUTLINE),
+        )
+
+        for mode, specialist in zip(
+            commands.AuthoringTarget,
+            (PLOT_ARCHITECT, PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, EXECUTION_SPECIALIST),
+            strict=True,
+        ):
+            path = manuscript if mode is commands.AuthoringTarget.MANUSCRIPT else None
+            event = ChangeMode(mode.value, path)
+            workspace.opened_document.return_value = revisions[path or mode.value]
+            reply = composer.handle(event)
+            self.assertIs(reply.status, ReplyStatus.COMPLETED)
+            composer.session.receive(event, reply)
+            self.assertEqual(composer.session.document.default_specialist, specialist)
+            self.assertIs(type(host.execute.call_args.args[0].arguments), commands.OpenDocument)
+        self.assertEqual(host.execute.call_count, 5)
+        workspace.advice_for.assert_not_called()
+        host.reset_mock()
+
+        composer.session.handle_event("text\tUnsaved ")
+        buffer = (composer.session.text, composer.session.cursor, composer.session.revision)
+        assert draft.sha256 is not None
+        scope = SourceScope(manuscript, 2, 2, draft.sha256)
+        review = Review(EXECUTION_SPECIALIST, scope, draft.sha256, (SourceScope(outline_path, 1, 2),))
+        self.assertIs(composer.handle(replace(review, expected_revision="0" * 64)).status, ReplyStatus.NEEDS_INPUT)
+        self.assertIs(
+            composer.handle(Ask(EXECUTION_SPECIALIST, "Question?", (SourceScope(part_path),), "manuscript")).status,
+            ReplyStatus.NEEDS_INPUT,
+        )
+        host.inspect.assert_not_called()
+
+        warning = commands.WritingWarning(commands.WarningCode.BROKEN_REFERENCE, manuscript, draft.sha256, line=2)
+        host.inspect.return_value = replace(inspection, warnings=(warning,))
+        for ignore, expected in ((False, ReplyStatus.CANCELLED), (True, ReplyStatus.COMPLETED)):
+            reply = composer.handle(review)
+            self.assertIs(reply.status, ReplyStatus.AWAITING_DECISION)
+            composer.session.receive(review, reply)
+            assert reply.pending_id is not None
+            choice = Decide(reply.pending_id, ignore)
+            decided = composer.handle(choice)
+            self.assertIs(decided.status, expected)
+            composer.session.receive(choice, decided)
+            self.assertIs(composer.handle(choice).status, ReplyStatus.STALE)
+            self.assertEqual((composer.session.text, composer.session.cursor, composer.session.revision), buffer)
+            self.assertEqual(host.execute.call_count, int(ignore))
+        self.assertEqual(
+            host.execute.call_args.args[0].arguments,
+            commands.ReviewDocument(EXECUTION_SPECIALIST, ArtifactReference(manuscript, ArtifactLineRange(2, 2)),
+                                    draft.sha256, (selected,)),
+        )
+        self.assertEqual(composer.session.previous_reviews, [workspace.advice_for.return_value])
+
     def test_confirmed_restart_requires_fresh_reconfirmation_without_authority(self,
     ) -> None:
         history, proposal = confirmed_history()

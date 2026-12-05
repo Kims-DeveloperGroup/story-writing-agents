@@ -912,7 +912,7 @@ class SessionRecoveryBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         modules, edges = _module_graph()
-        self.assertEqual((len(modules), len(edges)), (471, 2918))
+        self.assertEqual((len(modules), len(edges)), (472, 2922))
         self.assertFalse(_has_cycle(modules, edges))
 
 
