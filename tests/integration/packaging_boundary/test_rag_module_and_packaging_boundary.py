@@ -3774,7 +3774,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 ["rag", "viewer"],
             )
             requires = metadata.get_all("Requires-Dist") or []
-            self.assertEqual(len(requires), 4)
+            self.assertEqual(len(requires), 5)
             self.assertIn("markdown-it-py<5,>=4.2", requires)
             self.assertIn("websockets<18,>=17.4", requires)
             normalized_requires = []
