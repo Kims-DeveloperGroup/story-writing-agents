@@ -748,6 +748,262 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         _assert_invalid(self, awaiting, wrong_batch)
 
+        from unittest.mock import Mock
+
+        from story_writing_agents import writing_commands as commands
+
+        outline_path = commands.AuthoringTarget.GLOBAL_OUTLINE.value
+        part_path = commands.AuthoringTarget.PART_OUTLINES.value
+        open_part = commands.OpenDocument(commands.AuthoringTarget.PART_OUTLINES)
+        missing_ending = "# Plot Progression\nA sequence.\n# Conflict\nA rivalry.\n# Required Setup\nA map.\n# Evidence\nNotes.\n"
+        part_revision = commands.DocumentRevision(part_path, None)
+        inspection = commands.CommandInspection(
+            "head", "worktree-revision", (commands.DocumentRevision(outline_path, missing_ending), part_revision)
+        )
+        host = Mock(spec=commands.WritingCommandHost)
+        host.inspect.return_value = inspection
+        host.execute.return_value = commands.CommandResult(commands.CommandStatus.COMPLETED)
+        unavailable = Mock(side_effect=RuntimeError("Lead unavailable"))
+        session = commands.WritingCommandSession("session", "worktree", host, explain=unavailable)
+        pending = session.submit_cli(("open_document", "part_outlines"))
+        self.assertIs(pending.status, commands.CommandStatus.AWAITING_DECISION)
+        self.assertEqual(len(pending.warnings), 1)
+        warning = pending.warnings[0]
+        self.assertEqual(
+            (warning.code, warning.path, warning.heading),
+            (commands.WarningCode.MISSING_SECTION, outline_path, "Ending"),
+        )
+        unavailable.assert_called_once_with((warning,))
+        self.assertIsNone(pending.advisory_text)
+        self.assertTrue(pending.message)
+        host.execute.assert_not_called()
+
+        decision = commands.CommandDecision(pending.pending_id, commands.DecisionChoice.IGNORE)
+        self.assertIs(session.decide("Ignore").status, commands.CommandStatus.NEEDS_INPUT)
+        exact_command = host.inspect.call_args.args[0]
+        ignored = session.decide(decision)
+        self.assertEqual((ignored.status, ignored.warnings), (commands.CommandStatus.COMPLETED, (warning,)))
+        self.assertEqual(exact_command.arguments, open_part)
+        self.assertIs(host.execute.call_args.args[0], exact_command)
+        self.assertIs(session.decide(decision).status, commands.CommandStatus.STALE)
+        host.execute.assert_called_once_with(exact_command, inspection)
+
+        banner = session.submit_payload("open_document", {"mode": "part_outlines"})
+        self.assertEqual((banner.status, banner.warnings), (commands.CommandStatus.COMPLETED, (warning,)))
+        unavailable.assert_called_once()
+        completed_outline = commands.DocumentRevision(outline_path, missing_ending + "# Ending\nThey reconcile.\n")
+        host.inspect.return_value = replace(inspection, documents=(completed_outline, part_revision))
+        self.assertEqual(session.submit(open_part).warnings, ())
+        host.inspect.return_value = inspection
+        recurring = session.submit(open_part)
+        self.assertIs(recurring.status, commands.CommandStatus.AWAITING_DECISION)
+        cancel = commands.CommandDecision(recurring.pending_id, commands.DecisionChoice.CANCEL)
+        self.assertIs(session.decide(cancel).status, commands.CommandStatus.CANCELLED)
+        self.assertIs(session.decide(cancel).status, commands.CommandStatus.STALE)
+        session.close()
+        restarted = commands.WritingCommandSession("new-session", "worktree", host)
+        self.assertIs(restarted.decide(decision).status, commands.CommandStatus.STALE)
+        self.assertIs(restarted.submit(open_part).status, commands.CommandStatus.AWAITING_DECISION)
+        self.assertEqual(host.execute.call_count, 3)
+
+        with self.assertRaises(ValueError):
+            commands.CommandResult(commands.CommandStatus.COMPLETED, pending_id="forged")
+        with self.assertRaises(ValueError):
+            commands.CommandResult(commands.CommandStatus.AWAITING_DECISION, pending_id="forged")
+        host.reset_mock()
+        host.execute.side_effect = RuntimeError("write result lost")
+        uncertain_session = commands.WritingCommandSession("recovery", "worktree", host)
+        uncertain = uncertain_session.submit(commands.OpenDocument(commands.AuthoringTarget.GLOBAL_OUTLINE))
+        self.assertIs(uncertain.status, commands.CommandStatus.RECOVERY_REQUIRED)
+        self.assertEqual(uncertain_session.submit(open_part), uncertain)
+        self.assertEqual(host.execute.call_count, 1)
+        self.assertEqual(host.inspect.call_count, 1)
+
+        import asyncio
+        from hashlib import sha256
+        from unittest.mock import AsyncMock
+
+        from story_writing_agents.advisory_native_read import NativeReadReceipt
+        from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+        from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
+        from story_writing_agents.writing_advisory_host import WritingAdvisoryHost
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+
+        async def exercise_advisory():
+            host.reset_mock(side_effect=True)
+            status = commands.CommandStatus
+            reviewed = inspection.documents[0]
+            assert reviewed.sha256 is not None and completed_outline.sha256 is not None
+            span = ArtifactLineRange(2, 2)
+            target = ArtifactReference(outline_path, span)
+            review = commands.ReviewDocument(PLOT_ARCHITECT, target, reviewed.sha256)
+            excerpt = b"A sequence.\n"
+            receipt = NativeReadReceipt(
+                "a" * 32, "r01", outline_path, span, False, reviewed.sha256,
+                sha256(excerpt).hexdigest(), len(excerpt), "fixture-tool",
+            )
+            lead_message = AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Consider the missing ending.")
+            previous_review = AdviceMessage(
+                PLOT_ARCHITECT, AdvicePurpose.SPECIALIST_REVIEW, "The saved sequence is clear.",
+                (receipt,), (receipt,), previous_revision=True,
+            )
+            changed = replace(inspection, documents=(completed_outline, part_revision))
+            service = Mock(spec=WritingAdviceService)
+
+            def gated_reply(reply):
+                entered, release = asyncio.Event(), asyncio.Event()
+
+                async def deliver(_request):
+                    entered.set()
+                    await release.wait()
+                    return reply
+
+                return AsyncMock(side_effect=deliver), entered, release
+
+            def advisory_session():
+                return WritingAdvisoryHost(commands.WritingCommandSession("advice", "worktree", host), service)
+
+            host.inspect.return_value = inspection
+            advisory = advisory_session()
+            service.explain, entered_lead, release_lead = gated_reply(lead_message)
+            lead_task = asyncio.create_task(advisory.submit(review))
+            await asyncio.wait_for(entered_lead.wait(), timeout=5)
+            self.assertIs((await advisory.submit(review)).result.status, status.NEEDS_INPUT)
+            service.explain.assert_awaited_once_with((warning,))
+            service.advise.assert_not_awaited()
+            host.execute.assert_not_called()
+            release_lead.set()
+            warned = await asyncio.wait_for(lead_task, timeout=5)
+            self.assertIs(warned.result.status, status.AWAITING_DECISION)
+            self.assertEqual((warned.advice, warned.result.advisory_text), (lead_message, lead_message.response_text))
+            assert warned.result.pending_id is not None
+            ignore = commands.CommandDecision(warned.result.pending_id, commands.DecisionChoice.IGNORE)
+
+            service.advise, entered_specialist, release_specialist = gated_reply(previous_review)
+            specialist_task = asyncio.create_task(advisory.decide(ignore))
+            await asyncio.wait_for(entered_specialist.wait(), timeout=5)
+            self.assertIs((await advisory.decide(ignore)).result.status, status.STALE)
+            self.assertIs((await advisory.submit(review)).result.status, status.NEEDS_INPUT)
+            host.inspect.return_value = changed
+            release_specialist.set()
+            finished = await asyncio.wait_for(specialist_task, timeout=5)
+            self.assertIs(finished.result.status, status.COMPLETED)
+            self.assertEqual(finished.result.request_id, warned.result.request_id)
+            self.assertIsNone(finished.result.pending_id)
+            self.assertIsNone(finished.result.advisory_text)
+            self.assertEqual(finished.advice, previous_review)
+            self.assertTrue(finished.advice.previous_revision)
+            self.assertEqual(finished.advice.cited_sources, (receipt,))
+            service.advise.assert_awaited_once_with(review)
+
+            host.inspect.return_value = inspection
+            stale = advisory_session()
+            service.explain, entered_lead, release_lead = gated_reply(lead_message)
+            stale_task = asyncio.create_task(stale.submit(review))
+            await asyncio.wait_for(entered_lead.wait(), timeout=5)
+            host.inspect.return_value = changed
+            release_lead.set()
+            dropped = await asyncio.wait_for(stale_task, timeout=5)
+            self.assertEqual((dropped.result.status, dropped.result.pending_id, dropped.advice), (status.STALE, None, None))
+            self.assertIs((await stale.submit(review)).result.status, status.STALE)
+            service.explain.assert_awaited_once_with((warning,))
+
+            closed = advisory_session()
+            service.advise, entered_specialist, release_specialist = gated_reply(previous_review)
+            fresh_review = replace(review, expected_sha256=completed_outline.sha256)
+            closed_task = asyncio.create_task(closed.submit(fresh_review))
+            await asyncio.wait_for(entered_specialist.wait(), timeout=5)
+            closed.close()
+            release_specialist.set()
+            discarded = await asyncio.wait_for(closed_task, timeout=5)
+            self.assertEqual((discarded.result.status, discarded.advice), (status.STALE, None))
+            self.assertIs((await closed.submit(fresh_review)).result.status, status.STALE)
+            service.advise.assert_awaited_once_with(fresh_review)
+            host.execute.assert_not_called()
+
+        asyncio.run(exercise_advisory())
+
+        from terminal_markdown_editor import Advice, Ask, ChangeMode, Decide, ReplyStatus, Review, SourceScope
+
+        from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, PLOT_ARCHITECT
+        from story_writing_agents.document_modes import CRITERIA
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+        from story_writing_agents.writing_editor import WritingEditor, WritingEditorWorkspace
+
+        manuscript = "manuscript/part-01/opening.md"
+        draft = commands.DocumentRevision(manuscript, "Saved first\r\nSaved second")
+        revisions = {
+            path: commands.DocumentRevision(
+                path, "\n".join(f"## {heading.replace('_', ' ').title()}\nFixture." for heading in (*criteria, "evidence")),
+            )
+            for path, criteria in CRITERIA.items()
+        }
+        revisions[manuscript] = draft
+        workspace = Mock(spec=WritingEditorWorkspace)
+        selected = ArtifactReference(outline_path, ArtifactLineRange(1, 2))
+        workspace.available_references.return_value = (selected,)
+        workspace.manuscripts.return_value = (manuscript,)
+        workspace.advice_for.return_value = Advice("Fixture review", EXECUTION_SPECIALIST)
+        host = Mock(spec=commands.WritingCommandHost)
+        inspection = commands.CommandInspection("head", "editor-proof", tuple(revisions.values()))
+        host.inspect.return_value = inspection
+        host.execute.return_value = commands.CommandResult(commands.CommandStatus.COMPLETED)
+        composer = WritingEditor(
+            commands.WritingCommandSession("editor", "worktree", host),
+            workspace,
+            commands.OpenDocument(commands.AuthoringTarget.GLOBAL_OUTLINE),
+        )
+
+        for mode, specialist in zip(
+            commands.AuthoringTarget,
+            (PLOT_ARCHITECT, PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, EXECUTION_SPECIALIST),
+            strict=True,
+        ):
+            path = manuscript if mode is commands.AuthoringTarget.MANUSCRIPT else None
+            event = ChangeMode(mode.value, path)
+            workspace.opened_document.return_value = revisions[path or mode.value]
+            reply = composer.handle(event)
+            self.assertIs(reply.status, ReplyStatus.COMPLETED)
+            composer.session.receive(event, reply)
+            self.assertEqual(composer.session.document.default_specialist, specialist)
+            self.assertIs(type(host.execute.call_args.args[0].arguments), commands.OpenDocument)
+        self.assertEqual(host.execute.call_count, 5)
+        workspace.advice_for.assert_not_called()
+        host.reset_mock()
+
+        composer.session.handle_event("text\tUnsaved ")
+        buffer = (composer.session.text, composer.session.cursor, composer.session.revision)
+        assert draft.sha256 is not None
+        scope = SourceScope(manuscript, 2, 2, draft.sha256)
+        review = Review(EXECUTION_SPECIALIST, scope, draft.sha256, (SourceScope(outline_path, 1, 2),))
+        self.assertIs(composer.handle(replace(review, expected_revision="0" * 64)).status, ReplyStatus.NEEDS_INPUT)
+        self.assertIs(
+            composer.handle(Ask(EXECUTION_SPECIALIST, "Question?", (SourceScope(part_path),), "manuscript")).status,
+            ReplyStatus.NEEDS_INPUT,
+        )
+        host.inspect.assert_not_called()
+
+        warning = commands.WritingWarning(commands.WarningCode.BROKEN_REFERENCE, manuscript, draft.sha256, line=2)
+        host.inspect.return_value = replace(inspection, warnings=(warning,))
+        for ignore, expected in ((False, ReplyStatus.CANCELLED), (True, ReplyStatus.COMPLETED)):
+            reply = composer.handle(review)
+            self.assertIs(reply.status, ReplyStatus.AWAITING_DECISION)
+            composer.session.receive(review, reply)
+            assert reply.pending_id is not None
+            choice = Decide(reply.pending_id, ignore)
+            decided = composer.handle(choice)
+            self.assertIs(decided.status, expected)
+            composer.session.receive(choice, decided)
+            self.assertIs(composer.handle(choice).status, ReplyStatus.STALE)
+            self.assertEqual((composer.session.text, composer.session.cursor, composer.session.revision), buffer)
+            self.assertEqual(host.execute.call_count, int(ignore))
+        self.assertEqual(
+            host.execute.call_args.args[0].arguments,
+            commands.ReviewDocument(EXECUTION_SPECIALIST, ArtifactReference(manuscript, ArtifactLineRange(2, 2)),
+                                    draft.sha256, (selected,)),
+        )
+        self.assertEqual(composer.session.previous_reviews, [workspace.advice_for.return_value])
+
     def test_confirmed_restart_requires_fresh_reconfirmation_without_authority(self,
     ) -> None:
         history, proposal = confirmed_history()

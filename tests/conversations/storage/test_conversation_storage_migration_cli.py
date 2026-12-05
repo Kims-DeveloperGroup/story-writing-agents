@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import cli as cli_module
-from story_writing_agents.cli import build_parser, main
+from story_writing_agents import _legacy_cli as cli_module
+from story_writing_agents._legacy_cli import build_parser, main
 from story_writing_agents.conversation_storage import ConversationStorageBackend
 
 from tests.conversation_storage_migration_fixture import (

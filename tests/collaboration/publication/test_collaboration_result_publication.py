@@ -4,7 +4,8 @@ import asyncio
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import StoryRuntime, agents, conversations
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import agents, conversations
 from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.conversation_storage import ConversationStorageServices
 from story_writing_agents.runtime_resources import collaboration_event_journal as event_journal

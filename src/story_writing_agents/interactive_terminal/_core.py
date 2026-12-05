@@ -2043,6 +2043,7 @@ class InteractiveExternalViewer:
         operation: ExternalViewOperation,
         *,
         transient_only: bool = False,
+        editor_keys: bool = False,
     ) -> None:
         """Run one injected view while its host owns no terminal resource."""
 
@@ -2050,7 +2051,12 @@ class InteractiveExternalViewer:
             raise TypeError("transient_only must be a bool")
         if not callable(operation):
             raise TypeError("operation must be callable")
-        self._open(operation, transient_only=transient_only)
+        if type(editor_keys) is not bool:
+            raise TypeError("editor_keys must be a bool")
+        if editor_keys:
+            self._open(operation, transient_only=True, editor_keys=True)
+        else:
+            self._open(operation, transient_only=transient_only)
 
     def open_owned(self, operation: ExternalOwnedViewOperation) -> None:
         """Run a transient view that owns modes through Story's live transport."""
@@ -2788,12 +2794,13 @@ def _plain_external_view_opener(
         operation: ExternalViewOperation,
         *,
         transient_only: bool = False,
+        editor_keys: bool = False,
     ) -> None:
         if type(transient_only) is not bool:
             raise TypeError("transient_only must be a bool")
         if not callable(operation):
             raise TypeError("operation must be callable")
-        if transient_only:
+        if transient_only or editor_keys:
             raise ExternalViewUnavailableError(
                 "external viewer requires an alternate screen"
             )

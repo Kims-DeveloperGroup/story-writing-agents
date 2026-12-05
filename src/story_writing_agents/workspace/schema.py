@@ -33,8 +33,10 @@ from .policy_material import (
 
 
 WORKSPACE_SCHEMA_VERSION = 2
+WRITING_WORKSPACE_SCHEMA_VERSION = 3
 WORKSPACE_MARKER_PATH = "config/workspace.json"
 WORKSPACE_INITIALIZATION_JOURNAL_PATH = ".story-writing-agents-initialize-v2.json"
+WRITING_WORKSPACE_INITIALIZATION_JOURNAL_PATH = ".story-writing-agents-initialize-v3.json"
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _SAFE_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -63,6 +65,15 @@ WORKSPACE_DIRECTORIES: tuple[str, ...] = (
     "agent_states/plot_architect_state",
     "agent_states/character_custodian_state",
     "agent_states/execution_specialist_state",
+    "debug_logs",
+    "discussion_logs",
+    "manuscript",
+)
+
+WRITING_WORKSPACE_DIRECTORIES = (
+    "config/persona_templates/alternative_templates",
+    "core_documents",
+    "agent_states/orchestrator_state/sessions",
     "debug_logs",
     "discussion_logs",
     "manuscript",
@@ -292,6 +303,46 @@ def decode_workspace_marker(payload: bytes) -> WorkspaceV2Marker:
     return marker
 
 
+def encode_writing_workspace_marker() -> bytes:
+    """Encode the canonical schema-v3 marker with the guarded Git topology."""
+
+    topology = WorkspaceSessionTopology()
+    return _canonical_json({
+        "schema_version": WRITING_WORKSPACE_SCHEMA_VERSION,
+        "session_topology": {
+            "branch_prefix": topology.branch_prefix,
+            "internal_ref_prefix": topology.internal_ref_prefix,
+            "worktree_sibling_suffix": topology.worktree_sibling_suffix,
+        },
+    })
+
+
+def decode_writing_workspace_marker(payload: bytes) -> None:
+    """Require exact schema-v3 marker bytes without reinterpreting a v2 marker."""
+
+    value = _decode_exact_json(payload, label="workspace marker")
+    if isinstance(value, dict) and type(version := value.get("schema_version")) is int:
+        if version != WRITING_WORKSPACE_SCHEMA_VERSION:
+            raise WorkspaceVersionUnsupportedError("The active writing workspace must use schema v3.")
+    if payload != encode_writing_workspace_marker():
+        raise WorkspaceFormatError("workspace marker is not canonical")
+
+
+def workspace_marker_version(payload: bytes) -> int:
+    """Identify only exact supported markers, preserving both frozen encodings."""
+
+    value = _decode_exact_json(payload, label="workspace marker")
+    if type(value) is not dict or type(version := value.get("schema_version")) is not int:
+        raise WorkspaceFormatError("workspace schema version is invalid")
+    if version == WORKSPACE_SCHEMA_VERSION:
+        decode_workspace_marker(payload)
+    elif version == WRITING_WORKSPACE_SCHEMA_VERSION:
+        decode_writing_workspace_marker(payload)
+    else:
+        raise WorkspaceVersionUnsupportedError("The workspace schema version is unsupported.")
+    return version
+
+
 def encode_initialization_journal(
     journal: WorkspaceInitializationJournal,
 ) -> bytes:
@@ -340,6 +391,26 @@ def decode_initialization_journal(payload: bytes) -> WorkspaceInitializationJour
     return journal
 
 
+def encode_writing_initialization_journal(manifest_digest: str) -> bytes:
+    """Encode an exact recovery record for the new v3 initializer."""
+
+    WorkspaceInitializationJournal(manifest_digest)
+    return _canonical_json({
+        "manifest_digest": manifest_digest,
+        "schema_version": WRITING_WORKSPACE_SCHEMA_VERSION,
+        "state": "initializing",
+    })
+
+
+def decode_writing_initialization_journal(payload: bytes) -> str:
+    """Return the exact v3 baseline digest from its canonical recovery record."""
+
+    value = _decode_exact_json(payload, label="workspace initialization journal")
+    if type(value) is not dict or encode_writing_initialization_journal(value.get("manifest_digest")) != payload:
+        raise WorkspaceFormatError("workspace initialization journal is not canonical")
+    return value["manifest_digest"]
+
+
 def canonical_initializer_scaffold() -> tuple[WorkspaceScaffoldEntry, ...]:
     """Return the complete exact initializer manifest selection."""
 
@@ -379,6 +450,32 @@ def canonical_initializer_scaffold() -> tuple[WorkspaceScaffoldEntry, ...]:
     if len(result) != 25:
         raise WorkspaceFormatError("workspace scaffold definition is invalid")
     return result
+
+
+def canonical_writing_initializer_scaffold() -> tuple[WorkspaceScaffoldEntry, ...]:
+    """Return the v3 baseline files needed for user editing and local sessions."""
+
+    entries = {
+        WORKSPACE_MARKER_PATH: encode_writing_workspace_marker(),
+        ".gitignore": b"/agent_states/*\n/debug_logs/*\n/discussion_logs/*\n",
+        "config/system_defaults.json": _canonical_json({
+            "language": DEFAULT_SYSTEM_CONFIG["language"],
+            "persona": DEFAULT_SYSTEM_CONFIG["persona"],
+            "default_backend": "codex",
+        }),
+        "config/agent_configs.json": _canonical_json({agent_id: {} for agent_id in ROSTER}),
+        "config/persona_templates/default_kim_eun_hee.md": DEFAULT_PERSONA.encode(),
+        **{
+            path: b""
+            for path in _GITKEEP_PATHS
+            if not path.startswith("agent_states/") or path.startswith((
+                "agent_states/orchestrator_state/.gitkeep",
+                "agent_states/orchestrator_state/sessions/",
+            ))
+        },
+        **{path: b"" for path in CANONICAL_CORE_DOCUMENT_PATHS},
+    }
+    return tuple(WorkspaceScaffoldEntry(path, entries[path]) for path in sorted(entries))
 
 
 def _canonical_json(value: Any) -> bytes:

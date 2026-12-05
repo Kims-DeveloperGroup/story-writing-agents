@@ -9,7 +9,7 @@ from tests.provider_wire_fixture import ExplicitPhaseScript, CallbackContextView
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.agent_context.accounting import ProviderCallAccounting, ProviderCallState, ProviderUsage, account_provider_payload, canonical_provider_json
 from story_writing_agents.agent_context.manifest import ContextAuthorityKind, ContextManifestEntry, ContextPriority, ContextProvenance, ContextSemanticChannel, ContextSourceKind, ContextSubjectKind
 from story_writing_agents.agent_context.progress import ContextActionProgressEvent

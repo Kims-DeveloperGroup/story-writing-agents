@@ -17,9 +17,9 @@ from story_writing_agents import (
     PLOT_ARCHITECT,
     ROSTER,
     SPECIALIST_IDS,
-    StoryRuntime,
     parse_directive,
 )
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agents import CORE_DOCUMENTS
 from story_writing_agents.config import (
     AgentConfig,

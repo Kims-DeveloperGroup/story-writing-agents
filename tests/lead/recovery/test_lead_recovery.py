@@ -14,7 +14,7 @@ import story_writing_agents.lead_task_transitions as task
 import pickle
 from dataclasses import replace, asdict
 from unittest import mock
-from story_writing_agents import RuntimeSession, StoryRuntime
+from story_writing_agents.orchestrator import RuntimeSession, StoryRuntime
 from story_writing_agents import orchestrator as orchestrator_module
 from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy
 from story_writing_agents.lead_execution import confirmed_step_execution as confirmed_execution

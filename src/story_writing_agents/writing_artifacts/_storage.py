@@ -11,9 +11,10 @@ import stat
 import sys
 import threading
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 from uuid import uuid4
 
 from ..errors import WorkspaceFormatError, WorkspaceSecurityError
@@ -109,9 +110,11 @@ class SecureWorkspaceStorage:
         SecureWorkspaceStorage._native_rename_function()
 
     @staticmethod
-    def _native_rename_function():
-        """Return one supported atomic no-replace rename function and flag."""
+    def _native_rename_function(*, exchange: bool = False):
+        """Return the native function and flag for one atomic name operation."""
 
+        operation = "artifact exchange" if exchange else "no-replace artifact rename"
+        unavailable = f"atomic {operation} unavailable"
         library = ctypes.CDLL(None, use_errno=True)
         if sys.platform == "darwin" and hasattr(library, "renameatx_np"):
             function = library.renameatx_np
@@ -120,9 +123,9 @@ class SecureWorkspaceStorage:
             function = library.renameat2
             flag = 0x00000001  # RENAME_NOREPLACE
         else:
-            raise WorkspaceSecurityError(
-                "atomic no-replace artifact rename unavailable"
-            )
+            raise WorkspaceSecurityError(unavailable)
+        if exchange:
+            flag = 0x00000002  # RENAME_SWAP on macOS and RENAME_EXCHANGE on Linux
         function.argtypes = (
             ctypes.c_int,
             ctypes.c_char_p,
@@ -141,9 +144,7 @@ class SecureWorkspaceStorage:
             getattr(errno, "EOPNOTSUPP", errno.ENOSYS),
         }
         if probe != -1 or probe_error in unsupported_errors:
-            raise WorkspaceSecurityError(
-                "atomic no-replace artifact rename unavailable"
-            )
+            raise WorkspaceSecurityError(unavailable)
         return function, flag
 
     @classmethod
@@ -797,6 +798,53 @@ class SecureWorkspaceStorage:
         self._verify_directory_chain(chain)
         self._verify_lock_identity(directory, name, anchor, ready, descriptor)
 
+    @contextlib.contextmanager
+    def open_manual_custody_log(
+        self, relative: str, *, write: bool
+    ) -> Iterator[BinaryIO | None]:
+        """Open the private append-only custody log under the artifact lease."""
+        self._require_active_lease()
+        parts = self._parts(relative)
+        name = parts[-1]
+        with self._open_root() as root:
+            with self._open_directory(root, parts[:-1], create=write) as (directory, chain):
+                self._require_exact_name(directory, name, directory_entry=False, missing_ok=True)
+                flags = os.O_NOFOLLOW | os.O_NONBLOCK
+                created = False
+                try:
+                    descriptor = os.open(
+                        name, flags | (os.O_RDWR if write else os.O_RDONLY), dir_fd=directory
+                    )
+                except FileNotFoundError:
+                    if not write:
+                        yield None
+                        return
+                    descriptor = os.open(
+                        name, flags | os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600,
+                        dir_fd=directory,
+                    )
+                    created = True
+                with os.fdopen(descriptor, "r+b" if write else "rb") as stream:
+                    self._verify_manual_custody_log(directory, name, stream.fileno())
+                    if created:
+                        self._fsync_directory_ancestry(directory, chain)
+                    yield stream
+                    self._require_active_lease()
+                    self._verify_directory_chain(chain)
+                    self._verify_manual_custody_log(directory, name, stream.fileno())
+
+    @staticmethod
+    def _verify_manual_custody_log(directory: int, name: str, descriptor: int) -> None:
+        SecureWorkspaceStorage._require_exact_name(directory, name, directory_entry=False)
+        named = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(named.st_mode) or named.st_nlink != 1
+            or named.st_mode & 0o077 or named.st_uid != os.getuid()
+            or SecureWorkspaceStorage._identity(named) != SecureWorkspaceStorage._identity(opened)
+        ):
+            raise ArtifactEntrySecurityError("manual document custody changed")
+
     def publish_bytes(
         self,
         relative: str,
@@ -806,9 +854,12 @@ class SecureWorkspaceStorage:
         expected_exists: bool,
         create_only: bool,
         staging_directory: str | None = None,
+        before_create: Callable[[SecureFileSnapshot], None] | None = None,
     ) -> None:
         if type(content) is not bytes:
             raise TypeError("artifact content must be bytes")
+        if before_create is not None and (not create_only or expected_exists):
+            raise ValueError("a creation receipt requires create-only publication")
         self._require_active_lease()
         parts = self._parts(relative)
         staging_parts = (
@@ -833,6 +884,7 @@ class SecureWorkspaceStorage:
                         stage_directory=stage_directory,
                         stage_chain=stage_chain,
                         root_descriptor=root,
+                        before_create=before_create,
                     )
 
     def _publish_bytes_locked(
@@ -849,6 +901,7 @@ class SecureWorkspaceStorage:
         stage_directory: int,
         stage_chain: tuple[tuple[int, str, int, tuple[int, int]], ...],
         root_descriptor: int,
+        before_create: Callable[[SecureFileSnapshot], None] | None,
     ) -> None:
         self._require_active_lease()
         self._verify_directory_chain(target_chain)
@@ -918,6 +971,23 @@ class SecureWorkspaceStorage:
                 raise ArtifactEntrySecurityError(
                     "artifact changed before publication"
                 )
+            if before_create is not None:
+                staged_snapshot = self._read_file_snapshot(
+                    stage_directory, temporary, max_bytes=len(content)
+                )
+                if (
+                    staged_snapshot.identity != SecureWorkspaceStorage._identity(staged)
+                    or staged_snapshot.content != content
+                ):
+                    raise ArtifactEntrySecurityError("staged document changed before creation")
+                before_create(staged_snapshot)
+                self._require_active_lease()
+                self._verify_directory_chain(target_chain)
+                self._verify_directory_chain(stage_chain)
+                if self._read_file_snapshot(
+                    stage_directory, temporary, max_bytes=len(content)
+                ) != staged_snapshot:
+                    raise ArtifactEntrySecurityError("staged document changed before creation")
 
             if expected_exists:
                 assert current_identity is not None
@@ -1007,6 +1077,7 @@ class SecureWorkspaceStorage:
         retirement_directory: int,
         *,
         suffix: str,
+        before_move: Callable[[str], None] | None = None,
     ) -> tuple[str, tuple[int, int]]:
         """Move one name to an exclusive non-authoritative retirement name."""
 
@@ -1018,6 +1089,8 @@ class SecureWorkspaceStorage:
                     source,
                     directory_entry=False,
                 )
+                if before_move is not None:
+                    before_move(destination)
                 cls._rename_noreplace(
                     source_directory,
                     source,
@@ -1025,6 +1098,8 @@ class SecureWorkspaceStorage:
                     destination,
                 )
             except FileExistsError:
+                if before_move is not None:
+                    raise
                 continue
             moved = os.stat(
                 destination,
@@ -1117,6 +1192,209 @@ class SecureWorkspaceStorage:
                 held_identity,
             )
 
+    @classmethod
+    def _rename_exchange(
+        cls,
+        stage_directory: int,
+        temporary: str,
+        directory: int,
+        name: str,
+    ) -> None:
+        function, flag = cls._native_rename_function(exchange=True)
+        ctypes.set_errno(0)
+        result = function(
+            stage_directory,
+            os.fsencode(temporary),
+            directory,
+            os.fsencode(name),
+            flag,
+        )
+        if result != 0:
+            error_number = ctypes.get_errno()
+            raise ArtifactEntrySecurityError(
+                "cannot atomically exchange the saved document"
+            ) from OSError(error_number, os.strerror(error_number))
+
+    def replace_manual_document(
+        self,
+        relative: str,
+        content: bytes,
+        *,
+        expected_sha256: str,
+        staging_directory: str,
+        max_bytes: int,
+        before_exchange: Callable[[SecureFileSnapshot, SecureFileSnapshot], None] | None = None,
+    ) -> None:
+        """Replace an exact saved revision with no gap at its canonical name."""
+        self._require_active_lease()
+        parts = self._parts(relative)
+        with (
+            self._open_root() as root,
+            self._open_directory(root, parts[:-1], create=False) as (directory, chain),
+            self._open_directory(
+                root, self._parts(staging_directory), create=True
+            ) as (stage_directory, stage_chain),
+        ):
+            canonical = directory, parts[-1]
+            staging = stage_directory, f".artifacts-{uuid4().hex}.swap"
+            original = self._read_file_snapshot(*canonical, max_bytes=max_bytes)
+            if hashlib.sha256(original.content).hexdigest() != expected_sha256:
+                raise FileNotFoundError("the saved document revision changed")
+            staged = self._stage_manual_replacement(
+                *staging, content, max_bytes=max_bytes
+            )
+
+            def verify_exchange(
+                saved: SecureFileSnapshot, retained: SecureFileSnapshot
+            ) -> None:
+                self._require_active_lease()
+                self._verify_directory_chain(chain)
+                self._verify_directory_chain(stage_chain)
+                self._require_same_renamed_document(
+                    saved, self._read_file_snapshot(*canonical, max_bytes=max_bytes)
+                )
+                self._require_same_renamed_document(
+                    retained, self._read_file_snapshot(*staging, max_bytes=max_bytes)
+                )
+
+            self._fsync_directory_ancestry(stage_directory, stage_chain)
+            self._require_active_lease()
+            self._verify_directory_chain(chain)
+            self._verify_directory_chain(stage_chain)
+            if before_exchange is not None:
+                before_exchange(original, staged)
+                self._require_active_lease()
+                self._verify_directory_chain(chain)
+                self._verify_directory_chain(stage_chain)
+            if self._read_file_snapshot(*canonical, max_bytes=max_bytes) != original:
+                raise FileNotFoundError("the saved document revision changed")
+            if self._read_file_snapshot(*staging, max_bytes=max_bytes) != staged:
+                raise ArtifactEntrySecurityError("the staged document revision changed")
+            self._rename_exchange(*staging, *canonical)
+            try:
+                self._fsync_directory_ancestry(directory, chain)
+                self._fsync_directory_ancestry(stage_directory, stage_chain)
+                verify_exchange(staged, original)
+            except BaseException as failure:
+                try:
+                    verify_exchange(staged, original)
+                    self._rename_exchange(*staging, *canonical)
+                    self._fsync_directory_ancestry(directory, chain)
+                    self._fsync_directory_ancestry(stage_directory, stage_chain)
+                    verify_exchange(original, staged)
+                except BaseException as rollback_failure:
+                    failure.add_note(
+                        f"manual Save recovery: {type(rollback_failure).__name__}"
+                    )
+                # A missing name after the exchange is an uncertain outcome.
+                if isinstance(failure, FileNotFoundError):
+                    raise ArtifactEntrySecurityError(
+                        "cannot verify the saved document"
+                    ) from failure
+                raise
+
+    def _stage_manual_replacement(
+        self, directory: int, name: str, content: bytes, *, max_bytes: int
+    ) -> SecureFileSnapshot:
+        descriptor = os.open(
+            name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            identity = SecureWorkspaceStorage._identity(os.fstat(stream.fileno()))
+            staged = self._read_file_snapshot(directory, name, max_bytes=max_bytes)
+            if staged != SecureFileSnapshot(identity, content):
+                raise ArtifactEntrySecurityError("the staged document revision changed")
+            return staged
+
+    def rename_document(
+        self,
+        source: str,
+        destination: str,
+        *,
+        expected_sha256: str,
+        max_bytes: int,
+        before_move: Callable[[SecureFileSnapshot], None] | None = None,
+    ) -> None:
+        """Move one exact file atomically without replacing another filesystem name."""
+        self._require_active_lease()
+        source_parts = self._parts(source)
+        destination_parts = self._parts(destination)
+        source_name, destination_name = source_parts[-1], destination_parts[-1]
+        with self._open_root() as root:
+            with self._open_directory(root, source_parts[:-1], create=False) as original:
+                source_directory, source_chain = original
+                snapshot = self._read_file_snapshot(source_directory, source_name, max_bytes=max_bytes)
+                if hashlib.sha256(snapshot.content).hexdigest() != expected_sha256:
+                    raise FileNotFoundError("the saved source revision changed")
+                with self._open_directory(root, destination_parts[:-1], create=True) as target:
+                    destination_directory, destination_chain = target
+                    self._require_exact_name(
+                        destination_directory, destination_name, directory_entry=False, missing_ok=True,
+                    )
+                    self._require_active_lease()
+                    self._verify_directory_chain(source_chain)
+                    self._verify_directory_chain(destination_chain)
+                    if before_move is not None:
+                        before_move(snapshot)
+                        self._require_active_lease()
+                        self._verify_directory_chain(source_chain)
+                        self._verify_directory_chain(destination_chain)
+                    self._require_exact_name(source_directory, source_name, directory_entry=False)
+                    before = os.stat(source_name, dir_fd=source_directory, follow_symlinks=False)
+                    if (
+                        not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                        or SecureWorkspaceStorage._identity(before) != snapshot.identity
+                    ):
+                        raise FileNotFoundError("the saved source revision changed")
+                    self._rename_noreplace(
+                        source_directory, source_name, destination_directory, destination_name,
+                    )
+                    try:
+                        persisted = self._read_file_snapshot(destination_directory, destination_name, max_bytes=max_bytes)
+                        self._require_same_renamed_document(snapshot, persisted)
+                        self._fsync_directory_ancestry(source_directory, source_chain)
+                        self._fsync_directory_ancestry(destination_directory, destination_chain)
+                        self._verify_directory_chain(source_chain)
+                        self._verify_directory_chain(destination_chain)
+                        self._require_active_lease()
+                    except BaseException as failure:
+                        try:
+                            self._verify_directory_chain(source_chain)
+                            self._verify_directory_chain(destination_chain)
+                            retained = self._read_file_snapshot(destination_directory, destination_name, max_bytes=max_bytes)
+                            self._require_same_renamed_document(snapshot, retained)
+                            self._require_exact_name(
+                                source_directory, source_name, directory_entry=False, missing_ok=True,
+                            )
+                            self._rename_noreplace(
+                                destination_directory, destination_name, source_directory, source_name,
+                            )
+                            self._fsync_directory_ancestry(source_directory, source_chain)
+                            self._fsync_directory_ancestry(destination_directory, destination_chain)
+                        except BaseException as rollback_failure:
+                            failure.add_note(f"manual manuscript rename rollback failed: {type(rollback_failure).__name__}")
+                        if isinstance(failure, FileNotFoundError):
+                            raise ArtifactEntrySecurityError("cannot verify the manuscript rename") from failure
+                        raise
+
+    @staticmethod
+    def _require_same_renamed_document(
+        original: SecureFileSnapshot,
+        moved: SecureFileSnapshot,
+    ) -> None:
+        if (
+            original.identity.device_id != moved.identity.device_id
+            or original.identity.inode != moved.identity.inode
+            or original.content != moved.content
+        ):
+            raise ArtifactEntrySecurityError("the manuscript changed during its rename")
+
     def unlink(
         self,
         relative: str,
@@ -1124,6 +1402,7 @@ class SecureWorkspaceStorage:
         expected_sha256: str,
         retirement_directory: str,
         missing_ok: bool = False,
+        before_retire: Callable[[SecureFileSnapshot, str], None] | None = None,
     ) -> None:
         self._require_active_lease()
         parts = self._parts(relative)
@@ -1166,11 +1445,31 @@ class SecureWorkspaceStorage:
                         self._require_active_lease()
                         self._verify_directory_chain(chain)
                         self._verify_directory_chain(retired_chain)
+
+                        def record_retirement(name: str) -> None:
+                            assert before_retire is not None
+                            original = SecureFileSnapshot(
+                                SecureWorkspaceStorage._identity(named), content
+                            )
+                            if self._read_file_snapshot(
+                                directory, parts[-1], max_bytes=len(content)
+                            ) != original:
+                                raise ArtifactEntrySecurityError("document changed before deletion")
+                            before_retire(original, f"{retirement_directory}/{name}")
+                            self._require_active_lease()
+                            self._verify_directory_chain(chain)
+                            self._verify_directory_chain(retired_chain)
+                            if self._read_file_snapshot(
+                                directory, parts[-1], max_bytes=len(content)
+                            ) != original:
+                                raise ArtifactEntrySecurityError("document changed before deletion")
+
                         retired, retired_identity = self._move_to_retirement(
                             directory,
                             parts[-1],
                             retired_directory,
                             suffix="completed",
+                            before_move=record_retirement if before_retire is not None else None,
                         )
                         if retired_identity != expected_identity:
                             self._restore_retired_name(

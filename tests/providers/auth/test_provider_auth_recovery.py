@@ -20,7 +20,9 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from types import CoroutineType, GeneratorType
 from unittest import mock
-from story_writing_agents import AgentBackend, StoryRuntime, provider_context_thread_store
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import provider_context_thread_store
 from story_writing_agents import orchestrator as orchestrator_module
 from story_writing_agents.agent_context import ProviderCallState, canonical_provider_json
 from story_writing_agents.agent_context.manifest import ContextScope, ContextSubjectKind

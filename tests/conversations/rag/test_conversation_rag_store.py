@@ -988,7 +988,7 @@ class ConversationRagStoreTests(
             f"""
             import sys
             sys.path.insert(0, {str(_REPOSITORY_ROOT / "src")!r})
-            from story_writing_agents import Workspace
+            from story_writing_agents.workspace import Workspace
             from story_writing_agents import conversation_rag as rag
             from story_writing_agents.conversation_rag_local import LocalConversationRagEmbedder
             from story_writing_agents.conversation_rag_store import CONVERSATION_RAG_STORE_SCHEMA_ID, ConversationRagGenerationStore

@@ -13,7 +13,7 @@ import story_writing_agents
 import story_writing_agents.git as git_facade
 import story_writing_agents.workspace as workspace_facade
 import story_writing_agents.writing_artifacts as artifact_facade
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.errors import WorkspaceFormatError
 from story_writing_agents.git.session_contracts import GitSessionResourceState
 from story_writing_agents.workspace import initialization as initialization_module
@@ -56,7 +56,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 self.assertEqual(str(inspect.signature(operation)), signature)
                 self.assertFalse(hasattr(workspace_facade, operation.__name__))
                 self.assertFalse(hasattr(story_writing_agents, operation.__name__))
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
         self.assertEqual(len(git_facade.__all__), 24)
         self.assertEqual(len(workspace_facade.__all__), 3)
         for name in (
@@ -120,6 +120,124 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             GitSessionResourceState.READY,
         )
 
+        from story_writing_agents import writing_commands as writing
+        from story_writing_agents.writing_document_host import (
+            load_session_writing_document,
+            open_session_writing_documents,
+        )
+
+        with (
+            mock.patch.dict(os.environ, self.session_environment(), clear=True),
+            mock.patch("story_writing_agents.provider_process.run_process") as provider,
+        ):
+            snapshot = self.repository_snapshot(root)
+            binding = compose_session_artifact_binding(root, ready.identity.session_id)
+            editor = open_session_writing_documents(binding)
+            self.addCleanup(editor.close)
+
+            def ignored(result):
+                self.assertIs(result.status, writing.CommandStatus.AWAITING_DECISION)
+                assert result.pending_id is not None
+                decision = writing.CommandDecision(result.pending_id, writing.DecisionChoice.IGNORE)
+                return decision, editor.decide(decision)
+
+            index_before = self.run_git(session.root, "ls-files", "--stage", "-z").stdout
+            path = "manuscript/part-01/manual.md"
+            saved_path = session.root / path
+            result = editor.submit(writing.CreateManuscript(path))
+            if result.status is writing.CommandStatus.AWAITING_DECISION:
+                _, result = ignored(result)
+            self.assertIs(result.status, writing.CommandStatus.COMPLETED)
+            readiness_warnings = result.warnings
+            self.assertFalse(saved_path.exists())
+            self.assertIsNone(load_session_writing_document(binding, path).sha256)
+
+            buffer = "First line\r\n둘째 줄\rLast line"
+            self.assertIs(
+                editor.submit(writing.SaveDocument(path, None, buffer)).status,
+                writing.CommandStatus.COMPLETED,
+            )
+            self.assertEqual(saved_path.read_bytes(), buffer.encode("utf-8"))
+            opened = load_session_writing_document(binding, path)
+            self.assertEqual(opened.text, buffer)
+            assert opened.sha256 is not None
+
+            from asyncio import Runner
+
+            from story_writing_agents.writing_editor_session import open_writing_editor
+
+            terminal = mock.Mock()
+            with Runner() as runner, mock.patch(
+                "story_writing_agents.writing_editor_session.WritingEditor.open",
+            ) as open_view:
+                connected_editor = open_writing_editor(
+                    terminal, binding, writing.OpenDocument(writing.AuthoringTarget.MANUSCRIPT, path), {},
+                    runner=runner, codex_executable=None, language_by_agent={}, timeout_seconds=1,
+                )
+            open_view.assert_called_once_with(terminal)
+            self.assertIn(path, tuple(source.path for source in connected_editor.session.available_sources))
+
+            occupied = "manuscript/part-01/occupied.md"
+            self.assertIs(editor.submit(writing.CreateManuscript(occupied)).status, writing.CommandStatus.COMPLETED)
+            self.assertFalse((session.root / occupied).exists())
+            (session.root / occupied).write_bytes(b"external first save")
+            saved_path.write_bytes(b"external revision")
+            for save, content in (
+                (writing.SaveDocument(occupied, None, buffer), b"external first save"),
+                (writing.SaveDocument(path, opened.sha256, buffer), b"external revision"),
+            ):
+                self.assertIs(editor.submit(save).status, writing.CommandStatus.STALE)
+                self.assertEqual((session.root / save.path).read_bytes(), content)
+
+            unrelated_document = "manuscript/part-01/unrelated-link.md"
+            escaping_link = "[Existing link](../../../outside.md)"
+            self.assertIs(
+                editor.submit(writing.SaveDocument(unrelated_document, None, escaping_link)).status,
+                writing.CommandStatus.COMPLETED,
+            )
+            current = load_session_writing_document(binding, path)
+            assert current.sha256 is not None
+            destination = "manuscript/part-02/renamed.md"
+            link = "manuscript/part-01/link.md"
+            (session.root / link).write_bytes(b"Notes\r\n[Draft](manual.md)")
+            rename = writing.RenameManuscript(path, destination, current.sha256)
+            pending = editor.submit(rename)
+            broken = tuple(warning for warning in pending.warnings if warning.code is writing.WarningCode.BROKEN_REFERENCE)
+            self.assertEqual(tuple(warning for warning in pending.warnings if warning not in broken), readiness_warnings)
+            self.assertEqual(
+                tuple((warning.code, warning.path, warning.line, warning.related_path) for warning in broken),
+                ((writing.WarningCode.BROKEN_REFERENCE, link, 2, path),),
+            )
+            self.assertTrue(saved_path.exists())
+            self.assertFalse((session.root / destination).exists())
+
+            updated_link = b"Changed notes\r\n[Draft](manual.md)"
+            (session.root / link).write_bytes(updated_link)
+            _, stale = ignored(pending)
+            self.assertIs(stale.status, writing.CommandStatus.STALE)
+            self.assertTrue(saved_path.exists())
+            decision, renamed = ignored(editor.submit(rename))
+            self.assertIs(renamed.status, writing.CommandStatus.COMPLETED)
+            self.assertIs(editor.decide(decision).status, writing.CommandStatus.STALE)
+            self.assertFalse(saved_path.exists())
+            self.assertEqual((session.root / destination).read_bytes(), b"external revision")
+            self.assertEqual((session.root / link).read_bytes(), updated_link)
+            self.assertIs(
+                editor.submit(writing.DeleteManuscript(destination, current.sha256, confirmed=True)).status,
+                writing.CommandStatus.COMPLETED,
+            )
+            self.assertFalse((session.root / destination).exists())
+            self.assertEqual((session.root / unrelated_document).read_bytes(), escaping_link.encode("utf-8"))
+            self.assertEqual(self.run_git(session.root, "ls-files", "--stage", "-z").stdout, index_before)
+            self.assertEqual(
+                self.run_git(session.root, "rev-parse", "HEAD").stdout.decode("ascii").strip(),
+                ready.current_branch_tip,
+            )
+            self.assertEqual(self.repository_snapshot(root), snapshot)
+            provider.assert_not_called()
+
+        self._exercise_selected_manual_commit()
+
         unrelated = self.test_root / "unrelated"
         self.run_git(
             root,
@@ -133,6 +251,108 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
         with self.assertRaises(WorkspaceFormatError):
             Workspace(unrelated)
         self.assertEqual(self.repository_snapshot(root), before)
+
+    def _exercise_selected_manual_commit(self) -> None:
+        from story_writing_agents import writing_commands as writing
+        from story_writing_agents.writing_artifacts.repository import ManualDocumentConflict
+        from story_writing_agents.writing_commit_host import WritingCommitHost
+        from story_writing_agents.writing_document_host import load_session_writing_document, open_session_writing_documents
+
+        root = self.initialize_workspace("manual-selected")
+        directory = "manuscript/part-01"
+        original, middle, final, link, raw = (f"{directory}/{name}.md" for name in ("original", "middle", "final", "link", "raw"))
+        before_link = b"[Opening](original.md)\r\n"
+        after_link = "[Opening](final.md)\r\n"
+        final_text = "Final saved chapter\r\n둘째 줄"
+        message = "Commit only the selected manuscript revision"
+        status = writing.CommandStatus
+        with (
+            mock.patch.dict(os.environ, self.session_environment(), clear=True),
+            mock.patch("story_writing_agents.provider_process.run_process") as provider,
+        ):
+            ready = provision_session_resources(root, "novel")
+            worktree = ready.identity.worktree_root
+            self.configure_identity(worktree)
+            self.commit_fixture_files(worktree, {original: b"Original\n", link: before_link}, "Track opening and link")
+            binding = compose_session_artifact_binding(root, ready.identity.session_id)
+            editor = open_session_writing_documents(binding)
+            self.addCleanup(editor.close)
+
+            def saved_revision(path):
+                revision = load_session_writing_document(binding, path).sha256
+                assert revision is not None
+                return revision
+
+            def file_action(command):
+                result = editor.submit(command)
+                if result.status is status.AWAITING_DECISION:
+                    assert result.pending_id is not None
+                    result = editor.decide(writing.CommandDecision(result.pending_id, writing.DecisionChoice.IGNORE))
+                self.assertIs(result.status, status.COMPLETED, result)
+
+            def git(*arguments):
+                return self.run_git(worktree, *arguments).stdout
+
+            refs = ("rev-parse", "HEAD", ready.identity.internal_ref)
+            main_before = self.run_git(root, *refs).stdout
+            file_action(writing.SaveDocument(original, saved_revision(original), "User revision\r\n"))
+            file_action(writing.RenameManuscript(original, middle, saved_revision(original)))
+            file_action(writing.RenameManuscript(middle, final, saved_revision(middle)))
+            file_action(writing.SaveDocument(final, saved_revision(final), final_text))
+            file_action(writing.SaveDocument(link, saved_revision(link), after_link))
+            (worktree / raw).write_bytes(b"External unselected bytes\r\n")
+
+            commit = WritingCommitHost(binding)
+            self.addCleanup(commit.close)
+            selected = tuple(sorted((original, final)))
+            candidates = {candidate.path: candidate for candidate in commit.candidates()}
+            self.assertEqual(set(candidates), {*selected, link})
+            self.assertEqual(candidates[original].rename_group, selected)
+            self.assertEqual(candidates[final].rename_group, selected)
+            with self.assertRaises(ManualDocumentConflict):
+                commit.prepare((raw,), message)
+
+            head = git("rev-parse", "HEAD")
+            index = git("ls-files", "--stage", "-z")
+            paired = commit.prepare((final,), message)
+            preview = commit.prepare(selected, message)
+            self.assertEqual((paired.paths, paired.predicted_tree), (preview.paths, preview.predicted_tree))
+            self.assertIs(commit.confirm(paired.preview_id).status, status.STALE)
+            self.assertEqual(preview.base_head.encode("ascii"), head.strip())
+            self.assertEqual(preview.message, message)
+            self.assertEqual(tuple(path.path for path in preview.paths), selected)
+            self.assertEqual(preview.projected_documents[final], final_text.encode("utf-8"))
+            self.assertEqual(preview.projected_documents[link], before_link)
+            self.assertNotIn(original, preview.projected_documents)
+            self.assertNotIn(middle, preview.projected_documents)
+            premature = writing.CommandDecision(preview.preview_id, writing.DecisionChoice.IGNORE)
+            self.assertIs(commit.decide(premature).status, status.STALE)
+
+            pending = commit.confirm(preview.preview_id)
+            self.assertIs(pending.status, status.AWAITING_DECISION, pending)
+            assert pending.pending_id is not None
+            self.assertEqual(
+                tuple((warning.path, warning.line, warning.related_path) for warning in pending.warnings
+                      if warning.code is writing.WarningCode.BROKEN_REFERENCE),
+                ((link, 1, original),),
+            )
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            ignore = writing.CommandDecision(pending.pending_id, writing.DecisionChoice.IGNORE)
+            committed = commit.decide(ignore)
+            self.assertIs(committed.status, status.COMPLETED, committed)
+            self.assertIs(commit.confirm(preview.preview_id).status, status.STALE)
+            self.assertIs(commit.decide(ignore).status, status.STALE)
+            self.assertEqual(git("rev-parse", "HEAD^"), head)
+            self.assertEqual(git("rev-parse", "HEAD^{tree}").strip().decode("ascii"), preview.predicted_tree)
+            self.assertEqual(git("write-tree"), git("rev-parse", "HEAD^{tree}"))
+            self.assertEqual(git("diff", "--cached", "--binary"), b"")
+            self.assertEqual(git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "HEAD").decode().splitlines(), list(selected))
+            self.assertEqual(git("show", f"HEAD:{final}"), final_text.encode("utf-8"))
+            self.assertEqual((worktree / link).read_bytes(), after_link.encode("utf-8"))
+            self.assertEqual((worktree / raw).read_bytes(), b"External unselected bytes\r\n")
+            self.assertEqual(tuple(path.path for path in commit.candidates()), (link,))
+            self.assertEqual(self.run_git(root, *refs).stdout, main_before)
+            provider.assert_not_called()
 
     def test_session_workspace_treats_unknown_provider_tree_as_opaque(
         self,

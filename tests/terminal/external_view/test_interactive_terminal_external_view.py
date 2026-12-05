@@ -122,6 +122,11 @@ class ExternalViewContractTests(unittest.TestCase):
         operation.assert_not_called()
         self.assertEqual(writes, [])
 
+        with self.assertRaises(ExternalViewUnavailableError):
+            InteractiveExternalViewer(terminal).open(operation, editor_keys=True)
+        operation.assert_not_called()
+        self.assertEqual(writes, [])
+
     def test_viewer_and_callback_opener_reject_non_boolean_transient_flag(self) -> None:
         writes: list[str] = []
         read_line = mock.Mock(return_value="q")
@@ -323,6 +328,64 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         with mock.patch.object(driver_module._select, "select", side_effect=[((7,), (), ()), ((), (), ()), ((7,), (), ())]):
             driver.open_external_view(lambda host: events.extend((host.read_event(), host.read_event())))
         self.assertEqual(events, ["key\tescape", "text\tq"])
+
+        from story_writing_agents.interactive_terminal.selected_commit_view import SelectedCommitView
+
+        terminal = InteractiveTerminal(mock.Mock(), mock.Mock())
+        view = mock.Mock(spec=ExternalViewerHost)
+        view.terminal_size.return_value = (38, 8)
+        first, last = "Warning line 01", "Warning line 11"
+        warnings = "\n".join(f"Warning line {line:02d}" for line in range(1, 12))
+        steps = (
+            ("text\ti", "Resize", False, 8),
+            ("text\ti", "Resize", False, 12),
+            ("text\ti", first, False, 12),
+            ("key\tpage_down", first, False, 12),
+            ("key\tenter", last, True, 12),
+            ("text\ti", last, True, 8),
+            ("text\ti", "Resize", False, 12),
+            ("text\ti", first, False, 12),
+            ("key\tpage_down", first, False, 12),
+            ("text\ti", last, True, 12),
+        )
+        route = iter(steps)
+
+        def next_event():
+            event, visible, can_ignore, rows = next(route)
+            frame = view.present.call_args.args[0]
+            self.assertIn(visible, frame)
+            self.assertEqual("I Ignore" in frame, can_ignore)
+            view.terminal_size.return_value = (38, rows)
+            return event
+
+        view.read_event.side_effect = next_event
+        with mock.patch.object(
+            terminal, "_external_view_open", side_effect=lambda operation, **_options: operation(view)
+        ) as opener:
+            self.assertTrue(SelectedCommitView(terminal).confirm("Review warnings", warnings, "Ignore", "i"))
+        self.assertEqual(opener.call_args.kwargs, {"transient_only": True})
+        self.assertEqual(view.read_event.call_count, len(steps))
+
+        for editor_keys, expected in (
+            (False, ("unknown_escape", "unknown_escape", "unknown")),
+            (True, ("f2", "f2", "tab")),
+        ):
+            driver, _input, output, fallback, _termios = _raw_driver("\x1bOQ\x1b[12~\tq")
+            joined = "👩\u200d💻"
+            events = []
+
+            def operation(host):
+                if editor_keys:
+                    host.present(joined)
+                else:
+                    with self.assertRaises(ValueError):
+                        host.present(joined)
+                events.extend(host.read_event() for _ in range(4))
+
+            driver.open_external_view(operation, editor_keys=editor_keys)
+            self.assertEqual(events, [*("key\t" + key for key in expected), "text\tq"])
+            self.assertEqual(joined in "".join(output.records), editor_keys)
+            fallback.assert_not_called()
 
     def test_escape_partial_utf8_deadline_stops_byte_reads_and_restores_terminal(self) -> None:
         driver, input_stream, output, fallback, termios = _raw_driver("€J")

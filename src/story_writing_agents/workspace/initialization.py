@@ -1,10 +1,12 @@
-"""Descriptor-bound schema-v2 workspace initialization and readiness."""
+"""Descriptor-bound exact workspace initialization and readiness."""
 
 from __future__ import annotations
 
 import errno
 import os
 import stat
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import story_writing_agents.workspace.schema as schema
@@ -75,7 +77,39 @@ from .root_filesystem import (
 )
 
 
-def inspect_workspace_root(root: Path) -> WorkspaceRootInspection:
+@dataclass(frozen=True, slots=True)
+class WorkspaceInitializationLayout:
+    directories: tuple[str, ...]
+    journal_path: str
+    scaffold: Callable[[], tuple[WorkspaceScaffoldEntry, ...]]
+    validate_marker: Callable[[bytes], object]
+    encode_journal: Callable[[str], bytes]
+    decode_journal_digest: Callable[[bytes], str]
+    accept_legacy_runtime_directories: bool = False
+
+
+_V2_LAYOUT = WorkspaceInitializationLayout(
+    WORKSPACE_DIRECTORIES,
+    WORKSPACE_INITIALIZATION_JOURNAL_PATH,
+    lambda: schema.canonical_initializer_scaffold(),
+    decode_workspace_marker,
+    lambda digest: encode_initialization_journal(WorkspaceInitializationJournal(digest)),
+    lambda payload: decode_initialization_journal(payload).manifest_digest,
+    accept_legacy_runtime_directories=True,
+)
+WRITING_WORKSPACE_LAYOUT = WorkspaceInitializationLayout(
+    schema.WRITING_WORKSPACE_DIRECTORIES,
+    schema.WRITING_WORKSPACE_INITIALIZATION_JOURNAL_PATH,
+    schema.canonical_writing_initializer_scaffold,
+    schema.decode_writing_workspace_marker,
+    schema.encode_writing_initialization_journal,
+    schema.decode_writing_initialization_journal,
+)
+
+
+def inspect_workspace_root(
+    root: Path, *, layout: WorkspaceInitializationLayout = _V2_LAYOUT
+) -> WorkspaceRootInspection:
     """Classify one explicit root without mutation and validate recognized state."""
 
     root = require_lexical_root(root)
@@ -92,9 +126,9 @@ def inspect_workspace_root(root: Path) -> WorkspaceRootInspection:
     try:
         if _relative_entry_exists(
             descriptor,
-            WORKSPACE_INITIALIZATION_JOURNAL_PATH,
+            layout.journal_path,
         ):
-            _validate_initializing_root(descriptor)
+            _validate_initializing_root(descriptor, layout=layout)
             return WorkspaceRootInspection(
                 WorkspaceRootState.INITIALIZING,
                 identity,
@@ -104,6 +138,7 @@ def inspect_workspace_root(root: Path) -> WorkspaceRootInspection:
                 descriptor,
                 root,
                 journal_present=False,
+                layout=layout,
             )
             return WorkspaceRootInspection(
                 WorkspaceRootState.READY,
@@ -121,7 +156,7 @@ def inspect_workspace_root(root: Path) -> WorkspaceRootInspection:
                 "are unsupported, so create a new workspace"
             )
         raise WorkspaceFormatError(
-            "workspace is not an exact v2 workspace; create a new workspace"
+            "workspace is not an exact initialized workspace; create a new workspace"
         )
     finally:
         os.close(descriptor)
@@ -130,8 +165,10 @@ def inspect_workspace_root(root: Path) -> WorkspaceRootInspection:
 def initialize_workspace_root(
     root: Path,
     inspection: WorkspaceRootInspection,
+    *,
+    layout: WorkspaceInitializationLayout = _V2_LAYOUT,
 ) -> WorkspaceRootInspection:
-    """Converge one absent, empty, or journal-backed root to exact ready v2."""
+    """Converge one absent, empty, or journal-backed root to exact ready state."""
 
     root = require_lexical_root(root)
     if type(inspection) is not WorkspaceRootInspection:
@@ -147,7 +184,7 @@ def initialize_workspace_root(
     except TypeError:
         raise TypeError("inspection must be a valid WorkspaceRootInspection") from None
     if inspection.state is WorkspaceRootState.READY:
-        identity = require_ready_workspace_root(root, inspection.identity)
+        identity = require_ready_workspace_root(root, inspection.identity, layout=layout)
         role, session_id, main_root = workspace_root_role(root)
         return WorkspaceRootInspection(
             WorkspaceRootState.READY,
@@ -172,9 +209,8 @@ def initialize_workspace_root(
                 root,
                 {GitTopologyKind.ABSENT, GitTopologyKind.STANDALONE},
             )
-        scaffold = schema.canonical_initializer_scaffold()
+        scaffold = layout.scaffold()
         manifest = baseline_manifest(scaffold)
-        journal = WorkspaceInitializationJournal(manifest.manifest_digest)
         if inspection.state in {WorkspaceRootState.MISSING, WorkspaceRootState.EMPTY}:
             if _root_names(descriptor):
                 raise WorkspaceFormatError(
@@ -182,13 +218,16 @@ def initialize_workspace_root(
                 )
             write_create_only(
                 descriptor,
-                WORKSPACE_INITIALIZATION_JOURNAL_PATH,
-                encode_initialization_journal(journal),
+                layout.journal_path,
+                layout.encode_journal(manifest.manifest_digest),
             )
         else:
-            _validate_initializing_root(descriptor, expected_manifest=manifest)
-        _install_missing_scaffold(descriptor, scaffold)
-        _validate_initializing_root(descriptor, expected_manifest=manifest)
+            _validate_initializing_root(descriptor, layout=layout, expected_manifest=manifest)
+        if layout is _V2_LAYOUT:
+            _install_missing_scaffold(descriptor, scaffold)
+        else:
+            _install_missing_scaffold(descriptor, scaffold, layout)
+        _validate_initializing_root(descriptor, layout=layout, expected_manifest=manifest)
         verify_named_identity(root, descriptor, identity)
         adapter = GitRepositoryAdapter(root)
         git_failure: WorkspaceFormatError | ConfigurationError | None = None
@@ -200,10 +239,10 @@ def initialize_workspace_root(
             raise git_failure
         if completed.state is not GitRepositoryState.BASELINE_COMMITTED:
             raise WorkspaceFormatError("workspace Git baseline requires recovery")
-        _verify_ready(descriptor, root, journal_present=True, manifest=manifest)
-        os.unlink(WORKSPACE_INITIALIZATION_JOURNAL_PATH, dir_fd=descriptor)
+        _verify_ready(descriptor, root, journal_present=True, layout=layout, manifest=manifest)
+        os.unlink(layout.journal_path, dir_fd=descriptor)
         os.fsync(descriptor)
-        _verify_ready(descriptor, root, journal_present=False, manifest=manifest)
+        _verify_ready(descriptor, root, journal_present=False, layout=layout, manifest=manifest)
         verify_named_identity(root, descriptor, identity)
         return WorkspaceRootInspection(
             WorkspaceRootState.READY,
@@ -219,8 +258,10 @@ def initialize_workspace_root(
 def require_ready_workspace_root(
     root: Path,
     expected_identity: tuple[int, int] | None,
+    *,
+    layout: WorkspaceInitializationLayout = _V2_LAYOUT,
 ) -> tuple[int, int]:
-    """Require exact clean ready-v2 state without mutation."""
+    """Require exact ready state without mutation."""
 
     root = require_lexical_root(root)
     if not valid_identity(expected_identity):
@@ -228,7 +269,7 @@ def require_ready_workspace_root(
     assert expected_identity is not None
     descriptor = open_existing_root(root, expected_identity)
     try:
-        _verify_ready(descriptor, root, journal_present=False)
+        _verify_ready(descriptor, root, journal_present=False, layout=layout)
         verify_named_identity(root, descriptor, expected_identity)
         return expected_identity
     finally:
@@ -240,16 +281,17 @@ def _verify_ready(
     root: Path,
     *,
     journal_present: bool,
+    layout: WorkspaceInitializationLayout,
     manifest: GitBaselineManifest | None = None,
 ) -> tuple[WorkspaceRootRole, str | None, Path]:
-    scaffold = schema.canonical_initializer_scaffold()
+    scaffold = layout.scaffold()
     role, session_id, main_root = workspace_root_role(root)
     if role is WorkspaceRootRole.SESSION:
         try:
             marker_bytes = read_relative_regular(descriptor, WORKSPACE_MARKER_PATH)
         except (OSError, WorkspaceFormatError):
             raise WorkspaceFormatError("workspace marker is missing") from None
-        decode_workspace_marker(marker_bytes)
+        layout.validate_marker(marker_bytes)
         snapshot = required_scaffold_projection(descriptor, scaffold)
         validate_mutable_configuration(
             snapshot["config/system_defaults.json"],
@@ -274,34 +316,34 @@ def _verify_ready(
         return role, session_id, main_root
     if journal_present:
         manifest = manifest or baseline_manifest(scaffold)
-        snapshot = _snapshot_relative_files(descriptor)
+        snapshot = _snapshot_relative_files(descriptor, layout)
         marker_bytes = snapshot.get(WORKSPACE_MARKER_PATH)
         if marker_bytes is None:
             raise WorkspaceFormatError("workspace marker is missing")
-        decode_workspace_marker(marker_bytes)
-        _require_directories(descriptor)
+        layout.validate_marker(marker_bytes)
+        _require_directories(descriptor, layout)
         allowed_files = {entry.path: entry.content for entry in scaffold}
-        journal_bytes = snapshot.get(WORKSPACE_INITIALIZATION_JOURNAL_PATH)
+        journal_bytes = snapshot.get(layout.journal_path)
         if journal_bytes is None:
             raise WorkspaceFormatError("workspace initialization journal is missing")
-        journal = decode_initialization_journal(journal_bytes)
-        if journal.manifest_digest != manifest.manifest_digest:
+        found_digest = layout.decode_journal_digest(journal_bytes)
+        if found_digest != manifest.manifest_digest:
             raise WorkspaceFormatError("workspace initialization journal is invalid")
-        allowed_files[WORKSPACE_INITIALIZATION_JOURNAL_PATH] = journal_bytes
+        allowed_files[layout.journal_path] = journal_bytes
         if snapshot != allowed_files:
             raise WorkspaceFormatError("workspace scaffold requires recovery")
     else:
         if _relative_entry_exists(
             descriptor,
-            WORKSPACE_INITIALIZATION_JOURNAL_PATH,
+            layout.journal_path,
         ):
             raise WorkspaceFormatError("workspace initialization requires recovery")
         try:
             marker_bytes = read_relative_regular(descriptor, WORKSPACE_MARKER_PATH)
         except (OSError, WorkspaceFormatError):
             raise WorkspaceFormatError("workspace marker is missing") from None
-        decode_workspace_marker(marker_bytes)
-        _require_directories(descriptor)
+        layout.validate_marker(marker_bytes)
+        _require_directories(descriptor, layout)
         scaffold = known_initializer_scaffold(descriptor)
         manifest = manifest or baseline_manifest(scaffold)
         snapshot = required_scaffold_projection(descriptor, scaffold)
@@ -355,7 +397,7 @@ def _verify_ready(
     if journal_present:
         if (
             len(status.entries) != 1
-            or status.entries[0].path != WORKSPACE_INITIALIZATION_JOURNAL_PATH
+            or status.entries[0].path != layout.journal_path
             or status.entries[0].index_change is not None
             or status.entries[0].worktree_change is not GitChangeKind.UNTRACKED
         ):
@@ -368,20 +410,21 @@ def _verify_ready(
 def _validate_initializing_root(
     descriptor: int,
     *,
+    layout: WorkspaceInitializationLayout,
     expected_manifest: GitBaselineManifest | None = None,
 ) -> None:
-    snapshot = _snapshot_relative_files(descriptor)
-    journal_bytes = snapshot.get(WORKSPACE_INITIALIZATION_JOURNAL_PATH)
+    snapshot = _snapshot_relative_files(descriptor, layout)
+    journal_bytes = snapshot.get(layout.journal_path)
     if journal_bytes is None:
         raise WorkspaceFormatError("workspace initialization journal is missing")
-    journal = decode_initialization_journal(journal_bytes)
-    scaffold = schema.canonical_initializer_scaffold()
+    found_digest = layout.decode_journal_digest(journal_bytes)
+    scaffold = layout.scaffold()
     manifest = expected_manifest or baseline_manifest(scaffold)
-    if journal.manifest_digest != manifest.manifest_digest:
+    if found_digest != manifest.manifest_digest:
         raise WorkspaceFormatError("workspace initialization journal is invalid")
     expected = {entry.path: entry.content for entry in scaffold}
     for path, content in snapshot.items():
-        if path == WORKSPACE_INITIALIZATION_JOURNAL_PATH:
+        if path == layout.journal_path:
             continue
         if path not in expected or expected[path] != content:
             raise WorkspaceFormatError("workspace partial scaffold requires recovery")
@@ -390,15 +433,16 @@ def _validate_initializing_root(
 def _install_missing_scaffold(
     descriptor: int,
     scaffold: tuple[WorkspaceScaffoldEntry, ...],
+    layout: WorkspaceInitializationLayout = _V2_LAYOUT,
 ) -> None:
-    for relative in WORKSPACE_DIRECTORIES:
+    for relative in layout.directories:
         child = walk_directories(
             descriptor,
             Path(relative).parts,
             create=True,
         )
         os.close(child)
-    existing = _snapshot_relative_files(descriptor)
+    existing = _snapshot_relative_files(descriptor, layout)
     for entry in scaffold:
         current = existing.get(entry.path)
         if current is None:
@@ -407,9 +451,11 @@ def _install_missing_scaffold(
             raise WorkspaceFormatError("workspace partial scaffold requires recovery")
 
 
-def _snapshot_relative_files(descriptor: int) -> dict[str, bytes]:
+def _snapshot_relative_files(
+    descriptor: int, layout: WorkspaceInitializationLayout = _V2_LAYOUT
+) -> dict[str, bytes]:
     result: dict[str, bytes] = {}
-    allowed_directories = _allowed_directories()
+    allowed_directories = _allowed_directories(layout)
 
     def visit(directory_descriptor: int, prefix: tuple[str, ...]) -> None:
         try:
@@ -444,13 +490,13 @@ def _snapshot_relative_files(descriptor: int) -> dict[str, bytes]:
                     and len(name) == 2
                     and all(character in "0123456789abcdef" for character in name)
                 )
-                if (
-                    relative not in allowed_directories
-                    and not candidate_shard
-                    and not is_agent_exchange_runtime_directory(relative)
-                    and not is_orchestrator_runtime_directory(relative)
-                    and not _is_conversation_runtime_directory(relative)
-                ):
+                allowed_legacy_directory = layout.accept_legacy_runtime_directories and (
+                    candidate_shard
+                    or is_agent_exchange_runtime_directory(relative)
+                    or is_orchestrator_runtime_directory(relative)
+                    or _is_conversation_runtime_directory(relative)
+                )
+                if relative not in allowed_directories and not allowed_legacy_directory:
                     raise WorkspaceFormatError(
                         "workspace contains an undeclared directory"
                     )
@@ -521,9 +567,9 @@ def _relative_entry_exists(descriptor: int, relative: str) -> bool:
     return True
 
 
-def _allowed_directories() -> frozenset[str]:
+def _allowed_directories(layout: WorkspaceInitializationLayout) -> frozenset[str]:
     values: set[str] = set()
-    for relative in WORKSPACE_DIRECTORIES:
+    for relative in layout.directories:
         path = Path(relative)
         for parent in (path, *path.parents):
             if parent.as_posix() != ".":
@@ -531,10 +577,10 @@ def _allowed_directories() -> frozenset[str]:
     return frozenset(values)
 
 
-def _require_directories(descriptor: int) -> None:
+def _require_directories(descriptor: int, layout: WorkspaceInitializationLayout) -> None:
     """Require every exact scaffold directory without creating it."""
 
-    for relative in WORKSPACE_DIRECTORIES:
+    for relative in layout.directories:
         try:
             child = walk_directories(
                 descriptor,

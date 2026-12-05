@@ -7,7 +7,7 @@ import os
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..provider_execution_workspace import (
@@ -66,6 +66,10 @@ from .root_filesystem import (
     valid_identity,
     verify_named_identity,
 )
+from .schema import WORKSPACE_MARKER_PATH, encode_writing_workspace_marker
+
+
+_WRITING_MARKER_SHA256 = hashlib.sha256(encode_writing_workspace_marker()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +133,11 @@ class SessionArtifactBinding:
                 self.resources.identity.worktree_root,
                 expected_root_identity=self.worktree_identity,
                 operation_access=self._open_repository_operation,
+                manual_only=any(
+                    entry.path == WORKSPACE_MARKER_PATH
+                    and entry.content_digest == _WRITING_MARKER_SHA256
+                    for entry in self.manifest.entries
+                ),
             ),
         )
 
@@ -571,6 +580,7 @@ class SessionArtifactAccess:
         "_lease",
         "_owner_thread_token",
         "_ready_validator",
+        "_selected_commit_resources",
         "_translated_binding_failure",
     )
 
@@ -594,6 +604,7 @@ class SessionArtifactAccess:
         self._translated_binding_failure: BaseException | None = None
         self._lease = lease
         self._ready_validator = ready_validator
+        self._selected_commit_resources: GitSessionResourceInspection | None = None
         self._descriptor = descriptor
         self._owner_thread_token = current_thread_token()
         self._active = True
@@ -631,6 +642,20 @@ class SessionArtifactAccess:
     def worktree_identity(self) -> tuple[int, int]:
         self.require_active()
         return self._binding.worktree_identity
+
+    def prepare_selected_commit_lease(self) -> GitRepositoryLease:
+        """Borrow this access's live Git lease for one explicit user Commit."""
+        self.require_ready()
+        if self._lease is None:
+            raise SessionArtifactBindingError("This writing session has no Git commit lease.")
+        return self._lease
+
+    def expect_selected_commit_head(self, object_id: str) -> None:
+        """Accept one durably recorded head at exit, after Git has verified its index."""
+        self.require_ready()
+        if self._lease is None or self._selected_commit_resources is not None:
+            raise SessionArtifactBindingError("This writing session already has a commit outcome.")
+        self._selected_commit_resources = replace(self._binding.resources, current_branch_tip=object_id)
 
     def duplicate_worktree_descriptor(self) -> int:
         """Duplicate the guarded root descriptor for one bounded source read."""
@@ -738,7 +763,9 @@ class SessionArtifactAccess:
 
     def require_ready(self) -> None:
         """Repeat exact READY inspection under the live repository lease."""
+        self._verify_ready(allow_selected_commit=False)
 
+    def _verify_ready(self, *, allow_selected_commit: bool) -> None:
         self.require_active()
         try:
             if self._ready_validator is not None:
@@ -765,7 +792,9 @@ class SessionArtifactAccess:
                     raise WorkspaceFormatError(
                         "session artifact generation changed during access"
                     )
-            if confirmed != self._binding.resources:
+            if confirmed != self._binding.resources and (
+                not allow_selected_commit or confirmed != self._selected_commit_resources
+            ):
                 raise WorkspaceFormatError(
                     "session artifact resources changed during access"
                 )
@@ -874,7 +903,7 @@ def _postvalidate_session_artifact_access(
     """Translate only a failed exit check, preserving an original body failure."""
 
     try:
-        access.require_ready()
+        access._verify_ready(allow_selected_commit=True)
     except BaseException as cleanup_failure:
         translated = access._is_translated_binding_failure(cleanup_failure)
         binding_lost = translated or isinstance(

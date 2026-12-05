@@ -16,7 +16,7 @@ import unittest
 from dataclasses import asdict, replace
 from unittest import mock
 
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.conversations import (
     CollaborationSpecialistAssessment,

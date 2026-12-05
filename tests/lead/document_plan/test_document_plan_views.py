@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, replace
-from story_writing_agents import StoryRuntime, conversations as c
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import conversations as c
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.core_document_readiness import AuthoringTarget
 from story_writing_agents.specialist_routing import ArtifactReviewDomain
@@ -31,7 +32,7 @@ class DocumentPlanViewsTests(RecommendationCase):
     async def test_document_plan_goal_candidate_and_sequential_plot_work_survive_restart(self):
         # Independent current baseline assessment; the goal below retains all of its own funded calls.
         await self.record_book_readiness(seed_before_capture=True)
-        from story_writing_agents import RuntimeSession
+        from story_writing_agents.orchestrator import RuntimeSession
         from story_writing_agents.agent_context.sources.session_history import SessionHistorySourceAdapter
         preparation_failures = []
         planning_measurements = self._observe_context_budget()

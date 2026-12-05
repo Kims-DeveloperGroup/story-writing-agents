@@ -36,11 +36,11 @@ from story_writing_agents import (
     FilesystemConversationCatalog,
     SessionIdError,
     StoryWritingAgentsError,
-    Workspace,
     WorkspaceFormatError,
     WorkspaceSecurityError,
     normalize_conversation_subject,
 )
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversation_storage import (
     compose_filesystem_conversation_storage,
 )

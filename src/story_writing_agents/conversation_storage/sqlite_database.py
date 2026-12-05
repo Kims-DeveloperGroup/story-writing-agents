@@ -384,6 +384,21 @@ class SQLiteDatabase:
             operation=operation,
         )
 
+    @classmethod
+    def read_detached_archive(
+        cls,
+        path: Path,
+        operation: _ConnectionOperation[_ResultT],
+        *,
+        validate_snapshot: _SnapshotValidator,
+    ) -> _ResultT:
+        """Verify an operation-owned archive copy without opening its source in SQLite."""
+        module = _load_and_probe_sqlite()
+        return cls._run_connection(
+            module, path, read_only=True, exhaustive_verification=True,
+            validate_snapshot=validate_snapshot, operation=operation, temporary_memory=True,
+        )
+
     def write(
         self,
         operation: _ConnectionOperation[_ResultT],
@@ -647,8 +662,9 @@ class SQLiteDatabase:
             operation=lambda _connection: None,
         )
 
+    @classmethod
     def _run_connection(
-        self,
+        cls,
         module: Any,
         path: Path,
         *,
@@ -659,6 +675,7 @@ class SQLiteDatabase:
         validate_snapshot: _SnapshotValidator,
         operation: _ConnectionOperation[_ResultT],
         validate_lease: _LeaseValidator | None = None,
+        temporary_memory: bool = False,
     ) -> _ResultT:
         """Own one connection, optional transaction, verification, and cleanup."""
 
@@ -685,36 +702,40 @@ class SQLiteDatabase:
                 expected_link_count=expected_link_count,
             )
             _configure_connection(module, connection, verification=True)
+            if temporary_memory:
+                _execute(module, connection, "PRAGMA temp_store = MEMORY", verification=True)
+                if _single_pragma_value(module, connection, "PRAGMA temp_store", verification=True) != 2:
+                    raise SQLiteDatabaseUnavailableError()
             if read_only:
                 _execute(module, connection, "BEGIN")
                 transaction_started = True
                 if exhaustive_verification:
-                    self._verify_database_exhaustive(
+                    cls._verify_database_exhaustive(
                         module,
                         connection,
                         validate_snapshot=validate_snapshot,
                     )
                 else:
-                    self._verify_database_identity(module, connection)
+                    cls._verify_database_identity(module, connection)
                 result = operation(connection)
                 _execute(module, connection, "COMMIT")
                 committed = True
             else:
                 if exhaustive_verification:
-                    self._verify_database_exhaustive(
+                    cls._verify_database_exhaustive(
                         module,
                         connection,
                         validate_snapshot=validate_snapshot,
                     )
                 else:
-                    self._verify_database_identity(module, connection)
+                    cls._verify_database_identity(module, connection)
                 if validate_lease is None:
                     raise SQLiteDatabaseUnavailableError()
                 validate_lease()
                 _execute(module, connection, "BEGIN IMMEDIATE")
                 transaction_started = True
                 result = operation(connection)
-                self._verify_database_identity(module, connection)
+                cls._verify_database_identity(module, connection)
                 validate_lease()
                 _execute(module, connection, "COMMIT")
                 committed = True

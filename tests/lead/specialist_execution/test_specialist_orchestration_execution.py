@@ -6,7 +6,8 @@ import json
 import unittest
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import ReplyTraceOrigin, StoryRuntime, agents, conversations
+from story_writing_agents import ReplyTraceOrigin, agents, conversations
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents import lead_provider_contracts, specialist_routing, structured_output_validation
 from story_writing_agents.conversation_storage import ConversationStorageServices
 from story_writing_agents.errors import BackendProtocolError

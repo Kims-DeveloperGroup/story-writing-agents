@@ -17,11 +17,10 @@ from story_writing_agents import (
     DebateContextMode,
     PLOT_ARCHITECT,
     ROSTER,
-    StoryRuntime,
-    Workspace,
-    initialize_workspace,
     workspace as workspace_facade,
 )
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents.workspace import Workspace, initialize_workspace
 from story_writing_agents.agents import CORE_DOCUMENTS
 from story_writing_agents.errors import (
     DebateExistsError,
@@ -120,9 +119,9 @@ class WorkspaceContractDefinitions:
             workspace_module.__all__, ["Workspace", "initialize_workspace"]
         )
         self.assertIs(workspace_facade.Workspace, Workspace)
-        self.assertIs(story_writing_agents.Workspace, Workspace)
+        self.assertFalse(hasattr(story_writing_agents, "Workspace"))
         self.assertIs(workspace_facade.initialize_workspace, initialize_workspace)
-        self.assertIs(story_writing_agents.initialize_workspace, initialize_workspace)
+        self.assertFalse(hasattr(story_writing_agents, "initialize_workspace"))
         self.assertEqual(tuple(inspect.signature(Workspace).parameters), ("root",))
         self.assertEqual(
             tuple(inspect.signature(initialize_workspace).parameters),

@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import Mapping, NoReturn
+from typing import TYPE_CHECKING, Mapping, NoReturn
 from uuid import uuid4
 
 from ..agents import CORE_DOCUMENTS, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR
@@ -17,15 +17,23 @@ from ..errors import (
     WorkspaceFormatError,
     WorkspaceSecurityError,
 )
+from ._manual_documents import (
+    ManualDocumentAction,
+    ManualDocumentConflict,
+    ManualDocumentEdit,
+    ManualDocumentSnapshot,
+    ManualDocumentStore,
+    SavedDocumentChange,
+)
 from ._reference_evidence import ReferenceEvidenceStore
 from ._storage import ArtifactEntrySecurityError, SecureWorkspaceStorage
-from ._application_store import (
+from ._repository_state import (
     ARTIFACT_LOCK_PATH,
     ARTIFACT_SNAPSHOTS_DIRECTORY,
     ARTIFACT_STAGING_DIRECTORY,
-    ArtifactApplicationStore,
-    ArtifactApplicationStoreFailure,
-    ArtifactApplicationStoreFailureCode,
+    ARTIFACT_STATE_DIRECTORY,
+    read_canonical_artifact_state,
+    require_no_legacy_artifact_state,
 )
 from .application_contracts import (
     ArtifactApplicationError,
@@ -71,15 +79,11 @@ from .read_actions import (
 )
 
 
+if TYPE_CHECKING:
+    from ._application_store import ArtifactApplicationStore
+
+
 _SAFE_IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
-_STORE_FAILURE_CODES = {
-    ArtifactApplicationStoreFailureCode.CORRUPTION: (
-        ArtifactApplicationErrorCode.CORRUPTION
-    ),
-    ArtifactApplicationStoreFailureCode.RECOVERY_REQUIRED: (
-        ArtifactApplicationErrorCode.RECOVERY_REQUIRED
-    ),
-}
 
 
 def _raise_application_failure(code: ArtifactApplicationErrorCode) -> NoReturn:
@@ -94,9 +98,9 @@ def _raise_application_failure(code: ArtifactApplicationErrorCode) -> NoReturn:
 class WritingArtifactRepository:
     """Own canonical artifact sources, provenance, publication, and recovery.
 
-    Construction performs no filesystem I/O. Authoritative source reads and
-    publication share the repository-local lock and workspace lease, recovering
-    any prepared artifact application before observing canonical files.
+    Construction performs no filesystem I/O. Source reads and publication
+    share the repository-local lock and workspace lease. Legacy access may
+    recover a prepared Apply; manual-only access rejects legacy state.
     """
 
     def __init__(
@@ -104,13 +108,22 @@ class WritingArtifactRepository:
         workspace_root: str | Path,
         *,
         expected_root_identity: tuple[int, int] | None = None,
+        manual_only: bool = False,
     ) -> None:
+        if type(manual_only) is not bool:
+            raise TypeError("manual_only must be a boolean")
         self._storage = SecureWorkspaceStorage(
             workspace_root,
             expected_root_identity=expected_root_identity,
         )
-        self._applications = ArtifactApplicationStore(self._storage)
+        self._manual_only = manual_only
+        self._application_store: ArtifactApplicationStore | None = None
         self._sources = CanonicalArtifactFilesystem(self._storage)
+        self._manual_documents = ManualDocumentStore(
+            self._storage, self._current_state,
+            staging_directory=ARTIFACT_STAGING_DIRECTORY,
+            custody_path=f"{ARTIFACT_STATE_DIRECTORY}/manual_documents.jsonl",
+        )
         self._lock = threading.RLock()
         self._reference_authorization_owner = object()
         self._reference_evidence = ReferenceEvidenceStore(
@@ -120,9 +133,30 @@ class WritingArtifactRepository:
         )
         self._operation_access: Callable[[], AbstractContextManager[None]] | None = None
 
+    def _require_legacy_application_access(self) -> None:
+        if self._manual_only:
+            raise WorkspaceFormatError("Legacy artifact application is unavailable in a writing workspace.")
+
+    @property
+    def _applications(self) -> ArtifactApplicationStore:
+        self._require_legacy_application_access()
+        with self._lock:
+            if self._application_store is None:
+                # Only the legacy repository path owns application transactions.
+                from ._application_store import ArtifactApplicationStore
+
+                self._application_store = ArtifactApplicationStore(self._storage)
+            return self._application_store
+
+    def _current_state(self) -> dict[str, bytes]:
+        if self._manual_only:
+            return read_canonical_artifact_state(self._storage)
+        return self._applications.current_state()
+
     def catalog(self) -> ArtifactCatalog:
         """Return only current, provenance-backed canonical entries."""
 
+        self._require_legacy_application_access()
         with self._locked_repository():
             catalog = self._applications.catalog()
             current: dict[str, ArtifactCatalogEntry] = {}
@@ -139,6 +173,9 @@ class WritingArtifactRepository:
         self,
         request: ArtifactApplicationRequest,
     ) -> ArtifactApplicationResult:
+        self._require_legacy_application_access()
+        from ._application_store import ArtifactApplicationStoreFailure
+
         """Apply one exact immutable request under the repository lease."""
 
         if type(request) is not ArtifactApplicationRequest:
@@ -153,7 +190,7 @@ class WritingArtifactRepository:
             with self._locked_repository():
                 return self._applications.apply(request)
         except ArtifactApplicationStoreFailure as exc:
-            _raise_application_failure(_STORE_FAILURE_CODES[exc.code])
+            _raise_application_failure(ArtifactApplicationErrorCode(exc.code.value))
         except (WorkspaceFormatError, WorkspaceSecurityError):
             _raise_application_failure(ArtifactApplicationErrorCode.CORRUPTION)
 
@@ -162,6 +199,9 @@ class WritingArtifactRepository:
         application_id: str,
     ) -> ArtifactApplicationResult | None:
         """Return one exact immutable historical application result if present."""
+
+        self._require_legacy_application_access()
+        from ._application_store import ArtifactApplicationStoreFailure
 
         if (
             type(application_id) is not str
@@ -172,7 +212,7 @@ class WritingArtifactRepository:
             with self._locked_repository():
                 return self._applications.inspect_result(application_id)
         except ArtifactApplicationStoreFailure as exc:
-            _raise_application_failure(_STORE_FAILURE_CODES[exc.code])
+            _raise_application_failure(ArtifactApplicationErrorCode(exc.code.value))
         except (WorkspaceFormatError, WorkspaceSecurityError):
             _raise_application_failure(ArtifactApplicationErrorCode.CORRUPTION)
 
@@ -258,6 +298,38 @@ class WritingArtifactRepository:
                     continue
                 return False
             return True
+
+    def inspect_manual_documents(
+        self,
+        paths: tuple[str, ...],
+        edit: ManualDocumentEdit | None = None,
+    ) -> ManualDocumentSnapshot:
+        """Capture exact user-led document preconditions under the repository lease."""
+        with self._locked_repository():
+            return self._manual_documents.inspect(paths, edit)
+
+    def apply_manual_document(
+        self,
+        paths: tuple[str, ...],
+        edit: ManualDocumentEdit | None,
+        *,
+        expected_fingerprint: str,
+    ) -> None:
+        """Apply only the verified user-led operation under the repository lease."""
+        with self._locked_repository():
+            if self._manual_only and edit is not None:
+                self._storage.ensure_directory(ARTIFACT_STAGING_DIRECTORY)
+            self._manual_documents.apply(paths, edit, expected_fingerprint=expected_fingerprint)
+
+    def capture_saved_document_changes(
+        self,
+        base_documents: Mapping[str, bytes],
+        *,
+        selected_paths: tuple[str, ...] | None = None,
+    ) -> tuple[SavedDocumentChange, ...]:
+        """Observe user-published revisions and whole rename groups against the canonical HEAD."""
+        with self._locked_repository(recover=False):
+            return self._manual_documents.capture_saved_changes(base_documents, selected_paths)
 
     def capture_reference_authorization(
         self,
@@ -810,6 +882,7 @@ class WritingArtifactRepository:
     ) -> tuple[str, tuple[str, ...]]:
         """Publish one unanimous story-agent result as a recoverable commit."""
 
+        self._require_legacy_application_access()
         manuscript_path = manuscript_artifact_path(output_path)
         candidate_bytes = self._encode_agent_text(candidate, "approved candidate")
         updates = dict(core_updates)
@@ -872,8 +945,8 @@ class WritingArtifactRepository:
             raise WorkspaceSecurityError(f"{label} is unsafe")
         return value
 
-    def _locked_repository(self):
-        return _RepositoryLock(self)
+    def _locked_repository(self, *, recover: bool = True):
+        return _RepositoryLock(self, recover=recover)
 
     def _locked_sources(self, *, evidence: bool = False):
         return _RepositorySourceLock(self, evidence=evidence)
@@ -882,11 +955,19 @@ class WritingArtifactRepository:
         access = self._operation_access
         return nullcontext() if access is None else access()
 
-    def _ensure_source_directories(self, *, evidence: bool) -> None:
-        self._applications.ensure_directories()
-
     def _ensure_state_directories(self) -> None:
-        self._applications.ensure_directories()
+        if self._manual_only:
+            self._storage.ensure_directory(ARTIFACT_STATE_DIRECTORY)
+        else:
+            self._applications.ensure_directories()
+
+    def _verify_locked_state(self, *, recover: bool) -> None:
+        if self._manual_only:
+            require_no_legacy_artifact_state(self._storage)
+        elif recover:
+            self._applications.recover()
+        else:
+            self._applications.require_quiescent()
 
 
 class _RepositoryReferenceReadInvocation:
@@ -1054,8 +1135,9 @@ class _RepositoryReferenceReadInvocation:
 class _RepositoryLock:
     """Acquire the process and workspace repository locks in fixed order."""
 
-    def __init__(self, repository: WritingArtifactRepository) -> None:
+    def __init__(self, repository: WritingArtifactRepository, *, recover: bool) -> None:
         self._repository = repository
+        self._recover = recover
         self._file_lock = None
         self._operation_context = None
         self._operation_entered = False
@@ -1073,7 +1155,7 @@ class _RepositoryLock:
                 ARTIFACT_LOCK_PATH
             )
             self._file_lock.__enter__()
-            self._repository._applications.recover()
+            self._repository._verify_locked_state(recover=self._recover)
         except BaseException as failure:
             self._cleanup_failed_enter(failure)
             raise
@@ -1104,7 +1186,7 @@ class _RepositoryLock:
 
 
 class _RepositorySourceLock:
-    """Serialize authoritative source/evidence I/O after recovery."""
+    """Serialize source I/O under the repository's selected state policy."""
 
     def __init__(
         self,
@@ -1120,18 +1202,20 @@ class _RepositorySourceLock:
         self._repository_lock_acquired = False
 
     def __enter__(self) -> None:
+        if self._evidence:
+            self._repository._require_legacy_application_access()
         try:
             self._operation_context = self._repository._open_operation_access()
             self._operation_context.__enter__()
             self._operation_entered = True
             self._repository._lock.acquire()
             self._repository_lock_acquired = True
-            self._repository._ensure_source_directories(evidence=self._evidence)
+            self._repository._ensure_state_directories()
             self._file_lock = self._repository._storage.exclusive_lock(
                 ARTIFACT_LOCK_PATH
             )
             self._file_lock.__enter__()
-            self._repository._applications.recover()
+            self._repository._verify_locked_state(recover=True)
         except BaseException as failure:
             self._cleanup_failed_enter(failure)
             raise
@@ -1185,6 +1269,7 @@ def create_guarded_writing_artifact_repository(
     *,
     expected_root_identity: tuple[int, int],
     operation_access: Callable[[], AbstractContextManager[None]],
+    manual_only: bool = False,
 ) -> WritingArtifactRepository:
     """Create one package-internal repository with a per-transaction caller gate."""
 
@@ -1193,6 +1278,7 @@ def create_guarded_writing_artifact_repository(
     repository = WritingArtifactRepository(
         workspace_root,
         expected_root_identity=expected_root_identity,
+        manual_only=manual_only,
     )
     repository._operation_access = operation_access
     return repository

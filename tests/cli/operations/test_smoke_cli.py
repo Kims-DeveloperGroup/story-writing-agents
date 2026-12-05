@@ -17,8 +17,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import AgentBackend, Workspace
-from story_writing_agents import cli as cli_module
+from story_writing_agents import _legacy_cli as cli_module
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents.workspace.core import Workspace
 from story_writing_agents import smoke as smoke_module
 from story_writing_agents.smoke import run_smoke
 
@@ -335,7 +336,11 @@ class SmokeHelpAndTemporaryTests(unittest.TestCase):
 
     def test_real_temporary_cli_is_compact_json_and_provider_free(self) -> None:
         completed = subprocess.run(
-            [sys.executable, "-m", "story_writing_agents", "smoke"],
+            [
+                sys.executable, "-c",
+                "from story_writing_agents._legacy_cli import main; raise SystemExit(main())",
+                "smoke",
+            ],
             capture_output=True,
             text=True,
             check=False,

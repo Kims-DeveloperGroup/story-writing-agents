@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agents import (
     EXECUTION_SPECIALIST,
     LEAD_ORCHESTRATOR,

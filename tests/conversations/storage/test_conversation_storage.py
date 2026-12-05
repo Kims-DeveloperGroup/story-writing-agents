@@ -18,11 +18,8 @@ from unittest import mock
 
 import story_writing_agents
 import story_writing_agents.conversation_storage as storage
-from story_writing_agents import (
-    ConversationCatalog,
-    FilesystemConversationCatalog,
-    Workspace,
-)
+from story_writing_agents import ConversationCatalog, FilesystemConversationCatalog
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.collaboration_history_search import ReferenceCollaborationHistorySearch
 from story_writing_agents.conversation_search import (
     CollaborationHistorySearchQuery,
@@ -1478,7 +1475,7 @@ class ConversationStorageCoordinatorTests(unittest.TestCase):
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         script = """
 import sys
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversation_storage import (
     WorkspaceConversationStorageMutationCoordinator,
 )
@@ -1598,7 +1595,7 @@ class ConversationStorageBoundaryTests(unittest.TestCase):
             for name in module.__all__:
                 with self.subTest(module=module.__name__, name=name):
                     self.assertIs(getattr(storage, name), getattr(module, name))
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
         for name in filesystem_module.__all__:
             with self.subTest(filesystem_owner_name=name):
                 self.assertNotIn(name, storage.__all__)
@@ -1657,10 +1654,12 @@ class ConversationStorageBoundaryTests(unittest.TestCase):
                 "conversation_search",
                 "workspace.core",
                 "filesystem",
+                "storage_activation_codec",
                 "contracts",
             },
             filesystem_module: {
                 "filesystem_history_codec",
+                "filesystem_metadata_codec",
                 "conversations",
                 "conversations.events",
                 "errors",
@@ -1670,6 +1669,7 @@ class ConversationStorageBoundaryTests(unittest.TestCase):
                 "archive",
                 "contracts",
                 "filesystem",
+                "filesystem_archive_inventory",
                 "conversations",
                 "errors",
                 "workspace.core",
@@ -1729,7 +1729,7 @@ class ConversationStorageBoundaryTests(unittest.TestCase):
             "assert all(getattr(root, name) is getattr(filesystem, name) "
             "for name in filesystem.__all__[:1]); "
             "assert not hasattr(root, 'FilesystemCollaborationEventStore'); "
-            "assert len(root.__all__) == 106; "
+            "assert len(root.__all__) == 107; "
             "assert all(name not in root.__all__ for name in expected); "
             "assert all(not hasattr(root, name) for name in expected); "
             "assert 'sqlite3' not in sys.modules; "

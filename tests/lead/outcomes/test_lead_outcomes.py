@@ -18,7 +18,8 @@ from story_writing_agents import provider_response_mapping as wire
 from story_writing_agents.conversations import CollaborationConfirmationPayload
 from dataclasses import replace, asdict
 from unittest import mock
-from story_writing_agents import ReplyTraceOrigin, StoryRuntime
+from story_writing_agents import ReplyTraceOrigin
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT, behavior_policy_files
 from story_writing_agents.conversations import (

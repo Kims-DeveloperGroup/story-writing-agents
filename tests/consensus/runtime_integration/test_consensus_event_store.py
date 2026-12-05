@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest import mock
 
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.consensus import (
     ConsensusAuditVerdict,
     ConsensusEvent,

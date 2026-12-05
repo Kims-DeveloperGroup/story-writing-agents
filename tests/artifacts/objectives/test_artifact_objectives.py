@@ -8,7 +8,7 @@ from dataclasses import asdict, replace
 from story_writing_agents import document_plan as documents
 from unittest import mock
 
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents import conversations as c
 from story_writing_agents.agents import PLOT_ARCHITECT
 from story_writing_agents.writing_artifacts.catalog import CORE_ARTIFACT_PATHS

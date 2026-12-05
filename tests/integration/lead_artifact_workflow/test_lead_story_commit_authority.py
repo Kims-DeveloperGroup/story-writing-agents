@@ -20,7 +20,8 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from unittest import mock
 
-from story_writing_agents import StoryRuntime, Workspace
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversations import context as context_module
 from story_writing_agents.artifact_transactions.prepared_story_commit import PreparedStoryCommit
 from story_writing_agents.agents import LEAD_ORCHESTRATOR

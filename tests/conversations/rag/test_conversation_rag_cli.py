@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from story_writing_agents import cli as cli_module
+from story_writing_agents import _legacy_cli as cli_module
 from story_writing_agents.cli_context import save_default_session
 from story_writing_agents.config import (
     ConfigurationCommitError,

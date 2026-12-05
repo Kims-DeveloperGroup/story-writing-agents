@@ -10,7 +10,7 @@ import stat
 import unittest
 from unittest import mock
 
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, ROSTER
 from story_writing_agents.antigravity_adapter import AntigravityAdapter
 from story_writing_agents.codex_adapter import CodexAdapter

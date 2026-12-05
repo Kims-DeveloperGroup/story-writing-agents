@@ -17,15 +17,16 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from story_writing_agents import (AgentReply,
+from story_writing_agents import (
+    AgentReply,
     BackendProtocolError,
     Phase,
     SessionAccessState,
     SessionDurableState,
     SessionLifecycleState,
-    Workspace,
 )
-from story_writing_agents import cli as cli_module
+from story_writing_agents.workspace import Workspace
+from story_writing_agents import _legacy_cli as cli_module
 from story_writing_agents.cli_context import (CliContext,
     load_cli_context,
     load_default_conversation,

@@ -8,7 +8,7 @@ from tests.provider_wire_fixture import selection_plan
 import asyncio
 from story_writing_agents.lead_schema_groups import LeadGroupPhase
 from unittest import mock
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents import orchestrator as orchestrator_module
 from story_writing_agents.lead_preparation import authoring_authority
 from story_writing_agents.conversations import (

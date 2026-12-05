@@ -1,7 +1,7 @@
 'Owned authority_fixture.py declarations; mutable objects remain fresh per original call.'
 from __future__ import annotations
 import unittest
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.agent_context.manifest import ContextScope
 from story_writing_agents.agents import EXECUTION_SPECIALIST
 from story_writing_agents.conversation_storage import compose_filesystem_conversation_storage

@@ -25,7 +25,7 @@ def read_relative_regular(descriptor: int, relative: str) -> bytes:
 
 def read_regular_file(parent: int, name: str) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    for option in ("O_CLOEXEC", "O_NOINHERIT", "O_BINARY"):
+    for option in ("O_CLOEXEC", "O_NOINHERIT", "O_BINARY", "O_NONBLOCK"):
         flags |= getattr(os, option, 0)
     descriptor = os.open(name, flags, dir_fd=parent)
     try:

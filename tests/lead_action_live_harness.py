@@ -252,10 +252,10 @@ async def _authoring_case(guard, *, case):
     journal = EvidenceJournal(guard.evidence, state)
     primary = None
     baseline = None
-    from story_writing_agents import (
-        AgentBackend, SessionAccessState, SessionDurableState, StoryRuntime,
-        Workspace, codex_adapter,
-    )
+    from story_writing_agents.backend import AgentBackend
+    from story_writing_agents import SessionAccessState, SessionDurableState, codex_adapter
+    from story_writing_agents.orchestrator import StoryRuntime
+    from story_writing_agents.workspace import Workspace
     from story_writing_agents.agents import LEAD_ORCHESTRATOR
     from story_writing_agents import conversations as c
     require(guard.authorization["case"] == case, "Authorization names a different case")
