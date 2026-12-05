@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import os
 import errno
+import signal
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -1773,6 +1776,54 @@ class SecureStorageTests(WritingArtifactTestCase):
         self.assertTrue(failed)
         self.assertEqual((source.read_bytes(), source.stat().st_ino), (original, original_inode))
         self.assertFalse(destination.exists())
+
+        interrupted_save = """
+import hashlib
+import signal
+import sys
+sys.path.insert(0, sys.argv[1])
+
+from story_writing_agents.writing_artifacts._storage import SecureWorkspaceStorage
+from story_writing_agents.writing_artifacts.repository import (
+    ManualDocumentAction, ManualDocumentEdit, WritingArtifactRepository,
+)
+
+root, relative, checkpoint = sys.argv[2:]
+exchange = SecureWorkspaceStorage._rename_exchange
+
+def interrupt_exchange(*names):
+    if checkpoint == "after":
+        exchange(*names)
+    signal.raise_signal(signal.SIGKILL)
+
+SecureWorkspaceStorage._rename_exchange = staticmethod(interrupt_exchange)
+repository = WritingArtifactRepository(root)
+edit = ManualDocumentEdit(
+    ManualDocumentAction.SAVE, relative, hashlib.sha256(b"before exchange").hexdigest(),
+    content=b"after exchange",
+)
+inspection = repository.inspect_manual_documents((relative,), edit)
+repository.apply_manual_document((relative,), edit, expected_fingerprint=inspection.fingerprint)
+"""
+        source_root = Path(storage_module.__file__).resolve().parents[2]
+        relative = "manuscript/part-01/interrupted.md"
+        prior, updated = b"before exchange", b"after exchange"
+        with tempfile.TemporaryDirectory() as temporary:
+            for checkpoint, canonical, retained in (("before", prior, updated), ("after", updated, prior)):
+                workspace_root = Path(temporary) / checkpoint
+                manuscript = workspace_root / relative
+                manuscript.parent.mkdir(parents=True)
+                manuscript.write_bytes(prior)
+                completed = subprocess.run(
+                    [sys.executable, "-B", "-I", "-c", interrupted_save, str(source_root),
+                     str(workspace_root), relative, checkpoint],
+                    capture_output=True, timeout=15, check=False,
+                )
+                self.assertEqual(completed.returncode, -signal.SIGKILL, (checkpoint, completed.stderr))
+                saved = WritingArtifactRepository(workspace_root).inspect_manual_documents((relative,))
+                self.assertEqual(saved.documents, ((relative, canonical),))
+                staging = workspace_root / repository_module.ARTIFACT_STAGING_DIRECTORY
+                self.assertEqual([path.read_bytes() for path in staging.glob("*.swap")], [retained])
 
     def test_native_no_replace_selection_and_deferred_unavailability(self) -> None:
         class NativeFunction:

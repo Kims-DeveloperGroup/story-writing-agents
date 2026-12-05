@@ -109,9 +109,11 @@ class SecureWorkspaceStorage:
         SecureWorkspaceStorage._native_rename_function()
 
     @staticmethod
-    def _native_rename_function():
-        """Return one supported atomic no-replace rename function and flag."""
+    def _native_rename_function(*, exchange: bool = False):
+        """Return the native function and flag for one atomic name operation."""
 
+        operation = "artifact exchange" if exchange else "no-replace artifact rename"
+        unavailable = f"atomic {operation} unavailable"
         library = ctypes.CDLL(None, use_errno=True)
         if sys.platform == "darwin" and hasattr(library, "renameatx_np"):
             function = library.renameatx_np
@@ -120,9 +122,9 @@ class SecureWorkspaceStorage:
             function = library.renameat2
             flag = 0x00000001  # RENAME_NOREPLACE
         else:
-            raise WorkspaceSecurityError(
-                "atomic no-replace artifact rename unavailable"
-            )
+            raise WorkspaceSecurityError(unavailable)
+        if exchange:
+            flag = 0x00000002  # RENAME_SWAP on macOS and RENAME_EXCHANGE on Linux
         function.argtypes = (
             ctypes.c_int,
             ctypes.c_char_p,
@@ -141,9 +143,7 @@ class SecureWorkspaceStorage:
             getattr(errno, "EOPNOTSUPP", errno.ENOSYS),
         }
         if probe != -1 or probe_error in unsupported_errors:
-            raise WorkspaceSecurityError(
-                "atomic no-replace artifact rename unavailable"
-            )
+            raise WorkspaceSecurityError(unavailable)
         return function, flag
 
     @classmethod
@@ -1116,6 +1116,120 @@ class SecureWorkspaceStorage:
                 name,
                 held_identity,
             )
+
+    @classmethod
+    def _rename_exchange(
+        cls,
+        stage_directory: int,
+        temporary: str,
+        directory: int,
+        name: str,
+    ) -> None:
+        function, flag = cls._native_rename_function(exchange=True)
+        ctypes.set_errno(0)
+        result = function(
+            stage_directory,
+            os.fsencode(temporary),
+            directory,
+            os.fsencode(name),
+            flag,
+        )
+        if result != 0:
+            error_number = ctypes.get_errno()
+            raise ArtifactEntrySecurityError(
+                "cannot atomically exchange the saved document"
+            ) from OSError(error_number, os.strerror(error_number))
+
+    def replace_manual_document(
+        self,
+        relative: str,
+        content: bytes,
+        *,
+        expected_sha256: str,
+        staging_directory: str,
+        max_bytes: int,
+    ) -> None:
+        """Replace an exact saved revision with no gap at its canonical name."""
+        self._require_active_lease()
+        parts = self._parts(relative)
+        with (
+            self._open_root() as root,
+            self._open_directory(root, parts[:-1], create=False) as (directory, chain),
+            self._open_directory(
+                root, self._parts(staging_directory), create=True
+            ) as (stage_directory, stage_chain),
+        ):
+            canonical = directory, parts[-1]
+            staging = stage_directory, f".artifacts-{uuid4().hex}.swap"
+            original = self._read_file_snapshot(*canonical, max_bytes=max_bytes)
+            if hashlib.sha256(original.content).hexdigest() != expected_sha256:
+                raise FileNotFoundError("the saved document revision changed")
+            staged = self._stage_manual_replacement(
+                *staging, content, max_bytes=max_bytes
+            )
+
+            def verify_exchange(
+                saved: SecureFileSnapshot, retained: SecureFileSnapshot
+            ) -> None:
+                self._require_active_lease()
+                self._verify_directory_chain(chain)
+                self._verify_directory_chain(stage_chain)
+                self._require_same_renamed_document(
+                    saved, self._read_file_snapshot(*canonical, max_bytes=max_bytes)
+                )
+                self._require_same_renamed_document(
+                    retained, self._read_file_snapshot(*staging, max_bytes=max_bytes)
+                )
+
+            self._fsync_directory_ancestry(stage_directory, stage_chain)
+            self._require_active_lease()
+            self._verify_directory_chain(chain)
+            self._verify_directory_chain(stage_chain)
+            if self._read_file_snapshot(*canonical, max_bytes=max_bytes) != original:
+                raise FileNotFoundError("the saved document revision changed")
+            if self._read_file_snapshot(*staging, max_bytes=max_bytes) != staged:
+                raise ArtifactEntrySecurityError("the staged document revision changed")
+            self._rename_exchange(*staging, *canonical)
+            try:
+                self._fsync_directory_ancestry(directory, chain)
+                self._fsync_directory_ancestry(stage_directory, stage_chain)
+                verify_exchange(staged, original)
+            except BaseException as failure:
+                try:
+                    verify_exchange(staged, original)
+                    self._rename_exchange(*staging, *canonical)
+                    self._fsync_directory_ancestry(directory, chain)
+                    self._fsync_directory_ancestry(stage_directory, stage_chain)
+                    verify_exchange(original, staged)
+                except BaseException as rollback_failure:
+                    failure.add_note(
+                        f"manual Save recovery: {type(rollback_failure).__name__}"
+                    )
+                # A missing name after the exchange is an uncertain outcome.
+                if isinstance(failure, FileNotFoundError):
+                    raise ArtifactEntrySecurityError(
+                        "cannot verify the saved document"
+                    ) from failure
+                raise
+
+    def _stage_manual_replacement(
+        self, directory: int, name: str, content: bytes, *, max_bytes: int
+    ) -> SecureFileSnapshot:
+        descriptor = os.open(
+            name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            identity = SecureWorkspaceStorage._identity(os.fstat(stream.fileno()))
+            staged = self._read_file_snapshot(directory, name, max_bytes=max_bytes)
+            if staged != SecureFileSnapshot(identity, content):
+                raise ArtifactEntrySecurityError("the staged document revision changed")
+            return staged
 
     def rename_document(
         self,

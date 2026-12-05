@@ -166,14 +166,21 @@ class ManualDocumentStore:
         try:
             if edit.action is ManualDocumentAction.SAVE:
                 assert edit.content is not None
-                expected_exists = edit.expected_sha256 is not None
-                self._storage.publish_bytes(
-                    edit.path, edit.content,
-                    expected_sha256=edit.expected_sha256,
-                    expected_exists=expected_exists,
-                    create_only=not expected_exists,
-                    staging_directory=self._staging_directory,
-                )
+                if edit.expected_sha256 is None:
+                    self._storage.publish_bytes(
+                        edit.path, edit.content,
+                        expected_sha256=None,
+                        expected_exists=False,
+                        create_only=True,
+                        staging_directory=self._staging_directory,
+                    )
+                else:
+                    self._storage.replace_manual_document(
+                        edit.path, edit.content,
+                        expected_sha256=edit.expected_sha256,
+                        staging_directory=self._staging_directory,
+                        max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+                    )
             elif edit.action is ManualDocumentAction.RENAME:
                 assert edit.expected_sha256 is not None and edit.destination is not None
                 self._storage.rename_document(
