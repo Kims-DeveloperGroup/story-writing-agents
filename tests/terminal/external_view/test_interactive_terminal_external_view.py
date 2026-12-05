@@ -122,6 +122,11 @@ class ExternalViewContractTests(unittest.TestCase):
         operation.assert_not_called()
         self.assertEqual(writes, [])
 
+        with self.assertRaises(ExternalViewUnavailableError):
+            InteractiveExternalViewer(terminal).open(operation, editor_keys=True)
+        operation.assert_not_called()
+        self.assertEqual(writes, [])
+
     def test_viewer_and_callback_opener_reject_non_boolean_transient_flag(self) -> None:
         writes: list[str] = []
         read_line = mock.Mock(return_value="q")
@@ -323,6 +328,27 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         with mock.patch.object(driver_module._select, "select", side_effect=[((7,), (), ()), ((), (), ()), ((7,), (), ())]):
             driver.open_external_view(lambda host: events.extend((host.read_event(), host.read_event())))
         self.assertEqual(events, ["key\tescape", "text\tq"])
+
+        for editor_keys, expected in (
+            (False, ("unknown_escape", "unknown_escape", "unknown")),
+            (True, ("f2", "f2", "tab")),
+        ):
+            driver, _input, output, fallback, _termios = _raw_driver("\x1bOQ\x1b[12~\tq")
+            joined = "👩\u200d💻"
+            events = []
+
+            def operation(host):
+                if editor_keys:
+                    host.present(joined)
+                else:
+                    with self.assertRaises(ValueError):
+                        host.present(joined)
+                events.extend(host.read_event() for _ in range(4))
+
+            driver.open_external_view(operation, editor_keys=editor_keys)
+            self.assertEqual(events, [*("key\t" + key for key in expected), "text\tq"])
+            self.assertEqual(joined in "".join(output.records), editor_keys)
+            fallback.assert_not_called()
 
     def test_escape_partial_utf8_deadline_stops_byte_reads_and_restores_terminal(self) -> None:
         driver, input_stream, output, fallback, termios = _raw_driver("€J")

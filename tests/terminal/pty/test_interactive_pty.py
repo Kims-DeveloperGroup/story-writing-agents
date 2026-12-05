@@ -1792,6 +1792,127 @@ print(f"SHELL_VALUE={input('shell> ')}")
 
 
 
+    def _exercise_markdown_editor_pty(self) -> None:
+        from hashlib import sha256
+
+        outline = (
+            "## Plot Progression\r\nA sequence.\r\n## Conflict\r\nA risk.\r\n"
+            "## Ending\r\nA result.\r\n## Required Setup\r\nAn opening.\r\n"
+            "## Evidence\r\nAn outline.\r\n"
+        )
+        source = f"OUTLINE = {outline!r}\n" + r"""
+import sys
+from terminal_markdown_editor import Advice, SourceScope
+from story_writing_agents.agents import PLOT_ARCHITECT
+from story_writing_agents.interactive_terminal import InteractiveExternalViewer, build_stream_terminal
+from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+from story_writing_agents.writing_commands import (
+    AskSpecialist, AuthoringTarget, CommandInspection, CommandResult, CommandStatus,
+    DocumentRevision, OpenDocument, ReviewDocument, SaveDocument, WritingCommandSession,
+)
+from story_writing_agents.writing_editor import WritingEditor
+
+PATH = AuthoringTarget.GLOBAL_OUTLINE.value
+SOURCE = ArtifactReference(PATH, ArtifactLineRange(1, 3))
+
+class Host:
+    def __init__(self):
+        self.document = DocumentRevision(PATH, OUTLINE)
+        self.opened = {}
+        self.advice = {}
+        self.actions = []
+
+    def inspect(self, command):
+        return CommandInspection("head", "editor-fixture", documents=(self.document,))
+
+    def execute(self, command, inspected):
+        args = command.arguments
+        self.actions.append(type(args).__name__)
+        if isinstance(args, OpenDocument):
+            self.opened[command.request_id] = self.document
+        elif isinstance(args, AskSpecialist):
+            assert (args.agent_id, args.question, args.sources) == (PLOT_ARCHITECT, "Q?", (SOURCE,))
+            self.advice[command.request_id] = Advice("Fixture answer", args.agent_id)
+        elif isinstance(args, ReviewDocument):
+            assert (args.target, args.expected_sha256, args.sources) == (
+                ArtifactReference(PATH), self.document.sha256, (SOURCE,),
+            )
+            self.advice[command.request_id] = Advice(
+                "Fixture review", args.agent_id, citations=(SourceScope(PATH, 1, 3, self.document.sha256),),
+            )
+        elif isinstance(args, SaveDocument):
+            assert args.expected_sha256 == self.document.sha256 and args.buffer == "글" + OUTLINE
+            self.document = DocumentRevision(args.path, args.buffer)
+        return CommandResult(CommandStatus.COMPLETED, command.request_id)
+
+    def manuscripts(self):
+        return ()
+
+    def available_references(self):
+        return (SOURCE,)
+
+    def opened_document(self, request_id):
+        return self.opened.get(request_id)
+
+    def advice_for(self, request_id):
+        return self.advice.get(request_id)
+
+host = Host()
+terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
+editor = WritingEditor(
+    WritingCommandSession("session", "worktree", host), host, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
+)
+editor.open(terminal)
+assert editor.session.text == "글" + OUTLINE and not editor.session.dirty
+assert editor.session.revision == host.document.sha256
+assert editor.session.advice.text == "Fixture review"
+assert host.actions == ["OpenDocument", "AskSpecialist", "ReviewDocument", "SaveDocument"]
+print("EDITOR_PTY_RESTORED", flush=True)
+
+def legacy(view):
+    view.present("EDITOR_LEGACY_VIEW")
+    assert view.read_event() == "key\tunknown_escape"
+    assert view.read_event() == "text\tq"
+
+InteractiveExternalViewer(terminal).open(legacy)
+print("EDITOR_LEGACY_RESTORED", flush=True)
+"""
+        probe = self._spawn_python(source, environment_overrides={"TERM": "xterm-256color"}, terminal_columns=38)
+        try:
+            probe.resize(38, 22)
+            probe.wait_for_text("Global out")
+            probe.send_text("글")
+            probe.send_bytes(b"\x1b[17~")
+            probe.wait_for_text("Reference sources")
+            probe.send_bytes(b" \r\x1bOSQ?\r\x1b[18~")
+            probe.wait_for_text("Fixture answer")
+            mark = probe.output_mark()
+            probe.send_bytes(b"\x1b")
+            probe.wait_for_text("A sequence.", after=mark)
+            probe.send_bytes(b"\x1b[15~")
+            probe.wait_for_text("Review saved document")
+            probe.send_bytes(b"\r\x1b[18~")
+            probe.wait_for_text("Fixture review")
+            mark = probe.output_mark()
+            probe.send_bytes(b"\x1b")
+            probe.wait_for_text("A sequence.", after=mark)
+            probe.send_bytes(b"\x1b[20~")
+            probe.wait_for_text(sha256(("글" + outline).encode("utf-8")).hexdigest()[:12])
+            probe.send_interrupt()
+            probe.wait_for_text("EDITOR_PTY_RESTORED")
+            probe.wait_for_text("EDITOR_LEGACY_VIEW")
+            probe.send_bytes(b"\x1bOQq")
+            probe.wait_for_text("EDITOR_LEGACY_RESTORED")
+            self.assertEqual(probe.wait_for_exit(), 0)
+            before, after = probe.original_terminal_attributes, probe.final_terminal_attributes
+            self.assertEqual((after[:3], after[4:]), (before[:3], before[4:]))
+            self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
+            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049h"), 2)
+            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049l"), 2)
+            self.assertFalse(self.provider_log.exists())
+        finally:
+            probe.close()
+
     def test_conversation_management_routes_controls_and_main_interrupt(
         self,
     ) -> None:
@@ -1846,6 +1967,7 @@ print("PROGRESS_FINAL", flush=True)
         for signum in (signal.SIGTERM, signal.SIGHUP):
             self._exercise_external_library_pty(edit_query=False, termination_signal=signum)
             self._exercise_external_library_pty(edit_query=False, termination_signal=signum, termination_during_view=True)
+        self._exercise_markdown_editor_pty()
         for provider in ("codex", "antigravity"):
             self._assert_auth_code_returns_to_story(provider)
 
