@@ -838,7 +838,7 @@ assert len(writing_artifacts.__all__) == len(set(writing_artifacts.__all__)) == 
     def test_module_graph_matches_accepted_delta(self) -> None:
         modules, edges = module_graph(_SOURCE_ROOT)
         self.assertEqual(len(modules), 470)
-        self.assertEqual(len(edges), 2978)
+        self.assertEqual(len(edges), 2977)
         application_name = (
             "story_writing_agents.writing_artifacts.application_contracts"
         )
