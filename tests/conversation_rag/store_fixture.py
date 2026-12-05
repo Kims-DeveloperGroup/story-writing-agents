@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents import conversation_rag as rag
 from story_writing_agents.conversation_rag_local import (
     LOCAL_CONVERSATION_RAG_PROVIDER_ID,

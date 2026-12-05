@@ -1,0 +1,314 @@
+"""Public application boundary for one attached v3 writing session."""
+
+from __future__ import annotations
+
+from asyncio import Runner
+from collections.abc import Mapping
+from os.path import abspath
+from pathlib import Path
+from shutil import which
+
+from .agents import ROSTER
+from .config import ConfigManager
+from .errors import WorkspaceFormatError
+from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
+from .git.session_contracts import GitSessionResourceInventory, GitSessionResourceState
+from .interactive_terminal import InteractiveTerminal
+from .provider_adapter import AgentExecutionProfile
+from .provider_execution_profiles import resolve_execution_profiles
+from .workspace.root_contracts import WorkspaceRootRole, workspace_root_role
+from .workspace.schema import WRITING_WORKSPACE_SCHEMA_VERSION
+from .workspace.session_artifact_binding import compose_session_artifact_binding
+from .workspace.session_resources import list_session_resources, provision_session_resources
+from .workspace.writing_workspace import WritingWorkspace, require_writing_workspace, workspace_format
+from .writing_advisory_host import AdvisoryCommandOutcome, WritingAdvisoryHost
+from .writing_commands import (
+    AuthoringTarget,
+    CommandDecision,
+    CommandResult,
+    CommandStatus,
+    CreateManuscript,
+    DecisionChoice,
+    DocumentRevision,
+    OpenDocument,
+    WritingArguments,
+)
+from .writing_commit_host import WritingCommitHost, inspect_writing_commit
+from .writing_commit_view import open_selected_commit
+from .writing_document_host import load_session_writing_document
+from .writing_editor import WritingEditor
+from .writing_editor_session import SessionEditorWorkspace
+
+__all__ = ["WritingSession"]
+
+
+class WritingSession:
+    """Attach to a v3 Git session without starting or authenticating a provider."""
+
+    def __init__(
+        self,
+        root: Path,
+        session_id: str,
+        *,
+        profiles: Mapping[str, AgentExecutionProfile] | None = None,
+        codex_executable: Path | None = None,
+        language_by_agent: Mapping[str, str] | None = None,
+        timeout_seconds: float = 60.0,
+    ) -> None:
+        workspace = require_writing_workspace(root)
+        if workspace.session_id is not None and workspace.session_id != session_id:
+            raise WorkspaceFormatError("The workspace belongs to a different writing session.")
+        self._profiles, self._languages = _advisory_profiles(workspace, profiles, language_by_agent)
+        self._codex_executable = _codex_path(codex_executable, self._profiles)
+        self._timeout_seconds = timeout_seconds
+        self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
+        self._workspace = SessionEditorWorkspace(self._binding)
+        self._commands = self._open_commands()
+        self._commit_host: WritingCommitHost | None = None
+        self._editor: WritingEditor | None = None
+        self._editor_runner: Runner | None = None
+        self._pending_create: tuple[str, str] | None = None
+        self._new_manuscripts: set[str] = set()
+        self._rebind_after_commit = False
+        self._closed = False
+
+    @classmethod
+    def create(
+        cls,
+        root: Path,
+        session_id: str,
+        *,
+        profiles: Mapping[str, AgentExecutionProfile] | None = None,
+        codex_executable: Path | None = None,
+        language_by_agent: Mapping[str, str] | None = None,
+        timeout_seconds: float = 60.0,
+    ) -> WritingSession:
+        """Provision the branch, worktree and internal anchor from a v3 main root."""
+        workspace = require_writing_workspace(root)
+        if workspace.session_id is not None:
+            raise WorkspaceFormatError("Create a writing session from the main workspace.")
+        resources = provision_session_resources(workspace.main_root, session_id)
+        if resources.state is not GitSessionResourceState.READY:
+            raise WorkspaceFormatError("The writing session requires recovery before attachment.")
+        return cls(
+            workspace.main_root,
+            session_id,
+            profiles=profiles,
+            codex_executable=codex_executable,
+            language_by_agent=language_by_agent,
+            timeout_seconds=timeout_seconds,
+        )
+
+    @staticmethod
+    def list(root: Path) -> GitSessionResourceInventory:
+        """List v3 session resources and expose readiness without changing state."""
+        return list_session_resources(require_writing_workspace(root).main_root)
+
+    @staticmethod
+    def inspect_commit(root: Path, session_id: str) -> SelectedCommitResult | None:
+        """Inspect the recorded outcome from the v3 main root without attaching."""
+        lexical = Path(abspath(root.expanduser()))
+        physical = lexical.parent.resolve() / lexical.name
+        role, _, main_root = workspace_root_role(physical)
+        if role is not WorkspaceRootRole.MAIN or workspace_format(physical) != WRITING_WORKSPACE_SCHEMA_VERSION:
+            raise WorkspaceFormatError("Inspect Commit recovery from the main writing workspace.")
+        return inspect_writing_commit(main_root, session_id)
+
+    @property
+    def root(self) -> Path:
+        return self._binding.resources.identity.main_root
+
+    @property
+    def session_id(self) -> str:
+        return self._binding.resources.identity.session_id
+
+    def __enter__(self) -> WritingSession:
+        self._require_open()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Retire pending decisions and in-memory editor state."""
+        if self._closed:
+            return
+        self._closed = True
+        self._commands.close()
+        if self._commit_host is not None:
+            self._commit_host.close()
+        if self._editor_runner is not None:
+            self._editor_runner.close()
+        self._pending_create = None
+        self._new_manuscripts.clear()
+        self._editor = None
+
+    async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
+        """Admit one explicit file or advisory command in the current binding."""
+        self._ensure_binding()
+        outcome = await self._commands.submit(arguments)
+        if isinstance(arguments, CreateManuscript):
+            result = outcome.result
+            if result.status is CommandStatus.COMPLETED:
+                self._new_manuscripts.add(arguments.path)
+            elif result.status is CommandStatus.AWAITING_DECISION and result.pending_id is not None:
+                self._pending_create = result.pending_id, arguments.path
+        return outcome
+
+    async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
+        """Consume one current advisory/file warning decision for its exact command."""
+        self._ensure_binding()
+        outcome = await self._commands.decide(decision)
+        pending = self._pending_create
+        if pending is not None and pending[0] == decision.pending_id:
+            self._pending_create = None
+            if decision.choice is DecisionChoice.IGNORE and outcome.result.status is CommandStatus.COMPLETED:
+                self._new_manuscripts.add(pending[1])
+        return outcome
+
+    def load_document(self, path: str) -> DocumentRevision:
+        """Inspect one guarded saved revision without initiating an advisory call."""
+        self._ensure_binding()
+        return load_session_writing_document(self._binding, path)
+
+    def opened_document(self, request_id: str) -> DocumentRevision | None:
+        """Return the exact saved bytes presented by a completed Open command."""
+        self._ensure_binding()
+        return self._workspace.opened_document(request_id)
+
+    def manuscripts(self) -> tuple[str, ...]:
+        """List currently saved manuscripts in the attached v3 session."""
+        self._ensure_binding()
+        return self._workspace.manuscripts()
+
+    def editor(self, terminal: InteractiveTerminal, initial: OpenDocument) -> WritingEditor:
+        """Borrow the terminal and retain this session's editor across exits."""
+        self._ensure_binding()
+        draft = None
+        if initial.mode is AuthoringTarget.MANUSCRIPT and initial.document_path in self._new_manuscripts:
+            revision = self.load_document(initial.document_path)
+            if revision.sha256 is None:
+                draft = revision
+            else:
+                self._new_manuscripts.discard(initial.document_path)
+        if self._editor is None:
+            self._editor_runner = Runner()
+            self._editor = WritingEditor(_EditorCommands(self, self._editor_runner), self._workspace, initial)
+        self._editor.select_document(initial, draft=draft)
+        self._editor.open(terminal)
+        return self._editor
+
+    def commit(self, terminal: InteractiveTerminal) -> CommandResult | None:
+        """Select saved revisions, preview and explicitly confirm Commit in the terminal."""
+        return self._after_commit(open_selected_commit(self._commits(), terminal))
+
+    def commit_candidates(self) -> tuple[SelectedCommitPathSummary, ...]:
+        """List exact saved revisions eligible for a local Commit."""
+        return self._commits().candidates()
+
+    def prepare_commit(self, selected_paths: tuple[str, ...], message: str) -> SelectedCommitPreview:
+        """Prepare the selected path and message preview without writing Git history."""
+        return self._commits().prepare(selected_paths, message)
+
+    def confirm_commit(self, preview_id: str) -> CommandResult:
+        """Explicitly confirm the exact current preview from the user interface."""
+        result = self._commits().confirm(preview_id)
+        self._after_commit(result)
+        return result
+
+    def decide_commit(self, decision: CommandDecision) -> CommandResult:
+        """Resolve a confirmed Commit's separate warning decision."""
+        result = self._commits().decide(decision)
+        self._after_commit(result)
+        return result
+
+    def _commits(self) -> WritingCommitHost:
+        self._ensure_binding()
+        if self._commit_host is None:
+            self._commit_host = WritingCommitHost(self._binding)
+        return self._commit_host
+
+    def _after_commit(self, result: CommandResult | None) -> CommandResult | None:
+        if result is not None and result.status is CommandStatus.COMPLETED:
+            self._commands.close()
+            self._pending_create = None
+            self._rebind_after_commit = True
+        return result
+
+    def _require_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("The writing session is closed.")
+
+    def _ensure_binding(self) -> None:
+        self._require_open()
+        if workspace_format(self.root) != WRITING_WORKSPACE_SCHEMA_VERSION:
+            raise WorkspaceFormatError("The writing workspace format changed. Reopen the session.")
+        if self._rebind_after_commit:
+            self._binding = compose_session_artifact_binding(self.root, self.session_id)
+            self._workspace.bind(self._binding)
+            self._commands = self._open_commands()
+            self._rebind_after_commit = False
+
+    def _open_commands(self) -> WritingAdvisoryHost:
+        return WritingAdvisoryHost.open_session(
+            self._binding,
+            self._profiles,
+            codex_executable=self._codex_executable,
+            language_by_agent=self._languages,
+            timeout_seconds=self._timeout_seconds,
+            on_opened=self._workspace.remember_opened,
+        )
+
+
+class _EditorCommands:
+    def __init__(self, session: WritingSession, runner: Runner) -> None:
+        self._session = session
+        self._runner = runner
+
+    def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
+        return self._runner.run(self._session.submit(arguments))
+
+    def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
+        return self._runner.run(self._session.decide(decision))
+
+
+def _advisory_profiles(
+    workspace: WritingWorkspace,
+    profiles: Mapping[str, AgentExecutionProfile] | None,
+    languages: Mapping[str, str] | None,
+) -> tuple[dict[str, AgentExecutionProfile], dict[str, str]]:
+    manager = ConfigManager(workspace)
+    snapshot = manager.validate_configuration(
+        workspace.read_json("config/system_defaults.json"),
+        workspace.read_json("config/agent_configs.json"),
+    )
+    resolved = dict(resolve_execution_profiles(
+        workspace, snapshot, backend_overrides={}, explicit_model=None,
+        explicit_antigravity_model=None, explicit_antigravity_effort=None,
+    ))
+    if profiles is not None:
+        for agent_id, profile in profiles.items():
+            if agent_id not in ROSTER or type(profile) is not AgentExecutionProfile or profile.agent_id != agent_id:
+                raise ValueError("The execution profile does not match a writing agent.")
+            resolved[agent_id] = profile
+    configured_languages = {
+        agent_id: manager.resolve_from_snapshot(snapshot, agent_id).language
+        for agent_id in ROSTER
+    }
+    if languages is not None:
+        for agent_id, language in languages.items():
+            if agent_id not in ROSTER:
+                raise ValueError("The language does not match a writing agent.")
+            configured_languages[agent_id] = ConfigManager.validate_language(language)
+    return resolved, configured_languages
+
+
+def _codex_path(
+    explicit: Path | None, profiles: Mapping[str, AgentExecutionProfile],
+) -> Path | None:
+    if explicit is not None:
+        if not explicit.is_absolute():
+            raise ValueError("The configured Codex executable requires an absolute path.")
+        return explicit
+    executable = which("codex") if any(profile.provider == "codex" for profile in profiles.values()) else None
+    return None if executable is None else Path(executable).absolute()

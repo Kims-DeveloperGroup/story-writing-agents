@@ -11,7 +11,18 @@ from typing import NoReturn
 from uuid import uuid4
 
 from ..errors import WorkspaceFormatError, WorkspaceSecurityError
-from ..runtime_state_paths import WRITING_ARTIFACT_DIRECTORY
+from ._repository_state import (
+    ARTIFACT_STATE_DIRECTORY,
+    ARTIFACT_CATALOG_PATH,
+    ARTIFACT_APPLICATIONS_DIRECTORY,
+    ARTIFACT_TRANSACTIONS_DIRECTORY,
+    ARTIFACT_SNAPSHOTS_DIRECTORY,
+    ARTIFACT_STAGING_DIRECTORY,
+    ARTIFACT_LOCK_PATH,
+    ARTIFACT_RECOVERY_BLOCK_PATH,
+    ARTIFACT_LEGACY_COMMITS_DIRECTORY,
+    read_canonical_artifact_state,
+)
 from ._storage import SecureWorkspaceStorage
 from .application_contracts import (
     ARTIFACT_APPLICATION_SCHEMA_VERSION,
@@ -42,7 +53,6 @@ from .application_journal import (
 )
 from .catalog import (
     CORE_ARTIFACT_PATHS,
-    MAX_ARTIFACT_PATH_BYTES,
     ArtifactCatalog,
     ArtifactCatalogEntry,
     ArtifactKind,
@@ -58,23 +68,10 @@ from .change_sets import (
     project_artifact_change_set,
 )
 from .relationship_policy import (
-    MAX_RELATIONSHIP_ARTIFACTS,
-    MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
-    MAX_RELATIONSHIP_STATE_UTF8_BYTES,
     ArtifactRelationshipValidation,
     validate_artifact_relationships,
 )
 
-
-ARTIFACT_STATE_DIRECTORY = WRITING_ARTIFACT_DIRECTORY
-ARTIFACT_CATALOG_PATH = f"{ARTIFACT_STATE_DIRECTORY}/catalog.json"
-ARTIFACT_APPLICATIONS_DIRECTORY = f"{ARTIFACT_STATE_DIRECTORY}/applications"
-ARTIFACT_TRANSACTIONS_DIRECTORY = f"{ARTIFACT_STATE_DIRECTORY}/transactions"
-ARTIFACT_SNAPSHOTS_DIRECTORY = f"{ARTIFACT_STATE_DIRECTORY}/input_snapshots"
-ARTIFACT_STAGING_DIRECTORY = f"{ARTIFACT_STATE_DIRECTORY}/staging"
-ARTIFACT_LOCK_PATH = f"{ARTIFACT_STATE_DIRECTORY}/.artifacts.lock"
-ARTIFACT_RECOVERY_BLOCK_PATH = f"{ARTIFACT_STATE_DIRECTORY}/recovery_blocked.json"
-_LEGACY_COMMITS_DIRECTORY = f"{ARTIFACT_STATE_DIRECTORY}/commits"
 
 APPLICATION_FAULT_POINTS = (
     "after_revalidation",
@@ -248,48 +245,7 @@ class ArtifactApplicationStore:
     @_typed_store_failures
     def current_state(self) -> dict[str, bytes]:
         """Read one complete bounded canonical artifact state under the lease."""
-
-        state: dict[str, bytes] = {}
-        total_bytes = 0
-        for path in CORE_ARTIFACT_PATHS:
-            content = self._storage.read_bytes_if_exists(
-                path,
-                max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
-            )
-            if content is not None:
-                require_utf8(content)
-                total_bytes += len(content)
-                if total_bytes > MAX_RELATIONSHIP_STATE_UTF8_BYTES:
-                    raise WorkspaceFormatError(
-                        "canonical artifact state exceeds its total byte limit"
-                    )
-                state[path] = content
-        try:
-            manuscript = self._storage.list_regular_files(
-                "manuscript",
-                max_path_bytes=MAX_ARTIFACT_PATH_BYTES,
-            )
-        except FileNotFoundError:
-            manuscript = ()
-        for path, _identity in manuscript:
-            if canonical_artifact_kind(path) is not ArtifactKind.MANUSCRIPT:
-                continue
-            if len(state) >= MAX_RELATIONSHIP_ARTIFACTS:
-                raise WorkspaceFormatError(
-                    "canonical artifact state exceeds its artifact limit"
-                )
-            content = self._storage.read_bytes(
-                path,
-                max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
-            )
-            require_utf8(content)
-            total_bytes += len(content)
-            if total_bytes > MAX_RELATIONSHIP_STATE_UTF8_BYTES:
-                raise WorkspaceFormatError(
-                    "canonical artifact state exceeds its total byte limit"
-                )
-            state[path] = content
-        return dict(sorted(state.items(), key=lambda item: item[0].encode("utf-8")))
+        return read_canonical_artifact_state(self._storage)
 
     @_typed_store_failures
     def apply(
@@ -743,7 +699,7 @@ class ArtifactApplicationStore:
 
     def _reject_legacy_commit_records(self) -> None:
         try:
-            names = self._storage.list_names(_LEGACY_COMMITS_DIRECTORY)
+            names = self._storage.list_names(ARTIFACT_LEGACY_COMMITS_DIRECTORY)
         except FileNotFoundError:
             return
         if names:

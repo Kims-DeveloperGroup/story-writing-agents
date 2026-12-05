@@ -7,7 +7,8 @@ import json
 import unittest
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import ReplyTraceOrigin, StoryRuntime
+from story_writing_agents import ReplyTraceOrigin
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agent_context.accounting import ProviderCallKind
 from story_writing_agents.lead_provider_contracts import LeadResultContractOwner
 from story_writing_agents.conversations import session_context as session_context_module

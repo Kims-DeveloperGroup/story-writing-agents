@@ -17,11 +17,10 @@ from story_writing_agents import (
     DebateContextMode,
     PLOT_ARCHITECT,
     ROSTER,
-    StoryRuntime,
-    Workspace,
-    initialize_workspace,
     workspace as workspace_facade,
 )
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents.workspace import Workspace, initialize_workspace
 from story_writing_agents.agents import CORE_DOCUMENTS
 from story_writing_agents.errors import (
     DebateExistsError,

@@ -18,6 +18,7 @@ from .writing_commands import (
     CommandDecision,
     CommandResult,
     CommandStatus,
+    CreateManuscript,
     DecisionChoice,
     DocumentRevision,
     OpenDocument,
@@ -95,7 +96,7 @@ class WritingEditorAdvisoryBridge:
         return self._runner.run(self._host.decide(decision))
 
 
-_EditorCommand = OpenDocument | SaveDocument | AskSpecialist | ReviewDocument
+_EditorCommand = OpenDocument | CreateManuscript | SaveDocument | AskSpecialist | ReviewDocument
 
 
 class WritingEditor:
@@ -108,6 +109,8 @@ class WritingEditor:
         self._commands = commands
         self._workspace = workspace
         self._initial: OpenDocument | None = initial
+        self._new_manuscripts: set[str] = set()
+        self._initial_draft: DocumentRevision | None = None
         self._pending: tuple[str, _EditorCommand] | None = None
         self._state: EditorSession = self._api.EditorSession(
             self._api.EditorDocument("", _MODE_LABELS[initial.mode], initial.mode.value, "", None),
@@ -121,6 +124,29 @@ class WritingEditor:
         """Return the retained editor state, including drafts and review history."""
         return self._state
 
+    def select_document(
+        self, initial: OpenDocument, *, draft: DocumentRevision | None = None,
+    ) -> None:
+        """Select the next view and optionally project an admitted unsaved manuscript."""
+        if self._pending is not None:
+            return
+        if draft is not None:
+            if (
+                initial.mode is not AuthoringTarget.MANUSCRIPT
+                or draft.path != initial.document_path
+                or draft.text is not None
+            ):
+                raise ValueError("The unsaved manuscript does not match this view.")
+            known = draft.path in self._new_manuscripts
+            self._new_manuscripts.add(draft.path)
+            if known:
+                draft = None
+        self._initial = initial
+        self._initial_draft = draft
+        self._state.available_sources = tuple(
+            self._source_scope(ref) for ref in dict.fromkeys(self._workspace.available_references())
+        )
+
     def open(self, terminal: InteractiveTerminal) -> None:
         """Borrow the current terminal and run the retained editor in its own view."""
         InteractiveExternalViewer(terminal).open(self._run, editor_keys=True)
@@ -128,9 +154,15 @@ class WritingEditor:
     def _run(self, terminal: EditorTerminal) -> None:
         if self._initial is not None:
             arguments = self._initial
+            draft = self._initial_draft
             self._initial = None
+            self._initial_draft = None
             event = self._api.ChangeMode(arguments.mode.value, arguments.path)
-            self._state.receive(event, self.handle(event))
+            reply = (
+                self.handle(event) if draft is None
+                else self._api.EditorReply(document=self._editor_document(arguments.mode, draft))
+            )
+            self._state.receive(event, reply)
         self._api.run_editor(terminal, self._state, self)
 
     def handle(self, event: EditorEvent) -> EditorReply:
@@ -148,7 +180,8 @@ class WritingEditor:
 
     def _open_mode(self, mode: AuthoringTarget, path: str | None) -> EditorReply:
         if mode is AuthoringTarget.MANUSCRIPT:
-            choices = set(self._workspace.manuscripts())
+            saved = set(self._workspace.manuscripts())
+            choices = saved | self._new_manuscripts
             if path is None:
                 if not choices:
                     return self._api.EditorReply(
@@ -161,6 +194,8 @@ class WritingEditor:
                 return self._api.EditorReply(document_options=tuple(options))
             if path not in choices:
                 raise ValueError("Choose an available manuscript.")
+            if path not in saved:
+                return self._submit(CreateManuscript(path))
         return self._submit(OpenDocument(mode, path))
 
     def _editor_arguments(self, event: EditorEvent) -> _EditorCommand:
@@ -245,9 +280,13 @@ class WritingEditor:
         if result.request_id is None:
             return self._missing_projection()
         if isinstance(arguments, SaveDocument):
+            self._new_manuscripts.discard(arguments.path)
             return self._api.EditorReply(
                 status, message, saved_revision=sha256(arguments.buffer.encode("utf-8")).hexdigest()
             )
+        if isinstance(arguments, CreateManuscript):
+            document = self._editor_document(AuthoringTarget.MANUSCRIPT, DocumentRevision(arguments.path, None))
+            return self._api.EditorReply(status, message, document=document, advice=advice)
         if isinstance(arguments, OpenDocument):
             document = self._workspace.opened_document(result.request_id)
             if not isinstance(document, DocumentRevision) or document.path != arguments.document_path:

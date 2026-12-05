@@ -6,7 +6,8 @@ import json
 import unittest
 from pathlib import Path
 
-from story_writing_agents import ConversationStatus, Workspace
+from story_writing_agents import ConversationStatus
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversations import (
     CONVERSATION_METADATA_SCHEMA_VERSION,
     CollaborationEvent,

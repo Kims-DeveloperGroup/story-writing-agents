@@ -5,7 +5,8 @@ from tests.lead_fixtures.specialist_routing import SpecialistRoutingRuntimeCase
 from tests.lead_fixtures.specialist_routing import ADMISSION_BRIEF as _ADMISSION_BRIEF
 from dataclasses import replace
 from hashlib import sha256
-from story_writing_agents import StoryRuntime, conversations as c, lead_exploration as exploration
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import conversations as c, lead_exploration as exploration
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.conversations.event_contracts.proposal_inputs import budget_value, decode_budget
 from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy

@@ -15,7 +15,8 @@ import re
 import unittest
 from unittest import mock
 
-from story_writing_agents import AgentReply, Phase, StoryRuntime
+from story_writing_agents import AgentReply, Phase
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agents import (
     CHARACTER_CUSTODIAN,
     EXECUTION_SPECIALIST,

@@ -11,7 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import AgentBackend, BoundAgent, ConversationReply, PLOT_ARCHITECT, ReplyTrace, ReplyTraceOrigin
+from story_writing_agents.backend import AgentBackend, BoundAgent
+from story_writing_agents import ConversationReply, PLOT_ARCHITECT, ReplyTrace, ReplyTraceOrigin
 from story_writing_agents.agent_context import ProviderCallAccounting, ProviderCallState, ProviderUsage, canonical_provider_json
 from story_writing_agents.agent_context.manifest import ContextScope, ContextSubjectKind
 from story_writing_agents.agents import LEAD_ORCHESTRATOR

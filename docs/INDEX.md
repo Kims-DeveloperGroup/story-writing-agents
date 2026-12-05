@@ -1,29 +1,13 @@
 # Documentation
 
-The runtime has one active schema-v2 collaboration-history path. Management,
-structured history/search/transcript reads, provider-free smoke, and the Python
-and interactive lead/confirmed-specialist collaboration APIs are available.
-Interactive artifact Apply and local Commit are available only through their
-own exact structured confirmations.
-The strict Git-backed workspace boundary also provides exact session Git
-resources and durable content-free commit/checkpoint operation evidence as
-package-internal infrastructure. An internal service can create an exact
-confirmed local story commit, and a separate internal service can checkpoint
-only allowlisted session runtime state. They are not user commands or lead
-actions. Ordinary focused shell input is the Lead front channel; there is no
-`story run`, `/run`, or raw specialist command. Start with the page
-that matches your task.
+Story v3 provides direct local Markdown editing, explicit Codex advice, selected local Git Commit, and read-only v2 archives.
 
-## Start here
+- [Get started with v3](../README.md)
+- [Active CLI and archive reference](reference/cli.md)
+- [Repository and Git session internals](reference/git-adapter.md)
+- [Figma workflow](design/figma-workflow.md)
 
-- [Project status and quick start](../README.md)
-- [Getting started](getting-started.md)
-- [Story sessions and conversations](guides/story-sessions.md)
-- [Collaborate with the Lead Agent](guides/lead-agent-collaboration.md)
-- [Authoring call limits and measured support](guides/lead-authoring-call-support.md)
-- [Lead story workflows and reviewed artifact proposals](guides/lead-agent.md)
-- [Glossary](glossary.md)
-- [Core concepts](concepts.md)
+The following references describe the v2 architecture and stored records.
 
 ## What is available
 

@@ -65,7 +65,11 @@ def validated_configuration_allowance(root: Path) -> tuple[str, ...]:
 def known_initializer_scaffold(
     descriptor: int,
 ) -> tuple[WorkspaceScaffoldEntry, ...]:
-    """Select only current or exact published v2 policy bytes from a bound root."""
+    """Select the original baseline for an exact supported workspace marker."""
+
+    marker = read_relative_regular(descriptor, schema.WORKSPACE_MARKER_PATH)
+    if schema.workspace_marker_version(marker) == schema.WRITING_WORKSPACE_SCHEMA_VERSION:
+        return schema.canonical_writing_initializer_scaffold()
 
     scaffold = schema.canonical_initializer_scaffold()
     legacy_policies = dict(LEGACY_V2_POLICY_FILES)

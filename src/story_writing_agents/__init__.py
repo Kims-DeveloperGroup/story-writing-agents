@@ -4,13 +4,11 @@ __all__ = [
     "AGENT_SPECS",
     "COMMANDS",
     "ActionKind",
-    "AgentBackend",
     "AgentDefinition",
     "AgentReply",
     "AgentRequest",
     "AgentStateEntry",
     "BackendProtocolError",
-    "BoundAgent",
     "CHARACTER_CUSTODIAN",
     "CONVERSATION_MEMORY_POLICY",
     "CONVERSATION_CONTEXT_POLICY",
@@ -83,7 +81,6 @@ __all__ = [
     "ReplyTrace",
     "ReplyTraceOrigin",
     "RuntimeDirective",
-    "RuntimeSession",
     "SPECIALIST_IDS",
     "SessionAccessBlockedError",
     "SessionAccessState",
@@ -94,15 +91,20 @@ __all__ = [
     "SessionNotFoundError",
     "SessionOwnershipUnknownError",
     "SessionPausedError",
-    "StoryRuntime",
     "StoryWritingAgentsError",
     "Verdict",
-    "Workspace",
     "WorkspaceFormatError",
     "WorkspaceSecurityError",
     "WorkspaceVersionUnsupportedError",
+
+    "WritingSession",
+    "WritingWorkspace",
+    "export_v2_archive_bytes",
+    "initialize_writing_workspace",
+    "read_v2_archive",
+    "read_v2_history",
+    "require_writing_workspace",
     "apply_directive",
-    "initialize_workspace",
     "normalize_conversation_subject",
     "parse_directive",
     "parse_interactive_line",
@@ -148,19 +150,6 @@ def __getattr__(name: str) -> object:
             PLOT_ARCHITECT,
             ROSTER,
             SPECIALIST_IDS,
-        )
-    elif name in (
-        'AgentBackend',
-        'BoundAgent',
-    ):
-        from .backend import AgentBackend, BoundAgent
-        names = (
-            'AgentBackend',
-            'BoundAgent',
-        )
-        values = (
-            AgentBackend,
-            BoundAgent,
         )
     elif name in (
         'CONVERSATION_CONTEXT_POLICY',
@@ -563,19 +552,6 @@ def __getattr__(name: str) -> object:
             Verdict,
         )
     elif name in (
-        'RuntimeSession',
-        'StoryRuntime',
-    ):
-        from .orchestrator import RuntimeSession, StoryRuntime
-        names = (
-            'RuntimeSession',
-            'StoryRuntime',
-        )
-        values = (
-            RuntimeSession,
-            StoryRuntime,
-        )
-    elif name in (
         'ReplyTrace',
         'ReplyTraceOrigin',
     ):
@@ -612,26 +588,30 @@ def __getattr__(name: str) -> object:
             SessionLifecycleState,
             provider_work_is_ready,
         )
-    elif name in (
-        'FilesystemConversationCatalog',
-        'Workspace',
-        'initialize_workspace',
-    ):
-        from .workspace import (
-            FilesystemConversationCatalog,
-            Workspace,
-            initialize_workspace,
+    elif name == "FilesystemConversationCatalog":
+        from .conversation_storage.filesystem import FilesystemConversationCatalog
+
+        names = ("FilesystemConversationCatalog",)
+        values = (FilesystemConversationCatalog,)
+    elif name == "WritingSession":
+        from .writing_session import WritingSession
+
+        names = ("WritingSession",)
+        values = (WritingSession,)
+    elif name in ("WritingWorkspace", "initialize_writing_workspace", "require_writing_workspace"):
+        from .workspace.writing_workspace import (
+            WritingWorkspace,
+            initialize_writing_workspace,
+            require_writing_workspace,
         )
-        names = (
-            'FilesystemConversationCatalog',
-            'Workspace',
-            'initialize_workspace',
-        )
-        values = (
-            FilesystemConversationCatalog,
-            Workspace,
-            initialize_workspace,
-        )
+
+        names = ("WritingWorkspace", "initialize_writing_workspace", "require_writing_workspace")
+        values = (WritingWorkspace, initialize_writing_workspace, require_writing_workspace)
+    elif name in ("export_v2_archive_bytes", "read_v2_archive", "read_v2_history"):
+        from .conversation_storage.v2_archive_reader import export_v2_archive_bytes, read_v2_archive, read_v2_history
+
+        names = ("export_v2_archive_bytes", "read_v2_archive", "read_v2_history")
+        values = (export_v2_archive_bytes, read_v2_archive, read_v2_history)
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     globals().update(zip(names, values))

@@ -6,9 +6,9 @@ import tempfile
 from dataclasses import (
     asdict, replace,
 )
-from story_writing_agents import (
-    StoryRuntime, Workspace, authoring_admission as admission, conversations as c,
-)
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents.workspace import Workspace
+from story_writing_agents import authoring_admission as admission, conversations as c
 from story_writing_agents.agents import (
     LEAD_ORCHESTRATOR, PLOT_ARCHITECT,
 )
@@ -38,7 +38,7 @@ from tests.lead_fixtures.preparation_data import (
     submitted_calls as _submitted_calls,
     synthesis_outcome as _synthesis_outcome,
 )
-from story_writing_agents import AgentBackend
+from story_writing_agents.backend import AgentBackend
 from tests.lead_fixtures.specialist_routing import ADMISSION_BRIEF as _ADMISSION_BRIEF, SpecialistRoutingRuntimeCase
 from tests.lead_fixtures.preparation_data import (
     OUTLINE,

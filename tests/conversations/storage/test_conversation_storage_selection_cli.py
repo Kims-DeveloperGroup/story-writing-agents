@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import cli as cli_module
-from story_writing_agents.cli import build_parser, main
+from story_writing_agents import _legacy_cli as cli_module
+from story_writing_agents._legacy_cli import build_parser, main
 from story_writing_agents.conversation_storage import (
     CONVERSATION_STORAGE_ACTIVATION_STATE_PATH,
 )
@@ -242,7 +242,7 @@ class ConversationStorageSelectionCliTests(unittest.TestCase):
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["CI"] = "1"
         help_result = subprocess.run(
-            [sys.executable, "-m", "story_writing_agents", "storage", "--help"],
+            [sys.executable, "-c", "from story_writing_agents._legacy_cli import main; raise SystemExit(main())", "storage", "--help"],
             cwd=repository_root,
             env=environment,
             capture_output=True,

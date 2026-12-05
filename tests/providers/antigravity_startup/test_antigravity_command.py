@@ -11,7 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import AgentBackend, BackendProtocolError, PLOT_ARCHITECT, antigravity_agent_definition
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import BackendProtocolError, PLOT_ARCHITECT, antigravity_agent_definition
 from story_writing_agents.agent_context import canonical_provider_json
 from story_writing_agents.antigravity_adapter import AntigravityAdapter
 from story_writing_agents.provider_adapter import ProviderInvocation, ProviderResult

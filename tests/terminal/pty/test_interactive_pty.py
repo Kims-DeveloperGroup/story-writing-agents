@@ -1442,7 +1442,7 @@ class InteractiveCliPtyTests(unittest.TestCase):
         """Spawn the package entry with independently configurable terminal streams."""
 
         return self._spawn_command(
-            (sys.executable, "-m", "story_writing_agents", *arguments),
+            (sys.executable, "-c", "from story_writing_agents._legacy_cli import main; raise SystemExit(main())", *arguments),
             cwd=cwd,
             stdin_is_terminal=stdin_is_terminal,
             stdout_is_terminal=stdout_is_terminal,

@@ -18,7 +18,9 @@ import sys
 import time
 from typing import Any
 from unittest import mock
-from story_writing_agents import AgentBackend, BackendProtocolError, StoryRuntime
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import BackendProtocolError
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents import antigravity_adapter, codex_adapter
 from story_writing_agents.agent_context import canonical_provider_json
 from story_writing_agents.agents import ROSTER
@@ -1895,7 +1897,7 @@ def main(argv=None):
         observer = CallEvidence(directory, spec, args.evidence.resolve())
         observer.calls = read_call_records(directory)
         observer.install()
-        from story_writing_agents.cli import main as story_main
+        from story_writing_agents._legacy_cli import main as story_main
         paths = json.loads((directory / 'workspace.private.json').read_text())
         command = ['chat', 'live', '--workspace', paths['session'], '--antigravity-executable', os.environ.get('STORY_ANTIGRAVITY_EXECUTABLE', 'agy'), '--antigravity-model', MODEL_BY_CASE[spec['id']], '--codex-timeout', '180']
         for agent in ROSTER:

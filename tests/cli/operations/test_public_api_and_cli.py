@@ -6,6 +6,7 @@ from story_writing_agents import lead_exploration as exploration
 
 import contextlib
 import errno
+from hashlib import sha256
 import io
 import inspect
 import json
@@ -21,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 import story_writing_agents
-from story_writing_agents import cli as cli_module
+from story_writing_agents import _legacy_cli as cli_module
 from story_writing_agents.workspace import core as workspace_module
 from story_writing_agents.workspace import (
     initialization as workspace_initialization_module,
@@ -41,20 +42,23 @@ from story_writing_agents import (
     ProgressObserverError,
     ReplyTrace,
     ReplyTraceOrigin,
-    StoryRuntime,
-    Workspace,
 )
-from story_writing_agents.cli import build_parser, main
+from story_writing_agents._legacy_cli import build_parser, main as legacy_main
+from story_writing_agents.backend import AgentBackend
 from story_writing_agents.cli_context import CliContext
 from story_writing_agents.debug_log import WorkspaceDebugLog
 from story_writing_agents.conversation_storage import (
     CONVERSATION_STORAGE_ACTIVATION_STATE_PATH,
+    WorkspaceConversationStorageMutationCoordinator,
+    compose_filesystem_conversation_archive,
+    serialize_conversation_archive,
     ConversationStorageBackend,
     ConversationStorageCapability,
     ConversationStoragePreflight,
     ConversationStorageServices,
     load_conversation_storage_activation_state,
 )
+from story_writing_agents.conversations import project_collaboration_readable_history
 from story_writing_agents.conversation_storage.selection import (
     ConversationStorageStartup,
 )
@@ -80,6 +84,8 @@ from story_writing_agents.interactive_settings import (
     SettingsError,
     SettingsErrorKind,
 )
+from story_writing_agents.orchestrator import RuntimeSession, StoryRuntime
+from story_writing_agents.workspace.core import Workspace
 from story_writing_agents.provider_auth import (
     ProviderAuthSnapshot,
     ProviderAuthState,
@@ -94,6 +100,52 @@ from tests.sqlite_conversation_storage_fixture import database_path, provision
 
 
 from tests.cli.operations.test_smoke_cli import editorial_action, editorial_fixture
+from tests.conversation_archive_fixture import representative_archive, workspace_snapshot
+
+_LEGACY_CLI_ENTRY = "from story_writing_agents._legacy_cli import main; raise SystemExit(main())"
+
+_WRITING_ENTRY = """
+import importlib
+import sys
+
+module, function = sys.argv[1].split(":")
+sys.argv[:] = ["story", *sys.argv[2:]]
+try:
+    raise SystemExit(getattr(importlib.import_module(module), function)())
+finally:
+    forbidden = {
+        "story_writing_agents._legacy_cli",
+        "story_writing_agents.orchestrator",
+        "story_writing_agents.interactive_controller",
+        "story_writing_agents.lead_provider_contracts",
+        "story_writing_agents.agent_context.invocation.context_execution",
+        "story_writing_agents.lead_preparation.recommendation_requests",
+        "story_writing_agents.writing_artifacts._application_store",
+        "story_writing_agents.writing_cli_terminal",
+    }
+    if sys.argv[1:2] != ["session"]:
+        forbidden.add("story_writing_agents.writing_session")
+    imported = forbidden & sys.modules.keys()
+    if imported:
+        raise AssertionError(f"Unexpected modules loaded by the public entry: {sorted(imported)}")
+"""
+
+
+def _writing_entry(cwd: Path, *arguments: str, module: bool = False) -> subprocess.CompletedProcess[str]:
+    root = Path(__file__).resolve().parents[3]
+    if module:
+        entry = ["-m", "story_writing_agents"]
+    else:
+        metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        entry = ["-c", _WRITING_ENTRY, metadata["project"]["scripts"]["story"]]
+    return subprocess.run(
+        [sys.executable, *entry, *arguments],
+        cwd=cwd,
+        env={**os.environ, "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, check=False,
+    )
+
+
 
 def _cli_new_patch(attribute, value):
     return mock.patch.object(cli_module, attribute, value)
@@ -453,11 +505,29 @@ class PublicApiTests(unittest.TestCase):
     def test_all_declared_public_imports_exist_and_runtime_aliases_are_absent(
         self,
     ) -> None:
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        from story_writing_agents.conversation_storage import v2_archive_reader
+        from story_writing_agents import writing_session
+        from story_writing_agents.workspace import writing_workspace
+
+        owners = {
+            writing_workspace: ("WritingWorkspace", "initialize_writing_workspace", "require_writing_workspace"),
+            writing_session: ("WritingSession",),
+            v2_archive_reader: ("read_v2_archive", "read_v2_history", "export_v2_archive_bytes"),
+        }
+        active = {name for names in owners.values() for name in names}
+        self.assertEqual(len(story_writing_agents.__all__), 107)
+        self.assertTrue(active.issubset(story_writing_agents.__all__))
+        for owner, names in owners.items():
+            for name in names:
+                self.assertIs(getattr(story_writing_agents, name), getattr(owner, name))
         for name in story_writing_agents.__all__:
-            with self.subTest(name=name):
-                self.assertTrue(hasattr(story_writing_agents, name))
-        for removed_name in ("Runtime", "Session"):
+            if name not in active:
+                with self.subTest(name=name):
+                    self.assertTrue(hasattr(story_writing_agents, name))
+        for removed_name in (
+            "Runtime", "Session", "Workspace", "initialize_workspace", "AgentBackend",
+            "BoundAgent", "StoryRuntime", "RuntimeSession",
+        ):
             self.assertNotIn(removed_name, story_writing_agents.__all__)
             self.assertFalse(hasattr(story_writing_agents, removed_name))
         for removed in (
@@ -482,7 +552,7 @@ class PublicApiTests(unittest.TestCase):
         ):
             self.assertIn(lifecycle_name, story_writing_agents.__all__)
             self.assertTrue(hasattr(story_writing_agents, lifecycle_name))
-        for facade in (story_writing_agents.StoryRuntime.lead_turn, story_writing_agents.RuntimeSession.lead_turn):
+        for facade in (StoryRuntime.lead_turn, RuntimeSession.lead_turn):
             parameters = inspect.signature(facade).parameters
             self.assertEqual(tuple((parameters[key].kind, parameters[key].default) for key in ("interaction_mode", "adoption")), ((inspect.Parameter.KEYWORD_ONLY, exploration.LeadInteractionMode.ORCHESTRATION), (inspect.Parameter.KEYWORD_ONLY, None)))
 
@@ -490,12 +560,10 @@ class PublicApiTests(unittest.TestCase):
         self,
     ) -> None:
         required = {
-            "AgentBackend",
             "AgentDefinition",
             "AgentReply",
             "AgentRequest",
             "AgentStateEntry",
-            "BoundAgent",
             "ConversationReply",
             "ConversationRequest",
             "ConversationResult",
@@ -531,12 +599,10 @@ class PublicApiTests(unittest.TestCase):
         base_error = story_writing_agents.StoryWritingAgentsError
         for name in required.difference(
             {
-                "AgentBackend",
                 "AgentDefinition",
                 "AgentReply",
                 "AgentRequest",
                 "AgentStateEntry",
-                "BoundAgent",
                 "ConversationReply",
                 "ConversationRequest",
                 "ConversationResult",
@@ -559,7 +625,7 @@ class PublicApiTests(unittest.TestCase):
     def test_agent_backend_signature_and_configuration_exports_are_exact(
         self,
     ) -> None:
-        signature = inspect.signature(story_writing_agents.AgentBackend)
+        signature = inspect.signature(AgentBackend)
         self.assertEqual(
             tuple(signature.parameters),
             (
@@ -613,7 +679,7 @@ class PublicApiTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "uninitialized"
-            for factory in (StoryRuntime, story_writing_agents.AgentBackend):
+            for factory in (StoryRuntime, AgentBackend):
                 with self.subTest(factory=factory.__name__):
                     with self.assertRaisesRegex(
                         WorkspaceFormatError,
@@ -1125,6 +1191,7 @@ class PersistenceValidationTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    """Verify public v3 entry paths and direct private v2 fixture paths."""
     def setUp(self) -> None:
         """Install fail-closed native-auth doubles before every CLI invocation."""
 
@@ -1151,6 +1218,19 @@ class CliTests(unittest.TestCase):
         self.addCleanup(self.auth_service_patcher.stop)
 
     def test_module_help_lists_public_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            console = _writing_entry(root, "--help")
+            module = _writing_entry(root, "--help", module=True)
+            self.assertEqual((console.returncode, module.returncode), (0, 0), console.stderr + module.stderr)
+            self.assertEqual(console.stdout, module.stdout)
+            self.assertEqual((console.stderr, module.stderr), ("", ""))
+            self.assertIn("{chat,init,inspect,session,archive}", console.stdout)
+            archive = _writing_entry(root, "archive", "--help")
+            self.assertEqual(archive.returncode, 0, archive.stderr)
+            self.assertIn("{list,read,search,export,copy}", archive.stdout)
+            self.assertEqual(tuple(root.iterdir()), ())
+
         repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         existing_pythonpath = environment.get("PYTHONPATH")
@@ -1161,7 +1241,7 @@ class CliTests(unittest.TestCase):
             else os.pathsep.join((source_path, existing_pythonpath))
         )
         completed = subprocess.run(
-            [sys.executable, "-m", "story_writing_agents", "--help"],
+            [sys.executable, "-c", _LEGACY_CLI_ENTRY, "--help"],
             cwd=repository_root,
             env=environment,
             capture_output=True,
@@ -1188,6 +1268,14 @@ class CliTests(unittest.TestCase):
     def test_removed_run_exits_two_before_workspace_provider_storage_or_artifacts(
         self,
     ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("run", "directive", "storage", "rag", "smoke"):
+                result = _writing_entry(root, name, "--workspace", "missing")
+                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                self.assertIn(f"invalid choice: '{name}'", result.stderr)
+            self.assertEqual(tuple(root.iterdir()), ())
+
         parser = build_parser()
         choices = next(
             action.choices
@@ -1204,7 +1292,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(cli_module, "InteractiveController") as controller,
             self.assertRaises(SystemExit) as raised,
         ):
-            main(
+            legacy_main(
                 [
                     "run",
                     "--workspace",
@@ -1300,7 +1388,7 @@ class CliTests(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments):
                 completed = subprocess.run(
-                    [sys.executable, "-m", "story_writing_agents", *arguments],
+                    [sys.executable, "-c", _LEGACY_CLI_ENTRY, *arguments],
                     cwd=repository_root,
                     env=environment,
                     capture_output=True,
@@ -1322,7 +1410,7 @@ class CliTests(unittest.TestCase):
                         self.assertIn(option, completed.stdout)
 
         storage_help = subprocess.run(
-            [sys.executable, "-m", "story_writing_agents", "storage", "--help"],
+            [sys.executable, "-c", _LEGACY_CLI_ENTRY, "storage", "--help"],
             cwd=repository_root,
             env=environment,
             capture_output=True,
@@ -1366,7 +1454,7 @@ class CliTests(unittest.TestCase):
                     _fresh_construction_seam_patch(cli_module, "build_stream_terminal") as terminal_factory,
                     _fresh_construction_seam_patch(cli_module, 'InteractiveController') as controller,
                 ):
-                    exit_code = main(arguments)
+                    exit_code = legacy_main(arguments)
                 self.assertEqual(exit_code, 2)
                 self.assertEqual(stdout.getvalue(), "")
                 self.assertEqual(
@@ -1390,7 +1478,7 @@ class CliTests(unittest.TestCase):
             target = Path(temporary) / "missing"
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
-                exit_code = main(
+                exit_code = legacy_main(
                     [
                         "inspect",
                         "--workspace",
@@ -1414,7 +1502,7 @@ class CliTests(unittest.TestCase):
                 mock.patch.object(cli_module, "_run_interactive_cli") as shell,
                 contextlib.redirect_stderr(stderr),
             ):
-                self.assertEqual(main(["init", str(target)]), 2)
+                self.assertEqual(legacy_main(["init", str(target)]), 2)
             shell.assert_not_called()
             self.assertEqual(
                 stderr.getvalue(), "WorkspaceFormatError: initialization failed\n"
@@ -1428,7 +1516,7 @@ class CliTests(unittest.TestCase):
                 contextlib.redirect_stderr(stderr),
                 self.assertRaises(SystemExit) as raised,
             ):
-                main(["inspect", "--unknown-option"])
+                legacy_main(["inspect", "--unknown-option"])
             self.assertEqual(raised.exception.code, 2)
             self.assertTrue(
                 stderr.getvalue().endswith(
@@ -1495,7 +1583,7 @@ class CliTests(unittest.TestCase):
                 contextlib.redirect_stdout(stdout),
                 contextlib.redirect_stderr(stderr),
             ):
-                exit_code = main(["init", str(root)])
+                exit_code = legacy_main(["init", str(root)])
 
             self.assertEqual(exit_code, 2)
             self.assertTrue(substituted)
@@ -1554,10 +1642,10 @@ class CliTests(unittest.TestCase):
                     contextlib.redirect_stderr(stderr),
                 ):
                     if isinstance(failure, Exception):
-                        exit_code = main(["init", str(root)])
+                        exit_code = legacy_main(["init", str(root)])
                     else:
                         try:
-                            main(["init", str(root)])
+                            legacy_main(["init", str(root)])
                         except type(failure) as caught:
                             self.assertIs(caught, failure)
                         else:
@@ -1578,6 +1666,17 @@ class CliTests(unittest.TestCase):
                 self.assertFalse(root.exists())
 
     def test_module_non_tty_entry_is_exact_and_does_not_touch_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for module in (True, False):
+                result = _writing_entry(root, "chat", "--workspace", "missing", module=module)
+                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                self.assertEqual(
+                    result.stderr,
+                    "Story requires an interactive terminal. Run story --help for other commands.\n",
+                )
+            self.assertEqual(tuple(root.iterdir()), ())
+
         repository_root = Path(__file__).resolve().parents[3]
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(repository_root / "src")
@@ -1603,8 +1702,7 @@ class CliTests(unittest.TestCase):
                     completed = subprocess.run(
                         [
                             sys.executable,
-                            "-m",
-                            "story_writing_agents",
+                            "-c", _LEGACY_CLI_ENTRY,
                             *arguments,
                         ],
                         cwd=root,
@@ -1706,7 +1804,7 @@ class CliTests(unittest.TestCase):
                     _fresh_terminal_builder_patch(terminal_value) as terminal_factory,
                     _fresh_cli_value_patch('InteractiveController', controller_value) as controller_factory,
                 ):
-                    self.assertEqual(main(arguments), 7)
+                    self.assertEqual(legacy_main(arguments), 7)
 
                 expected_workspace_option = str(workspace.root) if arguments else None
                 resolve_workspace.assert_called_once_with(expected_workspace_option)
@@ -1890,7 +1988,7 @@ class CliTests(unittest.TestCase):
             _fresh_cli_effect_patch('InteractiveController', controller_factory),
         ):
             self.assertEqual(
-                main(
+                legacy_main(
                     [
                         "chat",
                         "chapter_one",
@@ -2034,7 +2132,7 @@ class CliTests(unittest.TestCase):
                     _fresh_construction_seam_patch(cli_module, 'InteractiveController') as controller,
                 ):
                     self.assertEqual(
-                        main(["chat", "--workspace", str(workspace.root)]),
+                        legacy_main(["chat", "--workspace", str(workspace.root)]),
                         2,
                     )
 
@@ -2108,7 +2206,7 @@ class CliTests(unittest.TestCase):
                     mock.patch.object(cli_module, "AgentBackend") as backend,
                     _fresh_construction_seam_patch(cli_module, 'InteractiveController') as controller,
                 ):
-                    self.assertEqual(main(["chat"]), 2)
+                    self.assertEqual(legacy_main(["chat"]), 2)
 
                 self.assertEqual(calls, failing_span)
                 self.assertEqual(stdout.getvalue(), "")
@@ -2149,7 +2247,7 @@ class CliTests(unittest.TestCase):
                     mock.patch.object(cli_module, "ProviderAuthService") as auth,
                     mock.patch.object(cli_module, "AgentBackend") as backend,
                 ):
-                    self.assertEqual(main(arguments), 2)
+                    self.assertEqual(legacy_main(arguments), 2)
                 resolve.assert_not_called()
                 auth.assert_not_called()
                 backend.assert_not_called()
@@ -2195,7 +2293,7 @@ class CliTests(unittest.TestCase):
                     mock.patch.object(cli_module, "AgentBackend") as backend,
                     _fresh_construction_seam_patch(cli_module, 'InteractiveController') as controller,
                 ):
-                    self.assertEqual((main(["chat"]), stderr.getvalue()), (0, ""))
+                    self.assertEqual((legacy_main(["chat"]), stderr.getvalue()), (0, ""))
                 context.assert_not_called()
                 backend.assert_not_called()
                 controller.assert_not_called()
@@ -2258,7 +2356,7 @@ class CliTests(unittest.TestCase):
             _fresh_cli_value_patch('AgentBackend', backend) as backend_factory,
             _fresh_cli_value_patch('InteractiveController', controller),
         ):
-            self.assertEqual(main(["chat", "--workspace", str(workspace.root)]), 0)
+            self.assertEqual(legacy_main(["chat", "--workspace", str(workspace.root)]), 0)
 
         self.assertEqual(
             [event for event in events if event[0] in {"select_default", "probe_all"}],
@@ -2313,7 +2411,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(cli_module, "AgentBackend", return_value=mock.Mock()) as backend,
             _fresh_cli_value_patch('InteractiveController', controller),
         ):
-            self.assertEqual(main(["chat", "--workspace", str(workspace.root)]), 0)
+            self.assertEqual(legacy_main(["chat", "--workspace", str(workspace.root)]), 0)
 
         establish.assert_called_once_with(workspace, "codex")
         self.assertEqual(
@@ -2356,7 +2454,7 @@ class CliTests(unittest.TestCase):
                     mock.patch.object(cli_module, "AgentBackend") as backend,
                     mock.patch.object(cli_module, "InteractiveController") as controller,
                 ):
-                    self.assertEqual(main(["chat"]), 0)
+                    self.assertEqual(legacy_main(["chat"]), 0)
                 establish.assert_not_called()
                 context.assert_not_called()
                 backend.assert_not_called()
@@ -2387,7 +2485,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(cli_module, "AgentBackend") as backend,
             mock.patch.object(cli_module, "InteractiveController") as controller,
         ):
-            self.assertEqual(main(["chat"]), 2)
+            self.assertEqual(legacy_main(["chat"]), 2)
         self.assertEqual(
             stderr.getvalue(),
             expected_interactive_error(
@@ -2426,7 +2524,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(cli_module, "AgentBackend") as backend,
             mock.patch.object(cli_module, "InteractiveController") as controller,
         ):
-            self.assertEqual(main(["chat"]), 2)
+            self.assertEqual(legacy_main(["chat"]), 2)
         self.assertEqual(
             stderr.getvalue(),
             expected_interactive_error(
@@ -2493,7 +2591,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(cli_module, "InteractiveController") as controller,
         ):
             self.assertEqual(
-                main(["chat", "--workspace", str(workspace.root)]),
+                legacy_main(["chat", "--workspace", str(workspace.root)]),
                 0,
             )
         backend.assert_not_called()
@@ -2544,7 +2642,7 @@ class CliTests(unittest.TestCase):
             ),
             _fresh_cli_value_patch('InteractiveController', controller),
         ):
-            self.assertEqual(main(["chat", "--workspace", str(workspace.root)]), 0)
+            self.assertEqual(legacy_main(["chat", "--workspace", str(workspace.root)]), 0)
         self.assertEqual(
             events,
             [
@@ -2570,7 +2668,7 @@ class CliTests(unittest.TestCase):
             workspace_path = root / "workspace"
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                self.assertEqual(main(["init", str(workspace_path)]), 0)
+                self.assertEqual(legacy_main(["init", str(workspace_path)]), 0)
             self.provider_auth_factory.assert_not_called()
             self.auth_coordinator_factory.assert_not_called()
             provider_catalog_factory.assert_not_called()
@@ -2579,7 +2677,7 @@ class CliTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()),
                 self.assertRaises(SystemExit) as raised,
             ):
-                main(["run", "--workspace", str(workspace_path)])
+                legacy_main(["run", "--workspace", str(workspace_path)])
             self.assertEqual(raised.exception.code, 2)
             self.provider_auth_factory.assert_not_called()
             self.auth_coordinator_factory.assert_not_called()
@@ -2593,7 +2691,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(sys, "stdout", stdout),
             mock.patch.object(sys, "stderr", stderr),
         ):
-            self.assertEqual(main([]), 2)
+            self.assertEqual(legacy_main([]), 2)
         self.provider_auth_factory.assert_not_called()
         provider_catalog_factory.assert_not_called()
         self.auth_coordinator_factory.assert_not_called()
@@ -2620,7 +2718,7 @@ class CliTests(unittest.TestCase):
                 _fresh_cli_value_patch('AgentBackend', backend_value),
                 _cli_new_patch("InteractiveController", controller_factory),
             ):
-                return main(["chat"]), stderr.getvalue()
+                return legacy_main(["chat"]), stderr.getvalue()
 
         unstarted_backend = mock.Mock()
         constructor_failure = mock.Mock(side_effect=RuntimeError("constructor-secret"))
@@ -2688,7 +2786,7 @@ class CliTests(unittest.TestCase):
                     mock.patch.object(sys, "stderr", stderr),
                     _fresh_workspace_resolution_failure_patch(failure),
                 ):
-                    self.assertEqual(main(["chat"]), 2)
+                    self.assertEqual(legacy_main(["chat"]), 2)
                 self.assertEqual(
                     stderr.getvalue(),
                     expected_interactive_error(code),
@@ -2717,7 +2815,7 @@ class CliTests(unittest.TestCase):
                     _resolved_workspace_patch(workspace),
                     _fresh_cli_context_failure_patch(failure_type("context-secret")),
                 ):
-                    self.assertEqual(main(["chat"]), 2)
+                    self.assertEqual(legacy_main(["chat"]), 2)
                 self.assertEqual(
                     stderr.getvalue(),
                     expected_interactive_error(code, debug_log_available=True),
@@ -2737,7 +2835,7 @@ class CliTests(unittest.TestCase):
             _fresh_stream_terminal_failure_patch(RuntimeError("terminal-constructor-secret")),
             mock.patch.object(cli_module, "AgentBackend") as backend,
         ):
-            self.assertEqual(main(["chat"]), 2)
+            self.assertEqual(legacy_main(["chat"]), 2)
         self.assertEqual(
             stderr.getvalue(),
             expected_interactive_error(
@@ -2768,7 +2866,7 @@ class CliTests(unittest.TestCase):
                     _fresh_empty_cli_context_patch(),
                     _fresh_cli_effect_patch("AgentBackend", failure_type("backend-secret")),
                 ):
-                    self.assertEqual(main(["chat"]), 2)
+                    self.assertEqual(legacy_main(["chat"]), 2)
                 self.assertEqual(
                     stderr.getvalue(),
                     expected_interactive_error(code, debug_log_available=True),
@@ -2790,7 +2888,7 @@ class CliTests(unittest.TestCase):
                     mock.patch.object(sys, "stderr", stderr),
                     _fresh_construction_seam_patch(cli_module, "resolve_workspace") as resolve_workspace,
                 ):
-                    self.assertEqual(main(arguments), 2)
+                    self.assertEqual(legacy_main(arguments), 2)
                 self.assertEqual(
                     stderr.getvalue(),
                     expected_interactive_error(
@@ -2850,7 +2948,7 @@ class CliTests(unittest.TestCase):
                     _fresh_cli_value_patch('AgentBackend', backend) as backend_factory,
                     _fresh_cli_value_patch('InteractiveController', controller) as controller_factory,
                 ):
-                    exit_code = main(["chat"])
+                    exit_code = legacy_main(["chat"])
 
                 self.assertEqual(exit_code, 0)
                 self.assertEqual(stdout.getvalue(), "")
@@ -2883,7 +2981,7 @@ class CliTests(unittest.TestCase):
                     _fresh_cli_context_failure_patch(failure) as load_context,
                     mock.patch.object(cli_module, "AgentBackend") as backend,
                 ):
-                    exit_code = main(["chat"])
+                    exit_code = legacy_main(["chat"])
 
                 self.assertEqual(exit_code, 2)
                 self.assertEqual(stdout.getvalue(), "")
@@ -2913,7 +3011,7 @@ class CliTests(unittest.TestCase):
                 contextlib.redirect_stdout(stdout),
                 contextlib.redirect_stderr(stderr),
             ):
-                exit_code = main(["init", str(root)])
+                exit_code = legacy_main(["init", str(root)])
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(stderr.getvalue(), "")
@@ -2944,7 +3042,7 @@ class CliTests(unittest.TestCase):
                     contextlib.redirect_stdout(stdout),
                     contextlib.redirect_stderr(stderr),
                 ):
-                    exit_code = main(
+                    exit_code = legacy_main(
                         [
                             "inspect",
                             "--workspace",
@@ -2983,7 +3081,7 @@ class CliTests(unittest.TestCase):
                     contextlib.redirect_stdout(stdout),
                     contextlib.redirect_stderr(stderr),
                 ):
-                    exit_code = main(
+                    exit_code = legacy_main(
                         [
                             "inspect",
                             "--workspace",
@@ -3018,7 +3116,7 @@ class CliTests(unittest.TestCase):
             _cli_object_effect_patch(cli_module.WorkspaceDebugLog, "error", SystemExit("diagnostic failure")) as debug_error,
             contextlib.redirect_stderr(stderr),
         ):
-            exit_code = main(
+            exit_code = legacy_main(
                 [
                     "directive",
                     "--workspace",
@@ -3051,7 +3149,7 @@ class CliTests(unittest.TestCase):
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            exit_code = main(
+            exit_code = legacy_main(
                 [
                     "inspect",
                     "--workspace",
@@ -3085,7 +3183,7 @@ class CliTests(unittest.TestCase):
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            exit_code = main(
+            exit_code = legacy_main(
                 [
                     "inspect",
                     "--workspace",
@@ -3144,7 +3242,7 @@ class CliTests(unittest.TestCase):
 
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            exit_code = main(["init", str(workspace_path)])
+            exit_code = legacy_main(["init", str(workspace_path)])
         self.assertEqual(exit_code, 0)
         initialized = json.loads(stdout.getvalue())
         self.assertEqual(Path(initialized["workspace"]), workspace_path.resolve())
@@ -3160,7 +3258,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(cli_module, "_run_interactive_cli", return_value=7) as shell,
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(main(["init", str(workspace_path)]), 7)
+            self.assertEqual(legacy_main(["init", str(workspace_path)]), 7)
         shell.assert_called_once()
         self.assertEqual(vars(shell.call_args.args[0]),
                          vars(cli_module.build_parser().parse_args(
@@ -3171,14 +3269,14 @@ class CliTests(unittest.TestCase):
             contextlib.redirect_stderr(stderr),
             self.assertRaises(SystemExit) as retired,
         ):
-            main(["init", str(workspace_path), "--overwrite-prompts"])
+            legacy_main(["init", str(workspace_path), "--overwrite-prompts"])
         self.assertEqual(retired.exception.code, 2)
         self.assertIn("unrecognized arguments: --overwrite-prompts", stderr.getvalue())
         self.assertEqual(snapshot(), before)
 
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            exit_code = main(
+            exit_code = legacy_main(
                 [
                     "inspect",
                     "--workspace",
@@ -3197,7 +3295,7 @@ class CliTests(unittest.TestCase):
             _resolved_workspace_patch(workspace),
             contextlib.redirect_stderr(stderr),
         ):
-            exit_code = main(
+            exit_code = legacy_main(
                 [
                     "directive",
                     "--workspace",
@@ -3251,6 +3349,78 @@ class CliTests(unittest.TestCase):
         ):
             self.assertNotIn(prohibited, raw_debug_log)
 
+        launch_dir = Path(temporary.name).resolve()
+        current = launch_dir / "new v3"
+        init = _writing_entry(launch_dir, "init", str(current), module=True)
+        self.assertEqual(init.returncode, 0, init.stderr)
+        self.assertEqual(json.loads(init.stdout), {"schema_version": 3, "workspace": str(current)})
+        before_current = workspace_snapshot(current)
+        check = _writing_entry(launch_dir, "inspect", "--workspace", str(current))
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertEqual(
+            json.loads(check.stdout),
+            {"schema_version": 3, "workspace": str(current), "read_only": False},
+        )
+        self.assertEqual(workspace_snapshot(current), before_current)
+        active = ("--workspace", str(current))
+        created = _writing_entry(launch_dir, "session", "create", "proof", *active)
+        self.assertEqual((created.returncode, json.loads(created.stdout)), (0, {"session": "proof", "state": "ready"}))
+        listed = _writing_entry(launch_dir, "session", "list", *active)
+        self.assertEqual(json.loads(listed.stdout)["sessions"], [{"id": "proof", "state": "ready"}])
+        recovery = _writing_entry(launch_dir, "session", "commit-status", "proof", *active)
+        self.assertEqual(json.loads(recovery.stdout)["state"], "no_pending_commit")
+
+        payload = representative_archive()
+        adapter = compose_filesystem_conversation_archive(workspace)
+        with WorkspaceConversationStorageMutationCoordinator(workspace).borrow(timeout_seconds=2) as lease:
+            adapter.import_archive(lease, payload)
+        before_v2 = workspace_snapshot(workspace.root)
+        v2 = ("--workspace", str(workspace.root))
+        rejected = _writing_entry(launch_dir, "init", str(workspace.root))
+        self.assertEqual((rejected.returncode, rejected.stdout), (2, ""), rejected.stderr)
+        self.assertIn("schema v3", rejected.stderr)
+        check = _writing_entry(launch_dir, "inspect", *v2, module=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertEqual(
+            json.loads(check.stdout),
+            {"schema_version": 2, "workspace": str(workspace.root), "read_only": True},
+        )
+        listing = _writing_entry(launch_dir, "archive", "list", *v2)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        archive = json.loads(listing.stdout)
+        self.assertEqual((archive["schema_version"], archive["read_only"]), (2, True))
+        first = payload.sessions[0].conversations[0]
+        self.assertEqual(
+            archive["sessions"][0]["conversations"][0],
+            {"id": first.conversation_id, "subject": first.subject, "status": first.status.value,
+             "event_count": len(first.events)},
+        )
+        history = _writing_entry(
+            launch_dir, "archive", "read", first.session_id, first.conversation_id, *v2
+        )
+        self.assertEqual(history.returncode, 0, history.stderr)
+        records = project_collaboration_readable_history(first.events)
+        self.assertEqual(
+            [(item["event_id"], item["kind"], item["batch_digest"]) for item in json.loads(history.stdout)["events"]],
+            [(record.event_id, record.kind.value, record.batch_digest) for record in records],
+        )
+        text = next(field.text for record in records for field in record.fields if field.text.strip())
+        search = _writing_entry(launch_dir, "archive", "search", text, *v2)
+        self.assertEqual(search.returncode, 0, search.stderr)
+        self.assertTrue(json.loads(search.stdout)["matches"])
+        destination = launch_dir / "legacy export.json"
+        export = _writing_entry(launch_dir, "archive", "export", str(destination), *v2)
+        self.assertEqual(export.returncode, 0, export.stderr)
+        encoded = serialize_conversation_archive(payload)
+        self.assertEqual(destination.read_bytes(), encoded)
+        self.assertEqual(
+            json.loads(export.stdout),
+            {"path": str(destination), "sha256": sha256(encoded).hexdigest(), "bytes": len(encoded)},
+        )
+        repeat = _writing_entry(launch_dir, "archive", "export", str(destination), *v2)
+        self.assertEqual(repeat.returncode, 2)
+        self.assertEqual(destination.read_bytes(), encoded)
+        self.assertEqual(workspace_snapshot(workspace.root), before_v2)
 
 if __name__ == "__main__":
     unittest.main()

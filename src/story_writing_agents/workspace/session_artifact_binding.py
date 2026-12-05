@@ -66,6 +66,10 @@ from .root_filesystem import (
     valid_identity,
     verify_named_identity,
 )
+from .schema import WORKSPACE_MARKER_PATH, encode_writing_workspace_marker
+
+
+_WRITING_MARKER_SHA256 = hashlib.sha256(encode_writing_workspace_marker()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +133,11 @@ class SessionArtifactBinding:
                 self.resources.identity.worktree_root,
                 expected_root_identity=self.worktree_identity,
                 operation_access=self._open_repository_operation,
+                manual_only=any(
+                    entry.path == WORKSPACE_MARKER_PATH
+                    and entry.content_digest == _WRITING_MARKER_SHA256
+                    for entry in self.manifest.entries
+                ),
             ),
         )
 

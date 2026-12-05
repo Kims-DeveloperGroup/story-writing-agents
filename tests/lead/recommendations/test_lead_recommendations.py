@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from unittest import mock
 
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents import conversations as c
 from story_writing_agents.errors import BackendProtocolError
 from tests.recommendation_fixture import (

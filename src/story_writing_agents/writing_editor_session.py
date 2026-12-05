@@ -15,10 +15,15 @@ from .writing_commands import DocumentRevision, OpenDocument
 from .writing_editor import WritingEditor, WritingEditorAdvisoryBridge
 
 
-class _EditorWorkspace:
+class SessionEditorWorkspace:
+    """Project exact opened revisions and saved paths for one retained editor."""
     def __init__(self, binding: SessionArtifactBinding) -> None:
         self._binding = binding
         self._opened: tuple[str, DocumentRevision] | None = None
+
+    def bind(self, binding: SessionArtifactBinding) -> None:
+        self._binding = binding
+        self._opened = None
 
     def remember_opened(self, request_id: str, revision: DocumentRevision) -> None:
         self._opened = request_id, revision
@@ -57,7 +62,7 @@ def open_writing_editor(
     timeout_seconds: float,
 ) -> WritingEditor:
     """Open document editing with one app command owner and an explicit provider profile."""
-    workspace = _EditorWorkspace(binding)
+    workspace = SessionEditorWorkspace(binding)
     host = WritingAdvisoryHost.open_session(
         binding, profiles, codex_executable=codex_executable,
         language_by_agent=language_by_agent, timeout_seconds=timeout_seconds,

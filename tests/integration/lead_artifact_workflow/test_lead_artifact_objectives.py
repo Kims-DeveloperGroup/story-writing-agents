@@ -7,7 +7,8 @@ import unittest
 import json
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import StoryRuntime, editorial_scope as scopes
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import editorial_scope as scopes
 from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents import conversations as c
 from story_writing_agents.conversations.event_vocabulary import CollaborationBudgetPolicy

@@ -8,7 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import AgentBackend, PLOT_ARCHITECT
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import PLOT_ARCHITECT
 from story_writing_agents.prompts import PromptAssembler
 from story_writing_agents.provider_process import ProcessResult
 from tests.helpers import live_provider_execution_workspace, pristine_initialized_workspace

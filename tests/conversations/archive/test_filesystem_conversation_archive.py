@@ -19,9 +19,9 @@ from story_writing_agents import (
     ConversationMetadata,
     FilesystemConversationCatalog,
     ManuscriptExistsError,
-    Workspace,
     WorkspaceFormatError,
 )
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversation_storage import (
     CONVERSATION_STORAGE_MUTATION_GUARD_PATH,
     ConversationArchive,

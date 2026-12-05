@@ -7,7 +7,8 @@ from tests.lead_fixtures import artifact_review as artifact
 import hashlib
 import json
 from dataclasses import replace
-from story_writing_agents import StoryRuntime, conversations as c, editorial_scope as scopes
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import conversations as c, editorial_scope as scopes
 from story_writing_agents.agents import EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.lead_preparation import call_rule_factory
 from story_writing_agents.specialist_routing import AuthoringActivity
@@ -290,7 +291,7 @@ class LeadEditorialCaptureTests(RecommendationCase):
         self.assertEqual(current.applied_facts, facts)
         self.assertFalse(
             any(item.record_ref == direction.record_ref for item in current.application_attempts))
-        from story_writing_agents import RuntimeSession
+        from story_writing_agents.orchestrator import RuntimeSession
         from story_writing_agents.agent_context.sources.session_history import SessionHistorySourceAdapter
         calls_before_inspection = len(self.backend.calls)
         session_plans = self.runtime.inspect_document_plans(self.session_id)

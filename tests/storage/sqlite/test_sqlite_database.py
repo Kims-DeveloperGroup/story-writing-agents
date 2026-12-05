@@ -13,12 +13,8 @@ from types import SimpleNamespace
 from typing import Callable, cast
 from unittest import mock
 
-from story_writing_agents import (
-    Workspace,
-    WorkspaceFormatError,
-    WorkspaceSecurityError,
-    WorkspaceVersionUnsupportedError,
-)
+from story_writing_agents.workspace import Workspace
+from story_writing_agents import WorkspaceFormatError, WorkspaceSecurityError, WorkspaceVersionUnsupportedError
 from story_writing_agents.conversation_storage import (
     ConversationStorageCapability,
     ConversationStorageCoordinationError,
