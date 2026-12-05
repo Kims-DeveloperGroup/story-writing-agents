@@ -92,6 +92,10 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 
 [#1227](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1227)의 기존 네 사례에 입력 검증, Ignore 일회성, 조언 실패, 보류 상태 변경과 실행 결과 복구 검사를 추가한다. `b70f1a55` 대비 테스트 소스는 161,392행에서 161,495행으로 103행 증가했다. 기존 여유 1행을 사용해 소스 상한의 단조 증가 예외를 `161393 → 161495`로 한정한다. 기존 사례 및 subTest 한도와 시간·worker 한도는 유지한다.
 
+### #1229 사용자 저장과 원고 생명주기 검증
+
+[#1229](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1229)의 기존 사례에 저장한 정확한 바이트, 첫 저장 경합, 링크 변경 뒤 보류 상태 무효화, 원고 이름 변경과 삭제, 원자적 이동 실패 후 복구를 확인하는 검증을 추가한다. 부모 기준 `3a11aa14` 대비 테스트 소스는 161,495행에서 161,644행으로 149행 증가했다. 단조 증가 예외는 `161495 → 161644`에 한정한다. 정규 사례, subTest 한도, 시간 및 worker 상한은 유지한다.
+
 ## 테스트 예산 정책 Case의 시간 판정 — 2026-11-16
 
 사용자는 전체 테스트 시간에 큰 지장이 없다면 테스트 예산 정책 검증의 개별 증가를 허용하고,

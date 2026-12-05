@@ -1117,6 +1117,83 @@ class SecureWorkspaceStorage:
                 held_identity,
             )
 
+    def rename_document(
+        self,
+        source: str,
+        destination: str,
+        *,
+        expected_sha256: str,
+        max_bytes: int,
+    ) -> None:
+        """Move one exact file atomically without replacing another filesystem name."""
+        self._require_active_lease()
+        source_parts = self._parts(source)
+        destination_parts = self._parts(destination)
+        source_name, destination_name = source_parts[-1], destination_parts[-1]
+        with self._open_root() as root:
+            with self._open_directory(root, source_parts[:-1], create=False) as original:
+                source_directory, source_chain = original
+                snapshot = self._read_file_snapshot(source_directory, source_name, max_bytes=max_bytes)
+                if hashlib.sha256(snapshot.content).hexdigest() != expected_sha256:
+                    raise FileNotFoundError("the saved source revision changed")
+                with self._open_directory(root, destination_parts[:-1], create=True) as target:
+                    destination_directory, destination_chain = target
+                    self._require_exact_name(
+                        destination_directory, destination_name, directory_entry=False, missing_ok=True,
+                    )
+                    self._require_active_lease()
+                    self._verify_directory_chain(source_chain)
+                    self._verify_directory_chain(destination_chain)
+                    self._require_exact_name(source_directory, source_name, directory_entry=False)
+                    before = os.stat(source_name, dir_fd=source_directory, follow_symlinks=False)
+                    if (
+                        not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                        or SecureWorkspaceStorage._identity(before) != snapshot.identity
+                    ):
+                        raise FileNotFoundError("the saved source revision changed")
+                    self._rename_noreplace(
+                        source_directory, source_name, destination_directory, destination_name,
+                    )
+                    try:
+                        persisted = self._read_file_snapshot(destination_directory, destination_name, max_bytes=max_bytes)
+                        self._require_same_renamed_document(snapshot, persisted)
+                        self._fsync_directory_ancestry(source_directory, source_chain)
+                        self._fsync_directory_ancestry(destination_directory, destination_chain)
+                        self._verify_directory_chain(source_chain)
+                        self._verify_directory_chain(destination_chain)
+                        self._require_active_lease()
+                    except BaseException as failure:
+                        try:
+                            self._verify_directory_chain(source_chain)
+                            self._verify_directory_chain(destination_chain)
+                            retained = self._read_file_snapshot(destination_directory, destination_name, max_bytes=max_bytes)
+                            self._require_same_renamed_document(snapshot, retained)
+                            self._require_exact_name(
+                                source_directory, source_name, directory_entry=False, missing_ok=True,
+                            )
+                            self._rename_noreplace(
+                                destination_directory, destination_name, source_directory, source_name,
+                            )
+                            self._fsync_directory_ancestry(source_directory, source_chain)
+                            self._fsync_directory_ancestry(destination_directory, destination_chain)
+                        except BaseException as rollback_failure:
+                            failure.add_note(f"manual manuscript rename rollback failed: {type(rollback_failure).__name__}")
+                        if isinstance(failure, FileNotFoundError):
+                            raise ArtifactEntrySecurityError("cannot verify the manuscript rename") from failure
+                        raise
+
+    @staticmethod
+    def _require_same_renamed_document(
+        original: SecureFileSnapshot,
+        moved: SecureFileSnapshot,
+    ) -> None:
+        if (
+            original.identity.device_id != moved.identity.device_id
+            or original.identity.inode != moved.identity.inode
+            or original.content != moved.content
+        ):
+            raise ArtifactEntrySecurityError("the manuscript changed during its rename")
+
     def unlink(
         self,
         relative: str,

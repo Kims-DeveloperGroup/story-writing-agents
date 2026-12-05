@@ -1739,6 +1739,41 @@ class SecureStorageTests(WritingArtifactTestCase):
         self.assertFalse(state.joinpath("catalog.json").exists())
         self.assertEqual(len(tuple(state.joinpath("transactions").glob("*.json"))), 1)
 
+        storage = SecureWorkspaceStorage(self.root)
+        source = self.root / "manuscript/part-01/manual-rollback.md"
+        destination = self.root / "manuscript/part-02/manual-rollback.md"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        original = b"manuscript\r\nunchanged"
+        source.write_bytes(original)
+        original_inode = source.stat().st_ino
+        fsync_ancestry = SecureWorkspaceStorage._fsync_directory_ancestry
+        failed = False
+
+        def fail_first_flush(directory, chain):
+            nonlocal failed
+            if not failed:
+                self.assertFalse(source.exists())
+                self.assertEqual(destination.read_bytes(), original)
+                failed = True
+                raise OSError("manual rename flush fault")
+            fsync_ancestry(directory, chain)
+
+        with (
+            storage.exclusive_lock("agent_states/orchestrator_state/writing_artifacts/.replace.lock"),
+            _artifact_effect_patch(SecureWorkspaceStorage, "_fsync_directory_ancestry", fail_first_flush),
+            self.assertRaisesRegex(OSError, "manual rename flush fault"),
+        ):
+            storage.rename_document(
+                source.relative_to(self.root).as_posix(),
+                destination.relative_to(self.root).as_posix(),
+                expected_sha256=hashlib.sha256(original).hexdigest(),
+                max_bytes=1024,
+            )
+        self.assertTrue(failed)
+        self.assertEqual((source.read_bytes(), source.stat().st_ino), (original, original_inode))
+        self.assertFalse(destination.exists())
+
     def test_native_no_replace_selection_and_deferred_unavailability(self) -> None:
         class NativeFunction:
             def __init__(self, error_number: int) -> None:
@@ -1802,6 +1837,29 @@ class SecureStorageTests(WritingArtifactTestCase):
                 "no-replace artifact rename unavailable",
             ):
                 repository.list_paths()
+
+        storage = SecureWorkspaceStorage(self.root)
+        source = self.root / "manuscript/part-01/manual-source.md"
+        destination = self.root / "manuscript/part-02/manual-destination.md"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"exact source")
+        destination.write_bytes(b"external destination")
+        paths = (source.relative_to(self.root).as_posix(), destination.relative_to(self.root).as_posix())
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        source_inode = source.stat().st_ino
+
+        with storage.exclusive_lock("agent_states/orchestrator_state/writing_artifacts/.replace.lock"):
+            with self.assertRaises(FileExistsError):
+                storage.rename_document(*paths, expected_sha256=digest, max_bytes=1024)
+            self.assertEqual((source.read_bytes(), destination.read_bytes()), (b"exact source", b"external destination"))
+            destination.unlink()
+            with self.assertRaises(FileNotFoundError):
+                storage.rename_document(*paths, expected_sha256="0" * 64, max_bytes=1024)
+            self.assertFalse(destination.exists())
+            storage.rename_document(*paths, expected_sha256=digest, max_bytes=1024)
+        self.assertFalse(source.exists())
+        self.assertEqual((destination.read_bytes(), destination.stat().st_ino), (b"exact source", source_inode))
 
     def test_held_name_collision_survives_and_next_exclusive_name_is_used(self) -> None:
         target = self.root / "core_documents/global_outline.md"
