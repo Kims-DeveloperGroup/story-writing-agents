@@ -257,8 +257,8 @@ class ConversationStorageSelectionCliTests(unittest.TestCase):
             completed = subprocess.run(
                 [
                     sys.executable,
-                    "-m",
-                    "story_writing_agents",
+                    "-c",
+                    "from story_writing_agents._legacy_cli import main; raise SystemExit(main())",
                     "storage",
                     "use",
                     "sqlite",
@@ -303,8 +303,8 @@ class ConversationStorageSelectionCliTests(unittest.TestCase):
         environment["CI"] = "1"
         arguments = [
             sys.executable,
-            "-m",
-            "story_writing_agents",
+            "-c",
+            "from story_writing_agents._legacy_cli import main; raise SystemExit(main())",
             "storage",
             "use",
             "sqlite",

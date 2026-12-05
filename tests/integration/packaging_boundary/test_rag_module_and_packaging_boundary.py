@@ -4152,7 +4152,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 for name in workspace_core.__all__:
                     value = getattr(workspace, name)
                     assert value is getattr(workspace_core, name)
-                    assert value is getattr(story_writing_agents, name)
+                    assert not hasattr(story_writing_agents, name)
                     assert value.__module__ == "story_writing_agents.workspace"
                 for name in ("FilesystemConversationCatalog",):
                     value = getattr(workspace, name)

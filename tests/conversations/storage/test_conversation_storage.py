@@ -1475,7 +1475,7 @@ class ConversationStorageCoordinatorTests(unittest.TestCase):
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         script = """
 import sys
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversation_storage import (
     WorkspaceConversationStorageMutationCoordinator,
 )
