@@ -156,7 +156,7 @@ are re-exported by `conversation_storage`; backend details stay internal to the 
 - `conversation_storage.composition`, `conversation_storage.selection`
 - `conversation_storage.filesystem`, `conversation_storage.filesystem_archive`
 - `conversation_storage.sqlite`, `conversation_storage.sqlite_database`
-- `conversation_storage.sqlite_search_index`, `conversation_storage.archive`
+- `conversation_storage.sqlite_search_index`, `conversation_storage.archive`, `conversation_storage.v2_archive_reader`
 - `conversation_storage.migration`, `conversation_storage.provisioning`
 
 `filesystem` and `sqlite` own their data layout and handles. `filesystem_history_codec` owns canonical schema-v2 JSON Lines. `sqlite_row_codec` owns typed catalog and schema-v2 row decoding. `migration` may coordinate both

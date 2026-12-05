@@ -23,6 +23,7 @@ from story_writing_agents import (
     WorkspaceFormatError,
 )
 from story_writing_agents.conversation_storage import (
+    CONVERSATION_STORAGE_MUTATION_GUARD_PATH,
     ConversationArchive,
     ConversationArchiveBoundsError,
     ConversationArchiveConflictError,
@@ -45,6 +46,15 @@ from story_writing_agents.conversation_storage.filesystem import (
     FilesystemCollaborationEventStore,
 )
 
+from story_writing_agents.conversation_storage.filesystem_archive_inventory import (
+    FilesystemArchiveInventory,
+)
+from story_writing_agents.conversation_storage.v2_archive_reader import (
+    export_v2_archive_bytes,
+    read_v2_archive,
+    read_v2_history,
+)
+from story_writing_agents.conversations import project_collaboration_readable_history
 from tests.conversation_archive_fixture import (
     archive_from_conversations,
     event_images,
@@ -237,6 +247,37 @@ class FilesystemConversationArchiveRoundTripTests(unittest.TestCase):
                         )
                     ).exists()
                 )
+                history.with_name(".collaboration-history.lock").unlink(missing_ok=True)
+
+        workspace.path(CONVERSATION_STORAGE_MUTATION_GUARD_PATH).unlink(missing_ok=True)
+        before_read_only = workspace_snapshot(workspace.root)
+        self.assertEqual(read_v2_archive(workspace.root), first)
+        self.assertEqual(
+            export_v2_archive_bytes(workspace.root), serialize_conversation_archive(payload)
+        )
+        conversation = payload.sessions[0].conversations[0]
+        self.assertEqual(
+            read_v2_history(workspace.root, conversation.session_id, conversation.conversation_id),
+            project_collaboration_readable_history(conversation.events),
+        )
+        self.assertEqual(workspace_snapshot(workspace.root), before_read_only)
+
+        target = workspace.path(metadata_relative(conversation.session_id, conversation.conversation_id))
+        original = target.read_bytes()
+        collect = FilesystemArchiveInventory.collect_archive
+
+        def collect_then_drift(inventory, operation, recheck):  # type: ignore[no-untyped-def]
+            value = collect(inventory, operation, recheck)
+            if target.read_bytes() == original:
+                target.write_bytes(original + b"\n")
+            return value
+
+        try:
+            with mock.patch.object(FilesystemArchiveInventory, "collect_archive", new=collect_then_drift):
+                with self.assertRaises(ConversationArchiveSourceChangedError):
+                    read_v2_archive(workspace.root)
+        finally:
+            target.write_bytes(original)
 
         retry = _import(workspace, payload)
         self.assertIs(retry.status, ConversationArchiveImportStatus.UNCHANGED)

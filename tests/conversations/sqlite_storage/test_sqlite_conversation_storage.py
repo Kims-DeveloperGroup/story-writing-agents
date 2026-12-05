@@ -33,14 +33,18 @@ from story_writing_agents.conversation_search import (
     CollaborationHistorySearchScope,
 )
 from story_writing_agents.conversation_storage import (
+    CONVERSATION_STORAGE_ACTIVATION_STATE_PATH,
+    CONVERSATION_STORAGE_MUTATION_GUARD_PATH,
     ConversationArchiveConflictError,
     ConversationArchiveImportStatus,
+    ConversationStorageActivationState,
     ConversationStorageBackend,
     ConversationStorageCapability,
     ConversationStorageCoordinationError,
     ConversationStorageProvisioningNeededError,
     WorkspaceConversationStorageMutationCoordinator,
     compose_filesystem_conversation_storage,
+    serialize_conversation_archive,
 )
 from story_writing_agents.conversation_storage import sqlite as sqlite_module
 from story_writing_agents.conversation_storage import (
@@ -76,12 +80,19 @@ from tests.sqlite_conversation_storage_fixture import (
     raw_connection,
     storage_snapshot,
 )
+from story_writing_agents.conversation_storage.v2_archive_reader import (
+    export_v2_archive_bytes,
+    read_v2_archive,
+    read_v2_history,
+)
+from story_writing_agents.conversations import project_collaboration_readable_history
 from tests.conversation_archive_fixture import (
     archive_conversation,
     archive_from_conversations,
     event_images,
     nonempty_archive,
     representative_archive,
+    workspace_snapshot,
 )
 
 
@@ -737,6 +748,26 @@ class SQLiteArchiveTests(unittest.TestCase):
         self.assertEqual(second, payload)
         self.assertEqual(event_images(first), event_images(payload))
         self.assertEqual(len(event_images(first)), 43)
+
+        source.write_json(
+            CONVERSATION_STORAGE_ACTIVATION_STATE_PATH,
+            ConversationStorageActivationState(ConversationStorageBackend.SQLITE, 1).to_dict(),
+        )
+        source.path(CONVERSATION_STORAGE_MUTATION_GUARD_PATH).unlink(missing_ok=True)
+        database = source.path(SQLITE_CONVERSATION_STORAGE_DATABASE_PATH)
+        for suffix in ("-journal", "-wal", "-shm"):
+            self.assertFalse(database.with_name(database.name + suffix).exists())
+        before_read_only = workspace_snapshot(source.root)
+        self.assertEqual(read_v2_archive(source.root), first)
+        self.assertEqual(
+            export_v2_archive_bytes(source.root), serialize_conversation_archive(payload)
+        )
+        conversation = payload.sessions[0].conversations[0]
+        self.assertEqual(
+            read_v2_history(source.root, conversation.session_id, conversation.conversation_id),
+            project_collaboration_readable_history(conversation.events),
+        )
+        self.assertEqual(workspace_snapshot(source.root), before_read_only)
 
         target = initialized_workspace(self)
         provision(target)
