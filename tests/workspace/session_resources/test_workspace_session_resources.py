@@ -120,20 +120,6 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             GitSessionResourceState.READY,
         )
 
-        unrelated = self.test_root / "unrelated"
-        self.run_git(
-            root,
-            "worktree",
-            "add",
-            "--detach",
-            os.fspath(unrelated),
-            "HEAD",
-        )
-        before = self.repository_snapshot(root)
-        with self.assertRaises(WorkspaceFormatError):
-            Workspace(unrelated)
-        self.assertEqual(self.repository_snapshot(root), before)
-
         from story_writing_agents import writing_commands as writing
         from story_writing_agents.writing_document_host import (
             load_session_writing_document,
@@ -144,7 +130,8 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             mock.patch.dict(os.environ, self.session_environment(), clear=True),
             mock.patch("story_writing_agents.provider_process.run_process") as provider,
         ):
-            binding = compose_session_artifact_binding(session.root, "novel")
+            snapshot = self.repository_snapshot(root)
+            binding = compose_session_artifact_binding(root, ready.identity.session_id)
             editor = open_session_writing_documents(binding)
             self.addCleanup(editor.close)
 
@@ -223,6 +210,20 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             )
             self.assertEqual(self.repository_snapshot(root), snapshot)
             provider.assert_not_called()
+
+        unrelated = self.test_root / "unrelated"
+        self.run_git(
+            root,
+            "worktree",
+            "add",
+            "--detach",
+            os.fspath(unrelated),
+            "HEAD",
+        )
+        before = self.repository_snapshot(root)
+        with self.assertRaises(WorkspaceFormatError):
+            Workspace(unrelated)
+        self.assertEqual(self.repository_snapshot(root), before)
 
     def test_session_workspace_treats_unknown_provider_tree_as_opaque(
         self,

@@ -9,8 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from ..errors import WorkspaceFormatError
 from ._storage import SecureWorkspaceStorage
-from .application_journal import require_utf8
 from .catalog import ArtifactKind, canonical_artifact_kind
 from .relationship_policy import (
     MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
@@ -52,7 +52,7 @@ class ManualDocumentEdit:
                 raise ValueError("a Save requires the exact document bytes")
             if len(self.content) > MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES:
                 raise ValueError("the document exceeds the saved document size limit")
-            require_utf8(self.content)
+            _require_document_utf8(self.content)
             return
         if canonical_artifact_kind(self.path) is not ArtifactKind.MANUSCRIPT or digest is None or self.content is not None:
             raise ValueError("only an existing manuscript can be renamed or deleted")
@@ -193,7 +193,17 @@ class ManualDocumentStore:
 
     def _read(self, path: str) -> bytes | None:
         data = self._storage.read_bytes_if_exists(path, max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES)
-        return None if data is None else require_utf8(data)
+        return None if data is None else _require_document_utf8(data)
+
+
+def _require_document_utf8(data: bytes) -> bytes:
+    try:
+        data.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise WorkspaceFormatError("artifact content is not strict UTF-8") from exc
+    if b"\x00" in data:
+        raise WorkspaceFormatError("artifact content contains NUL")
+    return data
 
 
 def _digest(data: bytes | None) -> str | None:
