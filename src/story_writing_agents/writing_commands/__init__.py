@@ -2,6 +2,8 @@
 
 from ..document_modes import AuthoringTarget
 from ._contracts import (
+    AdvisoryClaim,
+    AdvisoryJob,
     AskSpecialist,
     CommandDecision,
     CommandInspection,
@@ -27,6 +29,8 @@ from ._readiness import command_readiness_paths
 from ._session import WritingCommandHost, WritingCommandSession
 
 __all__ = [
+    "AdvisoryClaim",
+    "AdvisoryJob",
     "AskSpecialist",
     "AuthoringTarget",
     "CommandDecision",

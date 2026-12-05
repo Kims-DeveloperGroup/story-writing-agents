@@ -158,6 +158,21 @@ class WritingCommand:
         return COMMAND_NAMES[type(self.arguments)]
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class AdvisoryJob:
+    """A session-issued job for one Lead explanation or specialist response."""
+
+    command: WritingCommand
+    pending_id: str | None = None
+    warnings: tuple[WritingWarning, ...] = ()
+
+
+class AdvisoryClaim(StrEnum):
+    CLAIMED = "claimed"
+    ALREADY_CLAIMED = "already_claimed"
+    STALE = "stale"
+
+
 class CommandStatus(StrEnum):
     COMPLETED = "completed"
     NEEDS_INPUT = "needs_input"

@@ -102,6 +102,10 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 
 [#1226](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1226)에 부모 #1227을 통합하면서 두 검증의 실제 합산 소스는 161,851행이다. 용량 초과 읽기를 거절한 후 동일한 실행기에서 다음 읽기가 성공하는지 기존 사례에 8행을 추가해, 통합 비교 `161495 → 161859`과 직전 후보 비교 `161851 → 161859`을 허용한다. 기존 사례 및 subTest, 시간·worker 한도는 유지한다.
 
+### #1239 Codex 자문 검증
+
+[#1239](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1239)의 기존 명령 및 출처 사례에 비동기 호출 권한, 범위 제한, 파일 변경 전후의 저장본 구분, 실제 도구 출력 프레임과 인용 실패를 추가했다. 부모 `65e80f50` 기준 실측 161,857행에서 162,043행으로 186행 늘었다. 상한 예외는 `161859 → 162043`에 한정하며 정규 ID와 subTest·시간·worker 한도를 유지한다.
+
 ## 테스트 예산 정책 Case의 시간 판정 — 2026-11-16
 
 사용자는 전체 테스트 시간에 큰 지장이 없다면 테스트 예산 정책 검증의 개별 증가를 허용하고,

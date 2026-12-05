@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from threading import RLock
 from types import TracebackType
@@ -18,7 +19,12 @@ from ..writing_artifacts.references import (
     ArtifactReference,
 )
 from ..writing_artifacts.repository import WritingArtifactRepository
-from ._snapshot import CapturedNativeSource, NativeReadSource, capture_native_sources
+from ._snapshot import (
+    CapturedNativeSource,
+    NativeReadSource,
+    NativeReadSourceProof,
+    capture_native_sources,
+)
 from ._wire import armor_frame
 
 READ_IDS = tuple(f"r{ordinal:02d}" for ordinal in range(1, MAX_REFERENCE_COUNT + 1))
@@ -99,19 +105,25 @@ class NativeReadInvocation:
         approved: tuple[ArtifactReference, ...],
         *,
         max_output_utf8_bytes: int,
+        expected_sha256: Mapping[str, str] | None = None,
     ) -> NativeReadInvocation:
         """Use a trusted provider output limit, including the receipt header."""
         if type(max_output_utf8_bytes) is not int or not 1 <= max_output_utf8_bytes <= (
             MAX_REFERENCE_UTF8_BYTES
         ):
             raise ValueError("invalid native read output limit")
-        return cls(capture_native_sources(repository, approved), max_output_utf8_bytes)
+        captured = capture_native_sources(repository, approved, expected_sha256=expected_sha256)
+        return cls(captured, max_output_utf8_bytes)
 
     def __init__(
         self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int
     ) -> None:
         self._call_id = uuid4().hex
         self._sources = {item.source.source_id: item for item in captured}
+        self._source_proofs = tuple(
+            NativeReadSourceProof(item.source, item.source_sha256, item.line_range)
+            for item in captured
+        )
         self._max_output_utf8_bytes = max_output_utf8_bytes
         self._total_output_utf8_bytes = 0
         self._lock = RLock()
@@ -163,6 +175,11 @@ class NativeReadInvocation:
         with self._lock:
             self._require_active()
             return tuple(item.source for item in self._sources.values())
+
+    @property
+    def source_proofs(self) -> tuple[NativeReadSourceProof, ...]:
+        """Immutable saved revisions and covered intervals from this exact capture."""
+        return self._source_proofs
 
     @property
     def read_ids(self) -> tuple[str, ...]:

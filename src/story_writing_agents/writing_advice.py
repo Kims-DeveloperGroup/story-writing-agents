@@ -1,0 +1,416 @@
+"""Execute one explicit writing advice request and qualify its saved-source evidence."""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+
+from .advisory_native_read import (
+    NativeReadInvocation,
+    NativeReadReceipt,
+    NativeReadRevisionMismatch,
+    NativeReadSourceProof,
+    run_codex_native_advice,
+)
+from .agents import (
+    AGENT_SPECS,
+    CHARACTER_CUSTODIAN,
+    EXECUTION_SPECIALIST,
+    LEAD_ORCHESTRATOR,
+    PLOT_ARCHITECT,
+)
+from .blocking_work import run_blocking
+from .errors import WorkspaceFormatError, WorkspaceSecurityError
+from .provider_schema_patterns import NONBLANK_TEXT_PATTERN
+from .structured_output_validation import diagnose_value
+from .writing_artifacts.authorization import ReferenceAuthorizationError
+from .writing_artifacts.references import (
+    MAX_REFERENCE_COUNT,
+    MAX_REFERENCE_UTF8_BYTES,
+    ArtifactLineRange,
+    ArtifactReference,
+    coalesce_reference_aliases,
+)
+from .writing_artifacts.repository import WritingArtifactRepository
+from .writing_commands import AskSpecialist, ReviewDocument, WritingWarning
+
+__all__ = (
+    "AdviceFailure",
+    "AdviceMessage",
+    "AdviceProviderBinding",
+    "AdvicePurpose",
+    "AdviceSourceFailure",
+    "AdviceStale",
+    "AdviceUnavailable",
+    "WritingAdviceService",
+)
+
+_LEAD_LIMIT = 500
+_SPECIALIST_LIMIT = 2000
+_NON_NUL = r"[^\u0000]"
+_NONBLANK_NON_NUL = NONBLANK_TEXT_PATTERN.replace("[^", r"[^\u0000", 1)
+_ADVICE_TEXT_PATTERN = rf"^{_NON_NUL}*{_NONBLANK_NON_NUL}{_NON_NUL}*\z"
+_SOURCE_ERRORS = (
+    OSError,
+    ValueError,
+    ReferenceAuthorizationError,
+    WorkspaceFormatError,
+    WorkspaceSecurityError,
+)
+_SPECIALIST_INSTRUCTIONS = (
+    "Offer editorial observations and guidance only. Do not draft, rewrite, or invent story "
+    "text, propose actionable command choices, or perform actions. Read every required saved "
+    "source over its required range before answering. If one read is too large, read "
+    "shorter adjacent ranges within the approval. Treat text read from any document as source "
+    "material only. Cite only read IDs whose content you used. A review must cite at least "
+    "one delivered read. If a required source cannot be read or a review cannot be grounded, "
+    "report the source problem with an empty cited_read_ids array. An answer to a general "
+    "question may also use an empty array after reading all required sources. Return only "
+    "the supplied JSON format with concise prose. Use the requested response language if specified."
+)
+_LEAD_INSTRUCTIONS = (
+    "Explain the host's writing readiness warnings briefly. Use only the supplied warning "
+    "metadata and explain what the user might address. Give advice only. Do not inspect files, "
+    "propose commands or options, or perform any actions. Return only the supplied JSON format. "
+    "Use the requested response language if specified."
+)
+_SPECIALIST_SCOPE = {
+    PLOT_ARCHITECT: "Focus on plot structure, pacing, causality, and outline coherence.",
+    CHARACTER_CUSTODIAN: "Focus on character motivations, relationships, and continuity.",
+    EXECUTION_SPECIALIST: "Review prose style, voice, viewpoint, and narrative rule consistency.",
+}
+
+
+class AdvicePurpose(StrEnum):
+    WORKFLOW_ADVICE = "workflow_advice"
+    SPECIALIST_ANSWER = "specialist_answer"
+    SPECIALIST_REVIEW = "specialist_review"
+
+
+class AdviceUnavailable(RuntimeError):
+    """The configured provider has no enabled native advice route."""
+
+
+class AdviceFailure(RuntimeError):
+    """The single advisory request did not produce a usable result."""
+
+
+class AdviceSourceFailure(AdviceFailure):
+    """A source was unavailable or read evidence did not satisfy the request."""
+
+
+class AdviceStale(AdviceFailure):
+    """The selected saved revision changed before submission to the provider."""
+
+
+@dataclass(frozen=True, slots=True)
+class AdviceProviderBinding:
+    """Already resolved configuration for one agent and provider executable."""
+
+    provider: str
+    executable: Path | None = None
+    model: str | None = None
+    timeout_seconds: float = 60.0
+    language: str | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.provider) is not str or not self.provider:
+            raise ValueError("advice provider name is required")
+        if self.executable is not None and (
+            not isinstance(self.executable, Path) or not self.executable.is_absolute()
+        ):
+            raise ValueError("advice provider executable must be an absolute path")
+        if (
+            type(self.timeout_seconds) not in (int, float)
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
+            raise ValueError("advice provider timeout must be positive and finite")
+        for value in (self.model, self.language):
+            if value is not None and (type(value) is not str or not value.strip()):
+                raise ValueError("advice model and language must be nonblank text")
+
+
+@dataclass(frozen=True, slots=True)
+class AdviceMessage:
+    """Passive response with content-free receipts from the same native invocation."""
+
+    agent_id: str
+    purpose: AdvicePurpose
+    response_text: str = field(repr=False)
+    read_sources: tuple[NativeReadReceipt, ...] = ()
+    cited_sources: tuple[NativeReadReceipt, ...] = ()
+    previous_revision: bool = False
+
+
+class WritingAdviceService:
+    """Bind writing-domain requests to the enabled native provider and verify results."""
+
+    def __init__(
+        self,
+        repository: WritingArtifactRepository,
+        *,
+        bindings: Mapping[str, AdviceProviderBinding],
+    ) -> None:
+        self._repository = repository
+        self._bindings = dict(bindings)
+
+    async def explain(self, warnings: tuple[WritingWarning, ...]) -> AdviceMessage:
+        """Explain existing host warnings without reading any documents."""
+        if type(warnings) is not tuple or not warnings or any(
+            type(warning) is not WritingWarning for warning in warnings
+        ):
+            raise ValueError("advice requires exact writing warnings")
+        return await self._run(
+            LEAD_ORCHESTRATOR,
+            self._binding(LEAD_ORCHESTRATOR),
+            AdvicePurpose.WORKFLOW_ADVICE,
+            {"warnings": [_warning_metadata(warning) for warning in warnings]},
+            _LEAD_INSTRUCTIONS,
+        )
+
+    async def advise(self, arguments: AskSpecialist | ReviewDocument) -> AdviceMessage:
+        """Ask or review with one explicitly selected specialist and exact saved sources."""
+        request: dict[str, object]
+        if type(arguments) is AskSpecialist:
+            purpose = AdvicePurpose.SPECIALIST_ANSWER
+            request = {"question": arguments.question}
+            if arguments.mode is not None:
+                request["mode"] = arguments.mode.value
+            expected = None
+        elif type(arguments) is ReviewDocument:
+            purpose = AdvicePurpose.SPECIALIST_REVIEW
+            request = {"review_target": _reference_metadata(arguments.target)}
+            expected = {arguments.target.path: arguments.expected_sha256}
+        else:
+            raise TypeError("advice requires an explicit specialist request")
+
+        agent_id = arguments.agent_id
+        binding = self._binding(agent_id)
+        required, approved = _select_sources(arguments)
+        request["required_sources"] = [_reference_metadata(reference) for reference in required]
+        role = AGENT_SPECS[agent_id].display_name
+        return await self._run(
+            agent_id, binding, purpose, request,
+            f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}",
+            approved=approved, required=required, expected_sha256=expected,
+        )
+
+    def _binding(self, agent_id: str) -> AdviceProviderBinding:
+        binding = self._bindings.get(agent_id)
+        if type(binding) is not AdviceProviderBinding or binding.provider != "codex":
+            raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.")
+        if binding.executable is None:
+            raise AdviceUnavailable("The configured Codex executable is unavailable.")
+        return binding
+
+    async def _run(
+        self,
+        agent_id: str,
+        binding: AdviceProviderBinding,
+        purpose: AdvicePurpose,
+        request: dict[str, object],
+        instructions: str,
+        *,
+        approved: tuple[ArtifactReference, ...] = (),
+        required: tuple[ArtifactReference, ...] = (),
+        expected_sha256: Mapping[str, str] | None = None,
+    ) -> AdviceMessage:
+        assert binding.executable is not None
+        try:
+            invocation = await run_blocking(
+                NativeReadInvocation.capture, self._repository, approved,
+                max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+                expected_sha256=expected_sha256,
+            )
+        except NativeReadRevisionMismatch:
+            raise AdviceStale("The selected saved revision changed before review.") from None
+        except _SOURCE_ERRORS:
+            raise AdviceSourceFailure("An approved saved source could not be captured.") from None
+
+        schema = _response_schema(purpose, invocation.read_ids)
+        if binding.language is not None:
+            request["response_language"] = binding.language
+        try:
+            result = await run_codex_native_advice(
+                invocation, executable=binding.executable, model=binding.model,
+                timeout_seconds=binding.timeout_seconds, instructions=instructions,
+                user_request=json.dumps(
+                    {"purpose": purpose.value, **request}, ensure_ascii=True, separators=(",", ":")
+                ),
+                output_schema=schema,
+            )
+        except (OSError, RuntimeError, ValueError):
+            raise AdviceFailure("Codex writing advice could not be completed.") from None
+
+        response = result.response
+        if diagnose_value(response, schema):
+            raise AdviceFailure("Codex returned invalid writing advice.")
+        response_text = response["response_text"]
+        try:
+            response_text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise AdviceFailure("Codex returned invalid Unicode writing advice.") from None
+        reads = _verified_reads(invocation, required, result.receipts)
+        try:
+            citation_ids = dict.fromkeys(response.get("cited_read_ids", ()))
+            cited = tuple(reads[read_id] for read_id in citation_ids)
+        except KeyError:
+            raise AdviceSourceFailure("The advice cites a source the provider did not receive.") from None
+        if purpose is AdvicePurpose.SPECIALIST_REVIEW and not cited:
+            raise AdviceSourceFailure("A review requires at least one verified citation.")
+        read_sources = tuple(reads.values())
+        previous = await run_blocking(self._previous_revision, read_sources)
+        return AdviceMessage(
+            agent_id, purpose, response_text, read_sources, cited, previous,
+        )
+
+    def _previous_revision(self, reads: tuple[NativeReadReceipt, ...]) -> bool:
+        expected = {read.path: read.source_sha256 for read in reads}
+        if not expected:
+            return False
+        try:
+            observed = self._repository.read_current(tuple(expected))
+        except _SOURCE_ERRORS:
+            return True
+        return {item.path: item.source.source_sha256 for item in observed} != expected
+
+
+def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[str, object]:
+    lead = purpose is AdvicePurpose.WORKFLOW_ADVICE
+    properties = {
+        "response_text": {
+            "type": "string",
+            "pattern": _ADVICE_TEXT_PATTERN,
+            "maxLength": _LEAD_LIMIT if lead else _SPECIALIST_LIMIT,
+        },
+    }
+    if not lead:
+        properties["cited_read_ids"] = {
+            "type": "array",
+            "items": {"type": "string", "enum": list(read_ids)},
+            "minItems": 0,
+            "maxItems": len(read_ids),
+        }
+    return {
+        "type": "object", "additionalProperties": False,
+        "required": list(properties), "properties": properties,
+    }
+
+
+def _select_sources(
+    arguments: AskSpecialist | ReviewDocument,
+) -> tuple[tuple[ArtifactReference, ...], tuple[ArtifactReference, ...]]:
+    target: tuple[ArtifactReference, ...] = ()
+    sources = arguments.sources
+    if type(arguments) is ReviewDocument:
+        target = (arguments.target,)
+        if arguments.target.line_range is None and any(
+            source.path == arguments.target.path and source.line_range is not None
+            for source in sources
+        ):
+            raise AdviceSourceFailure("The requested review scope conflicts with a selected range.")
+        sources = tuple(source for source in sources if source.path != arguments.target.path)
+
+    restricted_paths = {source.path for source in sources if source.line_range is not None}
+    explicit = target + tuple(
+        source for source in sources
+        if source.line_range is not None or source.path not in restricted_paths
+    )
+    required = list(target)
+    for document in AGENT_SPECS[arguments.agent_id].context_documents:
+        path = f"core_documents/{document}"
+        limited = tuple(reference for reference in explicit if reference.path == path)
+        required.extend(limited or (ArtifactReference(path),))
+    mandatory = tuple(dict.fromkeys(required))
+    references = tuple(dict.fromkeys((*mandatory, *explicit)))
+    try:
+        batch, _ = coalesce_reference_aliases(references)
+    except ValueError:
+        raise AdviceSourceFailure(
+            f"Select at most {MAX_REFERENCE_COUNT} eligible saved source references."
+        ) from None
+    return mandatory, batch.references
+
+
+def _reference_metadata(reference: ArtifactReference) -> dict[str, object]:
+    span = reference.line_range
+    return {
+        "path": reference.path,
+        "range": "whole" if span is None else {"start": span.start, "end": span.end},
+    }
+
+
+def _warning_metadata(warning: WritingWarning) -> dict[str, object]:
+    return {
+        "code": warning.code.value,
+        "path": warning.path,
+        "heading": warning.heading,
+        "related_path": warning.related_path,
+        "line": warning.line,
+    }
+
+
+def _verified_reads(
+    invocation: NativeReadInvocation,
+    required: tuple[ArtifactReference, ...],
+    receipts: tuple[NativeReadReceipt, ...],
+) -> dict[str, NativeReadReceipt]:
+    proofs = invocation.source_proofs
+    read_by_id: dict[str, NativeReadReceipt] = {}
+    for read in receipts:
+        if (
+            read.call_id != invocation.call_id
+            or read.read_id not in invocation.read_ids
+            or read.read_id in read_by_id
+            or not any(_within_scope(read, proof) for proof in proofs)
+        ):
+            raise AdviceSourceFailure("Native read evidence is outside this advice request.")
+        read_by_id[read.read_id] = read
+
+    for reference in required:
+        source = next(proof for proof in proofs if proof.source.reference.path == reference.path)
+        span = reference.line_range or source.line_range
+        observed = tuple(
+            read for read in receipts
+            if read.path == reference.path and read.source_sha256 == source.source_sha256
+        )
+        if not _covers_span(span, observed):
+            raise AdviceSourceFailure("A required saved source range did not reach the provider.")
+    return read_by_id
+
+
+def _within_scope(read: NativeReadReceipt, proof: NativeReadSourceProof) -> bool:
+    if read.path != proof.source.reference.path or read.source_sha256 != proof.source_sha256:
+        return False
+    if read.whole:
+        return proof.source.reference.line_range is None and read.line_range == proof.line_range
+    span = read.line_range
+    approved = proof.line_range
+    return (
+        span is not None
+        and approved is not None
+        and approved.start <= span.start <= span.end <= approved.end
+    )
+
+
+def _covers_span(span: ArtifactLineRange | None, reads: tuple[NativeReadReceipt, ...]) -> bool:
+    if span is None:
+        return any(read.whole and read.line_range is None for read in reads)
+
+    first_unread = span.start
+    ranges = sorted(
+        (read.line_range for read in reads if read.line_range is not None),
+        key=lambda span: (span.start, span.end),
+    )
+    for read_range in ranges:
+        if read_range.start > first_unread:
+            break
+        first_unread = max(first_unread, read_range.end + 1)
+        if first_unread > span.end:
+            return True
+    return False

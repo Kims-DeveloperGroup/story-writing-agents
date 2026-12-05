@@ -1,0 +1,121 @@
+"""Run an admitted Story advice request outside the command session lock."""
+
+from __future__ import annotations
+
+from asyncio import CancelledError
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .provider_adapter import AgentExecutionProfile
+from .writing_advice import (
+    AdviceMessage,
+    AdviceProviderBinding,
+    AdviceSourceFailure,
+    AdviceStale,
+    AdviceUnavailable,
+    WritingAdviceService,
+)
+from .writing_artifacts.repository import WritingArtifactRepository
+from .writing_commands import (
+    AdvisoryClaim,
+    AdvisoryJob,
+    AskSpecialist,
+    CommandDecision,
+    CommandResult,
+    CommandStatus,
+    ReviewDocument,
+    WritingArguments,
+    WritingCommandSession,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AdvisoryCommandOutcome:
+    """A command outcome and its passive response, scoped to the resulting request ID."""
+
+    result: CommandResult
+    advice: AdviceMessage | None = None
+
+
+class WritingAdvisoryHost:
+    """Explicit v3 composition for synchronous preflight and asynchronous advice."""
+
+    def __init__(self, commands: WritingCommandSession, service: WritingAdviceService) -> None:
+        self._commands = commands
+        self._service = service
+
+    @classmethod
+    def from_profiles(
+        cls,
+        commands: WritingCommandSession,
+        repository: WritingArtifactRepository,
+        profiles: Mapping[str, AgentExecutionProfile],
+        *,
+        codex_executable: Path | None,
+        language_by_agent: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> WritingAdvisoryHost:
+        """Use the workspace's resolved provider choices for explicit advice."""
+        bindings = {
+            agent_id: AdviceProviderBinding(
+                provider=profile.provider,
+                executable=codex_executable if profile.provider == "codex" else None,
+                model=profile.model,
+                timeout_seconds=timeout_seconds,
+                language=language_by_agent.get(agent_id),
+            )
+            for agent_id, profile in profiles.items()
+        }
+        return cls(commands, WritingAdviceService(repository, bindings=bindings))
+
+    async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
+        return await self._resolve(self._commands.begin(arguments))
+
+    async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
+        return await self._resolve(self._commands.begin_decision(decision))
+
+    def close(self) -> None:
+        self._commands.close()
+
+    async def _resolve(self, prepared: CommandResult | AdvisoryJob) -> AdvisoryCommandOutcome:
+        if isinstance(prepared, CommandResult):
+            return AdvisoryCommandOutcome(prepared)
+
+        job = prepared
+        claim = self._commands.claim_advisory(job)
+        if claim is not AdvisoryClaim.CLAIMED:
+            return AdvisoryCommandOutcome(CommandResult(
+                CommandStatus.STALE, job.command.request_id,
+                message="This writing advice request is no longer available.",
+            ))
+
+        try:
+            if job.pending_id is not None:
+                advice = await self._service.explain(job.warnings)
+            else:
+                arguments = job.command.arguments
+                assert isinstance(arguments, (AskSpecialist, ReviewDocument))
+                advice = await self._service.advise(arguments)
+        except CancelledError:
+            self._commands.cancel_advisory(job)
+            raise
+        except AdviceUnavailable:
+            return self._fail(job, "The selected provider cannot verify delivery of the required sources.")
+        except AdviceStale:
+            return AdvisoryCommandOutcome(self._commands.finish_advisory(job, stale=True))
+        except AdviceSourceFailure:
+            return self._fail(job, "The advice request could not be completed with verified sources.")
+        except Exception:
+            return self._fail(job, "The advice request could not be completed.")
+
+        result = self._commands.finish_advisory(job, text=advice.response_text)
+        if result.status not in (CommandStatus.AWAITING_DECISION, CommandStatus.COMPLETED):
+            return AdvisoryCommandOutcome(result)
+        return AdvisoryCommandOutcome(result, advice)
+
+    def _fail(self, job: AdvisoryJob, message: str) -> AdvisoryCommandOutcome:
+        result = self._commands.finish_advisory(job)
+        if result.status is CommandStatus.FAILED:
+            result = replace(result, message=message)
+        return AdvisoryCommandOutcome(result)
