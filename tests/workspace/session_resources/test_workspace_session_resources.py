@@ -257,6 +257,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
         ):
             ready = provision_session_resources(root, "novel")
             worktree = ready.identity.worktree_root
+            self.configure_identity(worktree)
             self.commit_fixture_files(worktree, {original: b"Original\n", link: before_link}, "Track opening and link")
             binding = compose_session_artifact_binding(root, ready.identity.session_id)
             editor = open_session_writing_documents(binding)

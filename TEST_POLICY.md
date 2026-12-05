@@ -108,7 +108,7 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 
 ### #1231 선택 Commit 검증
 
-[#1231](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1231)의 기존 워크트리 사례에 Save와 연속 이름 변경, 정확한 선택 트리에서의 링크 경고, 명시적 Commit·Ignore 및 선택 밖 파일 보존을 추가했다. 기존 터미널 사례에 경고 읽기와 창 크기 변경의 승인 경계를 추가했다. 승인 부모 `915eaac6` 대비 유효 소스가 162,063에서 162,190행으로 늘었다. 상한 예외는 실제 `162063 → 162190`만 허용하고 테스트 ID와 subTest 및 시간·worker 상한은 유지한다.
+[#1231](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1231)의 기존 워크트리 사례에 Save와 연속 이름 변경, 정확한 선택 트리에서의 링크 경고, 명시적 Commit·Ignore 및 선택 밖 파일 보존을 추가했다. 기존 터미널 사례에 경고 읽기와 창 크기 변경의 승인 경계를 추가했다. 실제 CI의 Git 신원을 격리하는 한 줄까지 포함해 승인 부모 `915eaac6` 대비 유효 소스가 162,063에서 162,191행으로 늘었다. 소스 상한 예외는 `162063 → 162191`과 `162190 → 162191`이며 기존 테스트 ID와 subTest 및 시간·worker 상한을 유지한다.
 
 ## 테스트 예산 정책 Case의 시간 판정 — 2026-11-16
 
