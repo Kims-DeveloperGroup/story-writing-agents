@@ -174,6 +174,12 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 self.assertIs(editor.submit(save).status, writing.CommandStatus.STALE)
                 self.assertEqual((session.root / save.path).read_bytes(), content)
 
+            unrelated_document = "manuscript/part-01/unrelated-link.md"
+            escaping_link = "[Existing link](../../../outside.md)"
+            self.assertIs(
+                editor.submit(writing.SaveDocument(unrelated_document, None, escaping_link)).status,
+                writing.CommandStatus.COMPLETED,
+            )
             current = load_session_writing_document(binding, path)
             assert current.sha256 is not None
             destination = "manuscript/part-02/renamed.md"
@@ -206,6 +212,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 writing.CommandStatus.COMPLETED,
             )
             self.assertFalse((session.root / destination).exists())
+            self.assertEqual((session.root / unrelated_document).read_bytes(), escaping_link.encode("utf-8"))
             self.assertEqual(self.run_git(session.root, "ls-files", "--stage", "-z").stdout, index_before)
             self.assertEqual(
                 self.run_git(session.root, "rev-parse", "HEAD").stdout.decode("ascii").strip(),

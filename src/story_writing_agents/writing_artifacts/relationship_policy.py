@@ -332,7 +332,7 @@ def project_manual_link_breaks(
         for raw, _, start, end in _scan_links(base[source_path])
     } if destination_path is not None else {}
     broken = []
-    for edge in _parse_state_relationships(base):
+    for edge in _parse_state_relationships(base, ignore_existing_path_escapes=True):
         if edge.target_path not in base:
             continue
         target = edge.target_path
@@ -498,17 +498,24 @@ def _reject_protected_core_operations(
 
 def _parse_state_relationships(
     state: Mapping[str, bytes],
+    *,
+    ignore_existing_path_escapes: bool = False,
 ) -> tuple[ArtifactRelationshipEdge, ...]:
     edges: list[ArtifactRelationshipEdge] = []
     for artifact_index, (source_path, content) in enumerate(state.items()):
         for link_index, parsed in enumerate(_scan_links(content)):
             raw_path, fragment, start, end = parsed
-            target = _resolve_target(
-                source_path,
-                raw_path,
-                artifact_index=artifact_index,
-                link_index=link_index,
-            )
+            try:
+                target = _resolve_target(
+                    source_path,
+                    raw_path,
+                    artifact_index=artifact_index,
+                    link_index=link_index,
+                )
+            except ArtifactRelationshipError as error:
+                if ignore_existing_path_escapes and error.code is ArtifactRelationshipErrorCode.PATH_ESCAPE:
+                    continue
+                raise
             if target is None:
                 continue
             edge = ArtifactRelationshipEdge(
