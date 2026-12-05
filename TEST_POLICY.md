@@ -96,6 +96,12 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 
 같은 [#1226](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1226)의 Codex 실행기 검증에서 기존 사례에 호스트의 가상 읽기 경계, 앱 서버의 도구 결과 상관 확인, 의존성 잠금 및 오프라인 설치를 확인하는 코드를 추가했다. 테스트 소스는 직전 `36f2c5f2`의 161,584행에서 161,748행으로 164행 증가했다. 상한 예외는 `161584 → 161748`과 기준 브랜치 비교 `161393 → 161748`에 한정한다. 기존 사례 및 subTest 한도와 시간·worker 한도는 유지한다.
 
+### #1227 사용자 집필 명령 사전 검사 소스 배정
+
+[#1227](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1227)의 기존 네 사례에 입력 검증, Ignore 일회성, 조언 실패, 보류 상태 변경과 실행 결과 복구 검사를 추가한다. `b70f1a55` 대비 테스트 소스는 161,392행에서 161,495행으로 103행 증가했다. 기존 여유 1행을 사용해 소스 상한의 단조 증가 예외를 `161393 → 161495`로 한정한다. 기존 사례 및 subTest 한도와 시간·worker 한도는 유지한다.
+
+[#1226](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1226)에 부모 #1227을 통합하면서 두 검증의 실제 합산 소스는 161,851행이다. 통합 기준의 독립 소스 상한 `161495 → 161851` 또는 직전 #1226의 `161748 → 161851` 비교만 추가한다. 기존 사례 및 subTest, 시간·worker 한도는 유지한다.
+
 ## 테스트 예산 정책 Case의 시간 판정 — 2026-11-16
 
 사용자는 전체 테스트 시간에 큰 지장이 없다면 테스트 예산 정책 검증의 개별 증가를 허용하고,
