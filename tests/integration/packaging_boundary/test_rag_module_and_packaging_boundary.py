@@ -166,12 +166,12 @@ def _locked_runtime_wheels(directory: Path) -> Path:
         from setuptools.command.bdist_wheel import WheelFile
         directory.mkdir()
         packages = tomllib.loads(Path(sys.argv[2]).read_text())["package"]
-        for name in ("markdown-it-py", "mdurl", "regex"):
+        for name in ("markdown-it-py", "mdurl", "regex", "websockets"):
             installed = distribution(name)
             assert installed.version == next(item["version"] for item in packages if item["name"] == name)
             metadata = installed.read_text("WHEEL") or ""
             tag = next(line.removeprefix("Tag: ") for line in metadata.splitlines() if line.startswith("Tag: "))
-            if name != "regex":
+            if name not in {"regex", "websockets"}:
                 assert "Root-Is-Purelib: true" in metadata and tag == "py3-none-any"
             info = next(path.parent for path in installed.files or () if path.name == "METADATA")
             with WheelFile(directory / f"{info.name.removesuffix('.dist-info')}-{tag}.whl", "w") as archive:
@@ -430,8 +430,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 456)
-        self.assertEqual(len(edges), 2918)
+        self.assertEqual(len(modules), 465)
+        self.assertEqual(len(edges), 2947)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -3592,7 +3592,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
         self.assertEqual(project["version"], "0.1.0")
         self.assertEqual(
             project["dependencies"],
-            ["markdown-it-py>=4.2,<5", _JSONL_VIEWER_REQUIREMENT, _TERMINAL_MARKDOWN_EDITOR_REQUIREMENT],
+            ["markdown-it-py>=4.2,<5", "websockets>=17.4,<18", _JSONL_VIEWER_REQUIREMENT, _TERMINAL_MARKDOWN_EDITOR_REQUIREMENT],
         )
         self.assertEqual(
             project["optional-dependencies"],
@@ -3625,7 +3625,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
         self.assertEqual(story["version"], "0.1.0")
         self.assertEqual(
             story["dependencies"],
-            [{"name": "jsonl-viewer"}, {"name": "markdown-it-py"}, {"name": "terminal-markdown-editor"}],
+            [{"name": "jsonl-viewer"}, {"name": "markdown-it-py"}, {"name": "terminal-markdown-editor"}, {"name": "websockets"}],
         )
         self.assertEqual(
             story["optional-dependencies"],
@@ -3647,9 +3647,12 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                     "name": "terminal-markdown-editor",
                     "git": f"{_TERMINAL_MARKDOWN_EDITOR_REPOSITORY}?rev={_TERMINAL_MARKDOWN_EDITOR_PIN}",
                 },
+                {"name": "websockets", "specifier": ">=17.4,<18"},
             ],)
         self.assertEqual(story["metadata"]["provides-extras"], ["rag", "viewer"])
         self.assertEqual((packages["markdown-it-py"]["version"], packages["markdown-it-py"]["dependencies"]), ("4.2.0", [{"name": "mdurl"}]))
+
+        self.assertEqual(packages["websockets"]["version"], "17.4")
 
         submodules = configparser.ConfigParser()
         submodules.read(_REPOSITORY_ROOT / ".gitmodules", encoding="utf-8")
@@ -3773,6 +3776,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             requires = metadata.get_all("Requires-Dist") or []
             self.assertEqual(len(requires), 4)
             self.assertIn("markdown-it-py<5,>=4.2", requires)
+            self.assertIn("websockets<18,>=17.4", requires)
             normalized_requires = []
             for requirement in requires:
                 name, separator, reference = requirement.partition("@")
@@ -4496,7 +4500,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                     "viewer",
                 ]
                 requirements = story_distribution.metadata.get_all("Requires-Dist")
-                assert len(requirements) == 4
+                assert len(requirements) == 5
                 assert "markdown-it-py<5,>=4.2" in requirements
                 editor = importlib.metadata.distribution("terminal-markdown-editor")
                 assert editor.version == "0.1.0"
@@ -4508,6 +4512,8 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 }}, editor_url
                 from terminal_markdown_editor import EditorSession
                 assert EditorSession.__module__.startswith("terminal_markdown_editor.")
+                assert "websockets<18,>=17.4" in requirements
+                assert importlib.metadata.version("websockets") == "17.4"
                 viewer_requirements = [
                     requirement
                     for requirement in requirements

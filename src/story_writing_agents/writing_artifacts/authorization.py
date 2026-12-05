@@ -18,6 +18,7 @@ from .catalog import ArtifactKind
 from .references import (
     MAX_REFERENCE_TOTAL_BYTES,
     MAX_REFERENCE_UTF8_BYTES,
+    MAX_VIEWER_UTF8_BYTES,
     ArtifactContentSnapshot,
     ArtifactLineRange,
     ArtifactReference,
@@ -328,11 +329,14 @@ class ReferenceOperationHistory:
 def select_reference_bytes(
     content: bytes,
     line_range: ArtifactLineRange | None,
+    *,
+    max_selected_bytes: int = MAX_REFERENCE_UTF8_BYTES,
 ) -> tuple[bytes, int]:
-    """Validate a full source and select bytes using universal newlines."""
-
+    """Validate the full source and select bytes using universal newlines."""
     if type(content) is not bytes:
         raise TypeError("reference source must be bytes")
+    if type(max_selected_bytes) is not int or not 0 <= max_selected_bytes <= MAX_VIEWER_UTF8_BYTES:
+        raise ValueError("selected byte limit exceeds the supported snapshot size")
     try:
         content.decode("utf-8", errors="strict")
     except UnicodeDecodeError:
@@ -346,40 +350,28 @@ def select_reference_bytes(
     if line_range is not None and type(line_range) is not ArtifactLineRange:
         raise TypeError("line_range must be an ArtifactLineRange or None")
 
-    spans: list[tuple[int, int]] = []
-    start = 0
-    index = 0
-    while index < len(content):
-        byte = content[index]
-        if byte == 13:
-            index += 2 if index + 1 < len(content) and content[index + 1] == 10 else 1
-            spans.append((start, index))
-            start = index
-            continue
-        if byte == 10:
-            index += 1
-            spans.append((start, index))
-            start = index
-            continue
-        index += 1
-    if start < len(content):
-        spans.append((start, len(content)))
+    line_count = 0
+    line_start = 0
+    selected_start = 0
+    selected_end = len(content)
+    for match in re.finditer(rb"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+\Z", content):
+        line_count += 1
+        if line_range is not None:
+            if line_count == line_range.start:
+                selected_start = line_start
+            if line_count == line_range.end:
+                selected_end = match.end()
+        line_start = match.end()
 
-    if line_range is None:
-        selected = content
-    else:
-        if line_range.end > len(spans):
-            raise ReferenceAuthorizationError(
-                ReferenceAuthorizationErrorCode.RANGE_OUT_OF_BOUNDS
-            )
-        selected = content[
-            spans[line_range.start - 1][0]:spans[line_range.end - 1][1]
-        ]
-    if len(selected) > MAX_REFERENCE_UTF8_BYTES:
+    if line_range is not None and line_range.end > line_count:
+        raise ReferenceAuthorizationError(
+            ReferenceAuthorizationErrorCode.RANGE_OUT_OF_BOUNDS
+        )
+    if selected_end - selected_start > max_selected_bytes:
         raise ReferenceAuthorizationError(
             ReferenceAuthorizationErrorCode.READ_LIMIT_EXCEEDED
         )
-    return selected, len(spans)
+    return content[selected_start:selected_end], line_count
 
 
 @dataclass(frozen=True, slots=True)
