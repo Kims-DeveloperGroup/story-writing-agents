@@ -51,24 +51,13 @@ from ..errors import (
     WorkspaceSecurityError,
 )
 from ..workspace.core import Workspace
+from .filesystem_metadata_codec import decode_conversation_metadata
 from .filesystem_history_codec import (
     decode_collaboration_history,
     encode_collaboration_history,
 )
 
 
-_CONVERSATION_METADATA_FIELDS = frozenset(
-    {
-        "schema_version",
-        "session_id",
-        "conversation_id",
-        "subject",
-        "subject_revision",
-        "status",
-        "created_at",
-        "updated_at",
-    }
-)
 _CONVERSATION_ID_ALLOCATION_ATTEMPTS = 16
 _CONVERSATION_EVENT_FIELDS = frozenset(
     {
@@ -355,67 +344,11 @@ class FilesystemConversationCatalog:
         expected_session_id: str,
         expected_conversation_id: str,
     ) -> ConversationMetadata:
-        """Read and strictly validate identity-bound conversation metadata.
-
-        Duplicate fields, malformed JSON, schema/value violations, and path
-        identity mismatches become ``WorkspaceFormatError``; storage is not
-        mutated.
-        """
-
-        logical_artifact = (
-            f"{expected_session_id}/{expected_conversation_id}/metadata.json"
+        return decode_conversation_metadata(
+            self.workspace.read_text(relative),
+            expected_session_id=expected_session_id,
+            expected_conversation_id=expected_conversation_id,
         )
-        text = self.workspace.read_text(relative)
-
-        def reject_duplicate_fields(
-            pairs: list[tuple[str, Any]],
-        ) -> dict[str, Any]:
-            """Build one metadata object or raise on a duplicate field."""
-
-            result: dict[str, Any] = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ValueError(f"duplicate field: {key}")
-                result[key] = value
-            return result
-
-        try:
-            value = json.loads(text, object_pairs_hook=reject_duplicate_fields)
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise WorkspaceFormatError(
-                f"conversation metadata is not valid JSON: {logical_artifact}"
-            ) from exc
-        if not isinstance(value, dict) or set(value) != _CONVERSATION_METADATA_FIELDS:
-            raise WorkspaceFormatError(
-                f"conversation metadata has an invalid schema: {logical_artifact}"
-            )
-        try:
-            raw_status = value["status"]
-            if not isinstance(raw_status, str):
-                raise TypeError("status must be a string")
-            metadata = ConversationMetadata(
-                schema_version=value["schema_version"],
-                session_id=value["session_id"],
-                conversation_id=value["conversation_id"],
-                subject=value["subject"],
-                subject_revision=value["subject_revision"],
-                status=ConversationStatus(raw_status),
-                created_at=value["created_at"],
-                updated_at=value["updated_at"],
-            )
-        except (SessionIdError, TypeError, ValueError) as exc:
-            raise WorkspaceFormatError(
-                f"conversation metadata has an invalid value: {logical_artifact}"
-            ) from exc
-        if (
-            metadata.session_id != expected_session_id
-            or metadata.conversation_id != expected_conversation_id
-        ):
-            raise WorkspaceFormatError(
-                "conversation metadata does not match its owning path: "
-                f"{logical_artifact}"
-            )
-        return metadata
 
     @staticmethod
     def _catalog_relative(session_id: str) -> Path:
