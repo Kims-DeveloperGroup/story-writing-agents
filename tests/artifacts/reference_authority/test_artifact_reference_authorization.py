@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import os
 import pickle
 import threading
 import unittest
 from contextlib import contextmanager
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from unittest import mock
 
 import story_writing_agents
+from story_writing_agents.advisory_native_read import (
+    AntigravityNativeReadStream,
+    CodexNativeReadStream,
+    NativeReadInvocation,
+    NativeReadReceipt,
+    NativeReadRequest,
+)
+from story_writing_agents.advisory_native_read._codex_app_server import _AppServer
+from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor, CodexVirtualRead
 from story_writing_agents.agents import EXECUTION_SPECIALIST
 from story_writing_agents.writing_artifacts import (
     MAX_REFERENCE_TOTAL_BYTES,
@@ -55,6 +66,13 @@ _CORE_PATH = "core_documents/global_outline.md"
 _MANUSCRIPT_PATH = "manuscript/part-01/seed.md"
 _STATE = Path("agent_states/orchestrator_state/writing_artifacts")
 _SNAPSHOTS = _STATE / "input_snapshots"
+_AGY_CONVERSATION = "12345678-1234-1234-1234-1234567890ab"
+_AGY_STEP = 7
+_AGY_STARTUP = {"cwd": "/advisory-snapshot", "model": "gemini-fixture"}
+_AGY_COMMAND_OUTPUT = "Command exited with code 0.\n\nCommand output:\n"
+_CODEX_THREAD = "advisory-thread"
+_CODEX_TURN = "advisory-turn"
+_CODEX_EXECUTION = "advisory-execution"
 _ERROR_MESSAGES = {
     ReferenceAuthorizationErrorCode.INVALID_IDENTITY: "reference authorization identity is invalid",
     ReferenceAuthorizationErrorCode.NOT_FOUND: "referenced artifact is unavailable",
@@ -841,6 +859,131 @@ class ReferenceCaptureAndEligibilityTests(ReferenceRepositoryTestCase):
 
 
 class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
+    @staticmethod
+    def _observe_completed_native_read(
+        stream: CodexNativeReadStream,
+        request: NativeReadRequest,
+        output: str,
+        *,
+        exit_code: object = 0,
+    ) -> None:
+        item = {
+            "type": "command_execution",
+            "id": "item_1",
+            "command": f"/bin/zsh -c '{request.command}'",
+        }
+        events = (
+            {"type": "turn.started"},
+            {
+                "type": "item.started",
+                "item": {**item, "status": "in_progress", "exit_code": None},
+            },
+            {
+                "type": "item.completed",
+                "item": {
+                    **item,
+                    "status": "completed",
+                    "exit_code": exit_code,
+                    "aggregated_output": output,
+                },
+            },
+            {"type": "turn.completed"},
+        )
+        for event in events:
+            stream.observe_line(json.dumps(event).encode("utf-8") + b"\n")
+
+    @staticmethod
+    def _observe_completed_antigravity_read(
+        stream: AntigravityNativeReadStream,
+        request: NativeReadRequest,
+        output: str,
+        *,
+        completion_request: NativeReadRequest | None = None,
+    ) -> None:
+        correlation = {"conversation_id": _AGY_CONVERSATION}
+        step = {**correlation, "step_index": _AGY_STEP, "step_type": "tool", "tool_name": "run_command"}
+        active_tool = {"name": "run_command", "parameters": {"CommandLine": request.command}}
+        completed_tool = {
+            **active_tool,
+            "parameters": {"CommandLine": (completion_request or request).command},
+            "output": output,
+        }
+        events = (
+            {"event": "init", **correlation, "init": {**_AGY_STARTUP, "permission_mode": "request-review"}},
+            {"event": "step_update", "step_update": {**step, "state": "ACTIVE", "tool_info": active_tool}},
+            {"event": "step_update", "step_update": {**step, "state": "DONE", "tool_info": completed_tool}},
+            {"event": "result", "result": {**correlation, "status": "SUCCESS"}},
+        )
+        for event in events:
+            stream.observe_line(json.dumps(event).encode("utf-8") + b"\n")
+
+    @staticmethod
+    def _codex_read_rpc(executor: CodexReadExecutor, request: NativeReadRequest) -> dict:
+        return {
+            "cwd": f"file://{executor.cwd}",
+            "argv": ["/bin/zsh", "-c", request.command],
+            "processId": "advisory-read",
+            "metadata": {"threadId": _CODEX_THREAD, "toolCallId": _CODEX_EXECUTION},
+        }
+
+    async def _read_advisory_stdio(
+        self,
+        invocation: NativeReadInvocation,
+        executor: CodexReadExecutor,
+        read: CodexVirtualRead,
+        *,
+        model_output: str | None,
+        model_call_id: str = "model-call",
+        response_id: str | None = "followup-response",
+    ) -> None:
+        correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+        model_call = {"name": "exec", "type": "custom_tool_call", "call_id": "model-call"}
+        completion = {
+            "type": "commandExecution",
+            "id": read.execution_id,
+            "cwd": executor.cwd,
+            "command": f"/bin/zsh -c '{read.request.command}'",
+            "status": "completed",
+            "exitCode": 0,
+            "aggregatedOutput": read.stdout,
+        }
+        model_witness = {
+            "type": "custom_tool_call_output",
+            "call_id": model_call_id,
+            "output": [] if model_output is None else [{"type": "input_text", "text": model_output}],
+        }
+        answer = {"message": "Check the saved outline."}
+        events = (
+            {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}},
+            {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_call}},
+            {"method": "item/completed", "params": {**correlation, "item": completion}},
+            {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_witness}},
+            {"method": "rawResponse/completed", "params": {**correlation, "responseId": response_id}},
+            {
+                "method": "item/completed",
+                "params": {**correlation, "item": {"type": "agentMessage", "text": json.dumps(answer)}},
+            },
+            {
+                "method": "turn/completed",
+                "params": {**correlation, "turn": {"id": _CODEX_TURN, "status": "completed"}},
+            },
+        )
+        process = mock.Mock()
+        process.stdin.drain = mock.AsyncMock()
+        process.stdout.readline = mock.AsyncMock(
+            side_effect=[json.dumps(event).encode("utf-8") + b"\n" for event in events],
+        )
+        schema = {
+            "type": "object",
+            "properties": {"message": {"type": "string"}},
+            "required": ["message"],
+            "additionalProperties": False,
+        }
+        result = await _AppServer(process).turn(_CODEX_THREAD, "Review the outline.", schema, invocation, executor)
+        self.assertEqual(result, answer)
+        sent = json.loads(process.stdin.write.call_args.args[0])
+        self.assertEqual((sent["method"], sent["params"]["outputSchema"]), ("turn/start", schema))
+
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
     ) -> None:
@@ -878,6 +1021,102 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         with _expect_error(self, ReferenceAuthorizationErrorCode.CLOSED):
             authorization.authorized_references
+
+        approved = (ArtifactReference(_MANUSCRIPT_PATH, ArtifactLineRange(2, 4)),)
+        selected_range = ArtifactLineRange(3, 4)
+        request = NativeReadRequest("r01", "s01", selected_range)
+        expected_bytes = b"gamma\rfour\xe2\x80\xa8five"
+        with NativeReadInvocation.capture(
+            self.repository, approved, max_output_utf8_bytes=1024
+        ) as native:
+            self.assertEqual(
+                tuple(source.describe() for source in native.approved_sources),
+                (
+                    {"source_id": "s01", "path": _MANUSCRIPT_PATH, "range": {"start": 2, "end": 4}},
+                ),
+            )
+            stream = CodexNativeReadStream(native)
+            full_output = native.serve(request)
+            self.assertEqual(full_output.split("\n", 1)[1].encode("utf-8"), expected_bytes)
+            self._observe_completed_native_read(stream, request, full_output)
+            stream.observe_model_delivery(
+                call_id=native.call_id,
+                execution_id="item_1",
+                output_utf8=full_output.encode("utf-8"),
+            )
+            stream.finish(0)
+            with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                native.receipts
+        self.assertEqual(
+            native.receipts,
+            (
+                NativeReadReceipt(
+                    call_id=native.call_id,
+                    read_id="r01",
+                    path=_MANUSCRIPT_PATH,
+                    line_range=selected_range,
+                    whole=False,
+                    source_sha256=hashlib.sha256(self.manuscript_bytes).hexdigest(),
+                    selected_sha256=hashlib.sha256(expected_bytes).hexdigest(),
+                    selected_utf8_bytes=len(expected_bytes),
+                    execution_id="item_1",
+                ),
+            ),
+        )
+
+        with NativeReadInvocation.capture(
+            self.repository, approved, max_output_utf8_bytes=1024
+        ) as agy_native:
+            agy = AntigravityNativeReadStream(agy_native, **_AGY_STARTUP)
+            armored = agy.serve(request)
+            label, encoded = armored.split(" ", 1)
+            self.assertEqual(label, "STORY-READ-V1")
+            self.assertEqual(armored.count("\n"), 1)
+            self.assertEqual(json.loads(encoded).split("\n", 1)[1].encode("utf-8"), expected_bytes)
+            tool_output = _AGY_COMMAND_OUTPUT + armored
+            self._observe_completed_antigravity_read(agy, request, tool_output[:-1] + "\r\n")
+            agy.observe_model_delivery(
+                call_id=agy_native.call_id,
+                conversation_id=_AGY_CONVERSATION,
+                step_index=_AGY_STEP,
+                output=tool_output,
+            )
+            agy.finish(0)
+            with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                agy_native.receipts
+        expected_agy_receipt = replace(
+            native.receipts[0],
+            call_id=agy_native.call_id,
+            execution_id=f"{_AGY_CONVERSATION}:{_AGY_STEP}",
+        )
+        self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
+
+        (self.root / _CORE_PATH).write_bytes(b"x" * 1100 + b"\n")
+        with NativeReadInvocation.capture(
+            self.repository, (*approved, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024
+        ) as app_native:
+            app_native._bind_stream()
+            executor = CodexReadExecutor(app_native)
+            executor.bind_thread(_CODEX_THREAD)
+            over_limit = NativeReadRequest("r02", "s02", ArtifactLineRange(1, 1))
+            denied = self._codex_read_rpc(executor, over_limit)
+            denied["metadata"]["toolCallId"] = "denied-limit"
+            self.assertEqual(executor._dispatch("process/start", denied, initializing=False), (None, None))
+            self.assertIsNone(executor.admitted_read("denied-limit"))
+
+            start = self._codex_read_rpc(executor, request)
+            response, read = executor._dispatch("process/start", start, initializing=False)
+            self.assertEqual(response, {"processId": start["processId"]})
+            assert read is not None
+            self.assertEqual(read.stdout.split("\n", 1)[1].encode("utf-8"), expected_bytes)
+            asyncio.run(self._read_advisory_stdio(app_native, executor, read, model_output=read.stdout))
+            app_native._record_native_outcome(success=True)
+            with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                app_native.receipts
+        self.assertEqual(
+            app_native.receipts,
+            (replace(native.receipts[0], call_id=app_native.call_id, execution_id=_CODEX_EXECUTION),),
+        )
 
     def test_exact_request_is_one_use_even_when_delivery_validation_fails(self) -> None:
         references = (
@@ -975,6 +1214,112 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         authorization.close()
         with _expect_error(self, ReferenceAuthorizationErrorCode.CLOSED):
             self.repository.deliver_authorized_references(capability, requested)
+
+        request = NativeReadRequest("r01", "s01", ArtifactLineRange(2, 2))
+        for scenario in (
+            "stdout-only", "truncated", "foreign", "different-stdout", "duplicate", "malformed-exit"
+        ):
+            with NativeReadInvocation.capture(
+                self.repository, requested, max_output_utf8_bytes=1024
+            ) as native:
+                stream = CodexNativeReadStream(native)
+                full_output = native.serve(request)
+                self._observe_completed_native_read(
+                    stream,
+                    request,
+                    full_output[:-1] if scenario == "different-stdout" else full_output,
+                    exit_code=False if scenario == "malformed-exit" else 0,
+                )
+                if scenario != "stdout-only":
+                    witness_call_id = "0" * 32 if scenario == "foreign" else native.call_id
+                    witness_output = full_output[:-1] if scenario == "truncated" else full_output
+                    for _ in range(2 if scenario == "duplicate" else 1):
+                        stream.observe_model_delivery(
+                            call_id=witness_call_id,
+                            execution_id="item_1",
+                            output_utf8=witness_output.encode("utf-8"),
+                        )
+                stream.finish(0)
+            self.assertEqual(native.receipts, (), scenario)
+
+        for scenario in (
+            "stdout-only", "truncated-terminal", "truncated-witness", "different-witness",
+            "foreign-conversation", "wrong-step", "command-mismatch",
+        ):
+            with NativeReadInvocation.capture(
+                self.repository, requested, max_output_utf8_bytes=1024
+            ) as native:
+                agy = AntigravityNativeReadStream(native, **_AGY_STARTUP)
+                tool_output = _AGY_COMMAND_OUTPUT + agy.serve(request)
+                completion_request = (
+                    replace(request, line_range=ArtifactLineRange(1, 1))
+                    if scenario == "command-mismatch" else request
+                )
+                self._observe_completed_antigravity_read(
+                    agy,
+                    request,
+                    tool_output[:-1] if scenario == "truncated-terminal" else tool_output,
+                    completion_request=completion_request,
+                )
+                if scenario != "stdout-only":
+                    agy.observe_model_delivery(
+                        call_id=native.call_id,
+                        conversation_id="foreign" if scenario == "foreign-conversation" else _AGY_CONVERSATION,
+                        step_index=_AGY_STEP + 1 if scenario == "wrong-step" else _AGY_STEP,
+                        output={
+                            "truncated-witness": tool_output[:-1],
+                            "different-witness": tool_output.replace("beta", "BETA", 1),
+                        }.get(scenario, tool_output),
+                    )
+                agy.finish(0)
+            self.assertEqual(native.receipts, (), f"Antigravity {scenario}")
+
+        for scenario in ("stdout-only", "truncated-witness", "wrong-model-call", "missing-response-id"):
+            with NativeReadInvocation.capture(
+                self.repository, requested, max_output_utf8_bytes=1024
+            ) as app_native:
+                app_native._bind_stream()
+                executor = CodexReadExecutor(app_native)
+                executor.bind_thread(_CODEX_THREAD)
+                start = self._codex_read_rpc(executor, request)
+                uri = start["cwd"]
+                folder, no_read = executor._dispatch("fs/readDirectory", {"path": uri}, initializing=False)
+                self.assertEqual((folder, no_read), ({"entries": []}, None))
+                denied_rpc = (
+                    ("fs/getMetadata", {"path": str(self.root)}),
+                    ("fs/readDirectory", {"path": f"{uri}/manuscript"}),
+                    ("fs/readFile", {"path": f"{uri}/seed.md"}),
+                    ("fs/writeFile", {"path": f"{uri}/seed.md"}),
+                    ("process/start", {**start, "cwd": str(self.root)}),
+                    ("process/start", {**start, "argv": ["/bin/zsh", "-c", "printf fixture"]}),
+                    ("process/start", {**start, "argv": [*start["argv"], "extra"]}),
+                    ("process/start", {**start, "metadata": {**start["metadata"], "threadId": "other-thread"}}),
+                    ("process/start", {**start, "argv": ["/bin/zsh", "-c", "./story-read r02 s02"]}),
+                    ("process/start", {**start, "argv": ["/bin/zsh", "-c", "./story-read r03 s01 99 99"]}),
+                )
+                for method, params in denied_rpc:
+                    self.assertEqual(executor._dispatch(method, params, initializing=False), (None, None), method)
+                self.assertIsNone(executor.admitted_read(_CODEX_EXECUTION))
+                _, read = executor._dispatch("process/start", start, initializing=False)
+                assert read is not None
+                witness = self._read_advisory_stdio(
+                    app_native,
+                    executor,
+                    read,
+                    model_output={"stdout-only": None, "truncated-witness": read.stdout[:-1]}.get(scenario, read.stdout),
+                    model_call_id="other-model-call" if scenario == "wrong-model-call" else "model-call",
+                    response_id=None if scenario == "missing-response-id" else "followup-response",
+                )
+                if scenario == "wrong-model-call":
+                    with self.assertRaisesRegex(RuntimeError, "no matching call"):
+                        asyncio.run(witness)
+                elif scenario == "missing-response-id":
+                    with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
+                        asyncio.run(witness)
+                else:
+                    asyncio.run(witness)
+                    app_native._record_native_outcome(success=True)
+            self.assertEqual(app_native.receipts, (), scenario)
 
     def test_retry_uses_new_capability_and_same_captured_snapshot(self) -> None:
         requested = (ArtifactReference(_MANUSCRIPT_PATH),)
