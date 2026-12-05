@@ -748,6 +748,77 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         _assert_invalid(self, awaiting, wrong_batch)
 
+        from unittest.mock import Mock
+
+        from story_writing_agents import writing_commands as commands
+
+        outline_path = commands.AuthoringTarget.GLOBAL_OUTLINE.value
+        part_path = commands.AuthoringTarget.PART_OUTLINES.value
+        open_part = commands.OpenDocument(commands.AuthoringTarget.PART_OUTLINES)
+        missing_ending = "# Plot Progression\nA sequence.\n# Conflict\nA rivalry.\n# Required Setup\nA map.\n# Evidence\nNotes.\n"
+        part_revision = commands.DocumentRevision(part_path, None)
+        inspection = commands.CommandInspection(
+            "head", "worktree-revision", (commands.DocumentRevision(outline_path, missing_ending), part_revision)
+        )
+        host = Mock(spec=commands.WritingCommandHost)
+        host.inspect.return_value = inspection
+        host.execute.return_value = commands.CommandResult(commands.CommandStatus.COMPLETED)
+        unavailable = Mock(side_effect=RuntimeError("Lead unavailable"))
+        session = commands.WritingCommandSession("session", "worktree", host, explain=unavailable)
+        pending = session.submit_cli(("open_document", "part_outlines"))
+        self.assertIs(pending.status, commands.CommandStatus.AWAITING_DECISION)
+        self.assertEqual(len(pending.warnings), 1)
+        warning = pending.warnings[0]
+        self.assertEqual(
+            (warning.code, warning.path, warning.heading),
+            (commands.WarningCode.MISSING_SECTION, outline_path, "Ending"),
+        )
+        unavailable.assert_called_once_with((warning,))
+        self.assertIsNone(pending.advisory_text)
+        self.assertTrue(pending.message)
+        host.execute.assert_not_called()
+
+        decision = commands.CommandDecision(pending.pending_id, commands.DecisionChoice.IGNORE)
+        self.assertIs(session.decide("Ignore").status, commands.CommandStatus.NEEDS_INPUT)
+        exact_command = host.inspect.call_args.args[0]
+        ignored = session.decide(decision)
+        self.assertEqual((ignored.status, ignored.warnings), (commands.CommandStatus.COMPLETED, (warning,)))
+        self.assertEqual(exact_command.arguments, open_part)
+        self.assertIs(host.execute.call_args.args[0], exact_command)
+        self.assertIs(session.decide(decision).status, commands.CommandStatus.STALE)
+        host.execute.assert_called_once_with(exact_command, inspection)
+
+        banner = session.submit_payload("open_document", {"mode": "part_outlines"})
+        self.assertEqual((banner.status, banner.warnings), (commands.CommandStatus.COMPLETED, (warning,)))
+        unavailable.assert_called_once()
+        completed_outline = commands.DocumentRevision(outline_path, missing_ending + "# Ending\nThey reconcile.\n")
+        host.inspect.return_value = replace(inspection, documents=(completed_outline, part_revision))
+        self.assertEqual(session.submit(open_part).warnings, ())
+        host.inspect.return_value = inspection
+        recurring = session.submit(open_part)
+        self.assertIs(recurring.status, commands.CommandStatus.AWAITING_DECISION)
+        cancel = commands.CommandDecision(recurring.pending_id, commands.DecisionChoice.CANCEL)
+        self.assertIs(session.decide(cancel).status, commands.CommandStatus.CANCELLED)
+        self.assertIs(session.decide(cancel).status, commands.CommandStatus.STALE)
+        session.close()
+        restarted = commands.WritingCommandSession("new-session", "worktree", host)
+        self.assertIs(restarted.decide(decision).status, commands.CommandStatus.STALE)
+        self.assertIs(restarted.submit(open_part).status, commands.CommandStatus.AWAITING_DECISION)
+        self.assertEqual(host.execute.call_count, 3)
+
+        with self.assertRaises(ValueError):
+            commands.CommandResult(commands.CommandStatus.COMPLETED, pending_id="forged")
+        with self.assertRaises(ValueError):
+            commands.CommandResult(commands.CommandStatus.AWAITING_DECISION, pending_id="forged")
+        host.reset_mock()
+        host.execute.side_effect = RuntimeError("write result lost")
+        uncertain_session = commands.WritingCommandSession("recovery", "worktree", host)
+        uncertain = uncertain_session.submit(commands.OpenDocument(commands.AuthoringTarget.GLOBAL_OUTLINE))
+        self.assertIs(uncertain.status, commands.CommandStatus.RECOVERY_REQUIRED)
+        self.assertEqual(uncertain_session.submit(open_part), uncertain)
+        self.assertEqual(host.execute.call_count, 1)
+        self.assertEqual(host.inspect.call_count, 1)
+
     def test_confirmed_restart_requires_fresh_reconfirmation_without_authority(self,
     ) -> None:
         history, proposal = confirmed_history()

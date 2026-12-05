@@ -407,6 +407,8 @@ class InteractiveParserRetirementTests(unittest.TestCase):
         self.assertIs(parse_interactive_line("/revise-rules approve").kind, ActionKind.PARSE_ERROR)
 
     def test_parser_is_provider_filesystem_process_and_network_free(self) -> None:
+        from story_writing_agents.writing_commands import AuthoringTarget, OpenDocument, parse_writing_arguments
+
         with (
             mock.patch("builtins.open", side_effect=AssertionError("file I/O")),
             mock.patch.object(socket, "socket", side_effect=AssertionError("network")),
@@ -414,6 +416,10 @@ class InteractiveParserRetirementTests(unittest.TestCase):
         ):
             for line in ("ordinary", "/run draft", "/status", "/search x"):
                 parse_interactive_line(line)
+            self.assertEqual(
+                parse_writing_arguments(("open_document", "global_outline")),
+                OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
+            )
 
 
 class RetainedParserContractTests(unittest.TestCase):
@@ -533,6 +539,16 @@ class RetainedParserContractTests(unittest.TestCase):
                 self.assert_parse_error(line)
 
     def test_fixed_and_token_commands_enforce_arity(self) -> None:
+        from story_writing_agents.writing_commands import AuthoringTarget, OpenDocument, decode_writing_arguments, parse_writing_arguments
+
+        open_core = OpenDocument(AuthoringTarget.GLOBAL_OUTLINE)
+        self.assertEqual(decode_writing_arguments("open_document", {"mode": "global_outline"}), open_core)
+        with self.assertRaises(ValueError):
+            decode_writing_arguments("open_document", {"mode": "global_outline", "pending_id": "forged"})
+        with self.assertRaises(ValueError):
+            parse_writing_arguments(("open_document", "manuscript"))
+        with self.assertRaises(ValueError):
+            parse_writing_arguments(("open_document", "global_outline", "core_documents/narrative_rules.md"))
         for line in (
             "/agents extra",
             "/status extra",
