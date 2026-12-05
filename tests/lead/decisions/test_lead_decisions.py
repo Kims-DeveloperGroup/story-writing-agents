@@ -291,6 +291,34 @@ class LeadDecisionAuthorityTests(LeadOrchestrationTestCase):
         self.assertIs(project_collaboration_history(self.history(conversation_id)).current_state,
             CollaborationStepState.AWAITING_CONFIRMATION)
 
+        from unittest.mock import Mock
+
+        from story_writing_agents import writing_commands as commands
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+
+        outline = commands.DocumentRevision(commands.AuthoringTarget.GLOBAL_OUTLINE.value, "# Conflict\rRivals.\r")
+        saved = commands.CommandInspection("head", "worktree-revision", (outline,))
+        changed_outline = commands.DocumentRevision(outline.path, "# Conflict\rNew rivals.\r")
+        host = Mock(spec=commands.WritingCommandHost)
+        session = commands.WritingCommandSession("session", "worktree", host)
+        selected = ArtifactReference(outline.path, ArtifactLineRange(2, 2))
+        review = commands.ReviewDocument(PLOT_ARCHITECT, selected, outline.sha256)
+        for changed in (replace(saved, head="new-head"), replace(saved, documents=(changed_outline,))):
+            host.inspect.return_value = saved
+            pending = session.submit(review)
+            self.assertIs(pending.status, commands.CommandStatus.AWAITING_DECISION)
+            decision = commands.CommandDecision(pending.pending_id, commands.DecisionChoice.IGNORE)
+            host.inspect.return_value = changed
+            stale = session.decide(decision)
+            self.assertIs(stale.status, commands.CommandStatus.STALE)
+            self.assertIsNone(stale.pending_id)
+            self.assertIs(session.decide(decision).status, commands.CommandStatus.STALE)
+
+        host.inspect.return_value = saved
+        too_far = replace(review, target=ArtifactReference(outline.path, ArtifactLineRange(3, 3)))
+        self.assertIs(session.submit(too_far).status, commands.CommandStatus.NEEDS_INPUT)
+        host.execute.assert_not_called()
+
     async def test_revision_direct_workflow_cannot_erase_selected_story_scope(self) -> None:
         from tests.lead_fixtures.preparation_data import (
             fixture_assessment as _fixture_assessment,
