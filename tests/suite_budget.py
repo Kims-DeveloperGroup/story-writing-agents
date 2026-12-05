@@ -599,6 +599,11 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
             (161393, 161495),
             (161495, 161851), (161748, 161851),
             (161495, 161859), (161851, 161859),
+            (161495, 161644), (161495, 161645), (161644, 161645),
+            (161495, 161648), (161645, 161648),
+            (161495, 161655), (161648, 161655),
+            (161495, 161701), (161655, 161701),
+            (161859, 162063), (161701, 162063),
             )
             and base["schema_version"] == current["schema_version"] == 1
             and tuple(base[name] for name in time_fields) == tuple(current[name] for name in time_fields) == (18000, 3600)

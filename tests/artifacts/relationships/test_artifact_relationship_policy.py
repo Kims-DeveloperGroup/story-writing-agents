@@ -961,6 +961,17 @@ class ArtifactRelationshipWorkflowTests(RelationshipTestCase):
             ((destination, new_target),),
         )
 
+        self.assertEqual(relationship_module.project_manual_link_breaks(base, source, destination), ())
+        broken = relationship_module.project_manual_link_breaks(
+            {source: content, old_target: b"old"}, source, destination,
+        )
+        [(warning_source, warning_edge)] = broken
+        self.assertEqual((warning_source, warning_edge.target_path), (source, new_target))
+        self.assertEqual(
+            content[warning_edge.destination_start_utf8_byte:warning_edge.destination_end_utf8_byte],
+            b"../target.md",
+        )
+
     def test_multi_inbound_delete_returns_every_projected_blocker(self) -> None:
         target = "manuscript/part-01/target.md"
         inbound = {
@@ -982,6 +993,11 @@ class ArtifactRelationshipWorkflowTests(RelationshipTestCase):
         self.assertEqual(
             tuple(edge.source_path for edge in validation.projected_dangling_edges),
             tuple(inbound),
+        )
+
+        self.assertEqual(
+            relationship_module.project_manual_link_breaks(base, target, None),
+            tuple((edge.source_path, edge) for edge in validation.projected_dangling_edges),
         )
 
     def test_all_finite_cycles_and_self_cycle_are_allowed_without_recursion(
@@ -1734,8 +1750,8 @@ assert tuple(relationship_policy.__all__) == tuple(sys.argv[2].split(','))
                     yield from runtime_nodes(child)
 
         modules, edges = module_graph(_SOURCE_ROOT, runtime_nodes=runtime_nodes)
-        self.assertEqual(len(modules), 464)
-        self.assertEqual(len(edges), 2943)
+        self.assertEqual(len(modules), 466)
+        self.assertEqual(len(edges), 2951)
         relationship_name = "story_writing_agents.writing_artifacts.relationship_policy"
         lead = 'story_writing_agents.lead_provider_contracts'
         self.assertIn((lead, 'story_writing_agents.writing_artifacts.change_sets'), edges)

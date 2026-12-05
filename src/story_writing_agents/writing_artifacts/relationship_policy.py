@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from ..specialist_routing import ArtifactReviewDomain, artifact_domain
@@ -311,6 +311,50 @@ def validate_artifact_relationships(
     )
 
 
+def project_manual_link_breaks(
+    base_state: Mapping[str, bytes],
+    source_path: str,
+    destination_path: str | None,
+) -> tuple[tuple[str, ArtifactRelationshipEdge], ...]:
+    """Return saved link occurrences broken by moving or removing a manuscript."""
+    base = _bounded_state(base_state)
+    if source_path not in base or canonical_artifact_kind(source_path) is not ArtifactKind.MANUSCRIPT:
+        raise ValueError("the source must be an existing canonical manuscript")
+    if destination_path is not None and (
+        destination_path in base or canonical_artifact_kind(destination_path) is not ArtifactKind.MANUSCRIPT
+    ):
+        raise ValueError("the destination must be an absent canonical manuscript")
+    projected_paths = set(base) - {source_path}
+    if destination_path is not None:
+        projected_paths.add(destination_path)
+    original_links = {
+        (start, end): raw
+        for raw, _, start, end in _scan_links(base[source_path])
+    } if destination_path is not None else {}
+    broken = []
+    for edge in _parse_state_relationships(base, ignore_existing_path_escapes=True):
+        if edge.target_path not in base:
+            continue
+        target = edge.target_path
+        if edge.source_path == source_path:
+            if destination_path is None:
+                continue
+            try:
+                target = _resolve_target(
+                    destination_path,
+                    original_links[(edge.destination_start_utf8_byte, edge.destination_end_utf8_byte)],
+                    artifact_index=0,
+                    link_index=0,
+                )
+            except ArtifactRelationshipError as error:
+                if error.code is not ArtifactRelationshipErrorCode.PATH_ESCAPE:
+                    raise
+                target = None
+        if target not in projected_paths:
+            broken.append((edge.source_path, replace(edge, target_path=target or edge.target_path)))
+    return tuple(broken)
+
+
 def _require_digest(value: object) -> str:
     if type(value) is not str or _SHA256.fullmatch(value) is None:
         raise ArtifactRelationshipError(ArtifactRelationshipErrorCode.INVALID_SCHEMA)
@@ -454,17 +498,24 @@ def _reject_protected_core_operations(
 
 def _parse_state_relationships(
     state: Mapping[str, bytes],
+    *,
+    ignore_existing_path_escapes: bool = False,
 ) -> tuple[ArtifactRelationshipEdge, ...]:
     edges: list[ArtifactRelationshipEdge] = []
     for artifact_index, (source_path, content) in enumerate(state.items()):
         for link_index, parsed in enumerate(_scan_links(content)):
             raw_path, fragment, start, end = parsed
-            target = _resolve_target(
-                source_path,
-                raw_path,
-                artifact_index=artifact_index,
-                link_index=link_index,
-            )
+            try:
+                target = _resolve_target(
+                    source_path,
+                    raw_path,
+                    artifact_index=artifact_index,
+                    link_index=link_index,
+                )
+            except ArtifactRelationshipError as error:
+                if ignore_existing_path_escapes and error.code is ArtifactRelationshipErrorCode.PATH_ESCAPE:
+                    continue
+                raise
             if target is None:
                 continue
             edge = ArtifactRelationshipEdge(
