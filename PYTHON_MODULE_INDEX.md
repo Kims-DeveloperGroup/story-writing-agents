@@ -205,8 +205,7 @@ relationships, read sources, and apply/persist artifacts through a repository bo
 Session callers borrow descriptor-bound repositories from the workspace binding; root configuration remains the control plane.
 Runtime references retain exact session-owned evidence and release their generation pin at terminal use. `references.coalesce_reference_aliases` owns physical alias coverage; `authorization` projects exact logical-alias proofs from captured bytes through the public `runtime_references` facade without another READ.
 `_application_store` owns locked Apply, recovery, and publication. `application_journal` owns persisted values, strict codecs, and shape validation and depends on value contracts.
-`_manual_documents` binds user Save preconditions to descriptor-relative storage. Replacing a saved file exchanges it atomically with staged bytes under the existing lease, independently of Apply.
-Callers must not import `_storage`, `_application_store`, or `_reference_evidence`.
+`_manual_documents` binds user Save preconditions to descriptor-relative storage. Replacing a saved file exchanges it atomically with staged bytes under the existing lease, independently of Apply. Callers must not import `_storage`, `_application_store`, or `_reference_evidence`.
 
 ### Git resources, history, checkpoints, and story commits
 
