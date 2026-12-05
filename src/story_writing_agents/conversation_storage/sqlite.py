@@ -2202,6 +2202,13 @@ def _validate_append(
         )
 
 
+def read_detached_sqlite_conversation_archive(path: Path) -> ConversationArchive:
+    """Decode one verified archive copy using the established SQLite v2 codecs."""
+    return _database_call(lambda: SQLiteDatabase.read_detached_archive(
+        path, _read_conversation_archive, validate_snapshot=_validate_database_snapshot,
+    ))
+
+
 def _read_conversation_archive(connection: object) -> ConversationArchive:
     """Return one fully canonical archive from a verified database snapshot."""
 
