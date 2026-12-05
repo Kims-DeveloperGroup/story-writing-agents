@@ -21,15 +21,15 @@ from typing import Any
 from unittest import mock
 
 import story_writing_agents
+from story_writing_agents.backend import AgentBackend
 from story_writing_agents import (
-    AgentBackend,
     BackendProtocolError,
     SessionAccessState,
     SessionDurableState,
     SessionLifecycleState,
-    Workspace,
     provider_work_is_ready,
 )
+from story_writing_agents.workspace import Workspace
 from story_writing_agents import backend as backend_module, provider_session_artifacts, provider_session_claim_guard
 from story_writing_agents import errors as errors_module
 from story_writing_agents import models as models_module
@@ -239,7 +239,7 @@ class SessionLifecycleContractTests(unittest.TestCase):
             ],
         )
         self.assertIs(story_writing_agents.SessionLifecycleState, SessionLifecycleState)
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
 
         expected = {
             "get_session_lifecycle": ("self", "session_id"),
@@ -438,7 +438,7 @@ class SessionLifecycleContractTests(unittest.TestCase):
             ]
         )
         source_files = tuple(source_root.rglob("*.py"))
-        self.assertEqual(len(source_files), 484)
+        self.assertEqual(len(source_files), 490)
         self.assertTrue(
             {
                 source_root / "artifact_proposals.py",

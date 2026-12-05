@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from unittest import mock
 
-from story_writing_agents import StoryRuntime, agents, conversations
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import agents, conversations
 from story_writing_agents.workspace import session_artifact_binding
 from tests.lead_fixtures import preparation_data, runtime_setup
 from tests.lead_fixtures import specialist_accounting as accounting

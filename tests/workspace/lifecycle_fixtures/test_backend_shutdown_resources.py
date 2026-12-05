@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest import mock
 
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.debug_log import DEBUG_LOG_RELATIVE_PATH
 
 from tests.backend_lifecycle_diagnostic_fixture import (

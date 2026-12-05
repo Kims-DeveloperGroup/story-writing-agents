@@ -6,7 +6,8 @@ import asyncio
 from dataclasses import replace
 from unittest import mock
 
-from story_writing_agents import BoundAgent, PLOT_ARCHITECT
+from story_writing_agents.backend import BoundAgent
+from story_writing_agents import PLOT_ARCHITECT
 from story_writing_agents.errors import BackendProtocolError, ConfigurationError
 from story_writing_agents.writing_artifacts import ReferenceAuthorizationErrorCode, ReferenceInvocationState
 from tests.codex_native_process_fixture import _fresh_literal_object_side_effect

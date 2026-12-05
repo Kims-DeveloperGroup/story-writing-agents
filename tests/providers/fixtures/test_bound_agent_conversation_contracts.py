@@ -8,13 +8,13 @@ from dataclasses import replace
 from story_writing_agents import (
     AgentReply,
     AgentRequest,
-    BoundAgent,
     CHARACTER_CUSTODIAN,
     ConversationReply,
     ConversationRequest,
     ConversationRetrievalReply,
     ConversationRetrievalRequest,
 )
+from story_writing_agents.backend import BoundAgent
 from story_writing_agents.errors import BackendProtocolError, SessionNotFoundError
 
 from tests.codex_native_process_fixture import _fresh_literal_object_side_effect

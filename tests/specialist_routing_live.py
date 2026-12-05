@@ -14,7 +14,9 @@ import time
 import traceback
 from unittest import mock
 
-from story_writing_agents import AgentBackend, StoryRuntime, Workspace
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents.workspace import Workspace
 from story_writing_agents import codex_adapter, antigravity_adapter
 from story_writing_agents.agents import ROSTER
 from story_writing_agents import conversations as c

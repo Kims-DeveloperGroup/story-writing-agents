@@ -7,7 +7,7 @@ import asyncio
 import json
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agent_context.manifest import ContextSourceKind
 from story_writing_agents.agents import LEAD_ORCHESTRATOR
 from story_writing_agents.conversations import CollaborationConfirmationDecision, CollaborationEventKind, CollaborationInvocationKind, CollaborationLeadOutcomeFailureCode, CollaborationLeadOutcomeFailurePayload, CollaborationMessagePayload, CollaborationNextAction, CollaborationProviderCallPayload, CollaborationProviderCallState, CollaborationStepState, LeadOutcomeKind, project_collaboration_history

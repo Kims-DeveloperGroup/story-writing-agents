@@ -430,8 +430,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 484)
-        self.assertEqual(len(edges), 3046)
+        self.assertEqual(len(modules), 490)
+        self.assertEqual(len(edges), 3104)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -464,7 +464,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             "story_writing_agents.cli_parser": (
                 {"story_writing_agents.provider_adapter"},
-                {"story_writing_agents.cli"},
+                {"story_writing_agents._legacy_cli"},
             ),
             "story_writing_agents.interactive_controller._settings_projection": (
                 {"story_writing_agents.agents", "story_writing_agents.interactive_settings"},
@@ -1038,7 +1038,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 "errors", "git", "git.repository_lock", "git.session_contracts",
                 "git.session_generation", "git.session_resources", "git.story_commit_contracts", "git.story_commits", "provider_execution_workspace",
                 "workspace.policy_scaffold", "workspace.root_contracts", "workspace.root_filesystem",
-                "workspace.session_role_projection", "writing_artifacts.repository",
+                "workspace.schema", "workspace.session_role_projection", "writing_artifacts.repository",
             },
             "workspace.session_records": {
                 "agents", "conversations", "errors", "models",
@@ -1353,6 +1353,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 if target == "story_writing_agents.conversation_storage.filesystem"
             },
             {
+                "story_writing_agents",
                 "story_writing_agents.conversation_storage.composition",
                 "story_writing_agents.conversation_storage.filesystem_archive",
                 "story_writing_agents.workspace",
@@ -2649,7 +2650,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
              "story_writing_agents.provider_adapter", "story_writing_agents.workspace"},
         )
         self.assertEqual({source for source, target in edges if target == execution_profiles_owner},
-                         {"story_writing_agents.backend"})
+                         {"story_writing_agents.backend", "story_writing_agents.writing_session"})
 
 
     def test_supported_module_surfaces_do_not_expand_the_root_facade(self) -> None:
@@ -2664,7 +2665,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 getattr(validation_findings, name),
             )
 
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
         rag_names = set().union(
             conversation_rag.__all__,
             conversation_rag_cli.__all__,
@@ -4127,7 +4128,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 import story_writing_agents.workspace as workspace
                 import story_writing_agents.workspace.core as workspace_core
                 from story_writing_agents.agent_exchanges import AgentExchangeScopeKind
-                assert len(story_writing_agents.__all__) == 106
+                assert len(story_writing_agents.__all__) == 107
                 assert len(conversations.__all__) == 237
                 assert len(conversation_events.__all__) == 99
                 assert len(conversation_context.__all__) == 37
@@ -4151,7 +4152,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 for name in workspace_core.__all__:
                     value = getattr(workspace, name)
                     assert value is getattr(workspace_core, name)
-                    assert value is getattr(story_writing_agents, name)
+                    assert not hasattr(story_writing_agents, name)
                     assert value.__module__ == "story_writing_agents.workspace"
                 for name in ("FilesystemConversationCatalog",):
                     value = getattr(workspace, name)
@@ -4401,7 +4402,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 import story_writing_agents.conversations.catalog as catalog
                 import story_writing_agents.conversations.context as context
                 import story_writing_agents.conversations.events as events
-                assert len(story_writing_agents.__all__) == 106
+                assert len(story_writing_agents.__all__) == 107
                 assert len(conversations.__all__) == 237
                 assert len(events.__all__) == 99
                 assert len(context.__all__) == 37

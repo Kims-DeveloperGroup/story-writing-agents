@@ -5,7 +5,8 @@ from __future__ import annotations
 import sys
 import unittest
 
-from story_writing_agents import AgentBackend, CHARACTER_CUSTODIAN, PLOT_ARCHITECT, antigravity_agent_definition
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import CHARACTER_CUSTODIAN, PLOT_ARCHITECT, antigravity_agent_definition
 from tests.antigravity_adapter_fixture import AntigravityAdapterFixture
 
 

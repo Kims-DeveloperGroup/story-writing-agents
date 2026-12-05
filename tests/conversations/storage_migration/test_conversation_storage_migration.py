@@ -22,10 +22,8 @@ from unittest import mock
 
 import story_writing_agents
 import story_writing_agents.conversation_storage as storage_package
-from story_writing_agents import (
-    FilesystemConversationCatalog,
-    Workspace,
-)
+from story_writing_agents import FilesystemConversationCatalog
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversation_storage import (
     CONVERSATION_STORAGE_ACTIVATION_STATE_PATH,
     CONVERSATION_STORAGE_MUTATION_GUARD_PATH,
@@ -191,7 +189,7 @@ class ConversationStorageTransferSurfaceTests(unittest.TestCase):
             self.assertFalse(hasattr(storage_package, old_name))
             self.assertFalse(hasattr(story_writing_agents, old_name))
         self.assertEqual(len(storage_package.__all__), 63)
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
 
         report = ConversationStorageTransferReport(
             operation=ConversationStorageTransferOperation.TRANSFER,

@@ -12,11 +12,10 @@ from pathlib import Path
 from unittest import mock
 
 from story_writing_agents import (
-    AgentBackend,
     SessionAccessState,
     SessionDurableState,
-    Workspace,
 )
+from story_writing_agents.backend import AgentBackend
 from story_writing_agents.errors import (
     ConfigurationError,
     WorkspaceFormatError,
@@ -24,6 +23,7 @@ from story_writing_agents.errors import (
     WorkspaceVersionUnsupportedError,
 )
 from story_writing_agents.workspace import initialization as initialization_module
+from story_writing_agents.workspace.core import Workspace
 from story_writing_agents.workspace.initialization import initialize_workspace_root
 from story_writing_agents.workspace.root_contracts import (
     WorkspaceRootInspection,
@@ -36,6 +36,7 @@ from story_writing_agents.workspace.schema import (
     SESSION_WORKTREE_SIBLING_SUFFIX,
     WORKSPACE_INITIALIZATION_JOURNAL_PATH,
     WORKSPACE_MARKER_PATH,
+    WRITING_WORKSPACE_INITIALIZATION_JOURNAL_PATH,
     WorkspaceInitializationJournal,
     WorkspaceSessionTopology,
     WorkspaceV2Marker,
@@ -44,6 +45,12 @@ from story_writing_agents.workspace.schema import (
     decode_workspace_marker,
     encode_initialization_journal,
     encode_workspace_marker,
+    encode_writing_workspace_marker,
+)
+from story_writing_agents.workspace.writing_workspace import (
+    initialize_writing_workspace,
+    require_writing_workspace,
+    workspace_format,
 )
 
 from tests.git_contract_fixture import DisposableGitTestCase, exception_graph
@@ -431,6 +438,21 @@ class WorkspaceV2InitializationTests(WorkspaceV2GitTestCase):
 
 
 
+        active_root = (self.test_root / "active-v3").resolve()
+        with mock.patch.dict(os.environ, self.initialization_environment(), clear=True):
+            active = initialize_writing_workspace(active_root)
+        self.assertEqual((active.root, active.main_root, active.session_id), (active_root, active_root, None))
+        self.assertEqual(workspace_format(active_root), 3)
+        self.assertEqual((active_root / WORKSPACE_MARKER_PATH).read_bytes(), encode_writing_workspace_marker())
+        self.assertFalse((active_root / WRITING_WORKSPACE_INITIALIZATION_JOURNAL_PATH).exists())
+        self.assertFalse((active_root / "config/agents").exists())
+        self.assertEqual(self.run_git(active_root, "rev-list", "--count", "HEAD").stdout, b"1\n")
+        self.assertEqual(self.run_git(active_root, "status", "--porcelain=v2", "--").stdout, b"")
+        before = _namespace_snapshot(active_root)
+        self.assertEqual(require_writing_workspace(active_root), active)
+        self.assertEqual(_namespace_snapshot(active_root), before)
+
+
 class WorkspaceV2RejectionTests(WorkspaceV2GitTestCase):
     """Prove legacy, ambiguous, unsafe, and unexpected states fail closed."""
 
@@ -493,6 +515,15 @@ class WorkspaceV2RejectionTests(WorkspaceV2GitTestCase):
 
 
 
+
+
+        archive = self.materialize_ready_workspace_fixture("physical-v2").root
+        before = _namespace_snapshot(archive)
+        self.assertEqual(workspace_format(archive), 2)
+        for operation in (initialize_writing_workspace, require_writing_workspace):
+            with self.assertRaisesRegex(WorkspaceVersionUnsupportedError, "schema v3"):
+                operation(archive)
+            self.assertEqual(_namespace_snapshot(archive), before)
 
 
 class WorkspaceV2RecoveryTests(WorkspaceV2GitTestCase):

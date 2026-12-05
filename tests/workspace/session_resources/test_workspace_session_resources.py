@@ -13,7 +13,7 @@ import story_writing_agents
 import story_writing_agents.git as git_facade
 import story_writing_agents.workspace as workspace_facade
 import story_writing_agents.writing_artifacts as artifact_facade
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.errors import WorkspaceFormatError
 from story_writing_agents.git.session_contracts import GitSessionResourceState
 from story_writing_agents.workspace import initialization as initialization_module
@@ -56,7 +56,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 self.assertEqual(str(inspect.signature(operation)), signature)
                 self.assertFalse(hasattr(workspace_facade, operation.__name__))
                 self.assertFalse(hasattr(story_writing_agents, operation.__name__))
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
         self.assertEqual(len(git_facade.__all__), 24)
         self.assertEqual(len(workspace_facade.__all__), 3)
         for name in (

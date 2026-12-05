@@ -287,7 +287,7 @@ class ArtifactApplicationSurfaceTests(ApplicationContractTestCase):
                 self.assertEqual(writing_artifacts.__all__.count(name), 1)
                 self.assertNotIn(name, story_writing_agents.__all__)
                 self.assertFalse(hasattr(story_writing_agents, name))
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
         self.assertEqual(
             tuple(state.value for state in ArtifactApplicationState),
             ("applied", "unchanged"),
@@ -837,8 +837,8 @@ assert len(writing_artifacts.__all__) == len(set(writing_artifacts.__all__)) == 
 
     def test_module_graph_matches_accepted_delta(self) -> None:
         modules, edges = module_graph(_SOURCE_ROOT)
-        self.assertEqual(len(modules), 484)
-        self.assertEqual(len(edges), 3046)
+        self.assertEqual(len(modules), 490)
+        self.assertEqual(len(edges), 3104)
         application_name = (
             "story_writing_agents.writing_artifacts.application_contracts"
         )

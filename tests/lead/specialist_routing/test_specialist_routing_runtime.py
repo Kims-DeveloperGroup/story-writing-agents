@@ -29,7 +29,9 @@ from dataclasses import asdict, replace
 from unittest import mock
 
 from story_writing_agents import authoring_admission as admission
-from story_writing_agents import AgentBackend, StoryRuntime, lead_exploration as exploration, lead_premise_decisions as premise
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents.orchestrator import StoryRuntime
+from story_writing_agents import lead_exploration as exploration, lead_premise_decisions as premise
 from story_writing_agents import conversations as c
 from story_writing_agents.agents import PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR
 from story_writing_agents.specialist_routing import AuthoringActivity, AuthoringIntent, AuthoringScope, ArtifactReviewDomain, SpecialistAssignmentMode, ReviewBasis

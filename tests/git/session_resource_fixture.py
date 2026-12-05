@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.git import GitBaselineManifest, GitManifestEntry
 from story_writing_agents.workspace.schema import (
     WORKSPACE_INITIALIZATION_JOURNAL_PATH,

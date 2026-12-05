@@ -10,7 +10,8 @@ from tests.collaboration.editorial_fixture import editorial, editorial_request
 import json
 import story_writing_agents.lead_task_transitions as task
 from dataclasses import replace, asdict
-from story_writing_agents import ReplyTraceOrigin, StoryRuntime
+from story_writing_agents import ReplyTraceOrigin
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.conversations import (
     CollaborationAssignmentDispatchPayload,

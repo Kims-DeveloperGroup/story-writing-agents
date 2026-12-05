@@ -29,8 +29,8 @@ from story_writing_agents import (
     SessionAccessState,
     SessionDurableState,
     SessionLifecycleState,
-    Workspace,
 )
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.agents import CORE_DOCUMENTS
 from story_writing_agents.git.session_contracts import (
     GIT_SESSION_WORKTREE_SIBLING_SUFFIX,

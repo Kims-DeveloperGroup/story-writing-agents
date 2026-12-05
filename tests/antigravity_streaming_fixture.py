@@ -5,7 +5,8 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 
-from story_writing_agents import AgentBackend, PLOT_ARCHITECT
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import PLOT_ARCHITECT
 from story_writing_agents.prompts import PromptAssembler
 from story_writing_agents.workspace.session_artifact_binding import compose_session_artifact_binding
 from tests.helpers import live_provider_execution_workspace

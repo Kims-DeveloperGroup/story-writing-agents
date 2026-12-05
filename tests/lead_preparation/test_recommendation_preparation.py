@@ -5,7 +5,7 @@ import asyncio
 import json
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import StoryRuntime
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents import conversations as c
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT, EXECUTION_SPECIALIST
 from story_writing_agents.specialist_routing import AuthoringActivity, SpecialistWorkKind

@@ -8,8 +8,8 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
+from story_writing_agents.backend import AgentBackend
 from story_writing_agents import (
-    AgentBackend,
     CHARACTER_CUSTODIAN,
     EXECUTION_SPECIALIST,
     PLOT_ARCHITECT,

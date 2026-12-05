@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 import story_writing_agents
-from story_writing_agents import RuntimeSession, StoryRuntime
+from story_writing_agents.orchestrator import RuntimeSession, StoryRuntime
 from story_writing_agents import orchestrator as orchestrator_module
 
 

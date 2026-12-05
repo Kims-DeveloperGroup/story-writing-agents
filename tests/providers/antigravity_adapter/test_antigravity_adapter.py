@@ -20,14 +20,8 @@ from unittest import mock
 
 import story_writing_agents
 from story_writing_agents import antigravity_agent_definition
-from story_writing_agents import (
-    AgentBackend,
-    AgentReply,
-    BackendProtocolError,
-    PLOT_ARCHITECT,
-    ReplyTrace,
-    ReplyTraceOrigin,
-)
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import AgentReply, BackendProtocolError, PLOT_ARCHITECT, ReplyTrace, ReplyTraceOrigin
 from story_writing_agents.antigravity_adapter import AntigravityAdapter
 from story_writing_agents.agent_context import (
     ContextComponentKind,

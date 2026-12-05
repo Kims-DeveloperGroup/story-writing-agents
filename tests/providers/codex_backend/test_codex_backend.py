@@ -19,8 +19,39 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, get_type_hints
 from unittest import mock
-from story_writing_agents import CONVERSATION_CONTEXT_POLICY, AgentBackend, AgentReply, AgentRequest, BoundAgent, CHARACTER_CUSTODIAN, ConversationContextWindow, ConversationEvent, ConversationEventKind, ConversationReply, ConversationRequest, ConversationRetrievalAction, ConversationRetrievalActionHandler, ConversationRetrievalActionKind, ConversationRetrievalAnswerAction, ConversationRetrievalObservation, ConversationRetrievalReadAction, ConversationRetrievalReply, ConversationRetrievalRequest, ConversationRetrievalSearchAction, ConversationRetrievalSearchObservation, EXECUTION_SPECIALIST, PLOT_ARCHITECT, Phase, PromptFileReference, ROSTER, ReplyTrace, ReplyTraceOrigin, SessionAccessState, SessionDurableState, Workspace
-from story_writing_agents import cli as cli_module, conversation_retrieval_wire, provider_direct_call_wire
+from story_writing_agents import (
+    CONVERSATION_CONTEXT_POLICY,
+    AgentReply,
+    AgentRequest,
+    CHARACTER_CUSTODIAN,
+    ConversationContextWindow,
+    ConversationEvent,
+    ConversationEventKind,
+    ConversationReply,
+    ConversationRequest,
+    ConversationRetrievalAction,
+    ConversationRetrievalActionHandler,
+    ConversationRetrievalActionKind,
+    ConversationRetrievalAnswerAction,
+    ConversationRetrievalObservation,
+    ConversationRetrievalReadAction,
+    ConversationRetrievalReply,
+    ConversationRetrievalRequest,
+    ConversationRetrievalSearchAction,
+    ConversationRetrievalSearchObservation,
+    EXECUTION_SPECIALIST,
+    PLOT_ARCHITECT,
+    Phase,
+    PromptFileReference,
+    ROSTER,
+    ReplyTrace,
+    ReplyTraceOrigin,
+    SessionAccessState,
+    SessionDurableState,
+)
+from story_writing_agents.backend import AgentBackend, BoundAgent
+from story_writing_agents.workspace import Workspace
+from story_writing_agents import _legacy_cli as cli_module, conversation_retrieval_wire, provider_direct_call_wire
 from story_writing_agents import backend as backend_module, provider_manifest_thread_store, provider_session_artifacts, provider_thread_records
 from story_writing_agents.conversation_retrieval import CONVERSATION_RETRIEVAL_POLICY, serialize_conversation_retrieval_observation
 from story_writing_agents.models import AgentReplyKind, AgentReplyNextPhase

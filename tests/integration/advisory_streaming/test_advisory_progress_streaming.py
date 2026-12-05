@@ -697,7 +697,7 @@ print(json.dumps([data.hex(), stamps]), flush=True)
 
     def test_capable_raw_terminal_renders_stream_preview_and_clears_cleanly(self) -> None:
         """Verify stream status/preview updates render on a raw terminal and are cleared cleanly."""
-        from story_writing_agents import StoryRuntime
+        from story_writing_agents.orchestrator import StoryRuntime
         output = io.StringIO()
         real_sleep = asyncio.sleep
         entered, release, frames, worker_threads = threading.Event(), threading.Event(), [], []

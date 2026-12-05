@@ -17,7 +17,8 @@ from story_writing_agents import lead_exploration as exploration
 import json
 from dataclasses import asdict, replace
 from unittest import mock
-from story_writing_agents import ReplyTraceOrigin, StoryRuntime
+from story_writing_agents import ReplyTraceOrigin
+from story_writing_agents.orchestrator import StoryRuntime
 from story_writing_agents.agent_context import canonical_provider_json
 from story_writing_agents.agent_context.continuation import ContextContinuationTransaction
 from story_writing_agents.agent_context.manifest import ContextContinuationIdentity, ContextScope, ContextSubjectKind

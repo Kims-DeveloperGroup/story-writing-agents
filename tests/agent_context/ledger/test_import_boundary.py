@@ -12,7 +12,7 @@ from tests.agent_context.ledger import ledger_fixture as fixture_ledger_fixture
 class LedgerBoundaryTests(fixture_ledger_fixture.LedgerTestCase):
     def test_facades_import_direction_compile_and_graph_contract_are_exact(self,
     ) -> None:
-        self.assertEqual(len(story_writing_agents.__all__), 106)
+        self.assertEqual(len(story_writing_agents.__all__), 107)
         self.assertEqual(len(agent_context.__all__), 17)
         self.assertEqual(len(writing_artifacts.__all__), 80)
         self.assertTrue(

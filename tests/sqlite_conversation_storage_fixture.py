@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Iterator
 from unittest import TestCase
 
-from story_writing_agents import Workspace
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.conversation_storage import (
     ConversationStorageCapability,
     ConversationStorageServices,

@@ -456,7 +456,7 @@ class ConversationSearchPackageBoundaryTests(unittest.TestCase):
                     "import story_writing_agents.conversation_search as search; "
                     "import story_writing_agents.collaboration_history as history; "
                     "import story_writing_agents.collaboration_history_search as reference; "
-                    "assert len(root.__all__) == 106; assert len(search.__all__) == 16; "
+                    "assert len(root.__all__) == 107; assert len(search.__all__) == 16; "
                     "assert len(history.__all__) == len(reference.__all__) == 1; "
                     "assert not hasattr(root, 'ConversationMemoryService'); "
                     "assert 'sqlite3' not in sys.modules"

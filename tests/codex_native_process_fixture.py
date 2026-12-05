@@ -12,7 +12,18 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from story_writing_agents import CONVERSATION_EVENT_SCHEMA_VERSION, AgentBackend, AgentRequest, ConversationContextWindow, ConversationEvent, ConversationEventKind, ConversationRequest, PLOT_ARCHITECT, Phase, SessionLifecycleState
+from story_writing_agents import (
+    CONVERSATION_EVENT_SCHEMA_VERSION,
+    AgentRequest,
+    ConversationContextWindow,
+    ConversationEvent,
+    ConversationEventKind,
+    ConversationRequest,
+    PLOT_ARCHITECT,
+    Phase,
+    SessionLifecycleState,
+)
+from story_writing_agents.backend import AgentBackend
 from story_writing_agents.prompts import PromptAssembler
 from story_writing_agents.workspace.session_resources import provision_session_resources
 

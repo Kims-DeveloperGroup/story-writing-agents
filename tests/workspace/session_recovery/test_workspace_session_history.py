@@ -12,7 +12,9 @@ from unittest import mock
 import story_writing_agents
 import story_writing_agents.git as git_facade
 import story_writing_agents.workspace as workspace_facade
-from story_writing_agents import AgentBackend, SessionAccessState, SessionDurableState, Workspace
+from story_writing_agents.backend import AgentBackend
+from story_writing_agents import SessionAccessState, SessionDurableState
+from story_writing_agents.workspace import Workspace
 from story_writing_agents.git.session_history_contracts import (
     GIT_SESSION_HISTORY_DIRECTORY,
     GitSessionHistorySnapshot,
@@ -102,7 +104,7 @@ class WorkspaceSessionHistoryCompositionTests(GitSessionResourceGitTestCase):
         self.assertFalse(history_root.exists())
         self.assertEqual(self.repository_snapshot(root), repository_before)
         modules, edges = _module_graph()
-        self.assertEqual((len(modules), len(edges)), (484, 2988))
+        self.assertEqual((len(modules), len(edges)), (490, 3046))
         self.assertFalse(_has_cycle(modules, edges))
         self.assertIn(("workspace.session_resources", "git.session_history"), edges)
 
