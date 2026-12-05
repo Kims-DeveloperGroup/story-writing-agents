@@ -475,7 +475,7 @@ class CodexInvocationFilesTests(CodexNativeProcessFixture, unittest.IsolatedAsyn
 
         invocation = mock.Mock(spec=NativeReadInvocation)
         with mock.patch("story_writing_agents.advisory_native_read._codex_app_server.asyncio.create_subprocess_exec") as launch:
-            with self.assertRaisesRegex(RuntimeError, "launch unavailable on host"):
+            with self.assertRaisesRegex(RuntimeError, "Codex native advisory launch"):
                 await run_codex_native_advice(
                     invocation,
                     executable=Path("relative-codex"),
