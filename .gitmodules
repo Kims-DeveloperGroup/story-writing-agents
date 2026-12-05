@@ -4,3 +4,6 @@
 [submodule "vendor/jsonl-viewer"]
 	path = vendor/jsonl-viewer
 	url = https://github.com/Kims-DeveloperGroup/jsonl-viewer.git
+[submodule "vendor/terminal-markdown-editor"]
+	path = vendor/terminal-markdown-editor
+	url = https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git
