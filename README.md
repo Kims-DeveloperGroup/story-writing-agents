@@ -13,18 +13,18 @@ python -m pip install --editable .
 story init ./my-story
 ```
 
-Initialization opens the writing menu in a terminal. Enter `new draft` to create a session named `draft`. Return to it with `story chat draft --workspace ./my-story`. Local editing, Save, and Commit work without signing into a provider. Explicit advice uses the authenticated Codex CLI.
+Initialization opens the terminal lobby. Enter `/session create draft` to create and open a session named `draft`. Use Tab to complete commands, `/help` to see the available controls, and `/session pause` to return to the lobby. Open the session again with `/session resume draft` or `story chat draft --workspace ./my-story`. Local editing, Save, and Commit work without signing into a provider. Use `/auth` to check the Codex CLI before requesting advice.
 
 | In the writing session | Action |
 | --- | --- |
-| `edit global_outline` | Open the overall outline |
-| `edit part_outlines` | Open the part outlines |
-| `edit character_sheets` | Open the character sheets |
-| `edit narrative_rules` | Open the narrative rules |
-| `new manuscript/part-01/opening.md` | Open a new manuscript draft |
-| `edit manuscript manuscript/part-01/opening.md` | Open an existing manuscript |
-| `rename PATH NEW_PATH` or `delete PATH` | Manage a saved manuscript with the workspace checks |
-| `commit` | Select saved files, inspect the diff, and confirm a local commit |
+| `/edit global_outline` | Open the overall outline |
+| `/edit part_outlines` | Open the part outlines |
+| `/edit character_sheets` | Open the character sheets |
+| `/edit narrative_rules` | Open the narrative rules |
+| `/new manuscript/part-01/opening.md` | Open a new manuscript draft |
+| `/edit manuscript manuscript/part-01/opening.md` | Open an existing manuscript |
+| `/rename PATH NEW_PATH` or `/delete PATH` | Manage a saved manuscript with the workspace checks |
+| `/commit` | Select saved files, inspect the diff, and confirm a local commit |
 
 In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files, F7 shows advice and evidence, and F9 saves your buffer. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
 
@@ -32,7 +32,7 @@ The app checks a command before execution. When it finds missing criteria or ano
 
 ## Existing v2 workspaces
 
-Opening a v2 workspace shows its read-only archive. The CLI can list and read conversations, search historical records, or export the canonical archive bytes to a new file. Historical recommendations, questions, critiques, approvals, and uncertain operations are readable without granting current write authority. Create a separate v3 workspace to continue writing. Transfer individual Markdown documents using an explicit archive copy.
+Opening a v2 workspace shows its read-only archive. Use `/conversation` to find a conversation, `/transcript` to read it, and `/search` to find historical records. The CLI can also export the canonical archive bytes to a new file. Historical recommendations, questions, critiques, approvals, and uncertain operations are readable without granting current write authority. Create a separate v3 workspace to continue writing. Transfer individual Markdown documents using an explicit archive copy.
 
 ```sh
 story archive list --workspace ./old-story

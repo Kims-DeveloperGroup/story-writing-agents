@@ -336,7 +336,8 @@
       "conversations.storage_migration",
       "integration.historical_material",
       "lead.outcomes",
-      "lead.recommendations"
+      "lead.recommendations",
+      "terminal.pty"
     ],
     "tests/conversation_catalog_contract.py": [
       "conversations.catalog",

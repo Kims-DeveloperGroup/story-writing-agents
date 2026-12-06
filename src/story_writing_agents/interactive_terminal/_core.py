@@ -1413,6 +1413,8 @@ class InteractiveTerminal:
         text: Callable[[str], str] | None,
         header: Callable[[str, int], Notice | None] | None,
         initial_alerts: tuple[Notice, ...] = (),
+        *,
+        command_provider: Callable[[str, int], CommandCompletionProjection | None] | None = None,
     ) -> str:
         """Present queued notices through ordinary callback-only input."""
 
@@ -1661,18 +1663,7 @@ class InteractiveMainInput:
 
         if not isinstance(terminal, InteractiveTerminal):
             raise TypeError("terminal must be an InteractiveTerminal")
-        self._read: Callable[
-            [
-                str,
-                Callable[[str, int], Picker | None],
-                Callable[[str, int], ReferenceInputScope | None] | None,
-                Callable[[], tuple[str, ...]] | None,
-                Callable[[str], str] | None,
-                Callable[[str, int], Notice | None] | None,
-                tuple[Notice, ...],
-            ],
-            str,
-        ] = terminal._main_context_read_line
+        self._read = terminal._main_context_read_line
         self._reference_scope_provider: (
             Callable[[str, int], ReferenceInputScope | None] | None
         ) = None
@@ -1720,6 +1711,40 @@ class InteractiveMainInput:
             reference_text_reader=self._reference_text_reader,
             header_provider=header_provider,
         )
+
+    def read_commands(
+        self,
+        provider: Callable[[str, int], tuple[str, int, int, tuple[str, ...]] | None],
+        *,
+        session_id: str | None = None,
+    ) -> TerminalAction:
+        """Read using the caller's completion position, token span, and replacements."""
+        if not callable(provider):
+            raise TypeError("command provider must be callable")
+
+        def project(buffer: str, cursor: int) -> CommandCompletionProjection | None:
+            result = provider(buffer, cursor)
+            if result is None:
+                return None
+            position, start, end, replacements = result
+            return CommandCompletionProjection(
+                position, start, end,
+                tuple(CommandCompletionCandidate(position, replacement) for replacement in replacements),
+            )
+
+        prompt = _main_prompt(session_id=session_id, agent_id=None)
+        initial_alerts = self._pending_alerts
+        self._pending_alerts = ()
+        try:
+            line = self._read(
+                prompt, lambda _buffer, _cursor: None, None, None, None, None,
+                initial_alerts, command_provider=project,
+            )
+        except KeyboardInterrupt:
+            return TerminalAction(TerminalActionKind.INTERRUPT)
+        except EOFError:
+            return TerminalAction(TerminalActionKind.EOF)
+        return TerminalAction(TerminalActionKind.LINE, text=_validated_input_line(line))
 
     def read_main_with_references(
         self,
@@ -2997,6 +3022,7 @@ def read_main_command_line(
     ) = None,
     input_context_provider: Callable[[str, int], Notice | None] | None = None,
     initial_alerts: tuple[Notice, ...] = (),
+    command_provider: Callable[[str, int], CommandCompletionProjection | None] | None = None,
 ) -> str:
     """Read one canonical selectable main command through the sole driver."""
 
@@ -3006,6 +3032,9 @@ def read_main_command_line(
         raise TypeError("choice_provider must be callable or None")
     if input_context_provider is not None and not callable(input_context_provider):
         raise TypeError("input_context_provider must be callable or None")
+    if command_provider is not None and not callable(command_provider):
+        raise TypeError("command_provider must be callable or None")
+    project_command = _main_command_completion if command_provider is None else command_provider
     MainCommandControlState(alerts=initial_alerts)
     reference_collaborators = (
         reference_scope_provider,
@@ -3052,7 +3081,7 @@ def read_main_command_line(
         picker = None if choice_provider is None else choice_provider(buffer, cursor)
         if picker is None:
             active_pickers.clear()
-            return _main_command_completion(buffer, cursor)
+            return project_command(buffer, cursor)
         projection = project_main_choice_completion(buffer, cursor, picker)
         active_pickers.clear()
         active_pickers[(buffer, cursor)] = picker
@@ -3204,7 +3233,8 @@ def build_stream_terminal(
         )
     )
     terminal._main_context_read_line = (
-        lambda prompt, choices, scope, paths, text, header, initial_alerts=(): (
+        lambda prompt, choices, scope, paths, text, header, initial_alerts=(), *,
+        command_provider=None: (
             read_main_command_line(
                 driver,
                 prompt,
@@ -3219,6 +3249,7 @@ def build_stream_terminal(
                 ),
                 input_context_provider=header,
                 initial_alerts=initial_alerts,
+                command_provider=command_provider,
             )
         )
     )
