@@ -1934,19 +1934,19 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         lobby = "story[lobby]> "
         attached = "story[draft]> "
         process.wait_for_text(lobby)
-        process.send_text("/hel")
-        process.wait_for_text("/help")
-        before_submit = process.output_mark()
-        process.send_bytes(b"\t\r")
-        help_text = process.wait_for_text("Manage writing sessions", after=before_submit)
-        excluded = {"/agents", "/inspect", "/history", "/status", "/override", "/revise-rules"}
-        self.assertFalse(excluded.intersection(help_text.split()), help_text)
+        process.send_text("/ses")
+        process.wait_for_text("/session")
+        process.send_bytes(b"\tlist\r")
+        process.wait_for_text("No writing sessions")
 
         def submit(line: str, expected: str) -> str:
             mark = process.output_mark()
             process.send_line(line)
             return process.wait_for_text(expected, after=mark)
 
+        help_text = submit("/help", "Manage writing sessions")
+        excluded = {"/agents", "/inspect", "/history", "/status", "/override", "/revise-rules"}
+        self.assertFalse(excluded.intersection(help_text.split()), help_text)
         excluded_mark = process.output_mark()
         process.send_bytes(b"/sta\t\r")
         rejected = process.wait_for_text("Unknown command", after=excluded_mark)
