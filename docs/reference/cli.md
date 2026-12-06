@@ -42,6 +42,12 @@ After the app presents a workflow warning, a separate Ignore decision continues 
 
 Press F3 to select a specialist, F4 for Ask, F5 for Review, F6 to pick supporting files, F7 to inspect advice and its evidence, and F9 to Save. A Review applies to the selected saved revision and may target a range of saved lines. The evidence panel distinguishes all read sources from the citations behind the advice. The editor displays its own working indicator during Ask and Review.
 
+In the document, Ask and the Review range field, use Left and Right to move
+by visible character and Backspace or Delete to remove it. Before existing text,
+the cursor leaves two display cells for one composing Hangul syllable. Save
+keeps the document's original Unicode and line endings, and Review validates
+the entered range against the saved revision.
+
 ## Read-only archive navigation
 
 | Archive command | Purpose |

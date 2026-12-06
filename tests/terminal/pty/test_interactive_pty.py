@@ -1802,11 +1802,13 @@ print(f"SHELL_VALUE={input('shell> ')}")
         from hashlib import sha256
 
         outline = (
-            "## Plot Progression\r\nA sequence.\r\n## Conflict\r\nA risk.\r\n"
+            "## Plot Progression\r\n가나다라 A sequence.\r\n## Conflict\r\nA risk.\r\n"
             "## Ending\r\nA result.\r\n## Required Setup\r\nAn opening.\r\n"
             "## Evidence\r\nAn outline.\r\n"
         )
-        source = f"OUTLINE = {outline!r}\n" + r"""
+        edited = outline.replace("가나다라", "가나마다라")
+        question = "가나마다라?"
+        source = f"OUTLINE = {outline!r}\nEDITED = {edited!r}\nQUESTION = {question!r}\n" + r"""
 import sys
 from terminal_markdown_editor import Advice, SourceScope
 from story_writing_agents.agents import PLOT_ARCHITECT
@@ -1837,17 +1839,20 @@ class Host:
         if isinstance(args, OpenDocument):
             self.opened[command.request_id] = self.document
         elif isinstance(args, AskSpecialist):
-            assert (args.agent_id, args.question, args.sources) == (PLOT_ARCHITECT, "Q?", (SOURCE,))
+            assert (args.agent_id, args.question, args.sources) == (PLOT_ARCHITECT, QUESTION, (SOURCE,))
             self.advice[command.request_id] = Advice("Fixture answer", args.agent_id)
         elif isinstance(args, ReviewDocument):
+            ranged = self.actions.count("ReviewDocument") == 2
             assert (args.target, args.expected_sha256, args.sources) == (
-                ArtifactReference(PATH), self.document.sha256, (SOURCE,),
+                SOURCE if ranged else ArtifactReference(PATH), self.document.sha256, (SOURCE,),
             )
+            assert self.document.text == OUTLINE
             self.advice[command.request_id] = Advice(
-                "Fixture review", args.agent_id, citations=(SourceScope(PATH, 1, 3, self.document.sha256),),
+                "Fixture range review" if ranged else "Fixture review", args.agent_id,
+                citations=(SourceScope(PATH, 1, 3, self.document.sha256),),
             )
         elif isinstance(args, SaveDocument):
-            assert args.expected_sha256 == self.document.sha256 and args.buffer == "글" + OUTLINE
+            assert args.expected_sha256 == self.document.sha256 and args.buffer == EDITED
             self.document = DocumentRevision(args.path, args.buffer)
         return CommandResult(CommandStatus.COMPLETED, command.request_id)
 
@@ -1869,10 +1874,10 @@ editor = WritingEditor(
     WritingCommandSession("session", "worktree", host), host, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
 )
 editor.open(terminal)
-assert editor.session.text == "글" + OUTLINE and not editor.session.dirty
+assert editor.session.text == EDITED and not editor.session.dirty
 assert editor.session.revision == host.document.sha256
-assert editor.session.advice.text == "Fixture review"
-assert host.actions == ["OpenDocument", "AskSpecialist", "ReviewDocument", "SaveDocument"]
+assert editor.session.advice.text == "Fixture range review"
+assert host.actions == ["OpenDocument", "AskSpecialist", "ReviewDocument", "ReviewDocument", "SaveDocument"]
 print("EDITOR_PTY_RESTORED", flush=True)
 
 def legacy(view):
@@ -1887,23 +1892,52 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         try:
             probe.resize(38, 22)
             probe.wait_for_text("Saved · rev " + sha256(outline.encode("utf-8")).hexdigest()[:12])
-            probe.send_text("글")
+            mark = probe.output_mark()
+            probe.send_bytes(b"\x1b[B\x1b[C\x1b[C")
+            probe.wait_for_text("가나\u3000다라 A sequence.", after=mark,
+                                readiness=lambda: "\x1b[3;9H" in probe.text_after(mark))
+            mark = probe.output_mark()
+            probe.send_text("마")
+            probe.wait_for_text("가나마\u3000다라 A sequence.", after=mark,
+                                readiness=lambda: "\x1b[3;11H" in probe.text_after(mark))
+            mark = probe.output_mark()
+            probe.resize(40, 18)
+            probe.wait_for_text("가나마\u3000다라 A sequence.", after=mark,
+                                readiness=lambda: "\x1b[3;11H" in probe.text_after(mark))
             probe.send_bytes(b"\x1b[17~")
             probe.wait_for_text("Reference sources")
-            probe.send_bytes(b" \r\x1bOSQ?\r\x1b[18~")
+            probe.send_bytes(b" \r\x1bOS")
+            probe.wait_for_text("Ask specialist")
+            mark = probe.output_mark()
+            probe.send_text("가나다라?")
+            probe.send_bytes(b"\x01\x1b[C\x1b[C")
+            probe.wait_for_text("> 가나\u3000다라?", after=mark)
+            probe.send_text("마")
+            probe.send_bytes(b"\r\x1b[18~")
             probe.wait_for_text("Fixture answer")
             mark = probe.output_mark()
             probe.send_bytes(b"\x1b")
             probe.wait_for_text("A sequence.", after=mark)
+            mark = probe.output_mark()
             probe.send_bytes(b"\x1b[15~")
-            probe.wait_for_text("Review saved document")
+            probe.wait_for_text("Review saved document", after=mark)
             probe.send_bytes(b"\r\x1b[18~")
             probe.wait_for_text("Fixture review")
             mark = probe.output_mark()
             probe.send_bytes(b"\x1b")
             probe.wait_for_text("A sequence.", after=mark)
+            mark = probe.output_mark()
+            probe.send_bytes(b"\x1b[15~")
+            probe.wait_for_text("Review saved document", after=mark)
+            probe.send_bytes(b"\x1b[B\r1-999\r")
+            probe.wait_for_text("Enter a range within")
+            probe.send_bytes(b"\x01\x1b[C\x1b[C\x0b3\r\x1b[18~")
+            probe.wait_for_text("Fixture range review")
+            mark = probe.output_mark()
+            probe.send_bytes(b"\x1b")
+            probe.wait_for_text("A sequence.", after=mark)
             probe.send_bytes(b"\x1b[20~")
-            probe.wait_for_text("Saved · rev " + sha256(("글" + outline).encode("utf-8")).hexdigest()[:12])
+            probe.wait_for_text("Saved · rev " + sha256(edited.encode("utf-8")).hexdigest()[:12])
             probe.send_interrupt()
             probe.wait_for_text("EDITOR_PTY_RESTORED")
             probe.wait_for_text("EDITOR_LEGACY_VIEW")

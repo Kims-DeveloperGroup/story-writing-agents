@@ -125,16 +125,42 @@ _JSONL_VIEWER_REQUIREMENT = (
     f"jsonl-viewer @ git+{_JSONL_VIEWER_REPOSITORY}@{_JSONL_VIEWER_PIN}")
 
 
-_TERMINAL_MARKDOWN_EDITOR_PIN = "9deb1bda99d74fd78239100bee6274f0887a4e78"
+_TERMINAL_MARKDOWN_EDITOR_PIN = "867bfab10b23d5c34d3c69b66cbbe6ac4004925a"
 _TERMINAL_MARKDOWN_EDITOR_REPOSITORY = "https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git"
 _TERMINAL_MARKDOWN_EDITOR_REQUIREMENT = (
     f"terminal-markdown-editor @ git+{_TERMINAL_MARKDOWN_EDITOR_REPOSITORY}@{_TERMINAL_MARKDOWN_EDITOR_PIN}"
+)
+_TERMINAL_TEXT_INPUT_PIN = "3421927c86d129939de66bb1f4d73e03daba48f6"
+_TERMINAL_TEXT_INPUT_REPOSITORY = "https://github.com/Kims-DeveloperGroup/terminal-text-input.git"
+_TERMINAL_TEXT_INPUT_REQUIREMENT = (
+    f"terminal-text-input @ git+{_TERMINAL_TEXT_INPUT_REPOSITORY}@{_TERMINAL_TEXT_INPUT_PIN}"
 )
 _GITLINK_PATHS = {
     "vendor/generic-rag": _GENERIC_RAG_PIN,
     "vendor/jsonl-viewer": _JSONL_VIEWER_PIN,
     "vendor/terminal-markdown-editor": _TERMINAL_MARKDOWN_EDITOR_PIN,
+    "vendor/terminal-text-input": _TERMINAL_TEXT_INPUT_PIN,
 }
+
+_TERMINAL_INSTALL_PROBE = f"""\
+                from terminal_markdown_editor import EditorDocument, EditorSession
+                from terminal_text_input import TextInput
+                for package, repository, pin in (
+                    ("terminal-markdown-editor", {_TERMINAL_MARKDOWN_EDITOR_REPOSITORY!r},
+                     {_TERMINAL_MARKDOWN_EDITOR_PIN!r}),
+                    ("terminal-text-input", {_TERMINAL_TEXT_INPUT_REPOSITORY!r}, {_TERMINAL_TEXT_INPUT_PIN!r}),
+                ):
+                    installed_terminal = importlib.metadata.distribution(package)
+                    assert installed_terminal.version == "0.1.0"
+                    terminal_url = json.loads(installed_terminal.read_text("direct_url.json"))
+                    assert terminal_url == {{
+                        "url": repository,
+                        "vcs_info": {{"commit_id": pin, "requested_revision": pin, "vcs": "git"}},
+                    }}, terminal_url
+                assert EditorSession.__module__.startswith("terminal_markdown_editor.")
+                assert TextInput.__module__.startswith("terminal_text_input.")
+                assert isinstance(EditorSession(EditorDocument("draft.md", "Draft", "write", "", None)).buffer, TextInput)
+"""
 
 
 _VIEWER_SOURCE_ASSIGNMENT = '                source = b\'{"timestamp":"2026-08-30T00:00:00Z","request_type":"request","content":"ok"}\\n\'\n'
@@ -259,16 +285,8 @@ def _copy_build_input(source: Path, destination: Path, *, vendor: bool) -> None:
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
     if vendor:
-        _export_gitlink_project(
-            "vendor/generic-rag",
-            destination / "vendor" / "generic-rag",)
-        _export_gitlink_project(
-            "vendor/jsonl-viewer",
-            destination / "vendor" / "jsonl-viewer",)
-        _export_gitlink_project(
-            "vendor/terminal-markdown-editor",
-            destination / "vendor" / "terminal-markdown-editor",
-        )
+        for relative in _GITLINK_PATHS:
+            _export_gitlink_project(relative, destination / relative)
 
 
 def _copy_setuptools_build_support(destination: Path) -> None:
@@ -430,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 493)
-        self.assertEqual(len(edges), 3120)
+        self.assertEqual(len(modules), 492)
+        self.assertEqual(len(edges), 3117)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -3567,9 +3585,11 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             f"{stage}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}",
         )
 
-    def _prepare_editor_mirror(self, root: Path) -> Path:
-        mirror = root / "editor-pinned.git"
-        origin = _gitlink_git_directory("vendor/terminal-markdown-editor").as_uri()
+    def _prepare_terminal_mirror(self, root: Path, name: str) -> Path:
+        mirror = root / f"{name}-pinned.git"
+        relative = f"vendor/{name}"
+        pin = _GITLINK_PATHS[relative]
+        origin = _gitlink_git_directory(relative).as_uri()
         environment = os.environ.copy()
         for name in ("GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS"):
             environment.pop(name, None)
@@ -3580,15 +3600,15 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 ["git", "--git-dir", str(mirror), *arguments],
                 text=True, capture_output=True, check=False, env=environment,
             )
-            self._assert_process_succeeded(result, f"offline editor source {arguments!r}")
+            self._assert_process_succeeded(result, f"offline {name} source {arguments!r}")
             return result.stdout.strip()
 
         git("init", "--bare", "--template=")
-        git("fetch", "--depth=1", "--update-shallow", "--no-tags", origin, _TERMINAL_MARKDOWN_EDITOR_PIN)
-        git("update-ref", "refs/heads/pinned", _TERMINAL_MARKDOWN_EDITOR_PIN)
+        git("fetch", "--depth=1", "--update-shallow", "--no-tags", origin, pin)
+        git("update-ref", "refs/heads/pinned", pin)
         git("symbolic-ref", "HEAD", "refs/heads/pinned")
         git("fsck", "--full", "--strict", "--no-dangling")
-        self.assertEqual(git("rev-parse", "HEAD"), _TERMINAL_MARKDOWN_EDITOR_PIN)
+        self.assertEqual(git("rev-parse", "HEAD"), pin)
         return mirror
 
     def test_required_metadata_lock_and_gitlinks_share_exact_pins(self) -> None:
@@ -3597,7 +3617,10 @@ class RagPackagingBoundaryTests(unittest.TestCase):
         self.assertEqual(project["version"], "0.1.0")
         self.assertEqual(
             project["dependencies"],
-            ["markdown-it-py>=4.2,<5", "websockets>=17.4,<18", _JSONL_VIEWER_REQUIREMENT, _TERMINAL_MARKDOWN_EDITOR_REQUIREMENT],
+            [
+                "markdown-it-py>=4.2,<5", "websockets>=17.4,<18", _JSONL_VIEWER_REQUIREMENT,
+                _TERMINAL_MARKDOWN_EDITOR_REQUIREMENT, _TERMINAL_TEXT_INPUT_REQUIREMENT,
+            ],
         )
         self.assertEqual(
             project["optional-dependencies"],
@@ -3619,18 +3642,28 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             f"{_JSONL_VIEWER_REPOSITORY}?rev={_JSONL_VIEWER_PIN}#{_JSONL_VIEWER_PIN}",)
         editor = packages["terminal-markdown-editor"]
         self.assertEqual(editor["version"], "0.1.0")
-        self.assertEqual(editor["dependencies"], [{"name": "regex"}])
+        self.assertEqual(editor["dependencies"], [{"name": "regex"}, {"name": "terminal-text-input"}])
         self.assertEqual(packages["regex"]["version"], "2026.12.2")
         self.assertEqual(
             editor["source"]["git"],
             f"{_TERMINAL_MARKDOWN_EDITOR_REPOSITORY}?rev={_TERMINAL_MARKDOWN_EDITOR_PIN}"
             f"#{_TERMINAL_MARKDOWN_EDITOR_PIN}",
         )
+        input_package = packages["terminal-text-input"]
+        self.assertEqual(input_package["version"], "0.1.0")
+        self.assertEqual(input_package["dependencies"], [{"name": "regex"}])
+        self.assertEqual(
+            input_package["source"]["git"],
+            f"{_TERMINAL_TEXT_INPUT_REPOSITORY}?rev={_TERMINAL_TEXT_INPUT_PIN}#{_TERMINAL_TEXT_INPUT_PIN}",
+        )
         story = packages["story-writing-agents"]
         self.assertEqual(story["version"], "0.1.0")
         self.assertEqual(
             story["dependencies"],
-            [{"name": "jsonl-viewer"}, {"name": "markdown-it-py"}, {"name": "terminal-markdown-editor"}, {"name": "websockets"}],
+            [
+                {"name": "jsonl-viewer"}, {"name": "markdown-it-py"}, {"name": "terminal-markdown-editor"},
+                {"name": "terminal-text-input"}, {"name": "websockets"},
+            ],
         )
         self.assertEqual(
             story["optional-dependencies"],
@@ -3652,6 +3685,10 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                     "name": "terminal-markdown-editor",
                     "git": f"{_TERMINAL_MARKDOWN_EDITOR_REPOSITORY}?rev={_TERMINAL_MARKDOWN_EDITOR_PIN}",
                 },
+                {
+                    "name": "terminal-text-input",
+                    "git": f"{_TERMINAL_TEXT_INPUT_REPOSITORY}?rev={_TERMINAL_TEXT_INPUT_PIN}",
+                },
                 {"name": "websockets", "specifier": ">=17.4,<18"},
             ],)
         self.assertEqual(story["metadata"]["provides-extras"], ["rag", "viewer"])
@@ -3664,9 +3701,12 @@ class RagPackagingBoundaryTests(unittest.TestCase):
         generic_section = 'submodule "vendor/generic-rag"'
         viewer_section = 'submodule "vendor/jsonl-viewer"'
         editor_section = 'submodule "vendor/terminal-markdown-editor"'
-        self.assertEqual(submodules.sections(), [generic_section, viewer_section, editor_section])
+        input_section = 'submodule "vendor/terminal-text-input"'
+        self.assertEqual(submodules.sections(), [generic_section, viewer_section, editor_section, input_section])
         self.assertEqual(submodules[editor_section]["path"], "vendor/terminal-markdown-editor")
         self.assertEqual(submodules[editor_section]["url"], _TERMINAL_MARKDOWN_EDITOR_REPOSITORY)
+        self.assertEqual(submodules[input_section]["path"], "vendor/terminal-text-input")
+        self.assertEqual(submodules[input_section]["url"], _TERMINAL_TEXT_INPUT_REPOSITORY)
         self.assertEqual(
             submodules[generic_section]["path"],
             "vendor/generic-rag",)
@@ -3681,10 +3721,20 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             _JSONL_VIEWER_REPOSITORY,)
         self.assertEqual(
             (_REPOSITORY_ROOT / "MANIFEST.in").read_text(encoding="utf-8"),
-            "prune vendor/jsonl-viewer\nprune vendor/terminal-markdown-editor\n",)
-        _assert_effective_gitlink(self, "vendor/generic-rag")
-        _assert_effective_gitlink(self, "vendor/jsonl-viewer")
-        _assert_effective_gitlink(self, "vendor/terminal-markdown-editor")
+            "prune vendor/jsonl-viewer\nprune vendor/terminal-markdown-editor\nprune vendor/terminal-text-input\n")
+        for relative in _GITLINK_PATHS:
+            _assert_effective_gitlink(self, relative)
+        editor_git = ["git", f"--git-dir={_gitlink_git_directory('vendor/terminal-markdown-editor')}"]
+        editor_project = tomllib.loads(subprocess.check_output(
+            [*editor_git, "show", f"{_TERMINAL_MARKDOWN_EDITOR_PIN}:pyproject.toml"], text=True,
+        ))["project"]
+        self.assertEqual(
+            editor_project["dependencies"], ["regex>=2026.12.2,<2027", _TERMINAL_TEXT_INPUT_REQUIREMENT],
+        )
+        nested_input_entry = subprocess.check_output(
+            [*editor_git, "ls-tree", _TERMINAL_MARKDOWN_EDITOR_PIN, "--", "vendor/terminal-text-input"], text=True,
+        )
+        self.assertEqual(nested_input_entry, f"160000 commit {_TERMINAL_TEXT_INPUT_PIN}\tvendor/terminal-text-input\n")
 
     @unittest.skipUnless(
         importlib.util.find_spec("setuptools") is not None,
@@ -3708,9 +3758,11 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             story_distribution = root / "story-dist"
             generic_distribution = root / "generic-dist"
             viewer_distribution = root / "viewer-dist"
+            input_distribution = root / "input-dist"
             story_distribution.mkdir()
             generic_distribution.mkdir()
             viewer_distribution.mkdir()
+            input_distribution.mkdir()
             story_wheel, story_sdist = _build_local_artifacts(
                 story_project,
                 story_distribution,)
@@ -3720,6 +3772,9 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             viewer_wheel, _viewer_sdist = _build_local_artifacts(
                 viewer_project,
                 viewer_distribution,
+            )
+            input_wheel, _input_sdist = _build_local_artifacts(
+                story_project / "vendor" / "terminal-text-input", input_distribution,
             )
 
             with (viewer_project / "pyproject.toml").open("rb") as handle:
@@ -3779,7 +3834,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 ["rag", "viewer"],
             )
             requires = metadata.get_all("Requires-Dist") or []
-            self.assertEqual(len(requires), 5)
+            self.assertEqual(len(requires), 6)
             self.assertIn("markdown-it-py<5,>=4.2", requires)
             self.assertIn("websockets<18,>=17.4", requires)
             normalized_requires = []
@@ -3794,6 +3849,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 _TERMINAL_MARKDOWN_EDITOR_REQUIREMENT.replace(" @ ", "@ "),
                 normalized_requires,
             )
+            self.assertIn(_TERMINAL_TEXT_INPUT_REQUIREMENT.replace(" @ ", "@ "), normalized_requires)
             self.assertTrue(
                 any(
                     requirement.startswith(
@@ -4101,8 +4157,9 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 self.assertFalse(any("/generic_rag/" in f"/{name}/" for name in names))
                 self.assertFalse(any("/jsonl_viewer/" in f"/{name}/" for name in names))
                 self.assertFalse(any("/terminal_markdown_editor/" in f"/{name}/" for name in names))
+                self.assertFalse(any("/terminal_text_input/" in f"/{name}/" for name in names))
 
-            runtime_wheels = tuple(_locked_runtime_wheels(root / "runtime-wheels").glob("*.whl"))
+            runtime_wheels = (input_wheel, *_locked_runtime_wheels(root / "runtime-wheels").glob("*.whl"))
             damaged_target = root / "damaged-install"
             damaged_target.mkdir()
             _extract_wheels(damaged_target, (story_wheel, *runtime_wheels))
@@ -4330,7 +4387,8 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             mirror_environment.update({"GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_COUNT": "0"})
             viewer_source = root / "viewer-upstream.git"
             viewer_git_directory = root / "viewer-pinned.git"
-            editor_git_directory = self._prepare_editor_mirror(root)
+            editor_git_directory = self._prepare_terminal_mirror(root, "terminal-markdown-editor")
+            input_git_directory = self._prepare_terminal_mirror(root, "terminal-text-input")
             def viewer_git(directory, *arguments, input=None):
                 prepared = subprocess.run(["git", "--git-dir", str(directory), *arguments],
                     input=input, env=mirror_environment,
@@ -4375,13 +4433,15 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             install_environment.update(
                 {
                     "GIT_ALLOW_PROTOCOL": "file",
-                    "GIT_CONFIG_COUNT": "2",
+                    "GIT_CONFIG_COUNT": "3",
                     "GIT_CONFIG_KEY_0": (
                         f"url.file://{viewer_git_directory.as_posix()}/.insteadOf"
                     ),
                     "GIT_CONFIG_VALUE_0": _JSONL_VIEWER_REPOSITORY,
                     "GIT_CONFIG_KEY_1": f"url.file://{editor_git_directory.as_posix()}/.insteadOf",
                     "GIT_CONFIG_VALUE_1": _TERMINAL_MARKDOWN_EDITOR_REPOSITORY,
+                    "GIT_CONFIG_KEY_2": f"url.file://{input_git_directory.as_posix()}/.insteadOf",
+                    "GIT_CONFIG_VALUE_2": _TERMINAL_TEXT_INPUT_REPOSITORY,
                     "PIP_DISABLE_PIP_VERSION_CHECK": "1",
                     "PIP_NO_INDEX": "1",
                     "PIP_FIND_LINKS": str(_locked_runtime_wheels(root / "runtime-wheels")),
@@ -4505,18 +4565,9 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                     "viewer",
                 ]
                 requirements = story_distribution.metadata.get_all("Requires-Dist")
-                assert len(requirements) == 5
+                assert len(requirements) == 6
                 assert "markdown-it-py<5,>=4.2" in requirements
-                editor = importlib.metadata.distribution("terminal-markdown-editor")
-                assert editor.version == "0.1.0"
-                editor_url = json.loads(editor.read_text("direct_url.json"))
-                assert editor_url == {{
-                    "url": {_TERMINAL_MARKDOWN_EDITOR_REPOSITORY!r},
-                    "vcs_info": {{"commit_id": {_TERMINAL_MARKDOWN_EDITOR_PIN!r},
-                                  "requested_revision": {_TERMINAL_MARKDOWN_EDITOR_PIN!r}, "vcs": "git"}},
-                }}, editor_url
-                from terminal_markdown_editor import EditorSession
-                assert EditorSession.__module__.startswith("terminal_markdown_editor.")
+{_TERMINAL_INSTALL_PROBE}
                 assert "websockets<18,>=17.4" in requirements
                 assert importlib.metadata.version("websockets") == "17.4"
                 viewer_requirements = [
@@ -4633,7 +4684,8 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             build_support = root / "build-support"
             _copy_setuptools_build_support(build_support)
             viewer_git_directory = root / "viewer-upgrade.git"
-            editor_git_directory = self._prepare_editor_mirror(root)
+            editor_git_directory = self._prepare_terminal_mirror(root, "terminal-markdown-editor")
+            input_git_directory = self._prepare_terminal_mirror(root, "terminal-text-input")
             source_commands = (
                 ["git", "clone", "--bare", _JSONL_VIEWER_REPOSITORY, str(viewer_git_directory)],
                 ["git", "--git-dir", str(viewer_git_directory), "cat-file", "-e", _OLD_JSONL_VIEWER_PIN + "^{commit}"],
@@ -4644,18 +4696,21 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 prepared = subprocess.run(command, text=True, capture_output=True, check=False)
                 self.assertEqual(prepared.returncode, 0, f"{command!r}\n{prepared.stdout}\n{prepared.stderr}")
             install_environment = os.environ.copy()
-            for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
+            for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "GIT_OBJECT_DIRECTORY",
+                         "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS"):
                 install_environment.pop(name, None)
             install_environment.update(
                 {
                     "GIT_ALLOW_PROTOCOL": "file",
-                    "GIT_CONFIG_COUNT": "2",
+                    "GIT_CONFIG_COUNT": "3",
                     "GIT_CONFIG_KEY_0": (
                         f"url.file://{viewer_git_directory.as_posix()}/.insteadOf"
                     ),
                     "GIT_CONFIG_VALUE_0": _JSONL_VIEWER_REPOSITORY,
                     "GIT_CONFIG_KEY_1": f"url.file://{editor_git_directory.as_posix()}/.insteadOf",
                     "GIT_CONFIG_VALUE_1": _TERMINAL_MARKDOWN_EDITOR_REPOSITORY,
+                    "GIT_CONFIG_KEY_2": f"url.file://{input_git_directory.as_posix()}/.insteadOf",
+                    "GIT_CONFIG_VALUE_2": _TERMINAL_TEXT_INPUT_REPOSITORY,
                     "PIP_DISABLE_PIP_VERSION_CHECK": "1",
                     "PIP_NO_INDEX": "1",
                     "PIP_FIND_LINKS": str(_locked_runtime_wheels(root / "runtime-wheels")),
@@ -4673,6 +4728,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 "install",
                 "--no-build-isolation",
                 old_requirement,
+                "regex==2026.12.2",
                 next(
                     requirement
                     for requirement in tomllib.loads((story_project / "pyproject.toml").read_text())["project"]["dependencies"]
@@ -4693,6 +4749,10 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 import json
                 viewer = importlib.metadata.distribution("jsonl-viewer")
                 assert viewer.version == "0.7.0"
+                assert all(
+                    dist.metadata["Name"].lower() != "terminal-text-input"
+                    for dist in importlib.metadata.distributions()
+                )
                 direct_url = json.loads(viewer.read_text("direct_url.json"))
                 assert direct_url == {{
                     "url": {_JSONL_VIEWER_REPOSITORY!r},
@@ -4708,6 +4768,8 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 f"""
                 import sys
                 sys.path.insert(0, {str(story_project / "src")!r})
+                # Give the pre-install probe source access while pip still has to install the package.
+                sys.path.insert(0, {str(story_project / "vendor" / "terminal-text-input" / "src")!r})
                 from story_writing_agents.agent_exchanges import AgentExchangeScopeKind
                 from story_writing_agents.interactive_controller._exchange_viewer import prepare_agent_exchange_view
                 prepared = prepare_agent_exchange_view(
@@ -4759,16 +4821,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 import importlib.metadata
                 import json
 
-                editor = importlib.metadata.distribution("terminal-markdown-editor")
-                assert editor.version == "0.1.0"
-                editor_url = json.loads(editor.read_text("direct_url.json"))
-                assert editor_url == {{
-                    "url": {_TERMINAL_MARKDOWN_EDITOR_REPOSITORY!r},
-                    "vcs_info": {{"commit_id": {_TERMINAL_MARKDOWN_EDITOR_PIN!r},
-                                  "requested_revision": {_TERMINAL_MARKDOWN_EDITOR_PIN!r}, "vcs": "git"}},
-                }}, editor_url
-                from terminal_markdown_editor import EditorSession
-                assert EditorSession.__module__.startswith("terminal_markdown_editor.")
+{_TERMINAL_INSTALL_PROBE}
                 viewer_distribution = importlib.metadata.distribution("jsonl-viewer")
                 assert viewer_distribution.version == {_JSONL_VIEWER_VERSION!r}
                 assert json.loads(viewer_distribution.read_text("direct_url.json")) == {{

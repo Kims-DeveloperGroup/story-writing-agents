@@ -191,6 +191,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(rendered.count(driver_module._EXTERNAL_VIEW_SCREEN_ENTER), 1)
         self.assertEqual(rendered.count(driver_module._VIEWER_SCREEN_EXIT), 1)
         self.assertIn("\x1b[36mframe\x1b[0m", rendered)
+        self._exercise_editor_paint()
 
         driver, input_stream, _output, _fallback, _termios = _raw_driver("€J")
         events = []
@@ -298,6 +299,66 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             InteractiveTranscriptViewer(InteractiveTerminal(lambda _p: "q", plain_writes.append)).open(
                 history, request=Record("context"), result=Notice("PRIVATE transcript"))
         self.assertEqual(plain_writes, [])
+
+    def _exercise_editor_paint(self) -> None:
+        driver, _input, output, fallback, termios = _raw_driver("", width=20, height=4, stateful_terminal=True)
+        screen = PortableTerminalScreen(20, 4)
+        primary = screen.clone()
+        original_write = output.write
+
+        def write(value):
+            screen.write(value)
+            return original_write(value)
+
+        def operation(host):
+            size = (20, 4)
+            frame = "heading\n가나\u3000다라\nfooter"
+            self.assertTrue(host.present_editor_frame(frame, size=size, cursor=(1, 4)))
+            self.assertEqual((output.records[-1].count("\x1b[2K"), screen.cursor), (4, (1, 4)))
+            contiguous = screen.clone()
+            contiguous.write("\x1b[2;1H\x1b[2K가나다라\x1b[2;5H마")
+            self.assertEqual(contiguous.screen[1][4:8:2], ["마", "라"])
+            for marked in ("ㅁ", "마", "만"):
+                overlay = screen.clone()
+                overlay.write(marked)
+                self.assertEqual(overlay.screen[1][4:10:2], [marked, "다", "라"])
+            self.assertEqual(screen.screen[1][4:10:2], ["\u3000", "다", "라"])
+
+            writes = len(output.records)
+            self.assertTrue(host.present_editor_frame(frame, size=size, cursor=(1, 4)))
+            with mock.patch.object(driver_module._select, "select", return_value=((), (), ())):
+                self.assertEqual(host.read_event(), "idle")
+            with self.assertRaises(ValueError):
+                host.present_editor_frame(frame + "\x1b[2J", size=size, cursor=(1, 4))
+            with self.assertRaises(ValueError):
+                host.present_editor_frame(frame, size=size, cursor=(4, 0))
+            with mock.patch.object(driver._os_provider(), "get_terminal_size", side_effect=OSError("size unavailable")):
+                with self.assertRaises(ExternalViewUnavailableError):
+                    host.present_editor_frame(frame, size=size, cursor=(1, 4))
+            self.assertEqual(len(output.records), writes)
+
+            self.assertTrue(host.present_editor_frame(frame, size=size, cursor=(1, 2)))
+            self.assertEqual((output.records[-1].count("\x1b[2K"), screen.cursor), (0, (1, 2)))
+            edited = frame.replace("가나", "가나마")
+            self.assertTrue(host.present_editor_frame(edited, size=size, cursor=(1, 6)))
+            self.assertEqual((output.records[-1].count("\x1b[K"), screen.cursor), (1, (1, 6)))
+            self.assertNotIn("heading", output.records[-1])
+            self.assertNotIn("footer", output.records[-1])
+
+            screen.resize(40, 5)
+            primary.resize(40, 5)
+            driver._os_provider().get_terminal_size = lambda _fd: os.terminal_size((40, 5))
+            writes = len(output.records)
+            self.assertFalse(host.present_editor_frame(edited, size=size, cursor=(1, 6)))
+            self.assertEqual(len(output.records), writes)
+            self.assertTrue(host.present_editor_frame(edited, size=(40, 5), cursor=(1, 6)))
+            self.assertEqual((output.records[-1].count("\x1b[2K"), screen.cursor), (5, (1, 6)))
+
+        with mock.patch.object(output, "write", side_effect=write):
+            driver.open_external_view(operation, editor_keys=True)
+        self.assertEqual(screen.snapshot(), primary.snapshot())
+        self.assertEqual(termios.attributes, termios.original)
+        fallback.assert_not_called()
 
     def test_physical_input_has_no_viewer_bindings_prompts_or_history(self) -> None:
         text = "/gGqjkb nNmh?cJK개요😀e\u0301"
