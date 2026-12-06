@@ -36,7 +36,7 @@ The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `st
 | `/settings model MODEL` or `/settings language LANG` | Set an override for this terminal, or pass `default` to clear it |
 | `/progress [on\|off\|toggle]` or `/toggle` | Control whether shell advice keeps a progress frame |
 
-From the lobby, you can also enter an existing session ID or `new SESSION`. Within a session, enter `edit MODE [PATH]`, `new PATH`, `rename PATH NEW_PATH`, `delete PATH`, `commit`, `help`, and `exit`. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it.
+From the lobby, you can also enter an existing session ID or `new SESSION`. Within a session, enter `edit MODE [PATH]`, `new PATH`, `rename PATH NEW_PATH`, `delete PATH`, `commit`, `help`, and `exit`. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it. A model override applies to roles configured to use Codex.
 
 After the app presents a workflow warning, a separate Ignore decision continues that exact command once. Deletion requires confirmation of the named manuscript. Commit presents a separate selection, diff, and message for confirmation before writing the local session ref.
 

@@ -20,7 +20,7 @@ class AdviceSettings:
     language_override: str | None = None
 
     def profiles(self) -> dict[str, AgentExecutionProfile] | None:
-        model = self.model_override or self.launch_model
+        model = self.launch_model
         if model is None:
             return None
         default = ExecutionValueSource.PROVIDER_DEFAULT
@@ -52,6 +52,7 @@ class AdviceSettings:
     def lines(self, root: Path, args: list[str]) -> tuple[str, ...]:
         profiles, languages = resolve_writing_advice_profiles(
             require_writing_workspace(root), self.profiles(), self.languages(),
+            codex_model_override=self.model_override,
         )
         codex_models = {
             agent: profile.model or "provider default"

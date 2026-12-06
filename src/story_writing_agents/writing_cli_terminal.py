@@ -211,7 +211,8 @@ class _WritingMenu:
                 return
         opening = WritingSession.create if create else WritingSession
         self._replace_session(opening(
-            self.root, name, profiles=self.settings.profiles(), language_by_agent=self.settings.languages(),
+            self.root, name, profiles=self.settings.profiles(),
+            codex_model_override=self.settings.model_override, language_by_agent=self.settings.languages(),
         ))
 
     def _session_command(self, args: list[str]) -> None:
@@ -242,7 +243,9 @@ class _WritingMenu:
         settings = self.settings.update(args)
         lines = settings.lines(self.root, args)
         if settings != self.settings and self.session is not None:
-            self.session.update_advice_settings(settings.profiles(), settings.languages())
+            self.session.update_advice_settings(
+                settings.profiles(), settings.languages(), codex_model_override=settings.model_override,
+            )
         self.settings = settings
         for line in lines:
             self.ui.show(line)

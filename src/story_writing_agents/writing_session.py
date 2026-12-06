@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from asyncio import Runner
 from collections.abc import Mapping
+from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
 from shutil import which
@@ -14,7 +15,7 @@ from .errors import WorkspaceFormatError
 from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
 from .git.session_contracts import GitSessionResourceInventory, GitSessionResourceState
 from .interactive_terminal import InteractiveTerminal
-from .provider_adapter import AgentExecutionProfile
+from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_execution_profiles import resolve_execution_profiles
 from .workspace.root_contracts import WorkspaceRootRole, workspace_root_role
 from .workspace.schema import WRITING_WORKSPACE_SCHEMA_VERSION
@@ -51,6 +52,7 @@ class WritingSession:
         session_id: str,
         *,
         profiles: Mapping[str, AgentExecutionProfile] | None = None,
+        codex_model_override: str | None = None,
         codex_executable: Path | None = None,
         language_by_agent: Mapping[str, str] | None = None,
         timeout_seconds: float = 60.0,
@@ -58,8 +60,12 @@ class WritingSession:
         workspace = require_writing_workspace(root)
         if workspace.session_id is not None and workspace.session_id != session_id:
             raise WorkspaceFormatError("The workspace belongs to a different writing session.")
-        self._profiles, self._languages = resolve_writing_advice_profiles(workspace, profiles, language_by_agent)
-        self._codex_executable = _codex_path(codex_executable, self._profiles)
+        self._profiles, self._languages = resolve_writing_advice_profiles(
+            workspace, profiles, language_by_agent, codex_model_override=codex_model_override,
+        )
+        if codex_executable is not None and not codex_executable.is_absolute():
+            raise ValueError("The configured Codex executable requires an absolute path.")
+        self._explicit_codex_executable = codex_executable
         self._timeout_seconds = timeout_seconds
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
         self._workspace = SessionEditorWorkspace(self._binding)
@@ -79,6 +85,7 @@ class WritingSession:
         session_id: str,
         *,
         profiles: Mapping[str, AgentExecutionProfile] | None = None,
+        codex_model_override: str | None = None,
         codex_executable: Path | None = None,
         language_by_agent: Mapping[str, str] | None = None,
         timeout_seconds: float = 60.0,
@@ -94,6 +101,7 @@ class WritingSession:
             workspace.main_root,
             session_id,
             profiles=profiles,
+            codex_model_override=codex_model_override,
             codex_executable=codex_executable,
             language_by_agent=language_by_agent,
             timeout_seconds=timeout_seconds,
@@ -254,11 +262,15 @@ class WritingSession:
     def update_advice_settings(
         self, profiles: Mapping[str, AgentExecutionProfile] | None,
         language_by_agent: Mapping[str, str] | None,
+        *,
+        codex_model_override: str | None = None,
     ) -> None:
         """Apply terminal preferences between completed operations, retaining the editor."""
         self._ensure_binding()
         workspace = require_writing_workspace(self.root)
-        resolved, languages = resolve_writing_advice_profiles(workspace, profiles, language_by_agent)
+        resolved, languages = resolve_writing_advice_profiles(
+            workspace, profiles, language_by_agent, codex_model_override=codex_model_override,
+        )
         replacement = self._open_commands_with(resolved, languages)
         self._commands.close()
         self._profiles, self._languages = resolved, languages
@@ -273,7 +285,7 @@ class WritingSession:
         return WritingAdvisoryHost.open_session(
             self._binding,
             profiles,
-            codex_executable=self._codex_executable,
+            codex_executable=_codex_path(self._explicit_codex_executable, profiles),
             language_by_agent=languages,
             timeout_seconds=self._timeout_seconds,
             on_opened=self._workspace.remember_opened,
@@ -296,6 +308,8 @@ def resolve_writing_advice_profiles(
     workspace: WritingWorkspace,
     profiles: Mapping[str, AgentExecutionProfile] | None,
     languages: Mapping[str, str] | None,
+    *,
+    codex_model_override: str | None = None,
 ) -> tuple[dict[str, AgentExecutionProfile], dict[str, str]]:
     """Resolve effective advice values without starting a provider or writing configuration."""
     manager = ConfigManager(workspace)
@@ -312,6 +326,11 @@ def resolve_writing_advice_profiles(
             if agent_id not in ROSTER or type(profile) is not AgentExecutionProfile or profile.agent_id != agent_id:
                 raise ValueError("The execution profile does not match a writing agent.")
             resolved[agent_id] = profile
+    if codex_model_override is not None:
+        model = ConfigManager.validate_codex_model(codex_model_override)
+        for agent_id, profile in resolved.items():
+            if profile.provider == "codex":
+                resolved[agent_id] = replace(profile, model=model, model_source=ExecutionValueSource.LAUNCH_OVERRIDE)
     configured_languages = {
         agent_id: manager.resolve_from_snapshot(snapshot, agent_id).language
         for agent_id in ROSTER
@@ -328,8 +347,6 @@ def _codex_path(
     explicit: Path | None, profiles: Mapping[str, AgentExecutionProfile],
 ) -> Path | None:
     if explicit is not None:
-        if not explicit.is_absolute():
-            raise ValueError("The configured Codex executable requires an absolute path.")
         return explicit
     executable = which("codex") if any(profile.provider == "codex" for profile in profiles.values()) else None
     return None if executable is None else Path(executable).absolute()
