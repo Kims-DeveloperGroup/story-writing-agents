@@ -1714,20 +1714,31 @@ class InteractiveMainInput:
 
     def read_commands(
         self,
-        provider: Callable[[str, int], CommandCompletionProjection | None],
+        provider: Callable[[str, int], tuple[str, int, int, tuple[str, ...]] | None],
         *,
         session_id: str | None = None,
     ) -> TerminalAction:
-        """Read with a scoped command grammar instead of the legacy registry."""
+        """Read using the caller's completion position, token span, and replacements."""
         if not callable(provider):
             raise TypeError("command provider must be callable")
+
+        def project(buffer: str, cursor: int) -> CommandCompletionProjection | None:
+            result = provider(buffer, cursor)
+            if result is None:
+                return None
+            position, start, end, replacements = result
+            return CommandCompletionProjection(
+                position, start, end,
+                tuple(CommandCompletionCandidate(position, replacement) for replacement in replacements),
+            )
+
         prompt = _main_prompt(session_id=session_id, agent_id=None)
         initial_alerts = self._pending_alerts
         self._pending_alerts = ()
         try:
             line = self._read(
                 prompt, lambda _buffer, _cursor: None, None, None, None, None,
-                initial_alerts, command_provider=provider,
+                initial_alerts, command_provider=project,
             )
         except KeyboardInterrupt:
             return TerminalAction(TerminalActionKind.INTERRUPT)

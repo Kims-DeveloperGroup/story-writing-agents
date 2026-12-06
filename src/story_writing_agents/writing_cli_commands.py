@@ -7,8 +7,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .interactive_terminal import CommandCompletionCandidate, CommandCompletionProjection
-
 
 class CommandScope(StrEnum):
     LOBBY = "lobby"
@@ -133,7 +131,7 @@ def complete_command(
     buffer: str,
     cursor: int,
     available_ids: Callable[[], tuple[str, ...]],
-) -> CommandCompletionProjection | None:
+) -> tuple[str, int, int, tuple[str, ...]] | None:
     """Replace exactly the token under the cursor, preserving the remaining line."""
     line = buffer.lstrip(" \t")
     if not line.startswith("/"):
@@ -154,7 +152,4 @@ def complete_command(
     if not tokens or (cursor == end and active in tokens):
         return None
     position = f"writing-command:{scope}:{len(previous)}"
-    return CommandCompletionProjection(
-        position, start, end,
-        tuple(CommandCompletionCandidate(position, token) for token in tokens),
-    )
+    return position, start, end, tokens

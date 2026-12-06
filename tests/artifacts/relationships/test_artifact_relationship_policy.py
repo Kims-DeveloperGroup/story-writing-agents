@@ -1751,7 +1751,7 @@ assert tuple(relationship_policy.__all__) == tuple(sys.argv[2].split(','))
 
         modules, edges = module_graph(_SOURCE_ROOT, runtime_nodes=runtime_nodes)
         self.assertEqual(len(modules), 493)
-        self.assertEqual(len(edges), 3120)
+        self.assertEqual(len(edges), 3119)
         relationship_name = "story_writing_agents.writing_artifacts.relationship_policy"
         lead = 'story_writing_agents.lead_provider_contracts'
         self.assertIn((lead, 'story_writing_agents.writing_artifacts.change_sets'), edges)

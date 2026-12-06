@@ -16,8 +16,6 @@ from ._core import (  # noqa: F401
     INTERACTIVE_ERROR_SPECS,
     AttachmentKind,
     Choice,
-    CommandCompletionCandidate,
-    CommandCompletionProjection,
     ComposeMode,
     ConfirmationResult,
     ControlOutcome,
