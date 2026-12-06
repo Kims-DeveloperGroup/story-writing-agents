@@ -7,3 +7,6 @@
 [submodule "vendor/terminal-markdown-editor"]
 	path = vendor/terminal-markdown-editor
 	url = https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git
+[submodule "vendor/terminal-text-input"]
+	path = vendor/terminal-text-input
+	url = https://github.com/Kims-DeveloperGroup/terminal-text-input.git

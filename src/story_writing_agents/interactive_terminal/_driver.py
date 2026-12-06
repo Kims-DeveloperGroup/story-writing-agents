@@ -19,11 +19,12 @@ from dataclasses import dataclass, replace
 from functools import wraps
 from typing import TextIO, TypeAlias, TypeVar
 
+from terminal_text_input import editor_display_width, input_text_units, project_input_text
+
 from ._output_history import ConversationTimeline, HistoryLayout
 from ._progress_process import ProgressContent, ProgressProcess, ProgressSnapshot
 from ._pointer import PointerEvent, decode_pointer
 from ._input_sources import InputSourceAdapter, InputSourceLifecycle
-from ._input_text import input_text_units, project_input_text
 from ._render import render_component
 
 from ._input_lifecycle import (
@@ -283,15 +284,19 @@ class _RawExternalViewerHost:
         self._closed = False
         self._last_physical_size = (capabilities.width, _DEFAULT_VIEWER_HEIGHT)
 
-    def _physical_size(self) -> tuple[int, int]:
+    def _physical_size(self, *, require_fresh: bool = False) -> tuple[int, int]:
         """Retain physical geometry for cleanup when a later observation fails."""
         try:
             observed = self._driver._os_provider().get_terminal_size(
                 _stream_descriptor(self._driver._output_stream)
             )
             columns, rows = observed.columns, observed.lines
-        except (AttributeError, OSError, ValueError):
+        except (AttributeError, OSError, ValueError) as failure:
+            if require_fresh:
+                raise ExternalViewUnavailableError("editor view requires current terminal geometry") from failure
             return self._last_physical_size
+        if require_fresh and (type(columns) is not int or columns < 1 or type(rows) is not int or rows < 1):
+            raise ExternalViewUnavailableError("editor view requires current terminal geometry")
         previous_columns, previous_rows = self._last_physical_size
         self._last_physical_size = (
             columns if type(columns) is int and columns > 0 else previous_columns,
@@ -344,6 +349,77 @@ class _RawExternalViewerHost:
             "".join(f"\x1b[{row};1H\x1b[2K" for row in range(1, rows + 1))
             + "\x1b[H"
         )
+
+
+class _RawEditorViewerHost(_RawExternalViewerHost):
+    """Paint cursor-aware editor frames within the borrowed alternate screen."""
+
+    __slots__ = ("_editor_paint",)
+
+    def __init__(
+        self, driver: RawTerminalDriver, capabilities: TerminalCapabilities,
+        configuration: _TerminalConfiguration,
+    ) -> None:
+        super().__init__(driver, capabilities, configuration, editor_keys=True)
+        self._editor_paint: _PaintSnapshot | None = None
+
+    def terminal_size(self) -> tuple[int, int]:
+        if self._closed:
+            raise RuntimeError("external viewer host is closed")
+        return self._physical_size(require_fresh=True)
+
+    def present(self, frame: str) -> None:
+        self._editor_paint = None
+        super().present(frame)
+
+    def present_editor_frame(
+        self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None,
+    ) -> bool:
+        """Acknowledge only complete paints with current, validated geometry."""
+        if self._closed:
+            raise RuntimeError("external viewer host is closed")
+        if type(size) is not tuple or len(size) != 2 or any(type(value) is not int for value in size):
+            raise TypeError("editor frame size must be a pair of integers")
+        columns, height = size
+        if columns < 1 or height < 1:
+            raise ValueError("editor frame dimensions must be positive")
+
+        validated = _require_external_view_frame(frame, color_enabled=self.color_enabled(), editor_keys=True)
+        lines = validated.split("\n")
+        content_width = max(1, columns - 1)
+        if len(lines) > height:
+            raise ValueError("editor frame exceeds the terminal height")
+        if cursor is not None:
+            if type(cursor) is not tuple or len(cursor) != 2 or any(type(value) is not int for value in cursor):
+                raise TypeError("editor cursor must be a pair of integers")
+            row, column = cursor
+            if not (0 <= row < len(lines) and 0 <= column < content_width):
+                raise ValueError("editor cursor is outside the frame")
+        else:
+            row, column = 0, 0
+
+        painted = []
+        for line in lines:
+            plain = _EXTERNAL_VIEW_SGR.sub("", line)
+            if editor_display_width(plain, joined_emoji=False) > content_width:
+                raise ValueError("editor frame exceeds the terminal width")
+            if columns == 1:
+                # Writing a glyph in the sole column can wrap or scroll the screen.
+                painted.append("")
+            elif plain != line and not line.endswith(_SGR_RESET):
+                painted.append(line + _SGR_RESET)
+            else:
+                painted.append(line)
+
+        if self.terminal_size() != size:
+            self._editor_paint = None
+            return False
+        previous = self._editor_paint
+        self._editor_paint = None
+        self._editor_paint = self._driver._paint_rows(
+            painted, row, column, size, previous, old_cursor_row=0, absolute=True, clear_owned_rows=True,
+        )
+        return True
 
 
 def _clip_external_view_line(line: str, capacity: int, *, editor_keys: bool = False) -> str:
@@ -1071,7 +1147,7 @@ class RawTerminalDriver:
         self, lines: list[str] | tuple[str, ...], cursor_row: int, cursor_column: int,
         geometry: tuple[int, int], snapshot: _PaintSnapshot | None,
         *, old_cursor_row: int, absolute: bool = False,
-        reset_prefix: str | None = None,
+        reset_prefix: str | None = None, clear_owned_rows: bool = False,
     ) -> _PaintSnapshot:
         """Update only changed rows while retaining unedited input on screen."""
         rows = tuple(lines)
@@ -1113,6 +1189,12 @@ class RawTerminalDriver:
                               else "\x1b[1B" * distance,
                               _CURSOR_RIGHT * cursor_column))
             payload = "".join(parts)
+        elif absolute and clear_owned_rows:
+            # Borrowed editor rows must neither depend on ONLCR nor archive into scrollback.
+            payload = "".join(
+                f"\x1b[{index + 1};1H\x1b[2K" + (rows[index] if index < len(rows) else "")
+                for index in range(geometry[1])
+            ) + f"\x1b[{row + 1};{cursor_column + 1}H"
         else:
             prefix = (reset_prefix if reset_prefix is not None
                       else _VIEWER_SCREEN_REDRAW if absolute
@@ -4179,12 +4261,8 @@ class RawTerminalDriver:
                     screen_cleanup_required = True
                     try:
                         self._write_live_text(_EXTERNAL_VIEW_SCREEN_ENTER)
-                        host = _RawExternalViewerHost(
-                            self,
-                            capabilities,
-                            configuration,
-                            editor_keys=editor_keys,
-                        )
+                        host_type = _RawEditorViewerHost if editor_keys else _RawExternalViewerHost
+                        host = host_type(self, capabilities, configuration)
                         self._run_external_view_operation(operation, host)
                     except BaseException as failure:
                         active_failure = failure

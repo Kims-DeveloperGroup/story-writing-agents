@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import replace
 
-from ._input_text import align_input_cursor, input_text_boundaries
+from terminal_text_input import edit_line
 from ._model import (
     ARTIFACT_REFERENCE_POSITION_PREFIX,
     EMPTY_ARTIFACT_REFERENCE_POSITION_PREFIX,
@@ -82,48 +81,15 @@ def transition_line_input(
         raise TypeError("event must be a KeyEvent")
 
     buffer = state.buffer
-    cursor = state.cursor
     kind = event.kind
     if kind in {
         KeyKind.TEXT, KeyKind.BACKSPACE, KeyKind.DELETE, KeyKind.LEFT, KeyKind.RIGHT,
+        KeyKind.HOME, KeyKind.END,
     }:
-        boundaries = input_text_boundaries(buffer)
-        position = bisect_left(boundaries, cursor)
-        cursor = boundaries[position]
-    if kind is KeyKind.TEXT:
-        assert event.text is not None
-        updated = f"{buffer[:cursor]}{event.text}{buffer[cursor:]}"
-        return (
-            LineInputState(
-                updated,
-                align_input_cursor(updated, cursor + 1),
-            ),
-            None,
-        )
-    if kind is KeyKind.BACKSPACE:
-        if cursor == 0:
+        updated, cursor = edit_line(buffer, state.cursor, kind.value, value=event.text)
+        if kind in {KeyKind.BACKSPACE, KeyKind.DELETE} and (updated, cursor) == (buffer, state.cursor):
             return state, None
-        start = boundaries[position - 1]
-        return (
-            LineInputState(
-                f"{buffer[:start]}{buffer[cursor:]}",
-                start,
-            ),
-            None,
-        )
-    if kind is KeyKind.DELETE:
-        if cursor == len(buffer):
-            return state, None
-        end = boundaries[position + 1]
-        return LineInputState(f"{buffer[:cursor]}{buffer[end:]}", cursor), None
-    if kind is KeyKind.LEFT:
-        return LineInputState(buffer, boundaries[max(0, position - 1)]), None
-    if kind is KeyKind.RIGHT:
-        return LineInputState(buffer, boundaries[min(len(boundaries) - 1, position + 1)]), None
-    if kind is KeyKind.HOME:
-        return LineInputState(buffer, 0), None
-    if kind is KeyKind.END:
-        return LineInputState(buffer, len(buffer)), None
+        return LineInputState(updated, cursor), None
     if kind is KeyKind.ENTER:
         return state, ControlOutcome(ControlOutcomeKind.COMMIT, text=buffer)
     if kind is KeyKind.INTERRUPT:
