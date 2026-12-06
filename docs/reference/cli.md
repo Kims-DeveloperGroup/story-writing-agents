@@ -23,7 +23,7 @@ The working directory and its ancestors are searched when an explicit workspace 
 
 ## Interactive terminal
 
-The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` closes Story.
+The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` closes Story. On supported local macOS and Linux desktop terminals, a leading `/` temporarily selects an available English keyboard input source. Story restores the OS default or the source it captured at startup after submission, cancellation, or removal of the leading slash. See the [command input language reference](interactive-terminal.md#command-input-language) for platform and fallback details.
 
 | Writing workspace command | Purpose |
 | --- | --- |

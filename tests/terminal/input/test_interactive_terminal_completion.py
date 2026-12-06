@@ -73,6 +73,7 @@ from story_writing_agents.interactive_terminal._render import (
     render_picker_fallback,
     strip_decorative_sgr,
 )
+from story_writing_agents.writing_cli_commands import CommandScope, complete_command
 
 
 ROOT_REPLACEMENTS = (
@@ -1467,6 +1468,32 @@ class CompletionDriverTests(unittest.TestCase):
         self.assertIn("Suggestions [open]", rendered)
         self.assertIn("[highlighted] /settings", rendered)
         self.assertNotIn("[suggestions]", rendered)
+
+        slash_command = "/ses\tlist\n"
+        deleted_slash = "/\x7fedit global_outline\n"
+        driver, input_stream, output, fallback, _, _ = make_driver(slash_command + deleted_slash)
+        _sources, adapter, baseline, english = _input_sources(driver=driver)
+        observed_sources, original_read = [], input_stream.read1
+        input_stream.read1 = read_with_source  # type: ignore[method-assign]
+        with mock.patch.object(_core, "RawTerminalDriver", return_value=driver):
+            terminal = _core.build_stream_terminal(fallback, input_stream, output)
+        main = _core.InteractiveMainInput(terminal)
+
+        def writing_completion(buffer: str, cursor: int):
+            return complete_command(CommandScope.WRITING, buffer, cursor, tuple)
+
+        first = main.read_commands(writing_completion, session_id="draft")
+        self.assertEqual(first.text, "/session list")
+        self.assertEqual(observed_sources, [baseline] + [english] * (len(slash_command) - 1))
+        self.assertEqual(adapter.current_source(), baseline)
+
+        observed_sources.clear()
+        second = main.read_commands(writing_completion, session_id="draft")
+        self.assertEqual(second.text, "edit global_outline")
+        self.assertEqual(observed_sources, [baseline, english] + [baseline] * (len(deleted_slash) - 2))
+        self.assertEqual(adapter.select_source.call_args_list, [mock.call(english), mock.call(baseline)] * 2)
+        self.assertFalse(input_stream.reads)
+        fallback.assert_not_called()
 
     def test_reference_completion_and_nested_viewers_share_one_latch_and_history(
         self,
