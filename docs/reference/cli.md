@@ -21,13 +21,37 @@
 
 The working directory and its ancestors are searched when an explicit workspace path is omitted. A v2 workspace opens in archive mode. A v2 source remains readable at its original location and is never promoted by `init`. Export needs an existing destination directory outside the source workspace and refuses to replace a file. A copy writes only through the v3 Save contract. Use a terminal when the resulting command requires a warning decision.
 
-## Writing menu
+## Interactive terminal
 
-Enter an existing session ID or `new SESSION`. The session accepts `edit MODE [PATH]`, `new PATH`, `rename PATH NEW_PATH`, `delete PATH`, `commit`, `help`, and `exit`. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it.
+The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` closes Story.
+
+| Writing workspace command | Purpose |
+| --- | --- |
+| `/session` or `/session list` | List local sessions and readiness |
+| `/session create NAME` | Create and open a session |
+| `/session resume [NAME]` | Open the named session, the last ready session visited in this terminal, or the sole ready session |
+| `/session pause` | Close the current session and return to the lobby |
+| `/auth` | Check the local Codex CLI sign-in and show login guidance |
+| `/settings` | Show the current Codex model and reply language |
+| `/settings model MODEL` or `/settings language LANG` | Set an override for this terminal, or pass `default` to clear it |
+| `/progress [on\|off\|toggle]` or `/toggle` | Control whether shell advice keeps a progress frame |
+
+From the lobby, you can also enter an existing session ID or `new SESSION`. Within a session, enter `edit MODE [PATH]`, `new PATH`, `rename PATH NEW_PATH`, `delete PATH`, `commit`, `help`, and `exit`. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it.
 
 After the app presents a workflow warning, a separate Ignore decision continues that exact command once. Deletion requires confirmation of the named manuscript. Commit presents a separate selection, diff, and message for confirmation before writing the local session ref.
 
-Press F3 to select a specialist, F4 for Ask, F5 for Review, F6 to pick supporting files, F7 to inspect advice and its evidence, and F9 to Save. A Review applies to the selected saved revision and may target a range of saved lines. The evidence panel distinguishes all read sources from the citations behind the advice.
+Press F3 to select a specialist, F4 for Ask, F5 for Review, F6 to pick supporting files, F7 to inspect advice and its evidence, and F9 to Save. A Review applies to the selected saved revision and may target a range of saved lines. The evidence panel distinguishes all read sources from the citations behind the advice. The editor displays its own working indicator during Ask and Review.
+
+## Read-only archive navigation
+
+| Archive command | Purpose |
+| --- | --- |
+| `/conversation` or `/conversation list [--all] [QUERY]` | Find a saved conversation |
+| `/conversation resume [ID]` | Select a conversation to read. Use `SESSION/ID` if an ID appears in several sessions |
+| `/search QUERY` | Search historical text |
+| `/transcript [ID [COUNT] [--from SEQUENCE]]` | Read the selected or named conversation. With COUNT alone, read the last COUNT events. With `--from`, start at that sequence and apply COUNT forward |
+
+The plain archive commands `list`, `read SESSION CONVERSATION`, `search QUERY`, `export FILE`, and `exit` remain available.
 
 ## History and errors
 

@@ -58,9 +58,8 @@ CLI / interactive shell
 ### Public facade, entry points, and operational commands
 
 Responsibility: expose v3 APIs and CLI commands through `__init__`, `__main__`, and `cli`.
-`cli` owns active command dispatch. `writing_cli_terminal` composes startup, explicit authoring commands and v2 archive access on the borrowed terminal. `writing_session` attaches a single v3 Git session, retains the editor and exact Open results, and joins the document, Codex advice and Commit boundaries. `writing_archive` owns read-only access, search projection, create-only export and explicit source Markdown reads. `_legacy_cli`, `cli_parser`, `cli_context` and `smoke` are private v2 compatibility and regression components.
-Standalone stdlib-only `tools/evaluate_lead_editorial.py` owns bounded offline capture validation, deterministic blinding, blinded participant grading with packet-bound reviews,
-and descriptive paired reports without runtime imports, provider execution, or workflow authority.
+`cli` owns active command dispatch. `writing_cli_terminal` owns v3 attachment transitions and composes explicit authoring commands, scoped completion and terminal-local preferences on the borrowed terminal. `writing_archive_terminal` navigates saved v2 conversations through read-only archive APIs. Both terminal paths share one reachability-based command registry. `writing_session` attaches a single v3 Git session, retains the editor and exact Open results, and joins the document, Codex advice and Commit boundaries. `writing_archive` owns read-only access, search projection, create-only export and explicit source Markdown reads. `_legacy_cli`, `cli_parser`, `cli_context` and `smoke` are private v2 compatibility and regression components.
+Standalone stdlib-only `tools/evaluate_lead_editorial.py` owns bounded offline capture validation, deterministic blinding, blinded participant grading with packet-bound reviews, and descriptive paired reports without runtime imports, provider execution, or workflow authority.
 
 ### Core agent and runtime contracts
 

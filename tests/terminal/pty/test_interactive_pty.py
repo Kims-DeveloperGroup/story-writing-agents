@@ -23,6 +23,10 @@ from story_writing_agents.cli_context import (
     load_cli_context,
     load_default_conversation,
 )
+from story_writing_agents.conversation_storage import (
+    WorkspaceConversationStorageMutationCoordinator,
+    compose_filesystem_conversation_archive,
+)
 from story_writing_agents.conversation_storage.filesystem import (
     FilesystemCollaborationEventStore,
 )
@@ -39,9 +43,11 @@ from story_writing_agents.conversations import (
 from story_writing_agents.workspace import (
     FilesystemConversationCatalog,
 )
+from story_writing_agents.workspace.writing_workspace import initialize_writing_workspace
 
 from tests.collaboration_contract_fixture import contract_batches
-from tests.helpers import pristine_initialized_workspace
+from tests.conversation_archive_fixture import representative_archive, workspace_snapshot
+from tests.helpers import pristine_initialized_workspace, workspace_git_identity
 
 try:
     import fcntl
@@ -1913,6 +1919,92 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         finally:
             probe.close()
 
+    def _exercise_writing_slash_commands_pty(self) -> None:
+        """Use the active v3 entry and its scoped completion with a real PTY."""
+
+        root = self.temporary_root / "v3-writing"
+        with workspace_git_identity():
+            initialize_writing_workspace(root)
+            process = self._spawn_command(
+                (sys.executable, "-m", "story_writing_agents"),
+                cwd=root,
+                environment_overrides={"TERM": "xterm-256color"},
+                terminal_columns=112,
+            )
+        lobby = "story[lobby]> "
+        attached = "story[draft]> "
+        process.wait_for_text(lobby)
+        process.send_text("/hel")
+        process.wait_for_text("/help")
+        before_submit = process.output_mark()
+        process.send_bytes(b"\t\r")
+        help_text = process.wait_for_text("Manage writing sessions", after=before_submit)
+        excluded = {"/agents", "/inspect", "/history", "/status", "/override", "/revise-rules"}
+        self.assertFalse(excluded.intersection(help_text.split()), help_text)
+
+        def submit(line: str, expected: str) -> str:
+            mark = process.output_mark()
+            process.send_line(line)
+            return process.wait_for_text(expected, after=mark)
+
+        excluded_mark = process.output_mark()
+        process.send_bytes(b"/sta\t\r")
+        rejected = process.wait_for_text("Unknown command", after=excluded_mark)
+        self.assertNotIn("/status", rejected)
+        submit("/session resume missing", "No writing session named missing")
+        submit("missing", "No writing session named missing")
+        submit("/session create draft", attached)
+        submit("/progress off", "Progress display · off")
+        submit("/toggle", "Progress display · on")
+        submit("/settings model gpt-5.2", "gpt-5.2")
+        submit("/settings", "gpt-5.2")
+        submit("/auth", "Codex authentication · authenticated")
+        submit("/session pause", lobby)
+        submit("/session resume draft", attached)
+        submit("/session pause", lobby)
+        submit("draft", attached)
+        process.send_line("/quit")
+        self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
+        self.assertFalse(self.provider_log.exists())
+
+    def _exercise_archive_slash_commands_pty(self) -> None:
+        """Use v2 archive navigation without changing source workspace bytes."""
+
+        archive = pristine_initialized_workspace(self)
+        with WorkspaceConversationStorageMutationCoordinator(archive).borrow(timeout_seconds=2) as lease:
+            compose_filesystem_conversation_archive(archive).import_archive(lease, representative_archive())
+        before = workspace_snapshot(archive.root)
+        process = self._spawn_command(
+            (sys.executable, "-m", "story_writing_agents"),
+            cwd=archive.root,
+            environment_overrides={"TERM": "xterm-256color"},
+            terminal_columns=112,
+        )
+        process.wait_for_text("story[archive]> ")
+
+        def submit(line: str, expected: str) -> str:
+            mark = process.output_mark()
+            process.send_line(line)
+            return process.wait_for_text(expected, after=mark)
+
+        submit("/? /transcript", "Read archived conversation records")
+        submit("/conversation list --all Unicode", "Unicode 대화")
+        submit(
+            "/conversation resume session_a/conversation_completed",
+            "Conversation session_a/conversation_completed",
+        )
+        excerpt = submit(
+            "/transcript conversation_completed 1 --from 4",
+            "Consult specialists before recommending",
+        )
+        self.assertNotIn("Specialist review is recommended", excerpt)
+        submit("/search Consult specialists", "conversation_completed")
+        submit("/conversation new blocked", "Unknown")
+        process.send_line("/quit")
+        self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
+        self.assertNotIn("awaiting_confirmation", process.normalized_text)
+        self.assertEqual(workspace_snapshot(archive.root), before)
+
     def test_conversation_management_routes_controls_and_main_interrupt(
         self,
     ) -> None:
@@ -2045,6 +2137,8 @@ print("PROGRESS_FINAL", flush=True)
         self.assertEqual(events, ())
         self.assertFalse(self.provider_log.exists())
         self.assertFalse(self.workspace.path(f"{_SESSION_DIRECTORY}/alpha.access.json").exists())
+        self._exercise_writing_slash_commands_pty()
+        self._exercise_archive_slash_commands_pty()
 
 
 

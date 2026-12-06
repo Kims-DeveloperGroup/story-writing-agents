@@ -2,27 +2,35 @@
 
 from __future__ import annotations
 
-import shlex
 import sys
 from asyncio import Runner
+from collections.abc import Awaitable, Callable
+from functools import cache
 from pathlib import Path
+from typing import cast
 
-from .agents import ROSTER
-from .conversation_storage.v2_archive_reader import read_v2_history
-from .errors import StoryWritingAgentsError
+from .errors import StoryWritingAgentsError, WorkspaceFormatError
+from .git.session_contracts import GitSessionResourceState
 from .interactive_terminal import (
+    AdvisoryProgressRequest,
     ControlOutcomeKind,
+    InteractiveAdvisoryProgress,
     InteractiveInputLifecycle,
+    InteractiveMainInput,
     InteractivePromptInput,
     InteractiveSemanticOutput,
     InteractiveTerminal,
     Notice,
     Prompt,
+    TerminalActionKind,
     build_stream_terminal,
 )
-from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
-from .workspace.writing_workspace import initialize_writing_workspace, workspace_format
-from .writing_archive import archive_overview, archive_record, export_archive, search_archive
+from .workspace.schema import validate_workspace_identifier
+from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
+from .writing_advice import AdviceMessage
+from .writing_archive_terminal import run_archive_terminal
+from .writing_cli_commands import CommandScope, complete_command, help_lines, parse_command
+from .writing_cli_settings import AdviceSettings, codex_auth_lines
 from .writing_commands import (
     CommandDecision,
     CommandStatus,
@@ -54,6 +62,8 @@ class _Terminal:
     def __init__(self, terminal: InteractiveTerminal) -> None:
         self.terminal = terminal
         self._prompt = InteractivePromptInput(terminal)
+        self._main = InteractiveMainInput(terminal)
+        self._progress = InteractiveAdvisoryProgress(terminal)
         self._output = InteractiveSemanticOutput(terminal)
 
     def ask(self, label: str) -> str | None:
@@ -63,31 +73,37 @@ class _Terminal:
     def show(self, message: str) -> None:
         self._output.write_component(Notice(message))
 
+    def read_command(
+        self, scope: CommandScope, available_ids: Callable[[], tuple[str, ...]], *,
+        session_id: str | None = None,
+    ) -> str | None:
+        def project(buffer: str, cursor: int):
+            try:
+                return complete_command(scope, buffer, cursor, available_ids)
+            except (StoryWritingAgentsError, OSError, ValueError):
+                return None
 
-def _profiles(model: str | None) -> dict[str, AgentExecutionProfile] | None:
-    if model is None:
-        return None
-    default, explicit = ExecutionValueSource.PROVIDER_DEFAULT, ExecutionValueSource.LAUNCH_OVERRIDE
-    return {agent_id: AgentExecutionProfile(agent_id, "codex", default, model, explicit, None, default)
-            for agent_id in ROSTER}
+        result = self._main.read_commands(project, session_id=session_id)
+        if result.kind is TerminalActionKind.INTERRUPT:
+            raise KeyboardInterrupt
+        return result.text if result.kind is TerminalActionKind.LINE else None
 
+    def progress(self, args: list[str]) -> None:
+        match [value.lower() for value in args]:
+            case [] | ["toggle"]:
+                self.terminal.toggle_progress_frame()
+            case ["on" | "expanded" | "show"]:
+                self.terminal.progress_frame_collapsed = False
+            case ["off" | "collapsed" | "hide"]:
+                self.terminal.progress_frame_collapsed = True
+            case _:
+                raise ValueError("Usage: /progress [on | off | toggle]")
+        state = "off" if self.terminal.progress_frame_collapsed else "on"
+        self.show(f"Progress display · {state}")
 
-def _choose_session(root: Path, selected: str | None, ui: _Terminal, model: str | None) -> WritingSession | None:
-    profiles = _profiles(model)
-    if selected is not None:
-        return WritingSession(root, selected, profiles=profiles)
-    ui.show("Writing sessions")
-    for item in WritingSession.list(root).sessions:
-        ui.show(f"{item.identity.session_id}  ·  {item.state.value}")
-    choice = ui.ask("Enter a session ID, new SESSION, or exit")
-    if choice is None or choice.strip() in {"", "exit"}:
-        return None
-    tokens = shlex.split(choice)
-    if len(tokens) == 2 and tokens[0] == "new":
-        return WritingSession.create(root, tokens[1], profiles=profiles)
-    if len(tokens) != 1:
-        raise ValueError("Enter one session ID or new SESSION.")
-    return WritingSession(root, tokens[0], profiles=profiles)
+    async def run_advice(self, operation: Awaitable[AdviceMessage], agent: str) -> AdviceMessage:
+        self._progress.begin((AdvisoryProgressRequest(agent, "writing-advice", "Review writing conditions"),))
+        return cast(AdviceMessage, await self._progress.run(operation))
 
 
 def _apply_file_action(ui: _Terminal, session: WritingSession, runner: Runner, action: str, arguments: list[str]) -> None:
@@ -109,7 +125,7 @@ def _apply_file_action(ui: _Terminal, session: WritingSession, runner: Runner, a
 
 
 def _submit(ui: _Terminal, session: WritingSession, runner: Runner, command: WritingArguments):
-    outcome = runner.run(session.submit(command))
+    outcome = runner.run(session.submit(command, run_advice=ui.run_advice))
     if outcome.result.pending_id is not None:
         for warning in outcome.result.warnings:
             location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
@@ -124,74 +140,169 @@ def _submit(ui: _Terminal, session: WritingSession, runner: Runner, command: Wri
     return outcome
 
 
-def _write(ui: _Terminal, session: WritingSession) -> int:
-    ui.show("Writing · Codex")
-    for description in _COMMANDS:
-        ui.show(description)
-    with Runner() as runner:
-        while True:
-            request = ui.ask("Writing command")
-            if request is None or request.strip() == "exit":
-                return 0
-            try:
-                tokens = shlex.split(request)
-                if not tokens:
-                    continue
-                action, *args = tokens
-                if action == "edit":
-                    session.editor(ui.terminal, parse_writing_arguments(("open_document", *args)))
-                elif action == "new" and len(args) == 1:
-                    created = _submit(ui, session, runner, CreateManuscript(args[0]))
-                    if created.result.status is CommandStatus.COMPLETED:
-                        session.editor(ui.terminal, OpenDocument(AuthoringTarget.MANUSCRIPT, args[0]))
-                    else:
-                        ui.show(created.result.message or created.result.status.value.capitalize())
-                elif action == "commit" and not args:
-                    session.commit(ui.terminal)
-                elif action in {"rename", "delete"}:
-                    _apply_file_action(ui, session, runner, action, args)
-                elif action == "help" and not args:
-                    for description in _COMMANDS:
-                        ui.show(description)
-                else:
-                    ui.show("Unknown writing command. Enter help for the available commands.")
-            except (StoryWritingAgentsError, OSError, ValueError) as error:
-                ui.show(str(error))
-
-
-def _read_archive(root: Path, ui: _Terminal) -> int:
-    ui.show("v2 Story archive · Read only")
-    ui.show("list · read SESSION CONVERSATION · search QUERY · export FILE · exit")
-    while True:
-        request = ui.ask("Archive command")
-        if request is None or request.strip() == "exit":
-            return 0
-        try:
-            tokens = shlex.split(request)
-            if tokens == ["list"]:
-                for group in archive_overview(root)["sessions"]:
-                    ui.show(group["id"])
-                    for item in group["conversations"]:
-                        ui.show(f"{item['id']}  ·  {item['subject']}  ·  {item['status']}")
-            elif len(tokens) == 3 and tokens[0] == "read":
-                for record in read_v2_history(root, tokens[1], tokens[2]):
-                    event = archive_record(record)
-                    ui.show(f"{event['sequence']}  ·  {event['kind']}")
-                    if event["requires_inspection"]:
-                        ui.show("Historical operation requires inspection.")
-                    for field in event["fields"]:
-                        ui.show(f"{field['key']}  ·  {field['text']}")
-            elif len(tokens) >= 2 and tokens[0] == "search":
-                for event in search_archive(root, " ".join(tokens[1:])):
-                    ui.show(f"{event['session']} · {event['conversation']} · {event['sequence']} · {event['kind']}")
-            elif len(tokens) == 2 and tokens[0] == "export":
-                receipt = export_archive(root, Path(tokens[1]))
-                ui.show(f"Exported {receipt['path']}")
-                ui.show(f"SHA-256 {receipt['sha256']}")
+def _writing_action(
+    ui: _Terminal, session: WritingSession, runner: Runner, action: str, args: list[str],
+) -> None:
+    match action, args:
+        case "edit", _:
+            session.editor(ui.terminal, parse_writing_arguments(("open_document", *args)))
+        case "new", [path]:
+            created = _submit(ui, session, runner, CreateManuscript(path))
+            if created.result.status is CommandStatus.COMPLETED:
+                session.editor(ui.terminal, OpenDocument(AuthoringTarget.MANUSCRIPT, path))
             else:
-                ui.show("Enter list, read SESSION CONVERSATION, search QUERY, export FILE, or exit.")
-        except (StoryWritingAgentsError, OSError, ValueError) as error:
-            ui.show(str(error))
+                ui.show(created.result.message or created.result.status.value.capitalize())
+        case "commit", []:
+            session.commit(ui.terminal)
+        case "rename" | "delete", _:
+            _apply_file_action(ui, session, runner, action, args)
+        case _:
+            ui.show("Unknown writing command. Enter /help for available commands.")
+
+
+class _WritingMenu:
+    def __init__(self, root: Path, ui: _Terminal, codex_model: str | None) -> None:
+        self.root = root
+        self.ui = ui
+        self.settings = AdviceSettings(codex_model)
+        self.session: WritingSession | None = None
+        self.last_session_id: str | None = None
+
+    def _ready_ids(self) -> tuple[str, ...]:
+        return tuple(
+            item.identity.session_id for item in WritingSession.list(self.root).sessions
+            if item.state is GitSessionResourceState.READY
+        )
+
+    def _list_sessions(self) -> None:
+        sessions = WritingSession.list(self.root).sessions
+        for item in sessions:
+            self.ui.show(f"{item.identity.session_id}  ·  {item.state.value}")
+        if not sessions:
+            self.ui.show("No writing sessions. Use /session create NAME.")
+
+    def _orientation(self) -> None:
+        self.ui.show("Writing · Codex" if self.session is not None else "Story v3 · Writing sessions")
+        self.ui.show(f"Workspace: {self.root}")
+        self.ui.show(f"Session: {self.session.session_id}" if self.session is not None else "Session: lobby")
+        self.ui.show("/help · Tab · /quit")
+
+    def _replace_session(self, replacement: WritingSession | None) -> None:
+        previous, self.session = self.session, replacement
+        if previous is not None:
+            previous.close()
+        if replacement is not None:
+            self.last_session_id = replacement.session_id
+        self._orientation()
+
+    def _attach(self, name: str, *, create: bool = False) -> None:
+        validate_workspace_identifier(name)
+        states = {item.identity.session_id: item.state for item in WritingSession.list(self.root).sessions}
+        if create and name in states:
+            raise ValueError(f"Writing session {name} already exists. Use /session resume {name}.")
+        if not create:
+            state = states.get(name)
+            if state is None:
+                raise ValueError(f"No writing session named {name}. Use /session list or /session create NAME.")
+            if state is not GitSessionResourceState.READY:
+                raise ValueError(f"Writing session {name} is {state.value}. Use /session list to check readiness.")
+            if self.session is not None and self.session.session_id == name:
+                self.ui.show(f"Session: {name}")
+                return
+        opening = WritingSession.create if create else WritingSession
+        self._replace_session(opening(
+            self.root, name, profiles=self.settings.profiles(), language_by_agent=self.settings.languages(),
+        ))
+
+    def _session_command(self, args: list[str]) -> None:
+        match args:
+            case [] | ["list"]:
+                self._list_sessions()
+            case ["create", name]:
+                self._attach(name, create=True)
+            case ["resume", name]:
+                self._attach(name)
+            case ["resume"]:
+                ready = self._ready_ids()
+                if self.last_session_id is not None and self.last_session_id in ready:
+                    self._attach(self.last_session_id)
+                elif len(ready) == 1:
+                    self._attach(ready[0])
+                else:
+                    self._list_sessions()
+                    if ready:
+                        self.ui.show("Choose a writing session with /session resume NAME.")
+            case ["pause"] if self.session is not None:
+                self._replace_session(None)
+            case _:
+                scope = CommandScope.WRITING if self.session is not None else CommandScope.LOBBY
+                self.ui.show(help_lines(scope, ["/session"])[0])
+
+    def _apply_settings(self, args: list[str]) -> None:
+        settings = self.settings.update(args)
+        lines = settings.lines(self.root, args)
+        if settings != self.settings and self.session is not None:
+            self.session.update_advice_settings(settings.profiles(), settings.languages())
+        self.settings = settings
+        for line in lines:
+            self.ui.show(line)
+
+    def _dispatch(self, action: str, args: list[str], scope: CommandScope, runner: Runner) -> None:
+        match action, args:
+            case "", []:
+                return
+            case "/help", _:
+                for line in help_lines(scope, args):
+                    self.ui.show(line)
+                if not args and self.session is not None:
+                    for line in _COMMANDS:
+                        self.ui.show(line)
+            case "help", [] if self.session is not None:
+                for line in _COMMANDS:
+                    self.ui.show(line)
+            case "/session", _:
+                self._session_command(args)
+            case "/auth", []:
+                for line in codex_auth_lines(self.root):
+                    self.ui.show(line)
+            case "/auth", _:
+                self.ui.show("Usage: /auth")
+            case "/settings", _:
+                self._apply_settings(args)
+            case "/progress", _:
+                self.ui.progress(args)
+            case _, _ if self.session is not None:
+                _writing_action(self.ui, self.session, runner, action, args)
+            case "new", [name]:
+                self._attach(name, create=True)
+            case _, [] if not action.startswith("/"):
+                self._attach(action)
+            case _:
+                self.ui.show("Enter /help for available commands.")
+
+    def run(self, selected: str | None) -> int:
+        if selected is None:
+            self._orientation()
+        try:
+            if selected is not None:
+                self._attach(selected)
+            with Runner() as runner:
+                while True:
+                    scope = CommandScope.LOBBY if self.session is None else CommandScope.WRITING
+                    name = None if self.session is None else self.session.session_id
+                    request = self.ui.read_command(scope, cache(self._ready_ids), session_id=name)
+                    if request is None:
+                        return 0
+                    try:
+                        action, args = parse_command(scope, request)
+                        if action in {"exit", "/quit"} and not args:
+                            return 0
+                        self._dispatch(action, args, scope, runner)
+                    except (StoryWritingAgentsError, OSError, ValueError) as error:
+                        self.ui.show(str(error))
+        finally:
+            if self.session is not None:
+                self.session.close()
 
 
 def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str | None) -> int:
@@ -200,17 +311,16 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
     with InteractiveInputLifecycle(terminal).session():
         version = workspace_format(root)
         if version == 2:
-            return _read_archive(root, ui)
+            return run_archive_terminal(root, ui)
         if version is None:
             ui.show("Story v3 writing workspace")
             if ui.ask(f"Initialize {root}. Type init to continue") != "init":
                 return 0
             initialize_writing_workspace(root)
-        session = _choose_session(root, selected, ui, codex_model)
-        if session is None:
-            return 0
-        with session:
-            return _write(ui, session)
+        workspace = require_writing_workspace(root)
+        if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
+            raise WorkspaceFormatError("The workspace belongs to a different writing session.")
+        return _WritingMenu(workspace.main_root, ui, codex_model).run(selected or workspace.session_id)
 
 
 def run_archive_copy(session: WritingSession, runner: Runner, command: SaveDocument):

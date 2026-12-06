@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from asyncio import CancelledError
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .agents import LEAD_ORCHESTRATOR
 from .provider_adapter import AgentExecutionProfile
 from .workspace.session_artifact_binding import SessionArtifactBinding
 from .writing_advice import (
@@ -31,6 +32,9 @@ from .writing_commands import (
     WritingArguments,
     WritingCommandSession,
 )
+
+
+RunWritingAdvice = Callable[[Awaitable[AdviceMessage], str], Awaitable[AdviceMessage]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +88,10 @@ class WritingAdvisoryHost:
         commands = open_session_writing_documents(binding, allow_advice=True, on_opened=on_opened)
         return cls(commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings))
 
-    async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
-        return await self._resolve(self._commands.begin(arguments))
+    async def submit(
+        self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
+    ) -> AdvisoryCommandOutcome:
+        return await self._resolve(self._commands.begin(arguments), run_advice)
 
     async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
         return await self._resolve(self._commands.begin_decision(decision))
@@ -93,7 +99,9 @@ class WritingAdvisoryHost:
     def close(self) -> None:
         self._commands.close()
 
-    async def _resolve(self, prepared: CommandResult | AdvisoryJob) -> AdvisoryCommandOutcome:
+    async def _resolve(
+        self, prepared: CommandResult | AdvisoryJob, run_advice: RunWritingAdvice | None = None,
+    ) -> AdvisoryCommandOutcome:
         if isinstance(prepared, CommandResult):
             return AdvisoryCommandOutcome(prepared)
 
@@ -107,11 +115,14 @@ class WritingAdvisoryHost:
 
         try:
             if job.pending_id is not None:
-                advice = await self._service.explain(job.warnings)
+                operation = self._service.explain(job.warnings)
+                agent = LEAD_ORCHESTRATOR
             else:
                 arguments = job.command.arguments
                 assert isinstance(arguments, (AskSpecialist, ReviewDocument))
-                advice = await self._service.advise(arguments)
+                operation = self._service.advise(arguments)
+                agent = arguments.agent_id
+            advice = await (operation if run_advice is None else run_advice(operation, agent))
         except CancelledError:
             self._commands.cancel_advisory(job)
             raise

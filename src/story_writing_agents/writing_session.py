@@ -21,7 +21,7 @@ from .workspace.schema import WRITING_WORKSPACE_SCHEMA_VERSION
 from .workspace.session_artifact_binding import compose_session_artifact_binding
 from .workspace.session_resources import list_session_resources, provision_session_resources
 from .workspace.writing_workspace import WritingWorkspace, require_writing_workspace, workspace_format
-from .writing_advisory_host import AdvisoryCommandOutcome, WritingAdvisoryHost
+from .writing_advisory_host import AdvisoryCommandOutcome, RunWritingAdvice, WritingAdvisoryHost
 from .writing_commands import (
     AuthoringTarget,
     CommandDecision,
@@ -58,7 +58,7 @@ class WritingSession:
         workspace = require_writing_workspace(root)
         if workspace.session_id is not None and workspace.session_id != session_id:
             raise WorkspaceFormatError("The workspace belongs to a different writing session.")
-        self._profiles, self._languages = _advisory_profiles(workspace, profiles, language_by_agent)
+        self._profiles, self._languages = resolve_writing_advice_profiles(workspace, profiles, language_by_agent)
         self._codex_executable = _codex_path(codex_executable, self._profiles)
         self._timeout_seconds = timeout_seconds
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
@@ -143,10 +143,12 @@ class WritingSession:
         self._new_manuscripts.clear()
         self._editor = None
 
-    async def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
+    async def submit(
+        self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
+    ) -> AdvisoryCommandOutcome:
         """Admit one explicit file or advisory command in the current binding."""
         self._ensure_binding()
-        outcome = await self._commands.submit(arguments)
+        outcome = await self._commands.submit(arguments, run_advice=run_advice)
         if isinstance(arguments, CreateManuscript):
             result = outcome.result
             if result.status is CommandStatus.COMPLETED:
@@ -249,12 +251,30 @@ class WritingSession:
             self._commands = self._open_commands()
             self._rebind_after_commit = False
 
+    def update_advice_settings(
+        self, profiles: Mapping[str, AgentExecutionProfile] | None,
+        language_by_agent: Mapping[str, str] | None,
+    ) -> None:
+        """Apply terminal preferences between completed operations, retaining the editor."""
+        self._ensure_binding()
+        workspace = require_writing_workspace(self.root)
+        resolved, languages = resolve_writing_advice_profiles(workspace, profiles, language_by_agent)
+        replacement = self._open_commands_with(resolved, languages)
+        self._commands.close()
+        self._profiles, self._languages = resolved, languages
+        self._commands = replacement
+
     def _open_commands(self) -> WritingAdvisoryHost:
+        return self._open_commands_with(self._profiles, self._languages)
+
+    def _open_commands_with(
+        self, profiles: Mapping[str, AgentExecutionProfile], languages: Mapping[str, str],
+    ) -> WritingAdvisoryHost:
         return WritingAdvisoryHost.open_session(
             self._binding,
-            self._profiles,
+            profiles,
             codex_executable=self._codex_executable,
-            language_by_agent=self._languages,
+            language_by_agent=languages,
             timeout_seconds=self._timeout_seconds,
             on_opened=self._workspace.remember_opened,
         )
@@ -272,11 +292,12 @@ class _EditorCommands:
         return self._runner.run(self._session.decide(decision))
 
 
-def _advisory_profiles(
+def resolve_writing_advice_profiles(
     workspace: WritingWorkspace,
     profiles: Mapping[str, AgentExecutionProfile] | None,
     languages: Mapping[str, str] | None,
 ) -> tuple[dict[str, AgentExecutionProfile], dict[str, str]]:
+    """Resolve effective advice values without starting a provider or writing configuration."""
     manager = ConfigManager(workspace)
     snapshot = manager.validate_configuration(
         workspace.read_json("config/system_defaults.json"),
