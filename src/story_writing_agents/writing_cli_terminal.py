@@ -46,18 +46,6 @@ from .writing_commands import (
 )
 from .writing_session import WritingSession
 
-_COMMANDS = (
-    "edit MODE [PATH]     Open a document in the editor",
-    "Modes: global_outline, part_outlines, character_sheets, narrative_rules, manuscript",
-    "new PATH             Open a new manuscript draft",
-    "rename PATH NEW_PATH Rename an existing manuscript",
-    "delete PATH           Delete a manuscript after confirmation",
-    "commit               Preview and commit selected saved files",
-    "help                 Show writing commands",
-    "exit                 Close the writing session",
-)
-
-
 class _Terminal:
     def __init__(self, terminal: InteractiveTerminal) -> None:
         self.terminal = terminal
@@ -257,11 +245,8 @@ class _WritingMenu:
             case "/help", _:
                 for line in help_lines(scope, args):
                     self.ui.show(line)
-                if not args and self.session is not None:
-                    for line in _COMMANDS:
-                        self.ui.show(line)
             case "help", [] if self.session is not None:
-                for line in _COMMANDS:
+                for line in help_lines(scope, []):
                     self.ui.show(line)
             case "/session", _:
                 self._session_command(args)

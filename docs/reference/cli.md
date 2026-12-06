@@ -23,7 +23,7 @@ The working directory and its ancestors are searched when an explicit workspace 
 
 ## Interactive terminal
 
-The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` closes Story. On supported local macOS and Linux desktop terminals, a leading `/` temporarily selects an available English keyboard input source. Story restores the OS default or the source it captured at startup after submission, cancellation, or removal of the leading slash. See the [command input language reference](interactive-terminal.md#command-input-language) for platform and fallback details.
+The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` and `/exit` close Story. On supported local macOS and Linux desktop terminals, a leading `/` temporarily selects an available English keyboard input source. Story restores the OS default or the source it captured at startup after submission, cancellation, or removal of the leading slash. See the [command input language reference](interactive-terminal.md#command-input-language) for platform and fallback details.
 
 | Writing workspace command | Purpose |
 | --- | --- |
@@ -36,7 +36,7 @@ The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `st
 | `/settings model MODEL` or `/settings language LANG` | Set an override for this terminal, or pass `default` to clear it |
 | `/progress [on\|off\|toggle]` or `/toggle` | Control whether shell advice keeps a progress frame |
 
-From the lobby, you can also enter an existing session ID or `new SESSION`. Within a session, enter `edit MODE [PATH]`, `new PATH`, `rename PATH NEW_PATH`, `delete PATH`, `commit`, `help`, and `exit`. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it. A model override applies to roles configured to use Codex.
+From the lobby, you can also enter an existing session ID or `/new SESSION`. Within a session, use `/edit MODE [PATH]`, `/new PATH`, `/rename PATH NEW_PATH`, `/delete PATH`, or `/commit`. The corresponding bare forms remain available. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it. A model override applies to roles configured to use Codex.
 
 After the app presents a workflow warning, a separate Ignore decision continues that exact command once. Deletion requires confirmation of the named manuscript. Commit presents a separate selection, diff, and message for confirmation before writing the local session ref.
 
@@ -51,7 +51,7 @@ Press F3 to select a specialist, F4 for Ask, F5 for Review, F6 to pick supportin
 | `/search QUERY` | Search historical text |
 | `/transcript [ID [COUNT] [--from SEQUENCE]]` | Read the selected or named conversation. With COUNT alone, read the last COUNT events. With `--from`, start at that sequence and apply COUNT forward |
 
-The plain archive commands `list`, `read SESSION CONVERSATION`, `search QUERY`, `export FILE`, and `exit` remain available.
+Use `/list` to list archived sessions and conversations, `/read SESSION CONVERSATION` to read a complete conversation, and `/export FILE` to export the archive to a new path. The plain archive commands `list`, `read SESSION CONVERSATION`, `search QUERY`, `export FILE`, and `exit` remain available.
 
 ## History and errors
 

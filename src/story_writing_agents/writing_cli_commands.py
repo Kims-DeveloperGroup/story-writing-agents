@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from .document_modes import AuthoringTarget
+
 
 class CommandScope(StrEnum):
     LOBBY = "lobby"
@@ -20,11 +22,12 @@ class _Command:
     syntax: str
     description: str
     aliases: tuple[str, ...] = ()
+    bare_action: bool = False
 
 
 _COMMON = (
     _Command("/help", "[COMMAND]", "Show available commands", ("/?",)),
-    _Command("/quit", "", "Exit Story"),
+    _Command("/quit", "", "Exit Story", ("/exit",)),
 )
 _WORKSPACE = (
     _Command("/session", "[list | create NAME | resume [NAME]]", "Manage writing sessions"),
@@ -32,7 +35,22 @@ _WORKSPACE = (
     _Command("/settings", "[model [MODEL|default] | language [LANG|default]]", "Show or change advice settings"),
     _Command("/progress", "[on | off | toggle]", "Set advice progress display", ("/toggle",)),
 )
+_NEW_SESSION = _Command("/new", "SESSION", "Create and open a writing session", bare_action=True)
+_EDIT_MODES = tuple(mode.name.lower() for mode in AuthoringTarget)
+_WRITING = (
+    _Command(
+        "/edit", "MODE [PATH]", f"Open a document in the editor. Modes: {', '.join(_EDIT_MODES)}",
+        bare_action=True,
+    ),
+    _Command("/new", "PATH", "Open a new manuscript draft", bare_action=True),
+    _Command("/rename", "PATH NEW_PATH", "Rename an existing manuscript", bare_action=True),
+    _Command("/delete", "PATH", "Delete a manuscript after confirmation", bare_action=True),
+    _Command("/commit", "", "Preview and commit selected saved files", bare_action=True),
+)
 _ARCHIVE = (
+    _Command("/list", "", "List archived sessions and conversations", bare_action=True),
+    _Command("/read", "SESSION CONVERSATION", "Read all records from one archived conversation", bare_action=True),
+    _Command("/export", "FILE", "Export the archive to a new file outside the workspace", bare_action=True),
     _Command("/conversation", "[list [--all] [QUERY] | resume [ID]]", "Find or select an archived conversation"),
     _Command("/search", "QUERY", "Search archived conversation records"),
     _Command("/transcript", "[ID [COUNT] [--from SEQUENCE]]", "Read archived conversation records"),
@@ -45,8 +63,8 @@ def _commands(scope: CommandScope) -> tuple[_Command, ...]:
     if scope is CommandScope.WRITING:
         session, *others = _WORKSPACE
         session = _Command(session.name, "[list | create NAME | resume [NAME] | pause]", session.description)
-        return (session, *others, *_COMMON)
-    return _WORKSPACE + _COMMON
+        return (session, *others, *_WRITING, *_COMMON)
+    return (*_WORKSPACE, _NEW_SESSION, *_COMMON)
 
 
 def _tokens(scope: CommandScope) -> tuple[str, ...]:
@@ -70,13 +88,13 @@ def parse_command(scope: CommandScope, line: str) -> tuple[str, list[str]]:
     if not tokens:
         return "", []
     action, *args = tokens
-    if action.startswith("/") and action not in _tokens(scope):
-        raise ValueError("Unknown command. Enter /help for available commands.")
-    if action == "/?":
-        action = "/help"
-    elif action == "/toggle":
-        action = "/progress"
-    return action, args
+    if not action.startswith("/"):
+        return action, args
+    for command in _commands(scope):
+        if action in (command.name, *command.aliases):
+            name = command.name.removeprefix("/") if command.bare_action else command.name
+            return name, args
+    raise ValueError("Unknown command. Enter /help for available commands.")
 
 
 def help_lines(scope: CommandScope, args: list[str]) -> tuple[str, ...]:
@@ -114,6 +132,8 @@ def _arguments(
             return ("model", "language")
         case ("/settings", "model" | "language"):
             return ("default",)
+        case ("/edit",):
+            return _EDIT_MODES
         case ("/conversation",):
             return ("list", "resume")
         case ("/conversation", "list"):

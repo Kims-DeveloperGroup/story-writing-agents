@@ -17,14 +17,14 @@ Initialization opens the terminal lobby. Enter `/session create draft` to create
 
 | In the writing session | Action |
 | --- | --- |
-| `edit global_outline` | Open the overall outline |
-| `edit part_outlines` | Open the part outlines |
-| `edit character_sheets` | Open the character sheets |
-| `edit narrative_rules` | Open the narrative rules |
-| `new manuscript/part-01/opening.md` | Open a new manuscript draft |
-| `edit manuscript manuscript/part-01/opening.md` | Open an existing manuscript |
-| `rename PATH NEW_PATH` or `delete PATH` | Manage a saved manuscript with the workspace checks |
-| `commit` | Select saved files, inspect the diff, and confirm a local commit |
+| `/edit global_outline` | Open the overall outline |
+| `/edit part_outlines` | Open the part outlines |
+| `/edit character_sheets` | Open the character sheets |
+| `/edit narrative_rules` | Open the narrative rules |
+| `/new manuscript/part-01/opening.md` | Open a new manuscript draft |
+| `/edit manuscript manuscript/part-01/opening.md` | Open an existing manuscript |
+| `/rename PATH NEW_PATH` or `/delete PATH` | Manage a saved manuscript with the workspace checks |
+| `/commit` | Select saved files, inspect the diff, and confirm a local commit |
 
 In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files, F7 shows advice and evidence, and F9 saves your buffer. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
 
