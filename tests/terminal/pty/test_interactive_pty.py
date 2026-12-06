@@ -2004,8 +2004,8 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             assert after is not None
             self.assertEqual((after[:3], after[4:]), (before[:3], before[4:]))
             self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
-            self.assertIn(b"\x1b[?1006h", process.raw_bytes)
-            self.assertEqual(process.raw_bytes.count(b"\x1b[?1006h"), process.raw_bytes.count(b"\x1b[?1006l"))
+            mouse_modes = b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes))
+            self.assertRegex(mouse_modes, rb"\Al*(?:hl+)+\Z")
 
         with workspace_git_identity():
             initialize_writing_workspace(root)
