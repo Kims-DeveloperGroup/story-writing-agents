@@ -34,7 +34,7 @@ class ExternalViewerHost(Protocol):
         ...
 
     def read_event(self) -> str | None:
-        """Return text/key/literal-line transport, optional ``idle``, or EOF ``None``."""
+        """Return input, idle or EOF; opted-in views also receive pointer reports."""
 
         ...
 

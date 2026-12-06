@@ -267,6 +267,7 @@ class _RawExternalViewerHost:
         "_driver",
         "_editor_keys",
         "_last_physical_size",
+        "_pointer_events",
     )
 
     def __init__(
@@ -276,9 +277,11 @@ class _RawExternalViewerHost:
         configuration: _TerminalConfiguration,
         *,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
         self._driver = driver
         self._editor_keys = editor_keys
+        self._pointer_events = pointer_events
         self._capabilities = capabilities
         self._configuration = configuration
         self._closed = False
@@ -286,6 +289,7 @@ class _RawExternalViewerHost:
 
     def _physical_size(self, *, require_fresh: bool = False) -> tuple[int, int]:
         """Retain physical geometry for cleanup when a later observation fails."""
+        view = "pointer view" if self._pointer_events else "editor view"
         try:
             observed = self._driver._os_provider().get_terminal_size(
                 _stream_descriptor(self._driver._output_stream)
@@ -293,10 +297,10 @@ class _RawExternalViewerHost:
             columns, rows = observed.columns, observed.lines
         except (AttributeError, OSError, ValueError) as failure:
             if require_fresh:
-                raise ExternalViewUnavailableError("editor view requires current terminal geometry") from failure
+                raise ExternalViewUnavailableError(f"{view} requires current terminal geometry") from failure
             return self._last_physical_size
         if require_fresh and (type(columns) is not int or columns < 1 or type(rows) is not int or rows < 1):
-            raise ExternalViewUnavailableError("editor view requires current terminal geometry")
+            raise ExternalViewUnavailableError(f"{view} requires current terminal geometry")
         previous_columns, previous_rows = self._last_physical_size
         self._last_physical_size = (
             columns if type(columns) is int and columns > 0 else previous_columns,
@@ -307,7 +311,7 @@ class _RawExternalViewerHost:
     def terminal_size(self) -> tuple[int, int]:
         if self._closed:
             raise RuntimeError("external viewer host is closed")
-        return self._physical_size()
+        return self._physical_size(require_fresh=self._pointer_events)
 
     def color_enabled(self) -> bool:
         return self._capabilities.decorative_sgr
@@ -337,7 +341,9 @@ class _RawExternalViewerHost:
         if self._closed:
             return None
         return self._driver._read_live_external_view_event(
-            self._configuration, editor_keys=self._editor_keys,
+            self._configuration,
+            editor_keys=self._editor_keys,
+            pointer_events=self._pointer_events,
         )
 
     def close_view(self) -> None:
@@ -4174,6 +4180,7 @@ class RawTerminalDriver:
         *,
         transient_only: bool = False,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
         """Run one injected viewer while retaining sole terminal ownership."""
 
@@ -4181,6 +4188,10 @@ class RawTerminalDriver:
             raise TypeError("transient_only must be a bool")
         if type(editor_keys) is not bool:
             raise TypeError("editor_keys must be a bool")
+        if type(pointer_events) is not bool:
+            raise TypeError("pointer_events must be a bool")
+        if editor_keys and pointer_events:
+            raise ValueError("editor key and pointer view modes are separate")
         if not callable(operation):
             raise TypeError("operation must be callable")
         if self._progress_active:
@@ -4191,7 +4202,7 @@ class RawTerminalDriver:
             observed_capabilities = self._observe_input_capabilities()
             capabilities, configuration = self._prepare_input(observed_capabilities)
             if configuration is None:
-                if transient_only or editor_keys:
+                if transient_only or editor_keys or pointer_events:
                     raise ExternalViewUnavailableError(
                         "external viewer requires an alternate screen"
                     )
@@ -4207,6 +4218,7 @@ class RawTerminalDriver:
                 configuration,
                 capabilities,
                 editor_keys=editor_keys,
+                pointer_events=pointer_events,
             )
 
     def _run_external_view_operation(
@@ -4238,8 +4250,9 @@ class RawTerminalDriver:
         capabilities: TerminalCapabilities,
         *,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
-        """Own raw mode and alternate screen around one external operation."""
+        """Own raw mode, the alternate screen, and optional pointer reporting."""
 
         if editor_keys:
             # IXON consumes Ctrl+S/Ctrl+Q before the editor can read them.
@@ -4260,16 +4273,24 @@ class RawTerminalDriver:
                 try:
                     screen_cleanup_required = True
                     try:
-                        self._write_live_text(_EXTERNAL_VIEW_SCREEN_ENTER)
-                        host_type = _RawEditorViewerHost if editor_keys else _RawExternalViewerHost
-                        host = host_type(self, capabilities, configuration)
+                        self._write_live_text(
+                            _EXTERNAL_VIEW_SCREEN_ENTER + (_MOUSE_ENABLE if pointer_events else "")
+                        )
+                        if editor_keys:
+                            host = _RawEditorViewerHost(self, capabilities, configuration)
+                        else:
+                            host = _RawExternalViewerHost(
+                                self, capabilities, configuration, pointer_events=pointer_events,
+                            )
                         self._run_external_view_operation(operation, host)
                     except BaseException as failure:
                         active_failure = failure
                 finally:
                     if screen_cleanup_required:
                         try:
-                            self._write_live_text(_VIEWER_SCREEN_EXIT)
+                            self._write_live_text(
+                                (_MOUSE_DISABLE if pointer_events else "") + _VIEWER_SCREEN_EXIT
+                            )
                         except BaseException as failure:
                             screen_failure = failure
         except BaseException as failure:
@@ -4289,6 +4310,7 @@ class RawTerminalDriver:
         configuration: _TerminalConfiguration,
         *,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> str | None:
         """Deliver physical input or a resumable idle interval to the viewer."""
         deadline = time.monotonic() + _EXTERNAL_VIEW_IDLE_SECONDS
@@ -4322,7 +4344,11 @@ class RawTerminalDriver:
         ):
             return "key\teof"
         if character == "\x1b":
-            return self._read_external_view_escape(configuration, editor_keys=editor_keys)
+            return self._read_external_view_escape(
+                configuration, editor_keys=editor_keys, pointer_events=pointer_events,
+            )
+        if pointer_events and character == "\t":
+            return "key\ttab"
         if editor_keys and character in _EDITOR_VIEW_CONTROLS:
             return "key\t" + _EDITOR_VIEW_CONTROLS[character]
         controls = {
@@ -4347,6 +4373,7 @@ class RawTerminalDriver:
         configuration: _TerminalConfiguration,
         *,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> str:
         """Decode bounded physical CSI/SS3 input with a total lookahead deadline."""
 
@@ -4409,6 +4436,13 @@ class RawTerminalDriver:
             return "key\tunknown_escape"
         if received + 1 > _MAX_ESCAPE_SEQUENCE_LENGTH:
             return "key\tunknown_escape"
+        if pointer_events:
+            pointer = decode_pointer(sequence)
+            if pointer is not None:
+                phase = "M" if pointer.pressed else "m"
+                return f"pointer\t{pointer.button}\t{pointer.column}\t{pointer.row}\t{phase}"
+            if sequence == "\x1b[Z":
+                return "key\tshift_tab"
         if editor_keys and sequence in _EDITOR_VIEW_ESCAPES:
             return "key\t" + _EDITOR_VIEW_ESCAPES[sequence]
         if sequence == "\x1b[5~":

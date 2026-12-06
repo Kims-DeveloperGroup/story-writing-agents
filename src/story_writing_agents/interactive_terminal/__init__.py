@@ -79,6 +79,7 @@ from ._core import (  # noqa: F401
     transition_main_command_input,
     transition_nested_scroll,
 )
+from ._choice_menu import InteractiveChoiceMenu, MenuTheme  # noqa: F401
 from ._advisory_progress import (  # noqa: F401
     AdvisoryProgressRequest,
     active_advisory_stream_sink,

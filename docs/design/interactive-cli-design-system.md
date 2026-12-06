@@ -1,8 +1,6 @@
-# Interactive CLI design system contract
+# Archived Interactive CLI design system record
 
-For the maintained Figma target, source/node links, reference-host foundations,
-and task-scoped design work, use the [Figma workflow](figma-workflow.md).
-The current behavior reference below remains authoritative over this historical record.
+The [Story v3 Interactive CLI design system](interactive-cli-v3.md) supersedes this record. See the [v3 CLI reference](../reference/cli.md) for supported actions.
 
 > **Historical design record:** this long-form record preserves the terminal
 > behavior delivered across earlier issues, including the retired schema-v1

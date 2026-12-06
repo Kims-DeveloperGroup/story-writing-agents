@@ -2069,6 +2069,7 @@ class InteractiveExternalViewer:
         *,
         transient_only: bool = False,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
         """Run one injected view while its host owns no terminal resource."""
 
@@ -2078,7 +2079,13 @@ class InteractiveExternalViewer:
             raise TypeError("operation must be callable")
         if type(editor_keys) is not bool:
             raise TypeError("editor_keys must be a bool")
-        if editor_keys:
+        if type(pointer_events) is not bool:
+            raise TypeError("pointer_events must be a bool")
+        if pointer_events:
+            if editor_keys:
+                raise ValueError("editor key and pointer view modes are separate")
+            self._open(operation, transient_only=True, pointer_events=True)
+        elif editor_keys:
             self._open(operation, transient_only=True, editor_keys=True)
         else:
             self._open(operation, transient_only=transient_only)
@@ -2820,12 +2827,13 @@ def _plain_external_view_opener(
         *,
         transient_only: bool = False,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
         if type(transient_only) is not bool:
             raise TypeError("transient_only must be a bool")
         if not callable(operation):
             raise TypeError("operation must be callable")
-        if transient_only or editor_keys:
+        if transient_only or editor_keys or pointer_events:
             raise ExternalViewUnavailableError(
                 "external viewer requires an alternate screen"
             )
