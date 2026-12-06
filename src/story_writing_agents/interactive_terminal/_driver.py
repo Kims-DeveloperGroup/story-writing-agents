@@ -3420,8 +3420,10 @@ class RawTerminalDriver:
         event: KeyEvent,
         history: MainInputHistoryState,
         completion_provider: _CompletionProvider,
+        *,
+        allow_empty: bool = False,
     ) -> tuple[MainCommandControlState, ControlOutcome | None]:
-        """Reject blank Enter submissions only in actual main-prompt reads."""
+        """Reject blank Enter submissions unless the caller admits an empty line."""
 
         updated, outcome = self._main_transition(
             state, event, history, completion_provider,
@@ -3433,6 +3435,7 @@ class RawTerminalDriver:
             and outcome.kind is ControlOutcomeKind.COMMIT
             and outcome.text is not None
             and not outcome.text.strip()
+            and not (allow_empty and outcome.text == "")
         ):
             return MainCommandControlState(
                 alerts=(
@@ -3505,6 +3508,7 @@ class RawTerminalDriver:
         palette_renderer: _PaletteRenderer,
         *,
         initial_alerts: tuple[Notice, ...] = (),
+        allow_empty: bool = False,
     ) -> str:
         """Read one selectable semantic main command through stable seams."""
 
@@ -3516,6 +3520,7 @@ class RawTerminalDriver:
             None,
             None,
             initial_alerts,
+            allow_empty=allow_empty,
         )
 
     def read_reference_main_command_line(
@@ -3586,11 +3591,15 @@ class RawTerminalDriver:
         reference_bindings: ReferenceInputBindings | None,
         input_frame_provider: _InputFrameProvider | None,
         initial_alerts: tuple[Notice, ...],
+        *,
+        allow_empty: bool = False,
     ) -> str:
         """Implement main input with optional package-internal activation."""
 
         if not isinstance(prompt, str):
             raise TypeError("prompt must be a string")
+        if type(allow_empty) is not bool:
+            raise TypeError("allow_empty must be a bool")
         initial_state = MainCommandControlState(alerts=initial_alerts)
         for name, collaborator in (
             ("completion_provider", completion_provider),
@@ -3630,6 +3639,7 @@ class RawTerminalDriver:
                 event,
                 self._history_state,
                 completion_provider,
+                allow_empty=allow_empty,
             )
             self._input_sources.observe_buffer(_control_line_state(updated).buffer)
             return updated, outcome

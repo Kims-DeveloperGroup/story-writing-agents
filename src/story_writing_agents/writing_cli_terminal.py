@@ -85,7 +85,9 @@ class _Terminal:
             except (StoryWritingAgentsError, OSError, ValueError):
                 return None
 
-        result = self._main.read_commands(project, session_id=session_id)
+        result = self._main.read_commands(
+            project, session_id=session_id, allow_empty=scope is not CommandScope.ARCHIVE,
+        )
         if result.kind is TerminalActionKind.INTERRUPT:
             raise KeyboardInterrupt
         return result.text if result.kind is TerminalActionKind.LINE else None
@@ -327,6 +329,8 @@ class _WritingMenu:
 
     def _dispatch(self, action: str, args: list[str], scope: CommandScope, runner: Runner) -> None:
         match action, args:
+            case "", []:
+                return
             case "/help", _:
                 for line in help_lines(scope, args):
                     self.ui.show(line)
@@ -371,7 +375,7 @@ class _WritingMenu:
                         action, args = parse_command(scope, request)
                         if action in {"exit", "/quit"} and not args:
                             return 0
-                        if not action and not args:
+                        if request == "":
                             if self._show_actions(scope, runner):
                                 return 0
                         else:
