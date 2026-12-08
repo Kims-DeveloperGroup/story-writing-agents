@@ -435,52 +435,121 @@ function createEditorFlows({
     });
   }
 
-  function edit(input) {
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-    const use = handler => {
+  function edit(input, { isCurrent, mutate, history }) {
+    function capture() {
+      return {
+        value: input.value,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        direction: input.selectionDirection
+      };
+    }
+
+    function returnToDraft(selection) {
       close();
+      if (!isCurrent()) return false;
       input.focus();
-      input.setSelectionRange(start, end);
-      handler();
-    };
-    function replace(value, first, last) {
-      input.setSelectionRange(first, last);
-      const command = value ? "insertText" : "delete";
-      if (!document.execCommand(command, false, value)) {
-        input.setRangeText(value, first, last, "end");
-        input.dispatchEvent(new Event("input"));
+      if (selection?.value === input.value) {
+        input.setSelectionRange(selection.start, selection.end, selection.direction);
       }
+      return true;
+    }
+
+    function applySelection(selection, kind) {
+      close();
+      const undo = mutate(selection, kind);
+      if (!undo) return;
+      const indent = kind === "indent";
+      const dirty = isDirty() || !getDocument()?.sha256;
+      const badge = node("p", dirty ? "Unsaved edits" : "Saved", "writing-status");
+      badge.dataset.state = dirty ? "dirty" : "saved";
+      show({
+        title: indent ? "Draft indent applied" : "Selection removed",
+        description: indent ? "Selected Markdown moved one indentation level." :
+          "The selected passage was removed from the draft.",
+        view: "edit-receipt",
+        fields: [badge],
+        controls: [
+          ["Undo", () => { close(); undo(); }],
+          ["Return to draft", () => returnToDraft(), "primary"]
+        ],
+        cancel: () => returnToDraft()
+      });
+    }
+
+    function showSelection(selection) {
+      if (!isCurrent() || selection.end <= selection.start || input.value !== selection.value) return;
+      const passage = selection.value.slice(selection.start, selection.end);
+      const excerpt = node("div", passage, "editor-selection-passage");
+      excerpt.tabIndex = 0;
+      excerpt.setAttribute("role", "region");
+      excerpt.setAttribute("aria-label", "Selected passage");
+      show({
+        title: "Text selected",
+        view: "edit-selection",
+        description: "Selected text can be indented or removed from the draft.",
+        fields: [excerpt],
+        controls: [
+          ["Cancel", () => returnToDraft(selection)],
+          ["Indent selection", () => applySelection(selection, "indent")],
+          ["Delete selected text", () => applySelection(selection, "delete"), "danger"]
+        ],
+        cancel: () => returnToDraft(selection)
+      });
+    }
+
+    const selection = capture();
+    const emptySelection = selection.start === selection.end;
+    const menu = node("div", undefined, "editor-choice-list");
+    for (const [label, run, disabled] of [
+      ["Undo", () => { if (returnToDraft(selection)) history(true); }],
+      ["Redo", () => { if (returnToDraft(selection)) history(false); }],
+      ["Select all", () => {
+        if (!isCurrent()) return;
+        input.setSelectionRange(0, input.value.length);
+        showSelection(capture());
+      }, !selection.value],
+      ["Indent selection", () => applySelection(selection, "indent"), emptySelection],
+      ["Delete selected text", () => showSelection(selection), emptySelection]
+    ]) {
+      const action = button(label, () => invoke(run), "quiet rail-row");
+      action.disabled = Boolean(disabled);
+      menu.append(action);
     }
     show({
       title: "Edit manuscript",
       view: "edit",
       description: "Editing commands apply to the active text buffer.",
-      fields: [choices([
-        ["Undo", () => use(() => document.execCommand("undo"))],
-        ["Redo", () => use(() => document.execCommand("redo"))],
-        ["Select all", () => use(() => input.select())],
-        ["Indent selection", () => use(() => {
-          const offset = input.value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-          const selected = input.value.slice(offset, end);
-          replace("  " + selected.replaceAll("\n", "\n  "), offset, end);
-        })],
-        ["Delete selected text", () => use(() => { if (end > start) replace("", start, end); })]
-      ], "quiet rail-row")],
-      controls: [["Close", close]]
+      fields: [menu],
+      controls: [["Close", () => returnToDraft(selection)]],
+      cancel: () => returnToDraft(selection)
     });
   }
 
   async function specialists() {
     const inventory = await request("editor-references");
+    const list = node("div", undefined, "specialist-choice-list");
+    const labels = {
+      plot_architect: "Plot Architect",
+      character_custodian: "Character Custodian",
+      execution_specialist: "Execution Specialist"
+    };
+    for (const agent of inventory.specialists) {
+      const label = labels[agent.id] || agent.label;
+      const row = button(label, () => {
+        specialist = { id: agent.id, label };
+        element("editor-specialist").firstElementChild.textContent = specialist.label;
+        close();
+      }, "quiet rail-row");
+      row.setAttribute("aria-current", agent.id === specialist.id ? "true" : "false");
+      list.append(row);
+    }
     show({
       title: "Select a specialist",
       view: "specialist",
-      fields: [choices(inventory.specialists.map(agent => [agent.label, () => {
-        specialist = agent;
-        element("editor-specialist").firstElementChild.textContent = agent.label;
-        close();
-      }]))]
+      description: "One specialist receives each Ask or Review request.",
+      fields: [list],
+      controls: [["Cancel", close]]
     });
   }
 
@@ -512,7 +581,15 @@ function createEditorFlows({
     });
     function updateReferences() {
       const count = checked().length;
-      element("editor-dialog-title").textContent = "Choose saved references · " + (count ? count + " selected" : "none");
+      const title = count === 1 ? "Choose saved references" :
+        "Choose saved references · " + (count ? count + " selected" : "none");
+      element("editor-dialog-title").textContent = title;
+      const detail = [
+        "Select at least one file or continue with the document alone.",
+        "Choose whole saved files to send with a question or review.",
+        "The next request includes these saved files."
+      ][Math.min(count, 2)];
+      element("editor-dialog-description").textContent = detail;
       apply.textContent = !count ? "Use no references" : count === 1 ? "Use 1 reference" : "Use " + count + " references";
     }
     list.addEventListener("change", updateReferences);

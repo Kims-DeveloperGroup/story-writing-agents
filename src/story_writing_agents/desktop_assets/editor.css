@@ -159,10 +159,12 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 #editor-dialog[data-view="document-selector"] { --dialog-width: 538px; --dialog-height: 454px; }
 #editor-dialog[data-view="warning-open"] { --dialog-width: 608px; --dialog-height: 395px; }
 #editor-dialog[data-view="warning-explanation"] { --dialog-width: 608px; --dialog-height: 349px; }
-#editor-dialog[data-view="specialist"] { --dialog-width: 566px; --dialog-height: 307px; }
+#editor-dialog[data-view="specialist"] { --dialog-width: 566px; --dialog-height: 307px; padding-top: 22px; padding-bottom: 18px; }
 #editor-dialog[data-view="progress"] { --dialog-width: 568px; --dialog-height: 248px; }
 #editor-dialog[data-view="file"] { --dialog-width: 552px; --dialog-height: 394px; }
-#editor-dialog[data-view="edit"] { --dialog-width: 560px; --dialog-height: 408px; }
+#editor-dialog[data-view="edit"] { --dialog-width: 560px; --dialog-height: 408px; padding-top: 22px; padding-bottom: 19px; }
+#editor-dialog[data-view="edit-selection"] { --dialog-width: 530px; --dialog-height: 292px; padding-top: 22px; padding-bottom: 21px; }
+#editor-dialog[data-view="edit-receipt"] { --dialog-width: 550px; --dialog-height: 253px; padding-top: 22px; padding-bottom: 22px; }
 #editor-dialog[data-view="new"] { --dialog-width: 594px; --dialog-height: 355px; }
 #editor-dialog[data-view="rename"] { --dialog-width: 606px; --dialog-height: 366px; }
 #editor-dialog[data-view="delete"] { --dialog-width: 604px; --dialog-height: 308px; }
@@ -407,6 +409,39 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 #editor-dialog:is([data-view="file"], [data-view="edit"]) .dialog-actions { justify-content: flex-start; }
 #editor-dialog:is([data-view="file"], [data-view="edit"]) .editor-choice-list { gap: 6px; }
 #editor-dialog[data-view="document-selector"] .dialog-actions { justify-content: flex-start; }
+
+#editor-dialog[data-view="documents"] .document-dialog-rows { gap: 0; }
+#editor-dialog[data-view="documents"] #editor-dialog-content { gap: 8px; }
+#editor-dialog[data-view="documents"] .dialog-actions { padding-top: 12px; }
+
+.specialist-choice-list { display: grid; gap: 2px; }
+.specialist-choice-list .rail-row[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
+#editor-dialog[data-view="specialist"] #editor-dialog-content { margin-top: 22px; }
+#editor-dialog[data-view="specialist"] .dialog-actions { justify-content: flex-start; padding-top: 15px; }
+#editor-dialog[data-view="specialist"] .dialog-actions button { min-width: 93px; }
+
+#editor-dialog[data-view="edit"] #editor-dialog-content { margin-top: 25px; }
+#editor-dialog[data-view="edit"] .editor-choice-list { gap: 5px; }
+#editor-dialog[data-view="edit"] .dialog-actions { padding-top: 16px; }
+#editor-dialog:is([data-view="edit"], [data-view="edit-receipt"]) .dialog-actions button:first-child { min-width: 87px; }
+#editor-dialog[data-view="edit-selection"] #editor-dialog-content { margin-top: 27px; }
+.editor-selection-passage {
+  height: 72px;
+  padding: 19px 14px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  font: 400 19px / 33px Literata, "Apple SD Gothic Neo", Georgia, serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#editor-dialog[data-view="edit-selection"] .dialog-actions button:first-child { min-width: 82px; margin-right: auto; }
+#editor-dialog[data-view="edit-selection"] .dialog-actions button:nth-child(2) { min-width: 145px; }
+#editor-dialog[data-view="edit-selection"] .dialog-actions button:last-child { min-width: 200px; }
+#editor-dialog[data-view="edit-receipt"] #editor-dialog-content { margin-top: 32px; }
+#editor-dialog[data-view="edit-receipt"] .writing-status { margin: 0; justify-self: start; }
+#editor-dialog[data-view="edit-receipt"] .dialog-actions { justify-content: space-between; }
+#editor-dialog[data-view="edit-receipt"] .dialog-actions button:last-child { min-width: 153px; }
 .editor-new-file-inputs { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; }
 .leave-status { background: var(--warning-soft); color: var(--warning); }
 .advice-response { margin: 0 0 18px; padding: 0; border: 0; background: transparent; color: var(--ink); }
@@ -462,4 +497,11 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
 #writing-editor[data-layout="wide"] #editor-advice-show { margin-left: auto; }
 #writing-editor[data-layout="wide"] #editor-file { margin-left: 4px; }
+@media (min-width: 1121px) {
+  #writing-editor[data-layout="wide"] .editor-toolbar { padding-right: 27px; }
+  #writing-editor[data-layout="wide"] #editor-edit { display: none; }
+  #writing-editor[data-layout="wide"] #editor-advice-show { width: 134px; }
+  #writing-editor[data-layout="wide"] #editor-file { width: 100px; margin-left: 6px; }
+  #writing-editor[data-layout="wide"] #editor-save { width: 84px; margin-left: 6px; }
+}
 #editor-dialog[data-view="rename"] .dialog-actions { justify-content: space-between; }
