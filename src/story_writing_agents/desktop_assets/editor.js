@@ -12,54 +12,459 @@ function normalizeLineEndings(text) {
 }
 
 function rawOffset(raw, offset) {
-  let length = 0;
-  let index = 0;
-  while (length < offset) {
-    index += raw.startsWith("\r\n", index) ? 2 : 1;
-    length++;
+  for (let pair = raw.indexOf("\r\n"); pair !== -1 && pair < offset; pair = raw.indexOf("\r\n", pair + 2)) {
+    offset++;
   }
-  return index;
+  return offset;
+}
+
+function changedText(before, after) {
+  const shared = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shared && before[start] === after[start]) start++;
+  let tail = 0;
+  while (tail < shared - start && before[before.length - tail - 1] === after[after.length - tail - 1]) tail++;
+  return { start, end: before.length - tail, inserted: after.slice(start, after.length - tail) };
+}
+
+function replaceRawText(raw, start, end, inserted) {
+  const prefix = raw.slice(0, rawOffset(raw, start));
+  const suffix = raw.slice(rawOffset(raw, end));
+  const ending = raw.match(/\r\n|\r|\n/)?.[0] || "\n";
+  let replacement = normalizeLineEndings(inserted).replaceAll("\n", ending);
+  // A newly inserted line break must remain separate from neighboring raw breaks.
+  if (prefix.endsWith("\r") && replacement.startsWith("\n")) replacement = "\r" + replacement;
+  if (replacement.endsWith("\r") && suffix.startsWith("\n")) replacement += "\n";
+  const head = prefix + replacement;
+  return { raw: head + suffix, caret: normalizeLineEndings(head).length };
 }
 
 function preserveLineEndings(raw, edited) {
   const normalized = normalizeLineEndings(raw);
   if (normalized === edited) return raw;
-  const shared = Math.min(normalized.length, edited.length);
-  let leading = 0;
-  while (leading < shared && normalized[leading] === edited[leading]) leading++;
-  let trailing = 0;
-  while (trailing < shared - leading &&
-         normalized[normalized.length - trailing - 1] === edited[edited.length - trailing - 1]) trailing++;
+  const { start, end, inserted } = changedText(normalized, edited);
+  return replaceRawText(raw, start, end, inserted).raw;
+}
 
-  const start = rawOffset(raw, leading);
-  const end = rawOffset(raw, normalized.length - trailing);
-  const ending = raw.match(/\r\n|\n|\r/)?.[0] || "\n";
-  return raw.slice(0, start) + edited.slice(leading, edited.length - trailing).replaceAll("\n", ending) + raw.slice(end);
+function createDraftEditor(paper, plain, { changed, compositionChanged }) {
+  const paragraphLimit = 8192;
+  const historyLimit = 128;
+  const historyTextLimit = 16 * 1024 * 1024;
+  const history = [];
+  let position = 0;
+  let raw = "";
+  let value = "";
+  let control = paper || plain;
+  let visible = false;
+  let selection = [0, 0];
+  let beforeInput;
+  let composition;
+  let compositionTimer;
+  let historyTimer;
+
+  const inPaper = node => node && (node === paper || paper?.contains(node));
+  const canEdit = field => visible && field === control && !field.readOnly;
+  const selectionFor = (anchor, focus) => ({
+    start: Math.min(anchor, focus), end: Math.max(anchor, focus),
+    direction: anchor > focus ? "backward" : anchor === focus ? "none" : "forward"
+  });
+
+  function paperOffset(node, offset) {
+    let index = 0;
+    if (node === paper) {
+      for (const row of paper.childNodes) {
+        if (offset-- <= 0) break;
+        index += row.textContent.length + 1;
+      }
+      return index;
+    }
+    let row = node;
+    while (row.parentNode !== paper) row = row.parentNode;
+    for (let previous = row.previousSibling; previous; previous = previous.previousSibling) {
+      index += previous.textContent.length + 1;
+    }
+    const prefix = document.createRange();
+    prefix.selectNodeContents(row);
+    prefix.setEnd(node, offset);
+    return index + prefix.toString().length;
+  }
+
+  function readSelection(leavingPaper = false) {
+    if (control === plain) {
+      const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = plain;
+      selection = direction === "backward" ? [end, start] : [start, end];
+    } else if (leavingPaper || document.activeElement === paper) {
+      const current = window.getSelection();
+      if (inPaper(current.anchorNode) && inPaper(current.focusNode)) {
+        selection = [
+          paperOffset(current.anchorNode, current.anchorOffset),
+          paperOffset(current.focusNode, current.focusOffset)
+        ];
+      }
+    }
+    return selection;
+  }
+
+  function paperPoint(offset) {
+    let tail = paper;
+    for (const row of paper.children) {
+      tail = row;
+      const length = row.textContent.length;
+      if (offset <= length) return [length ? row.firstChild : row, offset];
+      offset -= length + 1;
+    }
+    return tail.textContent.length ? [tail.firstChild, tail.textContent.length] : [tail, 0];
+  }
+
+  function applySelection(anchor, focus) {
+    selection = [anchor, focus].map(offset => Math.min(Math.max(offset, 0), value.length));
+    if (control === plain) {
+      const { start, end, direction } = selectionFor(...selection);
+      plain.setSelectionRange(start, end, direction);
+    } else if (visible && document.activeElement === paper) {
+      window.getSelection().setBaseAndExtent(...paperPoint(selection[0]), ...paperPoint(selection[1]));
+    }
+  }
+
+  function setVisibility(show) {
+    visible = show;
+    if (paper) paper.hidden = !show || control !== paper;
+    plain.hidden = !show || control !== plain;
+  }
+
+  function needsPlainText(next) {
+    if (!paper) return true;
+    let end = -1;
+    for (let row = 1; row <= paragraphLimit; row++) {
+      end = next.indexOf("\n", end + 1);
+      if (end === -1) return false;
+    }
+    return true;
+  }
+
+  function isParagraph(node) {
+    if (node?.nodeName !== "DIV" || node.childNodes.length !== 1) return false;
+    const child = node.firstChild;
+    return child.nodeName === "BR" || (child.nodeType === Node.TEXT_NODE && !child.data.includes("\n"));
+  }
+
+  function writeParagraphs(lines) {
+    const rows = [...paper.childNodes];
+    const matches = (row, line) => isParagraph(row) && row.textContent === line;
+    let first = 0;
+    while (first < rows.length && first < lines.length && matches(rows[first], lines[first])) first++;
+    let oldEnd = rows.length;
+    let newEnd = lines.length;
+    while (oldEnd > first && newEnd > first && matches(rows[oldEnd - 1], lines[newEnd - 1])) {
+      oldEnd--;
+      newEnd--;
+    }
+    if (oldEnd === first && newEnd === first) return;
+    const added = document.createDocumentFragment();
+    for (let row = first; row < newEnd; row++) {
+      const paragraph = document.createElement("div");
+      paragraph.append(lines[row] ? document.createTextNode(lines[row]) : document.createElement("br"));
+      added.append(paragraph);
+    }
+    for (let row = first; row < oldEnd; row++) rows[row].remove();
+    paper.insertBefore(added, rows[oldEnd] || null);
+  }
+
+  function project(targetSelection) {
+    const focused = document.activeElement === control;
+    control = needsPlainText(value) ? plain : paper;
+    if (control === plain) {
+      paper?.replaceChildren();
+      if (plain.value !== value) plain.value = value;
+    } else {
+      plain.value = "";
+      writeParagraphs(value.split("\n"));
+    }
+    setVisibility(visible);
+    if (focused && visible) control.focus({ preventScroll: true });
+    applySelection(...targetSelection);
+  }
+
+  function offsetSelection() {
+    const [anchor, focus] = readSelection().map(offset => Math.min(offset, value.length));
+    return { ...selectionFor(anchor, focus), value };
+  }
+
+  function removeOldHistory() {
+    let units = history.reduce((size, item) => size + item.removed.length + item.inserted.length, 0);
+    while (history.length > 1 && (history.length > historyLimit || units > historyTextLimit)) {
+      const oldest = history.shift();
+      units -= oldest.removed.length + oldest.inserted.length;
+      position--;
+    }
+  }
+
+  function record(rawNext, before, after, inputType) {
+    if (raw === rawNext) return null;
+    const range = changedText(raw, rawNext);
+    const item = { ...range, removed: raw.slice(range.start, range.end), before, after,
+      time: performance.now(), typing: inputType === "insertText" && !range.inserted.includes("\n") &&
+        !range.inserted.includes("\r") && range.end === range.start };
+    history.splice(position);
+    const previous = history.at(-1);
+    if (previous?.typing && item.typing && item.time - previous.time < 750 &&
+        previous.start + previous.inserted.length === item.start &&
+        previous.after[0] === before[0] && previous.after[1] === before[1]) {
+      previous.inserted += item.inserted;
+      previous.after = after;
+      previous.time = item.time;
+    } else {
+      history.push(item);
+      position++;
+    }
+    removeOldHistory();
+    return item;
+  }
+
+  function accept(rawNext, before, after, inputType, reconcile = true) {
+    const item = record(rawNext, before, after, inputType);
+    raw = rawNext;
+    value = normalizeLineEndings(raw);
+    if (reconcile) project(after);
+    else selection = after;
+    if (item) changed();
+    return item;
+  }
+
+  function write(rawNext, start, end = start, direction = "none") {
+    if (composition || !canEdit(control)) return null;
+    const before = readSelection();
+    const after = direction === "backward" ? [end, start] : [start, end];
+    return accept(rawNext, before, after, "explicit");
+  }
+
+  function historyMove(undo, expected) {
+    if (composition || !canEdit(control)) return false;
+    const index = undo ? position - 1 : position;
+    const item = history[index];
+    if (!item || (expected && expected !== item)) return false;
+    const [remove, insert, nextSelection] = undo ?
+      [item.inserted, item.removed, item.before] : [item.removed, item.inserted, item.after];
+    if (raw.slice(item.start, item.start + remove.length) !== remove) return false;
+    raw = raw.slice(0, item.start) + insert + raw.slice(item.start + remove.length);
+    value = normalizeLineEndings(raw);
+    position += undo ? -1 : 1;
+    item.typing = false;
+    control.focus({ preventScroll: true });
+    project(nextSelection);
+    changed();
+    return true;
+  }
+
+  function nativeHistory(undo) {
+    if (composition || historyTimer !== undefined) return;
+    const priorSelection = selection;
+    // WebKit can deliver several history callbacks for one native edit group.
+    historyTimer = setTimeout(() => {
+      historyTimer = undefined;
+      if (!composition && !historyMove(undo)) project(priorSelection);
+    });
+  }
+
+  function applyPlainEdit(start, end, inserted) {
+    const replacement = replaceRawText(raw, start, end, inserted);
+    write(replacement.raw, replacement.caret);
+  }
+
+  function eventRange(event) {
+    const [target] = event.getTargetRanges();
+    if (target && inPaper(target.startContainer) && inPaper(target.endContainer)) {
+      return [paperOffset(target.startContainer, target.startOffset), paperOffset(target.endContainer, target.endOffset)];
+    }
+    const { start, end } = offsetSelection();
+    return [start, end];
+  }
+
+  function prepareNativeInput(event) {
+    if (!canEdit(event.currentTarget)) return;
+    const type = event.inputType;
+    beforeInput = undefined;
+    if (type === "historyUndo" || type === "historyRedo") {
+      if (event.cancelable) event.preventDefault();
+      nativeHistory(type === "historyUndo");
+      return;
+    }
+    const [start, end] = eventRange(event);
+    if (composition) {
+      composition.range ??= [start, end];
+      return;
+    }
+    if (event.isComposing) return;
+    const newLine = type === "insertParagraph" || type === "insertLineBreak";
+    const structural = value.slice(start, end).includes("\n");
+    const inserted = newLine ? "\n" : type.startsWith("delete") ? "" : event.data;
+    if (event.cancelable && typeof inserted === "string" && (newLine || structural || inserted.includes("\n"))) {
+      event.preventDefault();
+      applyPlainEdit(start, end, inserted);
+      return;
+    }
+    beforeInput = { selection: readSelection(), type, range: [start, end] };
+  }
+
+  function nativeRaw(next, range, inputType) {
+    if (next === value) return raw;
+    if (range) {
+      let [start, end] = range;
+      if (control === plain && start === end && next.length < value.length) {
+        const units = value.length - next.length;
+        if (inputType.endsWith("Backward")) start = Math.max(0, start - units);
+        if (inputType.endsWith("Forward")) end = Math.min(value.length, end + units);
+      }
+      const suffix = value.slice(end);
+      const insertionEnd = next.length - suffix.length;
+      if (insertionEnd >= start && next.startsWith(value.slice(0, start)) && next.endsWith(suffix)) {
+        return replaceRawText(raw, start, end, next.slice(start, insertionEnd)).raw;
+      }
+    }
+    return preserveLineEndings(raw, next);
+  }
+
+  function readNativeInput(before, inputType, range) {
+    const rows = control === paper ? [...paper.childNodes] : [];
+    const canonical = control === plain || (rows.length > 0 && rows.every(isParagraph));
+    const next = normalizeLineEndings(control === plain ? plain.value :
+      canonical ? rows.map(row => row.textContent).join("\n") : paper.innerText);
+    const rawNext = nativeRaw(next, range, inputType);
+    const projected = normalizeLineEndings(rawNext);
+    const target = readSelection().map(offset => Math.min(offset, projected.length));
+    const reconcile = !canonical || (control === plain) !== needsPlainText(projected) || projected !== next;
+    accept(rawNext, before, target, inputType, reconcile);
+  }
+
+  function finishComposition() {
+    if (!composition || composition.marked) return;
+    clearTimeout(compositionTimer);
+    const { selection: before, range } = composition;
+    composition = undefined;
+    readNativeInput(before, "composition", range);
+    compositionChanged(false);
+  }
+
+  for (const field of paper ? [paper, plain] : [plain]) {
+    field.addEventListener("beforeinput", prepareNativeInput);
+    field.addEventListener("input", event => {
+      if (!canEdit(field)) return;
+      if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+        nativeHistory(event.inputType === "historyUndo");
+        return;
+      }
+      if (composition || event.isComposing) {
+        if (event.inputType === "insertReplacementText" || event.inputType === "insertFromComposition") finishComposition();
+        return;
+      }
+      const prepared = beforeInput;
+      beforeInput = undefined;
+      readNativeInput(prepared?.selection || selection, prepared?.type || event.inputType || "", prepared?.range);
+    });
+    field.addEventListener("compositionstart", () => {
+      if (!canEdit(field)) return;
+      clearTimeout(compositionTimer);
+      beforeInput = undefined;
+      composition ??= { selection: readSelection() };
+      composition.marked = true;
+      compositionChanged(true);
+    });
+    field.addEventListener("compositionend", () => {
+      if (!composition) return;
+      composition.marked = false;
+      // WebKit can end and restart a marked-text update in the same task.
+      compositionTimer = setTimeout(finishComposition);
+    });
+    field.addEventListener("keydown", event => {
+      const key = event.key.toLowerCase();
+      const redo = key === "z" && event.shiftKey || key === "y" && event.ctrlKey && !event.metaKey;
+      if (key !== "z" && !redo || !event.metaKey && !event.ctrlKey || event.altKey) return;
+      if (!canEdit(field) || composition || event.isComposing) return;
+      event.preventDefault();
+      historyMove(!redo);
+    });
+    field.addEventListener("paste", event => {
+      if (!canEdit(field) || composition || !event.clipboardData?.types.includes("text/plain")) return;
+      event.preventDefault();
+      const { start, end } = offsetSelection();
+      applyPlainEdit(start, end, event.clipboardData.getData("text/plain"));
+    });
+    for (const type of ["copy", "cut"]) {
+      field.addEventListener(type, event => {
+        if ((type === "cut" && !canEdit(field)) || composition || !event.clipboardData) return;
+        const { start, end } = offsetSelection();
+        if (start === end) return;
+        event.clipboardData.setData("text/plain", value.slice(start, end));
+        event.preventDefault();
+        if (type === "cut") applyPlainEdit(start, end, "");
+      });
+    }
+  }
+  document.addEventListener("selectionchange", () => {
+    if (visible) readSelection();
+  });
+  paper?.addEventListener("focusout", () => readSelection(true));
+
+  return {
+    get raw() { return raw; },
+    get value() { return value; },
+    get selectionStart() { return offsetSelection().start; },
+    get selectionEnd() { return offsetSelection().end; },
+    get selectionDirection() { return offsetSelection().direction; },
+    setSelectionRange(start, end, direction) {
+      applySelection(...(direction === "backward" ? [end, start] : [start, end]));
+    },
+    focus() {
+      const current = readSelection();
+      control.focus();
+      applySelection(...current);
+    },
+    load(next, reset = false) {
+      if (!reset && next === raw) return;
+      clearTimeout(compositionTimer);
+      clearTimeout(historyTimer);
+      historyTimer = undefined;
+      composition = undefined;
+      beforeInput = undefined;
+      raw = next;
+      value = normalizeLineEndings(raw);
+      position = 0;
+      history.length = 0;
+      project([0, 0]);
+    },
+    setVisibility, historyMove, write
+  };
 }
 
 function createStoryEditor({ request, button, report, signIn }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const title = element("manuscript-title");
-  const body = element("manuscript-body");
+  const writer = createDraftEditor(element("manuscript-body"), element("manuscript-plain-body"), {
+    changed: changeBuffer, compositionChanged: setComposing
+  });
   const preview = element("manuscript-preview");
   const sourcePanel = element("editor-source-panel");
   const sourceText = element("editor-source-text");
+  const sourceBuffer = createDraftEditor(null, sourceText, {
+    changed: updateSource, compositionChanged: setComposing
+  });
   const sourceEdit = element("editor-source-edit");
   const compact = matchMedia("(max-width: 900px)");
   let state;
   let active;
   let source = "";
+  let writerSource = "";
   let titlePrefix = "";
   let titleEnd = "";
   let rawTitle = "";
-  let rawBody = "";
   let view = "write";
   let sourceLineCount = 1;
+  let countedSource;
+  let words = 0;
   let composing = false;
+  let deferredDocument;
   let pending = false;
-  let exactInput;
-  const editHistory = [];
   const drafts = new Map();
   const flows = createEditorFlows({
     request, button, element,
@@ -70,34 +475,22 @@ function createStoryEditor({ request, button, report, signIn }) {
     openDocument, applyDocument, save, pause, returnToSession, report
   });
 
-  function resizeBody() {
-    if (body.hidden || !active || composing) return;
-    body.style.height = "";
-    body.style.height = body.scrollHeight + "px";
-  }
-
-  function rawInput(control, previous, event) {
-    if (exactInput?.control === control && control.value === exactInput.value) return exactInput.raw;
-    if (event?.inputType === "historyUndo" || event?.inputType === "historyRedo") {
-      for (let i = editHistory.length - 1; i >= 0; i--) {
-        const { control: edited, before, after, undone } = editHistory[i];
-        if (edited !== control) continue;
-        const snapshot = undone ? before : after;
-        if (snapshot.value === control.value) return snapshot.raw;
-      }
-    } else if (event?.target === control) {
-      discardEditRedo(control);
-    }
-    return preserveLineEndings(previous, control.value);
-  }
-
-  function changeBuffer(event) {
+  function changeBuffer() {
     rawTitle = title.value;
-    rawBody = rawInput(body, rawBody, event);
-    source = titlePrefix ? titlePrefix + rawTitle + titleEnd + rawBody : rawBody;
+    source = titlePrefix ? titlePrefix + rawTitle + titleEnd + writer.raw : writer.raw;
+    writerSource = source;
     rememberDraft();
-    resizeBody();
     renderStatus();
+  }
+
+  function setComposing(next) {
+    composing = next;
+    renderStatus();
+    if (!composing && deferredDocument) {
+      const { document, focus } = deferredDocument;
+      deferredDocument = undefined;
+      applyDocument(document, focus);
+    }
   }
 
   function lineNumbers() {
@@ -162,22 +555,28 @@ function createStoryEditor({ request, button, report, signIn }) {
       element(id).disabled = !active;
     }
     const path = active?.path || "";
-    const words = (rawTitle + " " + rawBody).trim().split(/\s+/u).filter(Boolean).length;
+    if (countedSource !== source) {
+      countedSource = source;
+      const text = source.replace(/^#[ \t]+(?=[^\r\n]*[\r\n])/, "");
+      const token = /\S+/gu;
+      words = 0;
+      while (token.exec(text)) words++;
+    }
     element("editor-location").textContent = root.dataset.layout === "focus" ? "Focus mode · " + (path.startsWith("manuscript/") ? "Manuscript" : "Core documents") : path.startsWith("manuscript/") ?
       ["Manuscript", ...path.split("/").slice(1, -1).map(formatDocumentName)].join("  /  ") :
       path ? "Core documents" : "Writing session";
     element("editor-summary").textContent = active ? words + " words  ·  UTF-8  ·  Markdown" : "";
   }
 
-  function displayWriterBuffer() {
+  function displayWriterBuffer(reset = false) {
     // Keep the Markdown marker and original line break separate from the visual title.
     const heading = /^(#[ \t]+)([^\r\n]*)([ \t]*(?:\r\n|\n|\r)(?:[ \t]*(?:\r\n|\n|\r))*)/.exec(source);
     titlePrefix = heading?.[1] || "";
     titleEnd = heading?.[3] || "";
     rawTitle = heading?.[2] || "";
-    rawBody = heading ? source.slice(heading[0].length) : source;
     title.value = rawTitle;
-    body.value = rawBody;
+    writer.load(heading ? source.slice(heading[0].length) : source, reset);
+    writerSource = source;
   }
 
   function rememberDraft() {
@@ -187,28 +586,33 @@ function createStoryEditor({ request, button, report, signIn }) {
   }
 
   function applyDocument(document, focus = false) {
-    editHistory.length = 0;
+    if (composing) {
+      deferredDocument = { document, focus };
+      return;
+    }
     const buffered = document ? drafts.get(document.path) : undefined;
     active = buffered?.document || document;
     source = buffered?.source ?? (document?.text || "");
-    displayWriterBuffer();
+    displayWriterBuffer(true);
+    sourceBuffer.load("", true);
     element("current-document-path").textContent = document?.path || "";
     element("writing-paper").hidden = !document;
     element("writer-empty").hidden = Boolean(document);
     changeView("write");
-    resizeBody();
     renderRail();
     renderStatus();
-    if (focus && document) body.focus();
+    if (focus && document) writer.focus();
   }
 
   function changeView(next) {
     if (composing) return;
     view = next;
+    if (next === "write" && writerSource !== source) displayWriterBuffer();
     preview.hidden = next !== "preview";
     element("editor-preview-label").hidden = preview.hidden;
     sourcePanel.hidden = next !== "source";
-    body.hidden = next !== "write";
+    writer.setVisibility(next === "write");
+    sourceBuffer.setVisibility(next === "source");
     title.hidden = next !== "write" || !titlePrefix;
     element("editor-preview").setAttribute("aria-pressed", String(next === "preview"));
     element("editor-source").setAttribute("aria-pressed", String(next === "source"));
@@ -217,14 +621,13 @@ function createStoryEditor({ request, button, report, signIn }) {
       sourceText.readOnly = true;
       sourceEdit.setAttribute("aria-pressed", "false");
       sourceEdit.textContent = "Edit source";
-      sourceText.value = source;
-      sourceLineCount = sourceText.value.split("\n").length;
-      lineNumbers();
+      sourceBuffer.load(source);
+      updateSourceLines();
     }
-    resizeBody();
   }
 
   async function openDocument(mode, path, citedRevision) {
+    if (composing) return;
     const local = drafts.get(path);
     if (local && !local.document.sha256) {
       applyDocument(local.document, true);
@@ -279,7 +682,6 @@ function createStoryEditor({ request, button, report, signIn }) {
     if (mode === "focus" && view !== "write") changeView("write");
     element("editor-focus").setAttribute("aria-pressed", String(mode === "focus"));
     element("editor-advice-show").hidden = !compact.matches && mode !== "wide";
-    resizeBody();
     renderStatus();
   }
 
@@ -311,115 +713,49 @@ function createStoryEditor({ request, button, report, signIn }) {
     return true;
   }
 
-  for (const control of [title, body]) {
-    control.addEventListener("input", changeBuffer);
-    control.addEventListener("compositionstart", () => { composing = true; renderStatus(); });
-    control.addEventListener("compositionend", () => { composing = false; changeBuffer(); });
-  }
+  title.addEventListener("input", changeBuffer);
+  title.addEventListener("compositionstart", () => setComposing(true));
+  title.addEventListener("compositionend", () => { changeBuffer(); setComposing(false); });
   sourceEdit.addEventListener("click", () => {
+    if (composing) return;
     sourceText.readOnly = !sourceText.readOnly;
     sourceEdit.setAttribute("aria-pressed", String(!sourceText.readOnly));
     sourceEdit.textContent = sourceText.readOnly ? "Edit source" : "Done editing";
-    if (!sourceText.readOnly) sourceText.focus();
+    if (!sourceText.readOnly) sourceBuffer.focus();
   });
-  function updateSource(event) {
-    source = rawInput(sourceText, source, event);
-    rememberDraft();
-    displayWriterBuffer();
-    sourceLineCount = sourceText.value.split("\n").length;
+  function updateSourceLines() {
+    sourceLineCount = 1;
+    for (let newline = sourceBuffer.value.indexOf("\n"); newline !== -1; newline = sourceBuffer.value.indexOf("\n", newline + 1)) {
+      sourceLineCount++;
+    }
     lineNumbers();
+  }
+
+  function updateSource() {
+    source = sourceBuffer.raw;
+    rememberDraft();
+    updateSourceLines();
     renderStatus();
   }
+
   sourceText.addEventListener("scroll", lineNumbers);
-  sourceText.addEventListener("input", updateSource);
-  sourceText.addEventListener("compositionstart", () => { composing = true; renderStatus(); });
-  sourceText.addEventListener("compositionend", () => { composing = false; updateSource(); });
   compact.addEventListener("change", () => { if (!root.hidden) setLayout(root.dataset.layout || ""); });
-  function currentRaw(control) {
-    return control === sourceText ? source : rawBody;
-  }
-
-  function withExactInput(control, snapshot, run) {
-    exactInput = { ...snapshot, control };
-    try {
-      run();
-      if (control.value === snapshot.value && currentRaw(control) !== snapshot.raw) {
-        if (control === sourceText) updateSource();
-        else changeBuffer();
-      }
-    } finally {
-      exactInput = undefined;
-    }
-  }
-
-  function discardEditRedo(control) {
-    for (let i = editHistory.length - 1; i >= 0; i--) {
-      if (editHistory[i].control === control && editHistory[i].undone) editHistory.splice(i, 1);
-    }
-  }
-
-  function applyEditHistory(mutation, undo) {
-    if (mutation.undone === undo) return false;
-    const { control, before, after } = mutation;
-    const [current, target] = undo ? [after, before] : [before, after];
-    if (control.value !== current.value || currentRaw(control) !== current.raw) return false;
-    control.focus();
-    withExactInput(control, target, () => {
-      control.setRangeText(target.value, 0, control.value.length);
-      control.setSelectionRange(target.start, target.end, target.direction);
-      control.dispatchEvent(new Event("input"));
-    });
-    mutation.undone = undo;
-    return true;
-  }
-
-  function runEditHistory(control, undo) {
-    for (let i = editHistory.length - 1; i >= 0; i--) {
-      const mutation = editHistory[i];
-      if (mutation.control === control && applyEditHistory(mutation, undo)) return true;
-    }
-    return document.execCommand(undo ? "undo" : "redo");
-  }
-
-  function editHistoryKey(event) {
-    if (!active || composing || pending || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
-    const key = event.key.toLowerCase();
-    const redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.metaKey);
-    if (key !== "z" && !redo) return;
-    const control = event.currentTarget;
-    if (control.readOnly || root.hidden ||
-        (control === sourceText ? view !== "source" : view !== "write")) return;
-    if (runEditHistory(control, !redo)) event.preventDefault();
-  }
-
-  body.addEventListener("keydown", editHistoryKey);
-  sourceText.addEventListener("keydown", editHistoryKey);
-
-  function rememberEdit(mutation) {
-    discardEditRedo(mutation.control);
-    editHistory.push(mutation);
-    let units = editHistory.reduce((total, item) => total + item.units, 0);
-    // Retain the current receipt and recent raw matches for the browser's history.
-    while (editHistory.length > 1 && (editHistory.length > 8 || units > 16 * 1024 * 1024)) {
-      units -= editHistory.shift().units;
-    }
-  }
 
   function beginEdit() {
     if (!active || composing || pending) return;
     if (view === "preview" || (view === "source" && sourceText.readOnly)) changeView("write");
-    const control = view === "source" ? sourceText : body;
+    const control = view === "source" ? sourceBuffer : writer;
     const documentVersion = active;
     const isCurrent = () => active === documentVersion && !composing && !pending &&
-      (control === sourceText ? view === "source" && !sourceText.readOnly : view === "write");
+      (control === sourceBuffer ? view === "source" && !sourceText.readOnly : view === "write");
     flows.edit(control, {
       isCurrent, mutate,
-      history: undo => runEditHistory(control, undo)
+      history: undo => control.historyMove(undo)
     });
 
     function mutate(selection, kind) {
       if (!isCurrent() || control.value !== selection.value || selection.end <= selection.start) return;
-      const before = { ...selection, raw: currentRaw(control) };
+      const before = { ...selection, raw: control.raw };
       if (normalizeLineEndings(before.raw) !== before.value) return;
       let first = selection.start;
       let last = selection.end;
@@ -434,23 +770,11 @@ function createStoryEditor({ request, button, report, signIn }) {
         : "";
       const prefix = before.raw.slice(0, start) + replacement;
       const raw = prefix + before.raw.slice(end);
-      const inserted = normalizeLineEndings(replacement);
       const caret = normalizeLineEndings(prefix).length;
-      const after = { raw, value: normalizeLineEndings(raw), start: caret, end: caret, direction: "none" };
       control.focus();
-      withExactInput(control, after, () => {
-        control.setRangeText(inserted, first, last, "end");
-        // Removing text can join a preceding CR and a following LF into one break.
-        if (control.value !== after.value) control.setRangeText(after.value, 0, control.value.length);
-        control.setSelectionRange(caret, caret);
-        control.dispatchEvent(new Event("input"));
-      });
-      const units = before.raw.length + before.value.length + after.raw.length + after.value.length;
-      const mutation = { control, before, after, units, undone: false };
-      rememberEdit(mutation);
-      return () => {
-        if (isCurrent() && editHistory.at(-1) === mutation) applyEditHistory(mutation, true);
-      };
+      control.setSelectionRange(selection.start, selection.end, selection.direction);
+      const edit = control.write(raw, caret);
+      return edit ? () => { if (isCurrent()) control.historyMove(true, edit); } : undefined;
     }
   }
 

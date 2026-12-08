@@ -77,7 +77,8 @@
           <p class="path" id="current-document-path"></p>
           <p class="writing-status" id="writing-status" role="status"></p>
           <input class="manuscript-title" id="manuscript-title" aria-label="Manuscript title" autocomplete="off" spellcheck="true" hidden>
-          <textarea class="manuscript-body" id="manuscript-body" aria-label="Manuscript body" spellcheck="true" rows="12"></textarea>
+          <div class="manuscript-body" id="manuscript-body" contenteditable="plaintext-only" role="textbox" aria-label="Manuscript body" aria-multiline="true" spellcheck="true"></div>
+          <textarea class="manuscript-body" id="manuscript-plain-body" aria-label="Manuscript body" spellcheck="true" rows="12" hidden></textarea>
           <div class="editor-source-panel" id="editor-source-panel" hidden>
             <div class="editor-source-scroll">
               <pre class="editor-source-lines" id="editor-source-lines" aria-hidden="true"></pre>
