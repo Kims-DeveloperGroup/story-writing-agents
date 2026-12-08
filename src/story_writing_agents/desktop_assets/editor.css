@@ -448,3 +448,17 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 .advice-citation { width: 100%; padding: 13px 20px; text-align: left; }
 .advice-citation span { display: block; margin-top: 6px; color: var(--muted); }
 .advice-citation[aria-pressed="true"]:not(:only-of-type) { border-color: var(--accent); }
+
+#editor-dialog[data-view="manuscript-part"] { --dialog-width: 530px; --dialog-height: 261px; }
+#editor-dialog[data-view="deleted"] { --dialog-width: 560px; --dialog-height: 264px; }
+#editor-dialog[data-view="rename-warning"] { --dialog-width: 640px; --dialog-height: 398px; }
+#editor-dialog[data-view="delete-warning"] { --dialog-width: 605px; --dialog-height: 329px; }
+#editor-dialog:is([data-view="deleted"], [data-view="rename-warning"], [data-view="delete-warning"], [data-view="commit-done"]) .dialog-actions { justify-content: space-between; }
+#editor-dialog:is([data-view="manuscript-part"], [data-view="commit-recovery"], [data-view="commit-status"]) .dialog-actions { justify-content: flex-start; }
+.warning-paths { white-space: pre-wrap; }
+.commit-outcome { padding: 12px 16px; border-radius: 12px; background: var(--success-soft); color: var(--success); }
+.commit-outcome p { margin-top: 4px; }
+.danger-outcome { background: var(--danger-soft); color: var(--danger); }
+button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
+#writing-editor[data-layout="wide"] #editor-advice-show { margin-left: auto; }
+#writing-editor[data-layout="wide"] #editor-file { margin-left: 4px; }

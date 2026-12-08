@@ -228,9 +228,9 @@ function createEditorFlows({
     });
   }
 
-  function present(result, onComplete, decision = "editor-decide", onCancel = close) {
+  function present(result, onComplete, decision = "editor-decide", onCancel = close, context) {
     if (result.status === "completed") return onComplete(result);
-    if (result.status === "awaiting_decision") return warning(result, onComplete, decision, onCancel);
+    if (result.status === "awaiting_decision") return warning(result, onComplete, decision, onCancel, context);
     if (result.status === "stale") {
       show({
         title: "Saved revision changed",
@@ -241,25 +241,25 @@ function createEditorFlows({
       return;
     }
     if (result.status === "cancelled") return onCancel();
+    if (result.status === "recovery_required" && decision === "commit-decide") return commitStatus();
     show({
-      title: result.status === "recovery_required" ? "Commit needs inspection" : "Story could not complete the action",
-      view: result.status === "recovery_required" ? "commit-recovery" : "",
+      title: result.status === "recovery_required" ? "Action needs inspection" : "Story could not complete the action",
       description: result.message || result.status,
       controls: [["Back to editor", close]]
     });
   }
 
-  async function perform(action, data, onComplete, decision, onCancel) {
-    return present(await request(action, data), onComplete, decision, onCancel);
+  async function perform(action, data, onComplete, decision, onCancel, context = { action, data }) {
+    return present(await request(action, data), onComplete, decision, onCancel, context);
   }
 
-  function warning(result, onComplete, decision, onCancel) {
+  function warning(result, onComplete, decision, onCancel, context) {
     let busy = false;
     const decide = async choice => {
       if (busy) return;
       busy = true;
       try {
-        await perform(decision, { pending_id: result.pending_id, choice }, onComplete, decision, onCancel);
+        await perform(decision, { pending_id: result.pending_id, choice }, onComplete, decision, onCancel, context);
       } finally {
         busy = false;
       }
@@ -285,17 +285,25 @@ function createEditorFlows({
         controls: [["Back", display]],
         cancel: display
       })]);
-      controls.push([decision === "commit-decide" ? "Ignore once & commit" : "Ignore once", () => decide("ignore"), "primary"]);
-      show({
-        title: decision === "commit-decide" ? "Commit warning" : "Review this warning",
-        view: decision === "commit-decide" ? "warning" : "warning-open",
-        description: decision === "commit-decide" ?
-          "Your commit confirmation applies to the preview you just reviewed." :
-          result.message || "Ignore once continues only this exact request.",
-        fields: decision === "commit-decide" ?
-          [...fields, node("p", "Ignore once continues the confirmed commit. Cancel returns to the saved changes.", "editor-dialog-description")] : fields,
-        controls, cancel: back
-      });
+      const commit = decision === "commit-decide";
+      const rename = context?.action === "editor-rename";
+      const remove = context?.action === "editor-delete";
+      const opening = context?.action === "editor-open" || context?.action === "editor-new";
+      const title = commit ? "Commit warning" : rename ? "Rename may break a link" :
+        remove ? "A saved document still links here" : opening ? "Open manuscript" : "Review this warning";
+      const view = commit ? "warning" : rename ? "rename-warning" : remove ? "delete-warning" : "warning-open";
+      const description = commit ? "Your commit confirmation applies to the preview you just reviewed." :
+        rename ? "The saved path will change if you continue." :
+        remove ? "Story found a reference to the exact file you confirmed for deletion." :
+        result.message || "Ignore once continues only this exact request.";
+      if (commit) fields.push(node("p", "Ignore once continues the confirmed commit. Cancel returns to the saved changes.", "editor-dialog-description"));
+      if (rename) {
+        fields.push(node("p", "From  " + context.data.path + "\nTo    " + context.data.new_path, "path warning-paths"));
+        fields.push(node("p", "Update the reference after renaming.", "editor-dialog-description"));
+      }
+      if (remove) fields.push(node("p", "Continuing removes the manuscript and leaves that link for you to resolve.", "editor-dialog-description"));
+      controls.push([commit ? "Ignore once & commit" : "Ignore once", () => decide("ignore"), remove ? "danger" : "primary"]);
+      show({ title, view, description, fields, controls, cancel: back });
     }
     display();
   }
@@ -305,42 +313,69 @@ function createEditorFlows({
   }
 
   function choosePart() {
-    const parts = [...new Set(getState().manuscripts.map(path => path.split("/").slice(0, -1).join("/")))];
-    const select = node("select");
-    select.append(...(parts.length ? parts : ["manuscript/part-01"]).map(part => {
-      const option = node("option", part);
-      option.value = part;
-      return option;
-    }));
-    const name = node("input");
-    function nextFilename() {
+    const paths = getState().manuscripts;
+    const parts = [...new Set(paths.map(path => path.split("/").slice(0, -1).join("/")))];
+    if (!parts.length) parts.push("manuscript/part-01");
+    const activePart = getDocument()?.path.split("/").slice(0, -1).join("/");
+    const draft = { part: parts.includes(activePart) ? activePart : parts[0], filename: "" };
+
+    function suggestFilename() {
       let number = 1;
-      const paths = new Set(getState().manuscripts);
-      const filename = () => "chapter-" + String(number).padStart(2, "0") + ".md";
-      while (paths.has(select.value + "/" + filename())) number++;
-      return filename();
+      const used = new Set(paths);
+      const next = () => "chapter-" + String(number).padStart(2, "0") + ".md";
+      while (used.has(draft.part + "/" + next())) number++;
+      return next();
     }
-    name.value = nextFilename();
-    name.maxLength = 240;
-    const row = node("div", undefined, "editor-new-file-inputs");
-    row.append(field("Part", select), field("Filename", name));
-    const fullPath = node("p", select.value + "/" + name.value, "path");
-    select.addEventListener("change", () => { name.value = nextFilename(); fullPath.textContent = select.value + "/" + name.value; });
-    name.addEventListener("input", () => { fullPath.textContent = select.value + "/" + name.value; });
-    show({
-      title: "New manuscript",
-      view: "new",
-      description: "Choose a part and enter a Markdown filename. Save creates the file.",
-      fields: [row, fullPath],
-      controls: [
-        ["Cancel", close],
-        ["Open new draft", () => perform("editor-new", { path: select.value + "/" + name.value.trim() }, result => {
-          close();
-          applyDocument(result.document, true);
-        }), "primary"]
-      ],
-      focus: name
-    });
+
+    function showForm() {
+      const part = button("", showOptions, "selector");
+      const chevron = node("span", "⌄", "chevron");
+      chevron.setAttribute("aria-hidden", "true");
+      part.append(node("span", draft.part.split("/").at(-1)), chevron);
+      part.setAttribute("aria-haspopup", "dialog");
+
+      const name = node("input");
+      name.value = draft.filename || suggestFilename();
+      name.maxLength = 240;
+      const row = node("div", undefined, "editor-new-file-inputs");
+      row.append(field("Part", part), field("Filename", name));
+      const fullPath = node("p", draft.part + "/" + name.value, "path");
+      name.addEventListener("input", () => {
+        draft.filename = name.value;
+        fullPath.textContent = draft.part + "/" + name.value;
+      });
+      show({
+        title: "New manuscript",
+        view: "new",
+        description: "Choose a part and enter a Markdown filename. Save creates the file.",
+        fields: [row, fullPath],
+        controls: [
+          ["Cancel", close],
+          ["Open new draft", () => perform("editor-new", { path: draft.part + "/" + name.value.trim() }, result => {
+            close();
+            applyDocument(result.document, true);
+          }), "primary"]
+        ],
+        focus: name
+      });
+    }
+
+    function showOptions() {
+      const options = node("div", undefined, "document-dialog-rows");
+      for (const item of parts) {
+        const choice = button(documentLabel(item, true), () => { draft.part = item; showForm(); }, "quiet rail-row");
+        choice.setAttribute("aria-current", item === draft.part ? "page" : "false");
+        options.append(choice);
+      }
+      show({
+        title: "Select manuscript part",
+        view: "manuscript-part",
+        description: "Choose the part for the new draft.",
+        fields: [options], controls: [["Cancel", showForm]], cancel: showForm
+      });
+    }
+
+    showForm();
   }
 
   function file() {
@@ -382,7 +417,16 @@ function createEditorFlows({
       description: document.path,
       controls: [["Cancel", close], ["Delete manuscript", () => perform("editor-delete", {
         path: document.path, expected_sha256: document.sha256, confirmed: true
-      }, () => { applyDocument(null); documents(); }), "primary"]]
+      }, () => {
+        applyDocument(null);
+        show({
+          title: "Manuscript deleted",
+          view: "deleted",
+          description: document.path,
+          fields: [outcomeCard("Saved change recorded", "Review the deletion alongside other local changes.")],
+          controls: [["Continue writing", documents], ["Review changes", commits, "primary"]]
+        });
+      }), "primary"]]
     });
   }
 
@@ -881,12 +925,19 @@ function createEditorFlows({
         if (busy) return;
         busy = true;
         actions[0].disabled = actions[1].disabled = true;
-        const complete = result => show({
-          title: "Local commit created",
-          view: "commit-done",
-          description: result.message,
-          controls: [["Commit status", commitStatus], ["Done", close, "primary"]]
-        });
+        const complete = async () => {
+          const { outcome } = await request("commit-status");
+          show({
+            title: "Local commit created",
+            view: "commit-done",
+            description: "The selected saved changes were committed to " + getState().session + ".",
+            fields: [
+              outcomeCard(outcome?.commit_id ? "Commit " + outcome.commit_id.slice(0, 7) : "Saved changes committed", prepared.message),
+              node("p", "Check remaining saved changes in your session.", "editor-dialog-description")
+            ],
+            controls: [["Back to writing", close], ["Commit status", commitStatus, "primary"]]
+          });
+        };
         try {
           const result = await request("commit-confirm", { preview_id: prepared.preview_id });
           setCommitOpen(false);
@@ -899,13 +950,30 @@ function createEditorFlows({
       }, "primary"]]);
   }
 
+  function outcomeCard(label, detail, danger = false) {
+    const panel = node("div", undefined, danger ? "commit-outcome danger-outcome" : "commit-outcome");
+    panel.append(node("strong", label), node("p", detail));
+    return panel;
+  }
+
   async function commitStatus() {
     const { outcome } = await request("commit-status");
+    const recovery = Boolean(outcome?.settlement_required);
+    const fields = recovery ? [
+      outcomeCard("Outcome unknown",
+        "Inspect the session branch" + (outcome.preview_id ? " and preview " + outcome.preview_id.slice(0, 7) : "") +
+        " before attempting another commit.", true),
+      node("p", "Further commits are blocked while recovery is required.", "editor-dialog-description")
+    ] : [
+      outcomeCard(outcome?.commit_id ? "Commit " + outcome.commit_id.slice(0, 7) : "No interrupted commit",
+        "The selected session is ready.")
+    ];
     show({
-      title: outcome?.settlement_required ? "Commit needs inspection" : "Commit status",
-      view: outcome?.settlement_required ? "commit-recovery" : "commit-status",
-      fields: outcome ? [output([outcome.state, outcome.commit_id, outcome.preview_id].filter(Boolean).join("\n"))] : [],
-      controls: [["Back to editor", close]]
+      title: recovery ? "Commit needs inspection" : "Commit status",
+      description: recovery ? getState().session + " · The last attempt did not report a terminal result." :
+        "Inspect the last local commit outcome for " + getState().session + ".",
+      view: recovery ? "commit-recovery" : "commit-status",
+      fields, controls: [["Close", close]]
     });
   }
 
