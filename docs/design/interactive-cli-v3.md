@@ -1,8 +1,10 @@
 # Story v3 Interactive CLI design system
 
-The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-56)
-and [terminal control library](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=147-47)
-define the active Story v3 design. The [CLI reference](../reference/cli.md) lists shipped actions.
+The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
+defines the active Story v3 design. The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135)
+and the [Workflow board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
+use the same editable screen components from the [design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
+The [CLI reference](../reference/cli.md) lists shipped actions.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
 tracks the move from typed commands to visible controls across the application.
 
@@ -30,8 +32,8 @@ carry meaning when decoration or mouse reporting is unavailable.
 
 Use terminal cell geometry for all click targets. Recompute the mapping after a
 resize, preserve a clear Escape path, and keep controls readable in narrow windows.
-The [keyboard-only frame](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-534)
-shows the Appearance selector with host colors.
+In host-color mode, `>` marks keyboard focus and `[x]` marks the current selection
+or a checked toggle.
 
 ## Cutover
 
@@ -39,8 +41,6 @@ The [command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=10
 identifies each v3 action's screen. The editor and Commit boards preserve manual Save,
 saved-revision review, selected-file diff, confirmation and one-time Ignore as distinct
 steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
-shows the sequence using sample data.
-
-The [archived design record](interactive-cli-design-system.md) and the Figma
-Archive pages remain available for earlier delivery evidence. Use the v3 design
-system and the current CLI reference for changes.
+shows the sequence using sample data. The
+[historical design record](interactive-cli-design-system.md) covers earlier
+terminal behavior.

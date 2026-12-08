@@ -19,22 +19,24 @@ Verify target IDs and affected source before updating the file.
 
 | Contract or design | Active Figma reference |
 | --- | --- |
-| [v3 CLI](../reference/cli.md), writing shell and terminal driver | [Interactive CLI · 80×24 terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-56) |
-| Action, selector, toggle, focus, disabled and status semantics | [Design System · terminal controls](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=147-47) |
-| Appearance, Light/Dark and host colors | [Light and Dark examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=129-2665) and [keyboard-only reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-534) |
+| [v3 CLI](../reference/cli.md), writing shell and terminal driver | [Interactive CLI](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135) |
+| Action, selector, toggle, focus, disabled and status semantics | [Story v3 design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129) |
+| Appearance, Light and Dark | [Editor theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=129-2665), [Light Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=96-2400), and [Dark Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=142-2665) |
 | Command replacements and design review | [Command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723) |
-| Supporting browser interaction | [Theme and workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666) |
+| Canonical visual design and interaction | [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666) |
 
-The terminal references use JetBrains Mono at a reference size and an 80×24 cell grid.
-Terminal implementations project the Light/Dark palette through supported ANSI colors.
+Interactive CLI and Workflow demonstration use the same editable screen components
+in the [final design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=205-284).
+The editor theme examples use the same editor component in both modes.
+Check the terminal projection at 100×30 and compact navigation at 38×12.
+Terminal implementations use the host font and project Light/Dark through supported ANSI colors.
 Preserve the same control and decision meaning with host colors, small terminals, and
 keyboard navigation. Cite implemented workflows from the CLI reference. The Figma
 coverage shows accepted design states and can include upcoming runtime work.
 
-The file's Archive pages preserve earlier Issue and PR links. The
-[historical CLI design record](interactive-cli-design-system.md) describes those
-earlier terminal fixtures and behavior. The v3 terminal and design-system pages
-are the targets for current work.
+The file contains the final v3 boards, design system, theme examples and approval
+references. The [historical CLI design record](interactive-cli-design-system.md)
+describes earlier terminal fixtures and behavior.
 
 ## Ownership and task context
 
