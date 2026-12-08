@@ -44,8 +44,9 @@ Keep one delivery unit on one Issue; children require at least two independent, 
 siblings under the workflow policy.
 
 A PR describes final delivered behavior, the same action before and after, actual mechanisms,
-verification, limits, and the correct Issue reference. Use `Refs #N` for partial/child work and
-`Closes #N` only for a completing `main` PR. Record numbered rounds, selected provider/actual effort, reviewed base/head, and verified
+verification, limits, and the correct Issue reference. Use `Refs #N` and record the
+delivery type and criterion evidence under the [acceptance gate](../../../../GITHUB_WORKFLOW.md#acceptance-gate).
+Record numbered rounds, selected provider/actual effort, reviewed base/head, and verified
 closure in Verification when applicable.
 
 A narrative status or evidence comment opens with its current conclusion and practical

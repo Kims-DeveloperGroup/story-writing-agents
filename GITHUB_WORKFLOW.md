@@ -155,8 +155,11 @@ Use one owner, branch, and worktree per delivery unit. Name the branch
 branch and PR links; names, comments, and `Refs` text are not substitutes.
 
 Follow [COMMIT_POLICY.md](COMMIT_POLICY.md). Draft PRs may hold incomplete work. A ready PR has
-final scope, criteria, affected verification, docs, diff review, and the correct base. Use
-`Refs #N` for partial or child work and `Closes #N` only for the completing PR to `main`.
+final scope, criteria, affected verification, docs, diff review, and the correct base. Put
+`Refs #N` for the owning Issue and `Delivery: complete` or `Delivery: partial` in
+the PR's Related Issue section. Reference parents independently and use the
+[acceptance gate](#acceptance-gate) for completion. Disable automatic Issue closure by
+merged PRs and Project status, and use non-closing references in PRs and commits.
 Every PR uses GitHub **Squash and merge** and the squash commit identifies the owning Issue.
 
 ## Asynchronous Review and CI
@@ -464,6 +467,48 @@ integration gates. Editing a report alone does not require a new check, Issue, P
 request, or review round.
 
 ## Completion and Cleanup
+
+### Acceptance gate
+
+Root owns the Issue and PR checkboxes and verifies each check against its evidence.
+Give each required Issue criterion a stable bold ID in the existing Acceptance criteria
+section, for example `- [ ] **AC-1** Description`. The PR Verification section uses the
+same IDs and records `Candidate head: FULL_SHA`. Each checked PR item needs a GitHub
+evidence link. Cite previously integrated evidence with a description beginning
+`Prior evidence:`. Apply the [design QA requirements](docs/design/figma-workflow.md#independent-design-qa-and-pr-checklist)
+when design impact is required, and record `Independent design QA: URL`.
+
+- Complete delivery requires every Issue and PR criterion checked and each linked native
+  sub-Issue completed.
+- Partial delivery requires verification of the checked items in current scope. Each
+  unchecked item identifies its remaining work with `Owner: @login Next: action`.
+  Keep the owning Issue open and its Project status `In progress`.
+
+The `Acceptance gate` status is required on `main`. The default-branch workflow
+reads current GitHub records and posts a result on the PR head. PR validation events
+and Issue edits, closures, or reopens refresh applicable statuses. When necessary,
+Root can dispatch `acceptance-gate.yml` with `pr_number`. Before a manual squash merge,
+Root rereads current records with:
+
+```bash
+node .github/scripts/acceptance-github.mjs pr OWNER/REPO PR_NUMBER
+gh pr merge PR_NUMBER --squash --match-head-commit FULL_SHA
+```
+
+Before closing, Root adds `Completion evidence: URL` under the owning Issue's Related
+work and verification plan. A leaf URL identifies the completing PR merged to `main`.
+A parent can cite its own integration evidence comment after all native children complete.
+Verify the current records with `node .github/scripts/acceptance-github.mjs issue OWNER/REPO ISSUE_NUMBER`,
+then close as completed and set Project `Done`. If a completed Issue fails the audit,
+the workflow reopens it with the remaining criteria. Project restores `In progress` on
+Issue reopen. Native Project status sync and automatic Issue-to-`Done` transitions are disabled.
+
+When introducing the check, first integrate the verified workflow in a partial delivery.
+After observing its status on GitHub, require it on `main` and verify both completion paths.
+Root records the setup and its evidence on the merged rollout PR before marking the
+bootstrap delivery complete and closing its Issue.
+
+### Integration and cleanup
 
 Before closure, classify the PR as completing or partial against every remaining acceptance
 criterion of its owning Issue and evidence integrated on the accepted base. Review closure,

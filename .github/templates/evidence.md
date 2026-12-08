@@ -43,6 +43,9 @@ visible headings and their meaning. Omit an optional details block only when it 
 
 ## Scenario results
 
+<!-- Reuse the Issue and PR criterion IDs in each result and link evidence for the
+current candidate head. Root uses these results to reconcile the acceptance checkboxes. -->
+
 | Scenario or criterion | Expected and observed result | Outcome | Evidence |
 | --- | --- | --- | --- |
 | {{Name}} | {{Expected result and actual observation; identify population, units, denominator where relevant, execution scope, and observation conditions.}} | {{Pass, fail, or not established.}} | {{Descriptive link supporting this claim.}} |

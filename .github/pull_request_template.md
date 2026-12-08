@@ -46,11 +46,17 @@ other major components and tradeoffs that matter to the reader.}}
 
 ## Verification
 
+<!-- Root records Candidate head: FULL_SHA and adds a checkbox for every required Issue
+criterion with the same bold ID. Checked items link GitHub evidence. Use
+Prior evidence: URL for an already integrated criterion and Owner: @login Next: action
+for an open partial-delivery item. See GITHUB_WORKFLOW.md#acceptance-gate. -->
+
 <!-- For design/UI implementation, Root adds and maintains a task-list item here for
 each Issue visual criterion. Include its ID, expected value, implementation reference,
 observed result, and independent designer QA evidence. Record the applicable Figma
-revision and PR head. Check only verified passes and reopen affected items when inputs
-change. For other required design work, link the applicable structural/visual evidence.
+revision and PR head. Add Independent design QA: URL. Check verified passes and reopen
+affected items when inputs change. For other required design work, link the applicable
+structural and visual evidence.
 See docs/design/figma-workflow.md. -->
 
 {{Results mapped to scenarios/criteria, with exact runtime IDs or named static checks.}}
@@ -72,4 +78,6 @@ current checks/approvals, later local verification, and closure record; or remai
 
 ## Related Issue
 
-{{Refs #N or Closes #N, as permitted by the owning Issue and PR target.}}
+Refs #{{Owning Issue number}}
+
+Delivery: {{complete or partial}}

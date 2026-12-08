@@ -56,8 +56,8 @@ Follow [COMMIT_POLICY.md](../../../COMMIT_POLICY.md) and, when applicable,
 or overwrite unrelated changes.
 
 Create a draft PR when useful and mark it ready only after its description, scope, affected
-verification, docs, diff, base, and Development/Project links are current. Use `Refs #N` for
-partial work and `Closes #N` only for a completing PR to `main`.
+verification, docs, diff, base, and Development/Project links are current. Use `Refs #N`
+and the matching `Delivery` under the [acceptance gate](../../../GITHUB_WORKFLOW.md#acceptance-gate).
 
 At ready-for-review, follow [review routing and closure](../../../GITHUB_WORKFLOW.md#asynchronous-review-and-ci):
 record the rationale, choose one provider selector, and request through the managed workflow
@@ -84,6 +84,7 @@ source identity, complete evidence, direct root review requests/manual closure, 
 numbered history. Local evidence never rewrites hosted failures or waives enforced checks and
 approvals. Unknown request outcomes remain outstanding and prevent another provider request.
 
+Use the acceptance gate before merge and verify the integrated evidence before closing the Issue.
 After merge, verify the merged SHA, review closure, current-head checks, Issue closure,
 Project `Done`, milestone disposition, Development links, and remote branch state. Before cleanup,
 record worktree/branch/HEAD/porcelain, integration, recoverability, and authority. Remove only

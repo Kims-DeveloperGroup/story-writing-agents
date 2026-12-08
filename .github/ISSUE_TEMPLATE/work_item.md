@@ -60,12 +60,16 @@ apply the delivery-unit and target rules in docs/design/figma-workflow.md. -->
 
 ## Acceptance criteria
 
+<!-- Give each required checkbox a stable bold ID and use it in PR Verification.
+Leave unmet criteria open and check only after the evidence supports completion.
+See GITHUB_WORKFLOW.md#acceptance-gate for completion evidence. -->
+
 <!-- For design/UI implementation, assign stable IDs to the affected visual criteria.
 Record component/state, accepted Figma node and revision, expected value, and comparison
 environment. Use the same IDs in the design/UI PR and Evidence. -->
 
-- [ ] {{A named scenario has the stated observable result, with a clear way to verify it.}}
-- [ ] {{A separate, relevant failure, recovery, compatibility, or preserved-boundary condition has the stated observable result. Remove this item if it adds no independent completion judgment.}}
+- [ ] **AC-1** {{A named scenario has the stated observable result, with a clear way to verify it.}}
+- [ ] **AC-2** {{A separate, relevant failure, recovery, compatibility, or preserved-boundary condition has the stated observable result. Remove this item if it adds no independent completion judgment.}}
 
 {{Add criteria for the actual delivery as needed. Common CI, review, and integration requirements remain applicable, but do not substitute them for issue-specific criteria. Use stable criterion labels when they help connect a substantial plan and its evidence.}}
 

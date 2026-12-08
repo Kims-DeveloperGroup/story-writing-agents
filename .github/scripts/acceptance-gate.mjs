@@ -1,0 +1,164 @@
+const criterionId = '[A-Z][A-Z0-9-]*[0-9]';
+const itemPattern = new RegExp('^ {0,3}[-*+] \\[([ xX])\\] \\*\\*(' + criterionId + ')\\*\\*\\s+(.+)$');
+const taskPattern = /^\s*[-*+]\s+\[[ xX]\]/;
+const closingReference = /\b(?:close[sd]?|fix(?:e[sd])?|resolv(?:e|es|ed))\s*:?\s*(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)\b/i;
+
+function markdownLines(body) {
+  let fence;
+  return (body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/).filter(line => {
+    const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
+        fence = undefined;
+      }
+      return false;
+    }
+    if (marker) {
+      fence = marker[1];
+      return false;
+    }
+    return true;
+  });
+}
+
+function section(body, title) {
+  const lines = markdownLines(body);
+  const start = lines.findIndex(line => line.trim().toLowerCase() === ('## ' + title).toLowerCase());
+  if (start < 0) return [];
+  const end = lines.findIndex((line, index) => index > start && /^##? /.test(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end);
+}
+
+function singleValue(lines, prefix) {
+  const values = lines.filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length).trim());
+  return values.length === 1 ? values[0] : undefined;
+}
+
+function criteria(lines, name, problems) {
+  const byId = new Map();
+  for (const line of lines.filter(line => taskPattern.test(line))) {
+    const match = itemPattern.exec(line);
+    if (!match) {
+      problems.push(name + ': every checkbox needs a stable bold criterion ID');
+      continue;
+    }
+    const [, state, id, description] = match;
+    if (byId.has(id)) problems.push(name + ': duplicate criterion ' + id);
+    byId.set(id, { checked: state.toLowerCase() === 'x', description });
+  }
+  if (!byId.size) problems.push(name + ': no acceptance criteria');
+  return byId;
+}
+
+function githubEvidence(line) {
+  return /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+|issues\/\d+|actions\/runs\/\d+|commit\/[a-f0-9]{7,40})(?:[\/#?][^\s)>]*)?(?=$|[\s)>])/.test(line || '');
+}
+
+export function delivery(body) {
+  const related = section(body, 'Related Issue');
+  const refs = related.map(line => /^Refs #([1-9]\d*)$/.exec(line.trim())).filter(Boolean);
+  return {
+    number: refs.length === 1 ? Number(refs[0][1]) : undefined,
+    mode: singleValue(related, 'Delivery:'),
+  };
+}
+
+export function checkPullRequest(pr, issue, commitMessages = []) {
+  const problems = [];
+  const { number, mode } = delivery(pr.body);
+  if (!number || issue?.number !== number || issue?.pull_request) {
+    return ['Related Issue: identify one owning Issue with Refs #N'];
+  }
+  if (pr.head.ref.match(/^issue-([1-9]\d*)-/)?.[1] !== String(number)) {
+    problems.push('Head branch does not identify Issue #' + number);
+  }
+  if (!['complete', 'partial'].includes(mode)) problems.push('Related Issue: use Delivery: complete or Delivery: partial');
+  if ([...markdownLines(pr.body), ...commitMessages].some(line => closingReference.test(line))) {
+    problems.push('Remove automatic Issue closing references from the PR body and commits');
+  }
+  const required = criteria(section(issue.body, 'Acceptance criteria'), 'Issue #' + number, problems);
+  const verification = section(pr.body, 'Verification');
+  const recordedHead = singleValue(verification, 'Candidate head:')?.replace(/^\x60|\x60$/g, '');
+  if (recordedHead !== pr.head.sha) problems.push('Verification: record the current candidate head ' + pr.head.sha);
+  const checklist = criteria(verification, 'PR Verification', problems);
+  const design = section(issue.body, 'Implementation summary').some(line => /^Design impact:\s*required\b/i.test(line));
+  if (design && !githubEvidence(singleValue(verification, 'Independent design QA:'))) {
+    problems.push('Verification: independent design QA evidence is missing');
+  }
+  let delivered = 0;
+  let remaining = 0;
+  for (const [id, item] of required) {
+    const result = checklist.get(id);
+    if (!result) {
+      problems.push(id + ': missing from PR Verification');
+      continue;
+    }
+    if (result.checked) {
+      if (!preexistingEvidence(result.description)) delivered += 1;
+      if (!item.checked) problems.push(id + ': Issue acceptance checkbox is open');
+      if (!githubEvidence(result.description)) problems.push(id + ': verification evidence link is missing');
+    } else {
+      remaining += 1;
+      if (mode === 'complete') problems.push(id + ': PR acceptance checkbox is open');
+      if (item.checked) problems.push(id + ': PR and Issue checkbox disagree');
+      if (mode === 'partial' && !/Owner:\s*@[\w-]+\s+Next:\s*\S/i.test(result.description)) {
+        problems.push(id + ': remaining work needs Owner: @login Next: action');
+      }
+    }
+  }
+  for (const id of checklist.keys()) {
+    if (!required.has(id)) problems.push(id + ': no matching Issue acceptance criterion');
+  }
+  if (!delivered) problems.push('PR Verification: no criteria delivered');
+  if (mode === 'partial' && !remaining) problems.push('Partial delivery needs at least one remaining criterion');
+  return problems;
+}
+
+function preexistingEvidence(description) {
+  return /^Prior evidence:\s+/.test(description) && githubEvidence(description);
+}
+
+export function managedIssue(issue) {
+  return Boolean(issue.milestone) ||
+    markdownLines(issue.body).some(line => /^## Acceptance criteria\s*$/i.test(line)) ||
+    (issue.labels || []).some(label => label.name === 'workflow:managed');
+}
+
+export function completionReference(issue, repository) {
+  const value = singleValue(section(issue.body, 'Related work and verification plan'), 'Completion evidence:');
+  const pullPrefix = 'https://github.com/' + repository + '/pull/';
+  const pull = value?.startsWith(pullPrefix) && value.slice(pullPrefix.length).match(/^([1-9]\d*)(?:#[^\s]+)?$/);
+  const issuePrefix = 'https://github.com/' + repository + '/issues/' + issue.number + '#issuecomment-';
+  const comment = value?.startsWith(issuePrefix) && value.slice(issuePrefix.length).match(/^[1-9]\d*$/);
+  return {
+    present: Boolean(pull || comment),
+    prNumber: pull ? Number(pull[1]) : undefined,
+    commentId: comment ? comment[0] : undefined,
+  };
+}
+
+export function checkCompletion(issue, children, evidence, prProblems) {
+  const problems = [];
+  const required = criteria(section(issue.body, 'Acceptance criteria'), 'Issue #' + issue.number, problems);
+  for (const [id, item] of required) {
+    if (!item.checked) problems.push(id + ': Issue acceptance checkbox is open');
+  }
+  if (!evidence.present) problems.push('Completion evidence is missing');
+  if (!children.length && !evidence.prNumber) problems.push('Completion evidence must identify the merged completing PR');
+  return [...problems, ...childProblems(children), ...prProblems];
+}
+
+export function childProblems(children) {
+  const problems = [];
+  for (const child of children) {
+    if (child.state !== 'closed' || child.state_reason !== 'completed') {
+      problems.push('Sub-Issue #' + child.number + ' is not completed');
+      continue;
+    }
+    const required = criteria(section(child.body, 'Acceptance criteria'), 'Sub-Issue #' + child.number, problems);
+    for (const [id, item] of required) {
+      if (!item.checked) problems.push('Sub-Issue #' + child.number + ' has open criterion ' + id);
+    }
+  }
+  return problems;
+}
