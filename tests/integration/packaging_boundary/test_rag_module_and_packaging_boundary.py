@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 496)
-        self.assertEqual(len(edges), 3134)
+        self.assertEqual(len(modules), 497)
+        self.assertEqual(len(edges), 3143)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -3824,15 +3824,10 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 metadata_name = next(
                     name for name in wheel_names if name.endswith(".dist-info/METADATA")
                 )
-                metadata = email.parser.BytesParser().parsebytes(
-                    archive.read(metadata_name)
-                )
+                metadata = email.parser.BytesParser().parsebytes(archive.read(metadata_name))
             with tarfile.open(story_sdist, "r:gz") as archive:
                 sdist_names = tuple(archive.getnames())
-            self.assertEqual(
-                metadata.get_all("Provides-Extra"),
-                ["rag", "viewer"],
-            )
+            self.assertEqual(metadata.get_all("Provides-Extra"), ["rag", "viewer"])
             requires = metadata.get_all("Requires-Dist") or []
             self.assertEqual(len(requires), 6)
             self.assertIn("markdown-it-py<5,>=4.2", requires)
@@ -3870,7 +3865,11 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 ),
                 requires,
             )
+            desktop_prefix = "story_writing_agents/desktop_assets/"
             group_package_paths = (
+                *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js")),
+                *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono")
+                  for suffix in (".ttf", "-OFL.txt")),
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",
             "story_writing_agents/provider_schema_patterns.py",

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Story</title>
+  <link rel="stylesheet" href="story.css">
+  <script src="story.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Story</h1><span class="view-name" id="view-name">Workspace lobby</span>
+    <nav aria-label="Story">
+      <button class="quiet" id="help">Help</button>
+      <button class="quiet" id="settings-toggle">Settings</button>
+      <button id="workspace-tools">Workspace</button>
+    </nav>
+  </header>
+  <main>
+    <aside aria-labelledby="workspace-name">
+      <div class="eyebrow workspace-label">Local workspace</div>
+      <h2 id="workspace-name"></h2>
+      <div class="workspace-details">
+        <div class="path" id="workspace-path"></div>
+        <p>Story v3 workspace</p>
+        <button id="inspect">Inspect workspace</button>
+      </div>
+    </aside>
+    <section class="sessions" aria-labelledby="screen-title">
+      <div class="session-intro">
+        <h2 id="screen-title">Writing sessions</h2>
+        <button class="primary" id="new-session">+ New session</button>
+        <p id="screen-description">Open a local session to continue writing.</p>
+      </div>
+      <div class="session-list" id="session-list"></div>
+      <div class="archive-link" id="archive-link">
+        <button id="archive">Browse v2 archive</button>
+      </div>
+    </section>
+  </main>
+  <footer><span>Local workspaces and sessions</span><span>Codex is optional for writing</span></footer>
+  <p id="app-notice" class="app-notice" role="alert" hidden></p>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <p class="settings-intro">Advice overrides apply until Story closes.</p>
+    <div class="setting setting-model">
+      <label id="model-label" class="eyebrow">Codex model</label>
+      <button class="selector" id="model" aria-labelledby="model-label model-value" aria-haspopup="dialog"><span id="model-value">Default</span><span class="chevron" aria-hidden="true">⌄</span></button>
+    </div>
+    <div class="setting setting-language">
+      <label id="language-label" class="eyebrow">Reply language</label>
+      <button class="selector" id="language" aria-labelledby="language-label language-value" aria-haspopup="dialog"><span id="language-value">Default</span><span class="chevron" aria-hidden="true">⌄</span></button>
+    </div>
+    <div class="settings-progress">
+      <button class="progress-switch quiet" id="progress" role="switch" aria-checked="true">
+        <span>Keep shell advice progress</span><span class="switch" aria-hidden="true"></span>
+      </button>
+      <p>The editor always shows progress while it waits for advice.</p>
+    </div>
+    <div class="settings-theme">
+      <span id="appearance-label">Appearance</span>
+      <div role="group" aria-labelledby="appearance-label">
+        <button data-theme-value="light" aria-pressed="true">Light</button>
+        <button data-theme-value="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+    <div class="settings-actions">
+      <button id="auth">Codex sign-in status</button>
+      <button class="primary" data-close="settings">Done</button>
+    </div>
+  </dialog>
+
+  <dialog class="action-dialog" id="prompt" aria-labelledby="prompt-title">
+    <div>
+      <h2 id="prompt-title"></h2>
+      <p id="prompt-description"></p>
+      <div id="prompt-options"></div>
+      <label id="prompt-field" hidden><span id="prompt-label"></span><input id="prompt-input" autocomplete="off"></label>
+      <p id="prompt-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button data-close="prompt">Cancel</button>
+        <button class="primary" id="prompt-submit">Continue</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
