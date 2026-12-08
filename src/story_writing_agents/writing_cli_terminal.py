@@ -110,59 +110,91 @@ class _Terminal:
         return cast(AdviceMessage, await self._progress.run(operation))
 
 
-def _apply_file_action(ui: _Terminal, session: WritingSession, runner: Runner, action: str, arguments: list[str]) -> None:
+def _apply_file_action(
+    ui: _Terminal, session: WritingSession, runner: Runner, action: str, arguments: list[str], *,
+    theme: MenuTheme | None,
+) -> None:
     count = 2 if action == "rename" else 1
     if len(arguments) != count:
         raise ValueError("Enter rename PATH NEW_PATH or delete PATH.")
     path = arguments[0]
+    if session.has_unsaved_changes(path):
+        raise ValueError("Save the manuscript before renaming or deleting it.")
     revision = session.load_document(path).sha256
     if revision is None:
         raise ValueError("Choose an existing saved manuscript.")
     if action == "delete":
-        if ui.ask(f"Delete {path}. Type delete to confirm") != "delete":
+        if theme is None:
+            confirmed = ui.ask(f"Delete {path}. Type delete to confirm") == "delete"
+        else:
+            confirmed = ui.choose(
+                "Confirm manuscript deletion",
+                (Choice("cancel", "Cancel"), Choice("delete", f"Delete {path}")),
+                theme=theme,
+            ) == "delete"
+        if not confirmed:
             return
         command = DeleteManuscript(path, revision, True)
     else:
         command = RenameManuscript(path, arguments[1], revision)
-    outcome = _submit(ui, session, runner, command)
+    outcome = _submit(ui, session, runner, command, theme=theme)
     ui.show(outcome.result.message or outcome.result.status.value.capitalize())
 
 
-def _submit(ui: _Terminal, session: WritingSession, runner: Runner, command: WritingArguments):
+def _submit(
+    ui: _Terminal, session: WritingSession, runner: Runner, command: WritingArguments, *,
+    theme: MenuTheme | None = None,
+):
     outcome = runner.run(session.submit(command, run_advice=ui.run_advice))
-    if outcome.result.pending_id is not None:
-        for warning in outcome.result.warnings:
-            location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
-            reason = warning.code.value.replace("_", " ")
-            ui.show(" · ".join(filter(None, (reason, location, warning.related_path or warning.heading))))
-        if outcome.advice:
-            ui.show(f"Lead · {outcome.advice.response_text}")
-        decision = ui.ask("Type ignore to continue, or Enter to cancel")
-        outcome = runner.run(session.decide(CommandDecision(
-            outcome.result.pending_id, DecisionChoice.IGNORE if decision == "ignore" else DecisionChoice.CANCEL,
-        )))
-    return outcome
+    pending = outcome.result.pending_id
+    if pending is None:
+        return outcome
+    lines = []
+    for warning in outcome.result.warnings:
+        location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
+        reason = warning.code.value.replace("_", " ")
+        lines.append(" · ".join(filter(None, (reason, location, warning.related_path or warning.heading))))
+    if outcome.advice:
+        lines.append(f"Lead · {outcome.advice.response_text}")
+    for line in lines:
+        ui.show(line)
+    try:
+        if theme is None:
+            ignore = ui.ask("Type ignore to continue, or Enter to cancel") == "ignore"
+        else:
+            choices = tuple(Choice(f"warning-{i}", line, enabled=False) for i, line in enumerate(lines))
+            ignore = ui.choose(
+                "Warning decision", (*choices, Choice("cancel", "Cancel"), Choice("ignore", "Ignore once")),
+                theme=theme,
+            ) == "ignore"
+    except KeyboardInterrupt:
+        runner.run(session.decide(CommandDecision(pending, DecisionChoice.CANCEL)))
+        raise
+    return runner.run(session.decide(CommandDecision(
+        pending, DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL,
+    )))
 
 
 def _writing_action(
-    ui: _Terminal, session: WritingSession, runner: Runner, action: str, args: list[str],
+    ui: _Terminal, session: WritingSession, runner: Runner, action: str, args: list[str], *,
+    theme: MenuTheme, menu: bool = False,
 ) -> None:
+    decision_theme = theme if menu else None
     match action, args:
         case "edit", _:
-            session.editor(ui.terminal, parse_writing_arguments(("open_document", *args)))
+            session.editor(ui.terminal, parse_writing_arguments(("open_document", *args)), theme=theme)
         case "new", [path]:
-            created = _submit(ui, session, runner, CreateManuscript(path))
+            created = _submit(ui, session, runner, CreateManuscript(path), theme=decision_theme)
             if created.result.status is CommandStatus.COMPLETED:
-                session.editor(ui.terminal, OpenDocument(AuthoringTarget.MANUSCRIPT, path))
+                session.editor(ui.terminal, OpenDocument(AuthoringTarget.MANUSCRIPT, path), theme=theme)
             else:
                 ui.show(created.result.message or created.result.status.value.capitalize())
         case "commit", []:
-            session.commit(ui.terminal)
+            session.commit(ui.terminal, theme=theme)
         case "rename" | "delete", _:
-            _apply_file_action(ui, session, runner, action, args)
+            _apply_file_action(ui, session, runner, action, args, theme=decision_theme)
         case _:
             ui.show("Unknown writing command. Enter /help for available commands.")
-
 
 class _WritingMenu:
     def __init__(self, root: Path, ui: _Terminal, codex_model: str | None) -> None:
@@ -285,6 +317,75 @@ class _WritingMenu:
                     self._apply_settings([])
                 return
 
+    def _choose_manuscript(self, session: WritingSession, title: str) -> str | None:
+        paths = session.manuscripts()
+        if not paths:
+            self.ui.show("No saved manuscripts. Use New manuscript to create a draft.")
+            return None
+        return self.ui.choose(title, tuple(Choice(path, path) for path in paths), theme=self._theme)
+
+    def _open_document(self, session: WritingSession) -> None:
+        selected = self.ui.choose(
+            "Writing mode",
+            tuple(Choice(mode.value, mode.name.replace("_", " ").capitalize()) for mode in AuthoringTarget),
+            theme=self._theme,
+        )
+        if selected is None:
+            return
+        mode = AuthoringTarget(selected)
+        path = None
+        if mode is AuthoringTarget.MANUSCRIPT:
+            path = self._choose_manuscript(session, "Choose manuscript")
+            if path is None:
+                return
+        session.editor(self.ui.terminal, OpenDocument(mode, path), theme=self._theme)
+
+    def _show_commit_status(self, session: WritingSession) -> None:
+        result = WritingSession.inspect_commit(self.root, session.session_id)
+        if result is None:
+            self.ui.show("No pending Commit.")
+            return
+        state = result.state.value.replace("_", " ").capitalize()
+        self.ui.show(f"Commit status · {state}")
+        self.ui.show(f"Preview · {result.preview_id}")
+        if result.commit_id is not None:
+            self.ui.show(f"Commit · {result.commit_id}")
+        if result.settlement_required:
+            self.ui.show("This Commit still requires recovery.")
+
+    def _show_writing_tools(self, session: WritingSession, runner: Runner) -> None:
+        choice = self.ui.choose(
+            "Writing tools",
+            (
+                Choice("edit", "Open document"), Choice("new", "New manuscript"),
+                Choice("rename", "Rename manuscript"), Choice("delete", "Delete manuscript"),
+                Choice("commit", "Selected Commit"), Choice("recovery", "Inspect Commit status"),
+            ),
+            theme=self._theme,
+        )
+        match choice:
+            case "edit":
+                self._open_document(session)
+            case "recovery":
+                self._show_commit_status(session)
+            case "commit":
+                session.commit(self.ui.terminal, theme=self._theme)
+            case "new":
+                path = self.ui.ask("New manuscript path")
+                if path:
+                    _writing_action(self.ui, session, runner, choice, [path], theme=self._theme, menu=True)
+            case "rename" | "delete":
+                path = self._choose_manuscript(session, f"{choice.capitalize()} manuscript")
+                if path is None:
+                    return
+                paths = [path]
+                if choice == "rename":
+                    target = self.ui.ask("New manuscript path")
+                    if not target:
+                        return
+                    paths.append(target)
+                _apply_file_action(self.ui, session, runner, choice, paths, theme=self._theme)
+
     def _show_actions(self, scope: CommandScope, runner: Runner) -> bool:
         progress = "Off" if self.ui.terminal.progress_frame_collapsed else "On"
         choices = (
@@ -293,7 +394,7 @@ class _WritingMenu:
             Choice("list", "List sessions"),
         )
         if self.session is not None:
-            choices += (Choice("pause", "Pause session"),)
+            choices += (Choice("pause", "Pause session"), Choice("writing", "Writing tools"))
         choices += (
             Choice("settings", "Settings"),
             Choice("progress", f"Progress display: {progress}"),
@@ -319,6 +420,8 @@ class _WritingMenu:
                 self._session_command([action])
             case "settings":
                 self._show_settings()
+            case "writing" if self.session is not None:
+                self._show_writing_tools(self.session, runner)
             case "progress":
                 self._dispatch("/progress", [], scope, runner)
             case "help":
@@ -350,7 +453,7 @@ class _WritingMenu:
             case "/progress", _:
                 self.ui.progress(args)
             case _, _ if self.session is not None:
-                _writing_action(self.ui, self.session, runner, action, args)
+                _writing_action(self.ui, self.session, runner, action, args, theme=self._theme)
             case "new", [name]:
                 self._attach(name, create=True)
             case _, [] if not action.startswith("/"):

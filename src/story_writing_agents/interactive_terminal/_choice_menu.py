@@ -26,6 +26,12 @@ class MenuTheme(StrEnum):
     LIGHT = "light"
     DARK = "dark"
 
+    def style(self, text: str, *, focused: bool = False) -> str:
+        """Apply the menu palette to one already sanitized line."""
+        normal, highlight = _PALETTES[self]
+        foreground = highlight if focused else normal
+        return f"\x1b[38;5;{foreground}m{text}\x1b[0m"
+
 
 _PALETTES = {
     MenuTheme.LIGHT: ("17;48;5;255", "15;48;5;25"),
@@ -65,13 +71,11 @@ def _render_menu(
     picker = viewport.picker
     painted: list[str] = []
     hit_rows: dict[int, tuple[Choice, int]] = {}
-    normal, focused = _PALETTES[theme]
 
     def add(text: str, *, focus: bool = False) -> tuple[int, bool]:
         line, cells, complete = _visible_text(text, width)
         if color_enabled and width > 0:
-            foreground = focused if focus else normal
-            line = f"\x1b[38;5;{foreground}m{line}{' ' * (width - cells)}\x1b[0m"
+            line = theme.style(line.ljust(len(line) + width - cells), focused=focus)
         painted.append(line)
         return cells, complete
 
@@ -158,10 +162,11 @@ class InteractiveChoiceMenu:
 
     def read(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None,
+        theme: MenuTheme, selected_id: str | None = None, highlighted_id: str | None = None,
     ) -> ControlOutcome:
         prompt = Prompt(title)
-        picker = Picker(prompt, choices, highlighted_id=selected_id, selected_id=selected_id)
+        focus = selected_id if highlighted_id is None else highlighted_id
+        picker = Picker(prompt, choices, highlighted_id=focus, selected_id=selected_id)
         outcome = ControlOutcome(ControlOutcomeKind.CANCEL)
 
         def visit(host: ExternalViewerHost) -> None:
@@ -172,6 +177,6 @@ class InteractiveChoiceMenu:
             self._viewer.open(visit, pointer_events=True)
         except ExternalViewUnavailableError:
             return self._fallback.read_picker(
-                prompt, choices, highlighted_id=selected_id, selected_id=selected_id,
+                prompt, choices, highlighted_id=focus, selected_id=selected_id,
             )
         return outcome

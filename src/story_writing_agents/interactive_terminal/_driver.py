@@ -364,9 +364,9 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
 
     def __init__(
         self, driver: RawTerminalDriver, capabilities: TerminalCapabilities,
-        configuration: _TerminalConfiguration,
+        configuration: _TerminalConfiguration, *, pointer_events: bool = False,
     ) -> None:
-        super().__init__(driver, capabilities, configuration, editor_keys=True)
+        super().__init__(driver, capabilities, configuration, editor_keys=True, pointer_events=pointer_events)
         self._editor_paint: _PaintSnapshot | None = None
 
     def terminal_size(self) -> tuple[int, int]:
@@ -4200,8 +4200,6 @@ class RawTerminalDriver:
             raise TypeError("editor_keys must be a bool")
         if type(pointer_events) is not bool:
             raise TypeError("pointer_events must be a bool")
-        if editor_keys and pointer_events:
-            raise ValueError("editor key and pointer view modes are separate")
         if not callable(operation):
             raise TypeError("operation must be callable")
         if self._progress_active:
@@ -4287,7 +4285,9 @@ class RawTerminalDriver:
                             _EXTERNAL_VIEW_SCREEN_ENTER + (_MOUSE_ENABLE if pointer_events else "")
                         )
                         if editor_keys:
-                            host = _RawEditorViewerHost(self, capabilities, configuration)
+                            host = _RawEditorViewerHost(
+                                self, capabilities, configuration, pointer_events=pointer_events,
+                            )
                         else:
                             host = _RawExternalViewerHost(
                                 self, capabilities, configuration, pointer_events=pointer_events,
@@ -4451,8 +4451,10 @@ class RawTerminalDriver:
             if pointer is not None:
                 phase = "M" if pointer.pressed else "m"
                 return f"pointer\t{pointer.button}\t{pointer.column}\t{pointer.row}\t{phase}"
-            if sequence == "\x1b[Z":
+            if not editor_keys and sequence == "\x1b[Z":
                 return "key\tshift_tab"
+        if editor_keys and pointer_events and sequence == "\x1b[19~":
+            return "key\tf8"
         if editor_keys and sequence in _EDITOR_VIEW_ESCAPES:
             return "key\t" + _EDITOR_VIEW_ESCAPES[sequence]
         if sequence == "\x1b[5~":

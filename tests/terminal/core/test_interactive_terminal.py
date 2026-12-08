@@ -2486,7 +2486,7 @@ class TerminalBoundaryTests(unittest.TestCase):
         }
         self.assertEqual(
             internal_dependencies,
-            {"_advisory_progress", "_choice_menu", "_core"},
+            {"_advisory_progress", "_choice_menu", "_core", "_markdown"},
         )
         self.assertNotIn("interactive_terminal", story_writing_agents.__all__)
         self.assertFalse(hasattr(story_writing_agents, "InteractiveTranscriptViewer"))

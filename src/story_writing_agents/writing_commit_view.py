@@ -8,6 +8,7 @@ from .interactive_terminal import (
     InteractivePromptInput,
     InteractiveSemanticOutput,
     InteractiveTerminal,
+    MenuTheme,
     Notice,
     Prompt,
 )
@@ -18,9 +19,11 @@ from .writing_commands import CommandDecision, CommandResult, CommandStatus, Dec
 from .writing_commit_host import WritingCommitHost
 
 
-def open_selected_commit(host: WritingCommitHost, terminal: InteractiveTerminal) -> CommandResult | None:
+def open_selected_commit(
+    host: WritingCommitHost, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None,
+) -> CommandResult | None:
     """Let the user choose and inspect saved revisions in the existing terminal."""
-    view = SelectedCommitView(terminal)
+    view = SelectedCommitView(terminal, theme=theme)
     output = InteractiveSemanticOutput(terminal)
     try:
         candidates = host.candidates()

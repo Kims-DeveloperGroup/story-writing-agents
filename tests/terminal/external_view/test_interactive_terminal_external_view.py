@@ -395,6 +395,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         terminal = InteractiveTerminal(mock.Mock(), mock.Mock())
         view = mock.Mock(spec=ExternalViewerHost)
         view.terminal_size.return_value = (38, 8)
+        view.color_enabled.return_value = False
         first, last = "Warning line 01", "Warning line 11"
         warnings = "\n".join(f"Warning line {line:02d}" for line in range(1, 12))
         steps = (
@@ -415,17 +416,38 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             event, visible, can_ignore, rows = next(route)
             frame = view.present.call_args.args[0]
             self.assertIn(visible, frame)
-            self.assertEqual("I Ignore" in frame, can_ignore)
+            self.assertEqual("I Ignore once" in frame, can_ignore)
+            self.assertEqual("[Ignore once]" in frame, can_ignore)
             view.terminal_size.return_value = (38, rows)
+            if event.startswith("["):
+                offset = frame.index(event)
+                row = frame.count("\n", 0, offset) + 1
+                column = offset - frame.rfind("\n", 0, offset)
+                return f"pointer\t0\t{column}\t{row}\tM"
             return event
 
         view.read_event.side_effect = next_event
         with mock.patch.object(
             terminal, "_external_view_open", side_effect=lambda operation, **_options: operation(view)
         ) as opener:
-            self.assertTrue(SelectedCommitView(terminal).confirm("Review warnings", warnings, "Ignore", "i"))
-        self.assertEqual(opener.call_args.kwargs, {"transient_only": True})
-        self.assertEqual(view.read_event.call_count, len(steps))
+            selected = SelectedCommitView(terminal)
+            self.assertTrue(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
+            self.assertEqual(view.read_event.call_count, len(steps))
+
+            pointer_steps = (
+                ("pointer\t0\t1\t2\tM", first, False, 12),
+                ("[Next]", first, False, 12),
+                ("[Ignore once]", last, True, 8),
+                ("pointer\t0\t1\t2\tM", "Resize", False, 12),
+                ("[Next]", first, False, 12),
+                ("[Ignore once]", last, True, 12),
+            )
+            route = iter(pointer_steps)
+            self.assertTrue(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
+            route = iter((("[Cancel]", first, False, 12),))
+            self.assertFalse(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
+            self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + 1)
+        self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})
 
         for editor_keys, expected in (
             (False, ("unknown_escape", "unknown_escape", "unknown")),
