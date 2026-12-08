@@ -345,7 +345,7 @@ class WritingEditorView:
                 continue
             label = _action_label(action, focused, can_review)
             if action is EditorAction.REVIEW and not can_review:
-                label += " · Save a revision first"
+                label = "Review · Save first"
             options.append((action.value, label))
         disabled = frozenset() if can_review else frozenset({EditorAction.REVIEW.value})
         choice = self.choose("Editor actions", options, disabled=disabled)

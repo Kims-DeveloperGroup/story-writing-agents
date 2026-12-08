@@ -403,7 +403,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             ("text\ti", "Resize", False, 12),
             ("text\ti", first, False, 12),
             ("key\tpage_down", first, False, 12),
-            ("key\tenter", last, True, 12),
+            ("text\tq", last, True, 12),
             ("text\ti", last, True, 8),
             ("text\ti", "Resize", False, 12),
             ("text\ti", first, False, 12),
@@ -454,7 +454,9 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             self.assertTrue(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
             route = iter((("[Cancel]", first, False, 12),))
             self.assertFalse(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
-            self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + len(keyboard_steps) + 1)
+            route = iter((("key\tenter", ">[Cancel]", True, 12),))
+            self.assertFalse(selected.confirm("Review warnings", first, "Ignore once", "i"))
+            self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + len(keyboard_steps) + 2)
         self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})
 
         for editor_keys, expected in (

@@ -153,7 +153,10 @@ class SelectedCommitView:
                     step = 1 if event == "key\ttab" else -1
                     focus = destinations[(current + step) % len(destinations)]
                     continue
-                event = focus if event == "key\tenter" and focus is not None else _button_event(event, hits, button_start)
+                if event == "key\tenter":
+                    event = focus or "key\tescape"
+                else:
+                    event = _button_event(event, hits, button_start)
                 if event in _CANCEL:
                     return
                 if complete and event == confirm_action[1]:
