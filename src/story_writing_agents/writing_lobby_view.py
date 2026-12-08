@@ -24,6 +24,14 @@ class LobbySession:
 class LobbySelection:
     action: str
     session_id: str | None = None
+    first: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LobbySettings:
+    model: str
+    language: str
+    progress: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,13 +51,15 @@ class _Cell:
 
 _INK = {
     MenuTheme.LIGHT: {"ink": 17, "muted": 60, "line": 146, "accent": 25, "ready": 23,
-                      "warning": 89, "focus": 231},
+                      "warning": 89, "focus": 231, "dim": 244},
     MenuTheme.DARK: {"ink": 252, "muted": 248, "line": 60, "accent": 81, "ready": 115,
-                     "warning": 222, "focus": 16},
+                     "warning": 222, "focus": 16, "dim": 242},
 }
 _SURFACE = {
-    MenuTheme.LIGHT: {"canvas": 254, "side": 255, "paper": 231, "focus": 25},
-    MenuTheme.DARK: {"canvas": 233, "side": 234, "paper": 235, "focus": 81},
+    MenuTheme.LIGHT: {"canvas": 254, "side": 255, "paper": 231, "focus": 25,
+                      "dim_canvas": 251, "dim_side": 252, "dim_paper": 253},
+    MenuTheme.DARK: {"canvas": 233, "side": 234, "paper": 235, "focus": 81,
+                     "dim_canvas": 232, "dim_side": 233, "dim_paper": 234},
 }
 
 
@@ -80,6 +90,22 @@ class _Frame:
         for cell in self._rows[row][first:last]:
             cell.surface = surface
 
+    def dim(self) -> None:
+        self.controls.clear()
+        for row in self._rows:
+            for cell in row:
+                cell.ink = "dim"
+                cell.surface = "dim_" + cell.surface
+
+    def cover(self, top: int, left: int, bottom: int, right: int) -> None:
+        for cells in self._rows[top:bottom]:
+            # Clear either half of a wide background character at the panel edge.
+            if left and cells[left].text == "":
+                cells[left - 1].text = " "
+            if right < self.width and cells[right].text == "":
+                cells[right].text = " "
+            cells[left:right] = [_Cell(surface="paper") for _ in range(left, right)]
+
     def text(self, row: int, column: int, value: str, ink: str = "ink", *, stop: int | None = None) -> None:
         if not 0 <= row < self.height or not 0 <= column < self.width:
             return
@@ -101,11 +127,12 @@ class _Frame:
             column += width
 
     def control(self, row: int, column: int, label: str, action: str, session_id: str | None = None) -> None:
-        if not 0 <= row < self.height or not 1 <= column or column + len(label) > self.width:
+        width = _cells(label)
+        if not 0 <= row < self.height or column < 1 or column + width > self.width:
             return
         self.text(row, column, label, "accent")
-        self.fill(row, column, column + len(label), "paper")
-        self.controls.append(_Control(LobbySelection(action, session_id), row, column, len(label)))
+        self.fill(row, column, column + width, "paper")
+        self.controls.append(_Control(LobbySelection(action, session_id), row, column, width))
 
     def right_controls(self, row: int, edge: int, controls: tuple[tuple[str, str], ...]) -> None:
         column = edge - sum(len(label) for label, _ in controls) - 2 * (len(controls) - 1)
@@ -267,7 +294,7 @@ def _layout(
     wide = frame.width >= 74 and frame.height >= 23
     per_page = max(1, (frame.height - 15) // 7) if wide else 1
     pages = max(1, (len(sessions) + per_page - 1) // per_page)
-    page = min(first // per_page, pages - 1)
+    page = min(max(first, 0) // per_page, pages - 1)
     start = page * per_page
     draw = _wide if wide else _compact
     draw(frame, root, sessions[start:start + per_page], page, pages, notice)
@@ -281,14 +308,13 @@ def _default_focus(selections: list[LobbySelection], *, empty: bool) -> LobbySel
 
 def run_lobby(
     terminal: InteractiveTerminal, *, root: Path, sessions: tuple[LobbySession, ...],
-    theme: MenuTheme, notice: str | None = None,
+    theme: MenuTheme, notice: str | None = None, first: int = 0,
 ) -> LobbySelection:
     """Return the exact visible selection while the terminal owns the screen and input."""
-    selected = LobbySelection("quit")
+    selected = LobbySelection("quit", first=first)
 
     def visit(host) -> None:
-        nonlocal selected
-        first = 0
+        nonlocal selected, first
         focus = None
         redraw = True
         painted_size = None
@@ -307,7 +333,7 @@ def run_lobby(
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if event == "key\tescape":
-                selected = LobbySelection("commands")
+                selected = LobbySelection("commands", first=first)
                 return
             if host.terminal_size() != painted_size:
                 redraw = True
@@ -322,7 +348,7 @@ def run_lobby(
                 choice = LobbySelection("previous" if event.endswith("up") else "next")
             if choice is not None:
                 if choice.action not in ("previous", "next"):
-                    selected = choice
+                    selected = LobbySelection(choice.action, choice.session_id, first)
                     return
                 offset = per_page if choice.action == "next" else -per_page
                 if 0 <= first + offset < len(sessions):
@@ -334,6 +360,144 @@ def run_lobby(
                 step = -1 if event in ("key\tshift_tab", "key\tup", "key\tleft") else 1
                 index = selections.index(focus) if focus in selections else (-1 if step == 1 else 0)
                 focus, redraw = selections[(index + step) % len(selections)], True
+
+    InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
+    return selected
+
+
+def _display_prefix(value: str, limit: int) -> tuple[str, int]:
+    value = sanitize_terminal_text(value).replace("\n", " ")
+    length = _cells(value)
+    if length <= limit:
+        return value, length
+    used = 0
+    for index, character in enumerate(value):
+        width = _cells(character)
+        if used + width >= limit:
+            return value[:index] + "…", used + 1
+        used += width
+    return value, used
+
+
+def _settings_selector(frame: _Frame, row: int, column: int, edge: int, value: str, action: str) -> None:
+    span = edge - column
+    if span < 5:
+        return
+    text, cells = _display_prefix(value, span - 4)
+    frame.control(row, column, "[" + text + " " * (span - cells - 3) + "▾]", action)
+
+
+def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme) -> None:
+    for label, column, option in (("Light", light, MenuTheme.LIGHT), ("Dark", dark, MenuTheme.DARK)):
+        marker = "x" if theme is option else " "
+        frame.control(row, column, f"[{marker}] {label}", option.value)
+
+
+def _settings_panel(
+    frame: _Frame, settings: LobbySettings, theme: MenuTheme, notice: str | None,
+) -> None:
+    frame.dim()
+    left = (frame.width + 1 - 52) // 2
+    top = (frame.height - 18) // 2
+    right, bottom = left + 52, top + 18
+    content, edge = left + 3, right - 3
+    frame.cover(top, left, bottom, right)
+    frame.text(top, left, "┌" + "─" * 50 + "┐", "line")
+    frame.text(bottom - 1, left, "└" + "─" * 50 + "┘", "line")
+    for row in range(top + 1, bottom - 1):
+        frame.text(row, left, "│", "line")
+        frame.text(row, right - 1, "│", "line")
+    frame.text(top + 1, content, "Settings")
+    if notice:
+        frame.text(top + 2, content, notice, "warning", stop=edge)
+    frame.text(top + 3, content, "Advice overrides apply until Story closes.", "muted")
+    frame.text(top + 5, content, "CODEX MODEL", "muted")
+    _settings_selector(frame, top + 6, content, edge, settings.model, "model")
+    frame.text(top + 8, content, "REPLY LANGUAGE", "muted")
+    _settings_selector(frame, top + 9, content, edge, settings.language, "language")
+    frame.text(top + 11, content, "─" * (edge - content), "line")
+    marker = "x" if settings.progress else " "
+    frame.control(top + 12, content, f"Keep shell advice progress     [{marker}]", "progress")
+    frame.text(top + 13, content, "The editor always shows waiting progress.", "muted")
+    frame.text(top + 14, content, "Appearance")
+    _theme_controls(frame, top + 14, right - 23, right - 11, theme)
+    frame.control(top + 16, content, "[Codex sign-in status]", "auth")
+    frame.control(top + 16, edge - 6, "[Done]", "done")
+
+
+def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, notice: str | None) -> None:
+    frame.cover(0, 0, frame.height, frame.width)
+    frame.controls.clear()
+    frame.text(0, 1, "Settings")
+    if frame.height < 12 or frame.width < 34:
+        frame.text(2, 1, "Resize window or Esc", "warning")
+        return
+    frame.text(1, 1, "Advice overrides apply until", "muted")
+    frame.text(2, 1, "Story closes.", "muted")
+    frame.text(3, 1, "CODEX MODEL", "muted")
+    _settings_selector(frame, 3, 16, frame.width - 1, settings.model, "model")
+    frame.text(4, 1, "REPLY LANGUAGE", "muted")
+    _settings_selector(frame, 4, 16, frame.width - 1, settings.language, "language")
+    marker = "x" if settings.progress else " "
+    frame.control(5, 1, f"Keep shell advice progress  [{marker}]", "progress")
+    frame.text(6, 1, "The editor always shows progress", "muted")
+    frame.text(7, 1, "while it waits for advice.", "muted")
+    frame.text(8, 1, "Appearance")
+    _theme_controls(frame, 8, 14, 26, theme)
+    frame.control(9, 1, "[Codex sign-in status]", "auth")
+    frame.control(9, frame.width - 7, "[Done]", "done")
+    if notice:
+        frame.text(10, 1, notice, "warning")
+    frame.fill(frame.height - 1, 0, frame.width, "side")
+    frame.text(frame.height - 1, 1, "Tab Focus   Enter Apply  Esc Back", "muted")
+
+
+def run_lobby_settings(
+    terminal: InteractiveTerminal, *, root: Path, sessions: tuple[LobbySession, ...],
+    settings: LobbySettings, theme: MenuTheme, notice: str | None = None,
+    focus: str | None = None, first: int = 0,
+) -> str:
+    """Show local settings and return one action to the CLI owner."""
+    selected = "done"
+
+    def visit(host) -> None:
+        nonlocal selected
+        focused = LobbySelection(focus or theme.value)
+        painted_size = None
+        redraw = True
+        while True:
+            size = host.terminal_size()
+            if redraw or size != painted_size:
+                frame, _, _ = _layout(size, root, sessions, first, None)
+                color = host.color_enabled()
+                if frame.width >= 74 and frame.height >= 23:
+                    if not color:
+                        frame.text(1, 2, "NO_COLOR · host colors in use", "muted")
+                    _settings_panel(frame, settings, theme, notice)
+                else:
+                    _settings_compact(frame, settings, theme, notice)
+                choices = [control.selection for control in frame.controls]
+                host.present(frame.paint(theme, focused, color=color))
+                painted_size, redraw = size, False
+            event = host.read_event()
+            if event in (None, "key\teof", "key\tescape"):
+                return
+            if event == "key\tinterrupt":
+                raise KeyboardInterrupt
+            if host.terminal_size() != painted_size:
+                redraw = True
+                continue
+            choice = frame.click(event)
+            if focused in choices and (event == "key\tenter" or event == "text\t "):
+                choice = focused
+            if choice is not None:
+                selected = choice.action
+                return
+            if choices and event in ("key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
+                                     "key\tleft", "key\tright"):
+                step = -1 if event in ("key\tshift_tab", "key\tup", "key\tleft") else 1
+                index = choices.index(focused) if focused in choices else (-1 if step == 1 else 0)
+                focused, redraw = choices[(index + step) % len(choices)], True
 
     InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
     return selected

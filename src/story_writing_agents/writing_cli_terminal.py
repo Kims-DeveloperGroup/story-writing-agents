@@ -51,7 +51,7 @@ from .writing_commands import (
     WritingArguments,
     parse_writing_arguments,
 )
-from .writing_lobby_view import LobbySelection, LobbySession, run_lobby
+from .writing_lobby_view import LobbySelection, LobbySession, LobbySettings, run_lobby, run_lobby_settings
 from .writing_session import WritingSession
 
 class _Terminal:
@@ -416,14 +416,15 @@ class _WritingMenu:
         )
         if selected is None or selected == self._theme.value:
             return
-        theme = MenuTheme(selected)
+        self.ui.show(self._set_appearance(MenuTheme(selected)))
+
+    def _set_appearance(self, theme: MenuTheme) -> str:
         try:
             save_appearance(self._appearance_path, theme)
         except OSError:
-            self.ui.show("Appearance unchanged: the local preference could not be saved.")
-            return
+            return "Appearance unchanged: the local preference could not be saved."
         self._theme = theme
-        self.ui.show(f"Appearance · {theme.value.title()}")
+        return f"Appearance · {theme.value.title()}"
 
     def _show_advice_settings(self) -> None:
         self._apply_settings([])
@@ -432,19 +433,57 @@ class _WritingMenu:
             (Choice("model", "Codex model"), Choice("language", "Reply language")),
             theme=self._theme,
         )
-        if choice is None:
-            return
+        if choice is not None:
+            self._show_advice_preference(choice)
+
+    def _show_advice_preference(self, field: str, *, offer_korean: bool = False) -> None:
+        choices = (Choice("default", "Use workspace default"),)
+        if offer_korean and field == "language":
+            choices += (Choice("ko", "Korean (ko)"),)
         action = self.ui.choose(
             "Advice preference",
-            (Choice("default", "Use workspace default"), Choice("override", "Enter an override")),
+            (*choices, Choice("override", "Enter an override")),
             theme=self._theme,
         )
-        if action == "default":
-            self._apply_settings([choice, "default"])
+        if action in ("default", "ko"):
+            self._apply_settings([field, action])
         elif action == "override":
-            value = self.ui.ask("Codex model" if choice == "model" else "Reply language")
+            value = self.ui.ask("Codex model" if field == "model" else "Reply language")
             if value:
-                self._apply_settings([choice, value])
+                self._apply_settings([field, value])
+
+    def _show_live_settings(self, sessions: tuple[LobbySession, ...], first: int) -> None:
+        notice = focus = None
+        while True:
+            model, language, _ = self.settings.lines(self.root, [])
+            action = run_lobby_settings(
+                self.ui.terminal, root=self.root, sessions=sessions, theme=self._theme,
+                settings=LobbySettings(
+                    model.removeprefix("Codex model · "),
+                    language.removeprefix("Reply language · "),
+                    not self.ui.terminal.progress_frame_collapsed,
+                ),
+                first=first, notice=notice, focus=focus,
+            )
+            focus, notice = action, None
+            try:
+                match action:
+                    case "done":
+                        return
+                    case "light" | "dark":
+                        if action != self._theme.value:
+                            notice = self._set_appearance(MenuTheme(action))
+                    case "progress":
+                        self.ui.terminal.toggle_progress_frame()
+                    case "model" | "language":
+                        self._show_advice_preference(action, offer_korean=True)
+                    case "auth":
+                        self._show_lobby_summary(
+                            "Codex sign-in status", tuple(codex_auth_lines(self.root)),
+                            back_label="Back to Settings",
+                        )
+            except (StoryWritingAgentsError, OSError, ValueError) as error:
+                notice = str(error)
 
     def _show_workspace_tools(self, *, lobby: bool = False) -> bool | Path:
         action = self.ui.choose(
@@ -498,14 +537,14 @@ class _WritingMenu:
             for line in lines:
                 self.ui.show(line)
 
-    def _show_lobby_summary(self, title: str, lines: tuple[str, ...]) -> None:
-        choices = (Choice("back", "Back to lobby"),) + tuple(
+    def _show_lobby_summary(self, title: str, lines: tuple[str, ...], *, back_label: str = "Back to lobby") -> None:
+        choices = (Choice("back", back_label),) + tuple(
             Choice(str(index), line, enabled=False)
             for index, line in enumerate(lines)
         )
         self.ui.choose(title, choices, theme=self._theme)
 
-    def _dispatch_lobby(self, selection: LobbySelection) -> bool | Path:
+    def _dispatch_lobby(self, selection: LobbySelection, sessions: tuple[LobbySession, ...]) -> bool | Path:
         match selection.action:
             case "quit":
                 return True
@@ -514,7 +553,7 @@ class _WritingMenu:
             case "archive":
                 return self._workspace_action("archive") or False
             case "settings":
-                self._show_settings()
+                self._show_live_settings(sessions, selection.first)
             case "inspect":
                 return self._workspace_action("inspect", lobby=True) or False
             case "help":
@@ -537,6 +576,7 @@ class _WritingMenu:
 
     def _run_lobby(self) -> bool | Path | None:
         notice = None
+        first = 0
         while self.session is None:
             try:
                 sessions = tuple(
@@ -551,7 +591,7 @@ class _WritingMenu:
                 )
                 selection = run_lobby(
                     self.ui.terminal, root=self.root, sessions=sessions,
-                    theme=self._theme, notice=notice,
+                    theme=self._theme, notice=notice, first=first,
                 )
             except ExternalViewUnavailableError:
                 return None
@@ -560,9 +600,9 @@ class _WritingMenu:
                 return None
             if selection.action == "commands":
                 return None
-            notice = None
+            first, notice = selection.first, None
             try:
-                result = self._dispatch_lobby(selection)
+                result = self._dispatch_lobby(selection, sessions)
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
                 if self.session is not None:

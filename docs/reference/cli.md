@@ -37,8 +37,11 @@ Use the arrow keys or Tab to move, Enter to select, and Escape to return to the 
 When the terminal reports mouse clicks, the menu also accepts a left click on a visible
 option. Line-only terminals keep the command interface.
 
-Choose **Settings → Appearance** in Actions to set **Light** or **Dark** for the action
-menus. Story remembers the selection in its local preferences under the user's
+Open **Settings** in the workspace lobby to choose **Light** or **Dark**, set the
+advice model and reply language, toggle shell advice progress, or check Codex sign-in.
+**Done** or Escape returns you to the same lobby page. From the command prompt,
+**Actions → Settings → Appearance** also sets the theme. Story remembers the selection
+in its local preferences under the user's
 configuration directory. A missing preference uses Light. Story also uses Light and
 shows a notice if a saved preference is invalid or unreadable. When `NO_COLOR`
 is enabled, the menu uses host colors and retains its focus and selection labels.
@@ -53,7 +56,7 @@ Choose **Actions → Workspace tools** to open a different workspace, inspect
 its local status, initialize a v3 folder, open a read-only v2 archive, or check
 Codex sign-in. **Inspect Commit status** also works for sessions that cannot
 be attached. Initialization
-asks for the exact location before writing. **Settings → Advice settings**
+asks for the exact location before writing. **Actions → Settings → Advice settings**
 opens model and reply-language controls, including the workspace defaults.
 
 | Writing workspace command | Purpose |
