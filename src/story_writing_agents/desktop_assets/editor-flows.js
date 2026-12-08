@@ -71,7 +71,16 @@ function createEditorFlows({
 
   function field(label, input) {
     const wrapper = node("label", undefined, "editor-field");
-    wrapper.append(node("span", label, "eyebrow"), input);
+    wrapper.append(node("span", label, "eyebrow"));
+    if (input.localName === "select") {
+      const selector = node("span", undefined, "editor-select");
+      const chevron = node("span", "⌄", "chevron");
+      chevron.setAttribute("aria-hidden", "true");
+      selector.append(input, chevron);
+      wrapper.append(selector);
+    } else {
+      wrapper.append(input);
+    }
     return wrapper;
   }
 
@@ -622,7 +631,8 @@ function createEditorFlows({
   function showAdvice(item, tab = "cited") {
     const sourceTab = tab === "read";
     const sources = sourceTab ? item.read_sources : item.cited_sources;
-    const first = sources?.[0];
+    let selected = sources?.[0];
+    const cards = [];
     const fields = [];
     if (item.review || sourceTab) {
       const tabs = node("div", undefined, "advice-tabs");
@@ -637,8 +647,19 @@ function createEditorFlows({
     if (!item.review && !sourceTab) fields.push(node("p", "Cited evidence", "eyebrow advice-field-label"));
     if (sources?.length) {
       for (const receipt of sources) {
-        const card = node("div", undefined, item.review || sourceTab ? "advice-evidence-card" : "path");
-        card.append(node("strong", receiptLabel(receipt)), node("p", receiptPath(receipt), "path"));
+        let card;
+        if (item.review && !sourceTab) {
+          card = button("", () => {
+            selected = receipt;
+            for (const [entry, control] of cards) control.setAttribute("aria-pressed", String(entry === receipt));
+          }, "advice-evidence-card advice-citation");
+          card.setAttribute("aria-pressed", String(selected === receipt));
+          cards.push([receipt, card]);
+          card.append(node("strong", receiptLabel(receipt)), node("span", receiptPath(receipt), "path"));
+        } else {
+          card = node("div", undefined, sourceTab ? "advice-evidence-card" : "path");
+          card.append(node("strong", receiptLabel(receipt)), node("p", receiptPath(receipt), "path"));
+        }
         fields.push(card);
       }
     } else {
@@ -646,7 +667,7 @@ function createEditorFlows({
     }
     const controls = [["Close", close]];
     if (!item.review && !sourceTab) controls.push(["Read sources", () => showAdvice(item, "read")]);
-    if (item.review && !sourceTab && first) controls.push(["Open cited file", () => openReceipt(first), "primary"]);
+    if (item.review && !sourceTab && selected) controls.push(["Open cited file", () => openReceipt(selected), "primary"]);
     show({
       title: sourceTab ? "Sources read by the specialist" : item.review ? "Advice and evidence" : "Advice response",
       description: sourceTab ? "Sources from the saved revisions used for this request." : adviceSummary(item),
@@ -909,6 +930,6 @@ function createEditorFlows({
 
   return {
     reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
-    specialists, references, ask, review, commits, help, pause: pauseSession, closeEditor, isOpen: () => dialog.open, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
+    specialists, references, ask, review, commits, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }

@@ -350,7 +350,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     F9: () => save()
   };
   window.addEventListener("keydown", event => {
-    if (root.hidden || event.isComposing || flows.isOpen()) return;
+    if (root.hidden || event.isComposing || document.querySelector("dialog[open]")) return;
     const key = event.key.toLowerCase();
     const run = event.metaKey && key === "s" ? () => save() :
       event.ctrlKey && key === "q" ? flows.closeEditor : shortcuts[event.key];
