@@ -202,7 +202,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     resizeBody();
   }
 
-  async function openDocument(mode, path) {
+  async function openDocument(mode, path, citedRevision) {
     const local = drafts.get(path);
     if (local && !local.document.sha256) {
       applyDocument(local.document, true);
@@ -212,6 +212,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     const run = () => flows.perform("editor-open", { mode, path }, result => {
       applyDocument(result.document, true);
       flows.close();
+      if (citedRevision && result.document.sha256 !== citedRevision) report("The current document differs from the cited saved revision.");
     });
     rememberDraft();
     return run();
@@ -339,10 +340,23 @@ function createStoryEditor({ request, button, report, signIn }) {
   for (const [id, run] of Object.entries(handlers)) {
     element(id).addEventListener("click", () => Promise.resolve().then(run).catch(error => report(error.message)));
   }
+  const shortcuts = {
+    F2: flows.documentSelector,
+    F3: flows.specialists,
+    F4: flows.ask,
+    F5: flows.review,
+    F6: flows.references,
+    F7: () => setLayout(root.dataset.layout === "wide" ? "" : "wide"),
+    F9: () => save()
+  };
   window.addEventListener("keydown", event => {
-    if (root.hidden || event.isComposing || event.key.toLowerCase() !== "s" || !event.metaKey) return;
+    if (root.hidden || event.isComposing || flows.isOpen()) return;
+    const key = event.key.toLowerCase();
+    const run = event.metaKey && key === "s" ? () => save() :
+      event.ctrlKey && key === "q" ? flows.closeEditor : shortcuts[event.key];
+    if (!run) return;
     event.preventDefault();
-    save().catch(error => report(error.message));
+    Promise.resolve().then(run).catch(error => report(error.message));
   });
   window.storyWindowCloseRequested = token => {
     const decide = approved => request("window-close-decision", { token, approved });

@@ -29,7 +29,8 @@ From a v3 workspace on macOS, run `story gui` to open the graphical lobby.
 Open or create a writing session and choose a manuscript or core document.
 The editor offers **Source**, **Preview**, and **Focus**. **Save** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
-window lets you keep working, save the draft, or discard it.
+window lets you keep working, save the draft, or discard it. Open **Help** in
+the editor to see the corresponding keyboard shortcuts.
 
 Choose a specialist and saved references in **Advice**. **Ask** uses your
 question and selected references. **Review saved** uses a saved revision and

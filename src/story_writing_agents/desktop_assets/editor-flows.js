@@ -551,13 +551,37 @@ function createEditorFlows({
 
   async function requestAdvice(action, data, title) {
     const session = getState().session;
-    show({ title, view: "progress", fields: [node("p", "Story is waiting for advice from " + specialist.label + ".")], controls: [["Back to editor", close]] });
+    const expert = specialist;
+    const current = getDocument();
+    const review = action === "editor-review";
+    const heading = /^#[ \t]+([^\r\n]+)/u.exec(current?.text || "")?.[1];
+    show({ title, view: "progress", fields: [node("p", "Story is waiting for advice from " + expert.label + ".")], controls: [["Back to editor", close]] });
+    const progressVersion = version;
     await perform(action, data, result => {
       if (session !== adviceSession) return;
-      if (result.advice) advice.unshift(result.advice);
-      close();
+      const showingProgress = dialog.open && version === progressVersion;
+      if (!result.advice) { if (showingProgress) close(); return; }
+      const item = {
+        ...result.advice,
+        expert: expert.label,
+        revision: data.expected_sha256,
+        title: review ? heading || documentLabel(data.path, false).replace(/^Manuscript · /, "") : data.question,
+        review
+      };
+      advice.unshift(item);
       renderAdvice();
+      if (!showingProgress) return;
+      if (review) close();
+      else showAdvice(item);
     });
+  }
+
+  function adviceSummary(item) {
+    return [
+      item.review ? "Review" : "Question",
+      item.expert,
+      item.revision ? "Saved revision " + item.revision.slice(0, 7) : null
+    ].filter(Boolean).join(" · ");
   }
 
   function renderAdvice() {
@@ -568,20 +592,67 @@ function createEditorFlows({
     }
     history.replaceChildren(...advice.map(item => {
       const panel = node("article", undefined, "advice-response");
-      panel.append(node("strong", item.purpose === "review" ? "Review and cited evidence" : "Advice response"), node("p", item.response_text));
       panel.append(
-        button("Cited evidence", () => receipts("Advice and evidence", item.cited_sources)),
-        button("Read sources", () => receipts("Sources read by the specialist", item.read_sources))
+        node("h4", item.review ? "Review · " + item.title : "Advice response"),
+        node("small", [item.expert, item.revision ? "saved rev " + item.revision.slice(0, 7) : null].filter(Boolean).join(" · ")),
+        node("p", item.response_text),
+        button(item.review ? "View advice and evidence" : "View advice response", () => showAdvice(item))
       );
       return panel;
     }));
   }
 
-  function receipts(title, records) {
-    show({ title, fields: records?.length ? records.map(item => output(
-      item.path + (item.line_range ? " · " + item.line_range.start + "–" + item.line_range.end : "") +
-      "\n" + (item.selected_sha256 || item.source_sha256 || "")
-    )) : [node("p", "No source records.") ] });
+  function receiptLabel(receipt) {
+    const label = coreDocuments.find(item => item[1] === receipt.path)?.[0] ||
+      documentLabel(receipt.path, false).replace(/^Manuscript · /, "");
+    const range = receipt.line_range ? " · Lines " + receipt.line_range.start + "–" + receipt.line_range.end : "";
+    return label + range;
+  }
+
+  function receiptPath(receipt) {
+    const sha = receipt.source_sha256 || receipt.selected_sha256;
+    return receipt.path + (sha ? " · saved rev " + sha.slice(0, 7) : "");
+  }
+
+  function openReceipt(receipt) {
+    const mode = coreDocuments.some(item => item[1] === receipt.path) ? receipt.path : "manuscript";
+    return openDocument(mode, receipt.path, receipt.source_sha256);
+  }
+
+  function showAdvice(item, tab = "cited") {
+    const sourceTab = tab === "read";
+    const sources = sourceTab ? item.read_sources : item.cited_sources;
+    const first = sources?.[0];
+    const fields = [];
+    if (item.review || sourceTab) {
+      const tabs = node("div", undefined, "advice-tabs");
+      const cited = button("Cited evidence", () => showAdvice(item), sourceTab ? "quiet" : "");
+      const read = button("Read sources", () => showAdvice(item, "read"), sourceTab ? "" : "quiet");
+      cited.setAttribute("aria-pressed", String(!sourceTab));
+      read.setAttribute("aria-pressed", String(sourceTab));
+      tabs.append(cited, read);
+      fields.push(tabs);
+    }
+    if (!sourceTab) fields.push(node("p", item.response_text, "advice-prose"));
+    if (!item.review && !sourceTab) fields.push(node("p", "Cited evidence", "eyebrow advice-field-label"));
+    if (sources?.length) {
+      for (const receipt of sources) {
+        const card = node("div", undefined, item.review || sourceTab ? "advice-evidence-card" : "path");
+        card.append(node("strong", receiptLabel(receipt)), node("p", receiptPath(receipt), "path"));
+        fields.push(card);
+      }
+    } else {
+      fields.push(node("p", "No source records.", "editor-dialog-description"));
+    }
+    const controls = [["Close", close]];
+    if (!item.review && !sourceTab) controls.push(["Read sources", () => showAdvice(item, "read")]);
+    if (item.review && !sourceTab && first) controls.push(["Open cited file", () => openReceipt(first), "primary"]);
+    show({
+      title: sourceTab ? "Sources read by the specialist" : item.review ? "Advice and evidence" : "Advice response",
+      description: sourceTab ? "Sources from the saved revisions used for this request." : adviceSummary(item),
+      view: sourceTab ? "advice-read" : item.review ? "advice-evidence" : "advice-answer",
+      fields, controls
+    });
   }
 
   function setCommitOpen(visible) {
@@ -818,16 +889,26 @@ function createEditorFlows({
   }
 
   function help() {
+    const keys = node("dl", undefined, "editor-help-keys");
+    for (const [action, key] of [
+      ["Documents", "F2"], ["Specialist", "F3"], ["Ask", "F4"], ["Review", "F5"],
+      ["References", "F6"], ["Advice", "F7"], ["Save", "F9"], ["Close editor", "Ctrl+Q"]
+    ]) {
+      const pair = node("div");
+      pair.append(node("dt", action), node("dd", key));
+      keys.append(pair);
+    }
     show({
       title: "Writing and editor help",
       view: "editor-help",
-      fields: [node("p", "Choose a document, write in the editor, or open Source and Preview. Save uses the current document revision. Review saved changes opens the local Git commit flow.")],
-      controls: [["Back to editor", close]]
+      description: "Keyboard shortcuts remain available alongside click controls.",
+      fields: [keys, node("p", "Use the document selector for modes and file selection. The File menu contains manuscript changes and local commit.", "editor-dialog-description")],
+      controls: [["Back", close], ["Go to editor", close, "primary"]]
     });
   }
 
   return {
     reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
-    specialists, references, ask, review, commits, help, pause: pauseSession, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
+    specialists, references, ask, review, commits, help, pause: pauseSession, closeEditor, isOpen: () => dialog.open, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }

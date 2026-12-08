@@ -409,3 +409,23 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 #editor-dialog[data-view="document-selector"] .dialog-actions { justify-content: flex-start; }
 .editor-new-file-inputs { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; }
 .leave-status { background: var(--warning-soft); color: var(--warning); }
+.advice-response { margin: 0 0 18px; padding: 0; border: 0; background: transparent; color: var(--ink); }
+.advice-response h4 { margin: 0; font-size: 16px; line-height: 22px; }
+.advice-response small { display: block; margin-top: 5px; color: var(--muted); }
+.advice-response p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin: 13px 0 20px; }
+.advice-response button { margin-top: 0; width: 100%; }
+#editor-dialog[data-view="advice-evidence"] { --dialog-width: 690px; --dialog-height: 469px; }
+#editor-dialog[data-view="advice-read"] { --dialog-width: 690px; --dialog-height: 417px; }
+#editor-dialog[data-view="advice-answer"] { --dialog-width: 650px; --dialog-height: 366px; }
+#editor-dialog:is([data-view="advice-evidence"], [data-view="advice-read"], [data-view="advice-answer"], [data-view="editor-help"]) .dialog-actions {
+  justify-content: space-between;
+}
+.advice-tabs { display: flex; gap: 12px; align-items: center; }
+.advice-tabs button[aria-pressed="true"] { border-color: var(--accent); }
+.advice-prose { padding: 16px 0; white-space: pre-wrap; font: 400 19px / 33px Literata, Georgia, serif; }
+.advice-evidence-card { border: 1px solid var(--line); border-radius: 12px; padding: 13px 20px; }
+.advice-evidence-card strong { display: block; font-size: 16px; line-height: 24px; }
+.advice-evidence-card p { margin-top: 6px; color: var(--muted); }
+.editor-help-keys { margin: 10px 0 18px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 20px; }
+.editor-help-keys > div { display: flex; justify-content: space-between; gap: 8px; font: 400 12px / 18px "JetBrains Mono", monospace; }
+.editor-help-keys dd { margin: 0; }
