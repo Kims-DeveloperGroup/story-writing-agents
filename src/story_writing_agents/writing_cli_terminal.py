@@ -15,6 +15,7 @@ from .interactive_terminal import (
     AdvisoryProgressRequest,
     Choice,
     ControlOutcomeKind,
+    ExternalViewUnavailableError,
     InteractiveAdvisoryProgress,
     InteractiveChoiceMenu,
     InteractiveInputLifecycle,
@@ -28,6 +29,7 @@ from .interactive_terminal import (
     TerminalActionKind,
     build_stream_terminal,
 )
+from .interactive_terminal.selected_commit_view import SelectedCommitView
 from .workspace.schema import validate_workspace_identifier
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
@@ -74,6 +76,15 @@ class _Terminal:
         if outcome.kind is ControlOutcomeKind.INTERRUPT:
             raise KeyboardInterrupt
         return outcome.text
+
+    def confirm(self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme) -> bool:
+        try:
+            return SelectedCommitView(self.terminal).confirm(title, text, choice, shortcut)
+        except ExternalViewUnavailableError:
+            self.show(text)
+            return self.choose(
+                title, (Choice("cancel", "Cancel"), Choice("approve", choice)), theme=theme,
+            ) == "approve"
 
     def show(self, message: str) -> None:
         self._output.write_component(Notice(message))
@@ -269,19 +280,12 @@ def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
             return
         content = read_archive_markdown(root, source)
         command = prepare_archive_copy(session.load_document(destination), content)
-        ui.show(f"Archived source · {source}")
-        ui.show(f"Destination session · {name}")
-        if ui.choose(
-            "Copy archived Markdown",
-            (
-                Choice("archive", f"Archive · {root}", enabled=False),
-                Choice("source", f"Source · {source}", enabled=False),
-                Choice("workspace", f"Workspace · {workspace.main_root}", enabled=False),
-                Choice("session", f"Session · {name}", enabled=False),
-                Choice("cancel", "Cancel"), Choice("save", f"Save copy into {destination}"),
-            ),
-            theme=theme,
-        ) != "save":
+        detail = "\n".join((
+            f"Source archive · {root}", f"Saved source · {source}",
+            f"Destination workspace · {workspace.main_root}", f"Destination session · {name}",
+            f"Destination path · {destination}",
+        ))
+        if not ui.confirm("Copy archived Markdown", detail, "Save copy", "s", theme=theme):
             return
         outcome = _submit(ui, session, runner, command, theme=theme)
         if outcome.result.status is CommandStatus.COMPLETED:

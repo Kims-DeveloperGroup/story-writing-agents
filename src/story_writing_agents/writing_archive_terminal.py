@@ -32,6 +32,10 @@ class _Terminal(Protocol):
         theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
     ) -> str | None: ...
 
+    def confirm(
+        self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme,
+    ) -> bool: ...
+
 
 def _conversations(root: Path) -> tuple[ConversationArchiveConversation, ...]:
     return tuple(
@@ -199,14 +203,16 @@ class _ArchiveMenu:
         destination = self.ui.ask("New archive export path")
         if not destination:
             return
-        path = Path(destination).absolute()
-        choice = self.ui.choose(
-            "Confirm archive export",
-            (Choice("cancel", "Cancel"), Choice("export", f"Export to {path}")),
-            theme=self.theme,
-        )
-        if choice == "export":
-            _export(self.ui, self.root, destination)
+        path = Path(destination)
+        if not path.name or path.name in {".", ".."}:
+            raise ValueError("Choose a destination file outside the archived workspace.")
+        try:
+            path = path.parent.resolve(strict=True) / path.name
+        except RuntimeError as error:
+            raise ValueError("Use an existing physical destination directory.") from error
+        details = f"Source archive · {self.root.absolute()}\nDestination · {path}"
+        if self.ui.confirm("Confirm archive export", details, "Export archive", "e", theme=self.theme):
+            _export(self.ui, self.root, str(path))
 
     def browse(self) -> None:
         while True:
@@ -267,7 +273,7 @@ class _ArchiveMenu:
         count = start = None
         while True:
             choice = self.ui.choose(
-                f"Read transcript · {selected}",
+                f"Transcript · {selected}",
                 (
                     Choice("count", f"Count · {count if count is not None else 'All'}"),
                     Choice("start", f"From · {start if start is not None else 'Beginning'}"),

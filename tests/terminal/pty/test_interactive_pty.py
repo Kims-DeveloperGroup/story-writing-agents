@@ -2102,7 +2102,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         payload = "첫째 줄\r\nSecond line\r마지막 줄\n".encode("utf-8")
         (archive.root / manuscript).write_bytes(payload)
         before = workspace_snapshot(archive.root)
-        destination = self.temporary_root / "v3-copy-destination"
+        destination = (self.temporary_root / "v3-copy-destination").resolve()
         with workspace_git_identity():
             initialize_writing_workspace(destination)
             receiver = provision_session_resources(destination, "receiver")
@@ -2121,16 +2121,23 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             process.send_bytes(event)
             return process.wait_for_text(expected, after=mark)
 
-        def menu_rows() -> list[str]:
+        def menu_rows(*, raw: bool = False) -> list[str]:
             screen = PortableTerminalScreen(width=112, height=24)
             screen.write(process.normalized_text)
-            return ["".join(row).strip().removeprefix(">").strip() for row in screen.screen]
+            rows = ["".join(row) for row in screen.screen]
+            return rows if raw else [row.strip().removeprefix(">").strip() for row in rows]
 
         def click(label: str, expected: str) -> str:
-            rows = menu_rows()
-            self.assertEqual(rows.count(label), 1, rows)
-            row = rows.index(label) + 1
-            report = f"\x1b[<0;3;{row}"
+            rows = menu_rows(raw=True)
+            inline = label.startswith("[") and label.endswith("]")
+            locations = [
+                (row.index(label) + 1, number)
+                for number, row in enumerate(rows, 1)
+                if row.strip().removeprefix(">").strip() == label or (inline and label in row)
+            ]
+            self.assertEqual(len(locations), 1, rows)
+            column, row = locations[0]
+            report = f"\x1b[<0;{column};{row}"
             return select((report + "M" + report + "m").encode(), expected)
 
         def submit(line: str, expected: str) -> str:
@@ -2156,18 +2163,28 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("session_a/conversation_unknown", "Conversation session_a/conversation_unknown · Archived outcome unknown")
         process.wait_for_text(archive_prompt, after=select_mark)
 
-        def choose_copy(expected: str) -> str:
+        def assert_confirmation(*details: str) -> None:
+            rendered = "".join(row.rstrip() for row in menu_rows(raw=True))
+            for detail in (*details, ">[Cancel]"):
+                self.assertIn(detail, rendered)
+
+        def choose_copy(expected: str) -> None:
             select(b"\r", "Copy saved manuscript")
             click("Copy saved manuscript", "Choose saved Markdown")
             process.wait_for_text(manuscript, readiness=lambda: manuscript in menu_rows())
             click(manuscript, "Destination v3 workspace folder")
             self.assertIn("Destination writing session", submit(str(destination), "receiver"))
             self.assertIn("Copy destination", click("receiver", "Use the same relative path"))
-            return click("Use the same relative path", expected)
+            click("Use the same relative path", expected)
 
-        save_label = f"Save copy into {manuscript}"
-        self.assertIn("Copy archived Markdown", choose_copy(save_label))
-        click("Cancel", archive_prompt)
+        save_label = "[Save copy]"
+        choose_copy(save_label)
+        assert_confirmation(
+            "Copy archived Markdown", f"Source archive · {archive.root}", f"Saved source · {manuscript}",
+            f"Destination workspace · {destination}", "Destination session · receiver",
+            f"Destination path · {manuscript}",
+        )
+        click("[Cancel]", archive_prompt)
         self.assertEqual(copied.read_bytes(), b"")
         choose_copy(save_label)
         copy_mark = process.output_mark()
@@ -2181,16 +2198,17 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(copied.read_bytes(), payload)
 
         exported = (self.temporary_root / "archive.json").resolve()
-        export_label = f"Export to {exported}"
+        export_label = "[Export archive]"
 
         def confirm_export() -> None:
             select(b"\r", "Export archive")
             click("Export archive", "New archive export path")
-            self.assertIn("Confirm archive export", submit(str(exported), export_label))
+            submit(str(exported), export_label)
+            assert_confirmation("Confirm archive export", f"Source archive · {archive.root}", f"Destination · {exported}")
 
         confirm_export()
         self.assertFalse(exported.exists())
-        click("Cancel", archive_prompt)
+        click("[Cancel]", archive_prompt)
         self.assertFalse(exported.exists())
         confirm_export()
         export_mark = process.output_mark()
