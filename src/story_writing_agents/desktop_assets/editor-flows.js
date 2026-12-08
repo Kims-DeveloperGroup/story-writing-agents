@@ -1,7 +1,8 @@
 "use strict";
 
 function createEditorFlows({
-  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToSession, report
+  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToSession,
+  formatDocumentName, report
 }) {
   const dialog = element("editor-dialog");
   const content = element("editor-dialog-content");
@@ -59,7 +60,8 @@ function createEditorFlows({
     actions.replaceChildren(...buttons);
     showError("");
     if (!dialog.open) dialog.showModal();
-    (focus || buttons[0])?.focus();
+    if (view === "warning") dialog.scrollTop = 0;
+    (focus || buttons[0])?.focus(view === "warning" ? { preventScroll: true } : undefined);
     return buttons;
   }
 
@@ -265,7 +267,7 @@ function createEditorFlows({
     };
     const back = () => decide("cancel");
     function display() {
-      const fields = result.warnings.map(warning => {
+      const cards = result.warnings.map(warning => {
         const item = node("div", undefined, "editor-warning");
         const reason = warning.code.replaceAll("_", " ");
         const label = reason.charAt(0).toUpperCase() + reason.slice(1);
@@ -275,6 +277,7 @@ function createEditorFlows({
         if (location) item.append(node("p", location, "path"));
         return item;
       });
+      let fields = cards;
       const controls = [["Cancel", back]];
       const explanation = result.advice?.response_text || result.advisory_text;
       if (explanation && decision !== "commit-decide") controls.push(["Explain warning", () => show({
@@ -295,7 +298,15 @@ function createEditorFlows({
         rename ? "The saved path will change if you continue." :
         remove ? "Story found a reference to the exact file you confirmed for deletion." :
         result.message || "Ignore once continues only this exact request.";
-      if (commit) fields.push(node("p", "Ignore once continues the confirmed commit. Cancel returns to the saved changes.", "editor-dialog-description"));
+      if (commit) {
+        const list = node("div", undefined, "commit-warning-list");
+        list.tabIndex = 0;
+        list.setAttribute("role", "region");
+        list.setAttribute("aria-label", "Commit warnings");
+        list.append(...cards);
+        const guidance = node("p", "Ignore once continues the confirmed commit. Cancel returns to the saved changes.", "commit-warning-guidance");
+        fields = [list, guidance];
+      }
       if (rename) {
         fields.push(node("p", "From  " + context.data.path + "\nTo    " + context.data.new_path, "path warning-paths"));
         fields.push(node("p", "Update the reference after renaming.", "editor-dialog-description"));
@@ -457,8 +468,8 @@ function createEditorFlows({
 
     function applySelection(selection, kind) {
       close();
-      const undo = mutate(selection, kind);
-      if (!undo) return;
+      const edit = mutate(selection, kind);
+      if (!edit) return;
       const indent = kind === "indent";
       const dirty = isDirty() || !getDocument()?.sha256;
       const badge = node("p", dirty ? "Unsaved edits" : "Saved", "writing-status");
@@ -470,10 +481,10 @@ function createEditorFlows({
         view: "edit-receipt",
         fields: [badge],
         controls: [
-          ["Undo", () => { close(); undo(); }],
-          ["Return to draft", () => returnToDraft(), "primary"]
+          ["Undo", () => { close(); edit.undo(); }],
+          ["Return to draft", () => returnToDraft(edit.selection), "primary"]
         ],
-        cancel: () => returnToDraft()
+        cancel: () => returnToDraft(edit.selection)
       });
     }
 
@@ -894,10 +905,10 @@ function createEditorFlows({
 
   function showChanges(draft) {
     const rows = node("div", undefined, "commit-file-list");
+    if (draft.paths.length === 2) rows.classList.add("commit-file-list-two");
     const count = node("p");
-    const activePath = node("p", draft.inspected?.path || "", "path");
+    const activePath = node("p", undefined, "path");
     const activeDiff = node("div");
-    activeDiff.append(diffView(draft.prepared?.diff));
     const session = node("div", undefined, "commit-meta");
     const message = node("input");
     message.value = draft.message;
@@ -905,33 +916,91 @@ function createEditorFlows({
     const messageField = field("Commit message", message);
     messageField.classList.add("commit-message-field");
     let browsing = false;
+    let previewing = false;
     let ticket = 0;
+    let selectionVersion = 0;
     let continueButton;
-    function updateSelection() {
-      count.textContent = draft.selected.size + " selected";
-      for (const check of rows.querySelectorAll("input")) check.checked = draft.selected.has(check.value);
-      if (continueButton) continueButton.disabled = browsing || !draft.selected.size || !message.value.trim();
+    const currentScreen = () => commitView && continueButton?.isConnected;
+    let nextCandidate;
+    const otherDiff = button("", () => {
+      const candidate = nextCandidate;
+      if (candidate) invoke(() => inspect(candidate));
+    }, "quiet commit-other-diff");
+
+    function renderInspection() {
+      const inspected = draft.inspected;
+      activePath.textContent = inspected?.path || "Select a file to preview the saved change.";
+      activeDiff.classList.toggle("commit-diff-empty", !draft.prepared);
+      activeDiff.replaceChildren(...(inspected && draft.prepared ? [diffView(draft.prepared.diff)] : []));
+      for (const name of rows.querySelectorAll("button")) {
+        name.setAttribute("aria-current", String(name.title === inspected?.path));
+      }
     }
-    async function inspect(candidate) {
+
+    function updateSelection() {
+      const selected = draft.selected.size;
+      const remaining = draft.paths.length - selected;
+      count.textContent = selected + " selected" + (selected && remaining ? " · " + remaining + " left in worktree" : "");
+      for (const check of rows.querySelectorAll("input")) check.checked = draft.selected.has(check.value);
+      nextCandidate = undefined;
+      if (selected > 1 && draft.inspected) {
+        const nextIndex = draft.paths.indexOf(draft.inspected) + 1;
+        const ordered = [...draft.paths.slice(nextIndex), ...draft.paths.slice(0, nextIndex)];
+        nextCandidate = ordered.find(item => item !== draft.inspected && draft.selected.has(item.path));
+      }
+      otherDiff.hidden = !nextCandidate;
+      otherDiff.disabled = previewing;
+      if (nextCandidate) {
+        otherDiff.textContent = "View " + formatDocumentName(nextCandidate.path) + " diff";
+        otherDiff.title = otherDiff.textContent;
+      }
+      if (continueButton) continueButton.disabled = browsing || previewing || !selected || !message.value.trim();
+    }
+
+    function selectionChanged() {
+      selectionVersion++;
+      if (!draft.selected.size) {
+        selectInspection(null);
+      } else if (!draft.selected.has(draft.inspected?.path)) {
+        const candidate = draft.paths.find(item => draft.selected.has(item.path));
+        if (selectInspection(candidate)) invoke(loadInspection);
+      }
+      updateSelection();
+    }
+
+    function selectInspection(candidate) {
+      if (candidate && draft.inspected === candidate && (browsing || previewing)) return false;
+      if (draft.inspected !== candidate) draft.prepared = null;
       draft.inspected = candidate;
-      const requestTicket = ++ticket;
-      activePath.textContent = candidate.path;
-      for (const name of rows.querySelectorAll("button")) name.setAttribute("aria-current", String(name.title === candidate.path));
-      if (browsing) return;
+      ticket++;
+      renderInspection();
+      return true;
+    }
+
+    function inspect(candidate) {
+      if (!currentScreen() || !selectInspection(candidate)) return;
+      updateSelection();
+      return loadInspection();
+    }
+
+    async function loadInspection() {
+      const candidate = draft.inspected;
+      if (!currentScreen() || !candidate || browsing || previewing) return;
+      const requestTicket = ticket;
       browsing = true;
       updateSelection();
       try {
         const group = candidate.rename_group;
         const paths = draft.paths.filter(item => item.path === candidate.path || (group && item.rename_group === group)).map(item => item.path);
         const prepared = await request("commit-preview", { paths, message: message.value.trim() || "Review saved changes" });
-        if (!commitView || requestTicket !== ticket) return;
+        if (!currentScreen() || requestTicket !== ticket) return;
         draft.prepared = prepared;
-        activeDiff.replaceChildren(diffView(prepared.diff));
+        renderInspection();
         session.replaceChildren(...commitMeta(prepared).children);
       } finally {
         browsing = false;
         updateSelection();
-        if (commitView && requestTicket !== ticket) return inspect(draft.inspected);
+        if (currentScreen() && requestTicket !== ticket) return loadInspection();
       }
     }
     for (const candidate of draft.paths) {
@@ -947,7 +1016,7 @@ function createEditorFlows({
           if (check.checked) draft.selected.add(item.path);
           else draft.selected.delete(item.path);
         }
-        updateSelection();
+        selectionChanged();
       });
       const name = button(candidate.path.split("/").at(-1), () => invoke(() => inspect(candidate)), "quiet");
       name.title = candidate.path;
@@ -956,29 +1025,37 @@ function createEditorFlows({
     }
     const bulk = node("div", undefined, "commit-selection-tools");
     bulk.append(
-      button("Select all saved", () => { for (const row of draft.paths) draft.selected.add(row.path); updateSelection(); }),
-      button("Clear selection", () => { draft.selected.clear(); updateSelection(); }, "quiet")
+      button("Select all saved", () => { for (const row of draft.paths) draft.selected.add(row.path); selectionChanged(); }),
+      button("Clear selection", () => { draft.selected.clear(); selectionChanged(); }, "quiet")
     );
     session.replaceChildren(...commitMeta(draft.prepared).children);
     const buttons = commitScreen("Review saved changes", "Choose saved changes to include in one local commit.",
       [node("h3", "Saved files"), count, rows, bulk, session],
-      [node("h3", "Saved diff"), activePath, activeDiff, messageField, node("p", "Only selected saved revisions enter this commit.")],
+      [node("h3", "Saved diff"), activePath, activeDiff, messageField, node("p", "Only selected saved revisions enter this commit."), otherDiff],
       [["Cancel", () => { ticket++; setCommitOpen(false); }], ["Preview commit", async () => {
-        if (browsing || continueButton.disabled) return;
-        continueButton.disabled = true;
+        if (!currentScreen() || continueButton.disabled) return;
+        previewing = true;
+        updateSelection();
+        const version = selectionVersion;
+        const previewTicket = ticket;
         draft.message = message.value.trim();
         try {
           const paths = [...draft.selected];
           const text = draft.message;
           const prepared = await request("commit-preview", { paths, message: text });
-          const matches = message.value.trim() === text && paths.length === draft.selected.size && paths.every(path => draft.selected.has(path));
-          if (commitView && continueButton.isConnected && matches) commitPreview(prepared, draft);
+          const matches = version === selectionVersion && message.value.trim() === text;
+          if (currentScreen() && matches) commitPreview(prepared, draft);
         } finally {
-          if (continueButton.isConnected) updateSelection();
+          previewing = false;
+          if (currentScreen()) {
+            updateSelection();
+            if (previewTicket !== ticket) invoke(loadInspection);
+          }
         }
       }, "primary"]]);
     continueButton = buttons[1];
     message.addEventListener("input", () => { draft.message = message.value; updateSelection(); });
+    renderInspection();
     updateSelection();
     if (draft.inspected) invoke(() => inspect(draft.inspected));
   }

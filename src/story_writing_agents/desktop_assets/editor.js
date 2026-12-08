@@ -472,7 +472,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
     hasDrafts: () => [...drafts.values()].some(item => item.source !== item.document.text || !item.document.sha256),
-    openDocument, applyDocument, save, pause, returnToSession, report
+    openDocument, applyDocument, save, pause, returnToSession, formatDocumentName, report
   });
 
   function changeBuffer() {
@@ -774,7 +774,11 @@ function createStoryEditor({ request, button, report, signIn }) {
       control.focus();
       control.setSelectionRange(selection.start, selection.end, selection.direction);
       const edit = control.write(raw, caret);
-      return edit ? () => { if (isCurrent()) control.historyMove(true, edit); } : undefined;
+      if (!edit) return;
+      return {
+        selection: { value: control.value, start: caret, end: caret, direction: "none" },
+        undo: () => { if (isCurrent()) control.historyMove(true, edit); }
+      };
     }
   }
 
