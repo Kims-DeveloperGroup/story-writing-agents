@@ -327,11 +327,14 @@ class _WritingMenu:
         )
 
     def _list_sessions(self) -> None:
-        sessions = WritingSession.list(self.root).sessions
-        for item in sessions:
-            self.ui.show(f"{item.identity.session_id}  ·  {item.state.value}")
-        if not sessions:
-            self.ui.show("No writing sessions. Use /session create NAME.")
+        for line in self._session_lines():
+            self.ui.show(line)
+
+    def _session_lines(self) -> tuple[str, ...]:
+        return tuple(
+            f"{item.identity.session_id}  ·  {item.state.value}"
+            for item in WritingSession.list(self.root).sessions
+        ) or ("No writing sessions. Use /session create NAME.",)
 
     def _orientation(self) -> None:
         self.ui.show("Writing · Codex" if self.session is not None else "Story v3 · Writing sessions")
@@ -443,7 +446,7 @@ class _WritingMenu:
             if value:
                 self._apply_settings([choice, value])
 
-    def _show_workspace_tools(self) -> bool | Path:
+    def _show_workspace_tools(self, *, lobby: bool = False) -> bool | Path:
         action = self.ui.choose(
             "Workspace tools",
             (
@@ -459,9 +462,9 @@ class _WritingMenu:
             return self.ui.confirm(
                 "Quit Story", "Close this local Story workspace?", "Quit Story", "q", theme=self._theme,
             )
-        return self._workspace_action(action) or False
+        return self._workspace_action(action, lobby=lobby) or False
 
-    def _workspace_action(self, action: str | None) -> Path | None:
+    def _workspace_action(self, action: str | None, *, lobby: bool = False) -> Path | None:
         match action:
             case "open":
                 return _choose_workspace(self.ui)
@@ -471,19 +474,29 @@ class _WritingMenu:
                     raise ValueError("Choose an existing v2 archive workspace.")
                 return archive
             case "inspect":
-                self.ui.show(f"Writing workspace · {self.root}")
-                self.ui.show("Schema · Story v3")
-                self._list_sessions()
+                self._show_workspace_report(
+                    "Inspect workspace",
+                    (f"Writing workspace · {self.root}", "Schema · Story v3", *self._session_lines()),
+                    lobby=lobby,
+                )
             case "initialize":
                 root = _prompt_path(self.ui, "New workspace folder")
                 if root is not None and _confirm_initialize(root, self.ui, self._theme):
                     return root
             case "auth":
-                for line in codex_auth_lines(self.root):
-                    self.ui.show(line)
+                self._show_workspace_report(
+                    "Codex sign-in status", tuple(codex_auth_lines(self.root)), lobby=lobby,
+                )
             case "commit-status":
-                self._choose_commit_status_session()
+                self._choose_commit_status_session(lobby=lobby)
         return None
+
+    def _show_workspace_report(self, title: str, lines: tuple[str, ...], *, lobby: bool) -> None:
+        if lobby:
+            self._show_lobby_summary(title, lines)
+        else:
+            for line in lines:
+                self.ui.show(line)
 
     def _show_lobby_summary(self, title: str, lines: tuple[str, ...]) -> None:
         choices = (Choice("back", "Back to lobby"),) + tuple(
@@ -497,16 +510,13 @@ class _WritingMenu:
             case "quit":
                 return True
             case "workspace":
-                return self._show_workspace_tools()
+                return self._show_workspace_tools(lobby=True)
             case "archive":
                 return self._workspace_action("archive") or False
             case "settings":
                 self._show_settings()
             case "inspect":
-                self._show_lobby_summary(
-                    "Inspect workspace",
-                    (str(self.root), "Schema · Story v3", f"{len(self._ready_ids())} ready writing sessions"),
-                )
+                return self._workspace_action("inspect", lobby=True) or False
             case "help":
                 self._show_lobby_summary(
                     "Help and actions",
@@ -596,10 +606,10 @@ class _WritingMenu:
                 return
         session.editor(self.ui.terminal, OpenDocument(mode, path), theme=self._theme)
 
-    def _choose_commit_status_session(self) -> None:
+    def _choose_commit_status_session(self, *, lobby: bool = False) -> None:
         sessions = WritingSession.list(self.root).sessions
         if not sessions:
-            self.ui.show("No writing sessions to inspect.")
+            self._show_workspace_report("Commit status", ("No writing sessions to inspect.",), lobby=lobby)
             return
         selected = self.ui.choose(
             "Commit status session",
@@ -607,20 +617,20 @@ class _WritingMenu:
             theme=self._theme,
         )
         if selected is not None:
-            self._show_commit_status(selected)
+            self._show_commit_status(selected, lobby=lobby)
 
-    def _show_commit_status(self, session_id: str) -> None:
+    def _show_commit_status(self, session_id: str, *, lobby: bool = False) -> None:
         result = WritingSession.inspect_commit(self.root, session_id)
         if result is None:
-            self.ui.show("No pending Commit.")
+            self._show_workspace_report("Commit status", ("No pending Commit.",), lobby=lobby)
             return
         state = result.state.value.replace("_", " ").capitalize()
-        self.ui.show(f"Commit status · {state}")
-        self.ui.show(f"Preview · {result.preview_id}")
+        lines = [f"Commit status · {state}", f"Preview · {result.preview_id}"]
         if result.commit_id is not None:
-            self.ui.show(f"Commit · {result.commit_id}")
+            lines.append(f"Commit · {result.commit_id}")
         if result.settlement_required:
-            self.ui.show("This Commit still requires recovery.")
+            lines.append("This Commit still requires recovery.")
+        self._show_workspace_report("Commit status", tuple(lines), lobby=lobby)
 
     def _show_writing_tools(self, session: WritingSession, runner: Runner) -> None:
         choice = self.ui.choose(
