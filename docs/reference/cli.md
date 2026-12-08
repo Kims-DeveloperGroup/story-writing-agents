@@ -43,7 +43,8 @@ host keeps mouse reports off. [Terminal on Mac](https://support.apple.com/guide/
 
 Choose **Actions → Workspace tools** to open a different workspace, inspect
 its local status, initialize a v3 folder, open a read-only v2 archive, or check
-Codex sign-in. Initialization
+Codex sign-in. **Inspect Commit status** also works for sessions that cannot
+be attached. Initialization
 asks for the exact location before writing. **Settings → Advice settings**
 opens model and reply-language controls, including the workspace defaults.
 
@@ -58,9 +59,17 @@ opens model and reply-language controls, including the workspace defaults.
 | `/settings model MODEL` or `/settings language LANG` | Set an override for this terminal, or pass `default` to clear it |
 | `/progress [on\|off\|toggle]` or `/toggle` | Control whether shell advice keeps a progress frame |
 
+In an attached session, choose **Actions → Writing tools** to open a document,
+create or manage manuscripts, preview and Commit selected files, or inspect the
+outcome of an interrupted Commit. The editor toolbar opens the document and
+specialist selectors, references, Ask, Review, and advice history. **Preview**
+reads the draft as Markdown and **Focus** folds away the advice panel. **Save**
+writes the active document explicitly. Press F10 to open the same toolbar actions
+with the keyboard.
+
 From the lobby, you can also enter an existing session ID or `/new SESSION`. Within a session, use `/edit MODE [PATH]`, `/new PATH`, `/rename PATH NEW_PATH`, `/delete PATH`, or `/commit`. The corresponding bare forms remain available. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it. A model override applies to roles configured to use Codex.
 
-After the app presents a workflow warning, a separate Ignore decision continues that exact command once. Deletion requires confirmation of the named manuscript. Commit presents a separate selection, diff, and message for confirmation before writing the local session ref.
+After the app presents a workflow warning, a separate Ignore decision continues that exact command once. Deletion requires confirmation of the named manuscript. Commit presents the exact saved paths, diff, and message. Mark complete rename groups and page to the end of the preview to enable Commit. Confirm any warning separately before writing the local session ref.
 
 Press F3 to select a specialist, F4 for Ask, F5 for Review, F6 to pick supporting files, F7 to inspect advice and its evidence, and F9 to Save. A Review applies to the selected saved revision and may target a range of saved lines. The evidence panel distinguishes all read sources from the citations behind the advice. The editor displays its own working indicator during Ask and Review.
 

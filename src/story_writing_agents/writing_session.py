@@ -14,7 +14,7 @@ from .config import ConfigManager
 from .errors import WorkspaceFormatError
 from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
 from .git.session_contracts import GitSessionResourceInventory, GitSessionResourceState
-from .interactive_terminal import InteractiveTerminal
+from .interactive_terminal import InteractiveTerminal, MenuTheme
 from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_execution_profiles import resolve_execution_profiles
 from .workspace.root_contracts import WorkspaceRootRole, workspace_root_role
@@ -191,7 +191,13 @@ class WritingSession:
         self._ensure_binding()
         return self._workspace.manuscripts()
 
-    def editor(self, terminal: InteractiveTerminal, initial: OpenDocument) -> WritingEditor:
+    def has_unsaved_changes(self, path: str) -> bool:
+        """Report whether the retained editor holds changes for this path."""
+        return self._editor is not None and self._editor.has_unsaved_changes(path)
+
+    def editor(
+        self, terminal: InteractiveTerminal, initial: OpenDocument, *, theme: MenuTheme | None = None,
+    ) -> WritingEditor:
         """Borrow the terminal and retain this session's editor across exits."""
         self._ensure_binding()
         draft = None
@@ -205,12 +211,17 @@ class WritingSession:
             self._editor_runner = Runner()
             self._editor = WritingEditor(_EditorCommands(self, self._editor_runner), self._workspace, initial)
         self._editor.select_document(initial, draft=draft)
-        self._editor.open(terminal)
+        def open_commit() -> None:
+            self.commit(terminal, theme=theme)
+
+        self._editor.open(terminal, theme=theme, commit=open_commit)
         return self._editor
 
-    def commit(self, terminal: InteractiveTerminal) -> CommandResult | None:
+    def commit(
+        self, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None,
+    ) -> CommandResult | None:
         """Select saved revisions, preview and explicitly confirm Commit in the terminal."""
-        return self._after_commit(open_selected_commit(self._commits(), terminal))
+        return self._after_commit(open_selected_commit(self._commits(), terminal, theme=theme))
 
     def commit_candidates(self) -> tuple[SelectedCommitPathSummary, ...]:
         """List exact saved revisions eligible for a local Commit."""
