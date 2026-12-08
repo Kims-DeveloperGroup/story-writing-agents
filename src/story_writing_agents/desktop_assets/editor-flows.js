@@ -1,7 +1,7 @@
 "use strict";
 
 function createEditorFlows({
-  request, button, element, getState, getDocument, isDirty, openDocument, applyDocument, pause, report
+  request, button, element, getState, getDocument, isDirty, openDocument, applyDocument, save, pause, returnToSession, report
 }) {
   const dialog = element("editor-dialog");
   const content = element("editor-dialog-content");
@@ -74,9 +74,9 @@ function createEditorFlows({
     return wrapper;
   }
 
-  function choices(items) {
+  function choices(items, style) {
     const list = node("div", undefined, "editor-choice-list");
-    for (const [label, handler] of items) list.append(button(label, () => invoke(handler)));
+    for (const [label, handler] of items) list.append(button(label, () => invoke(handler), style));
     return list;
   }
 
@@ -96,17 +96,37 @@ function createEditorFlows({
     renderAdvice();
   }
 
+  function documentLabel(path, withPart) {
+    const parts = path.split("/").slice(1).map(part => part.replace(/\.md$/i, "").split(/[-_]/).map(word =>
+      word ? word[0].toUpperCase() + word.slice(1) : ""
+    ).join(" "));
+    return withPart ? parts.join(" / ") : "Manuscript · " + parts.at(-1);
+  }
+
+  function documentRows(items) {
+    const list = node("div", undefined, "document-dialog-rows");
+    for (const [label, mode, path] of items) {
+      const row = button(label, () => invoke(() => openDocument(mode, path)), "quiet rail-row");
+      row.setAttribute("aria-current", getDocument()?.path === path ? "page" : "false");
+      row.title = path;
+      list.append(row);
+    }
+    return list;
+  }
+
   function documents(selector = false) {
     const state = getState();
-    const manuscriptItems = state.manuscripts.map(path => [path, () => openDocument("manuscript", path)]);
+    const core = coreDocuments.map(([label, path]) => [label, path, path]);
+    const manuscript = state.manuscripts.map(path => [documentLabel(path, !selector), "manuscript", path]);
     show({
-      title: selector ? "Documents" : "Open a document",
+      title: selector ? "Document selector" : "Open a document",
       view: selector ? "document-selector" : "documents",
-      description: state.session + " · Select what you want to work on.",
-      fields: [
-        choices([...coreDocuments.map(([label, path]) => [label, () => openDocument(path, path)]), ...manuscriptItems])
+      description: selector ? "Choose a core document or manuscript." : state.session + " · Select what you want to work on.",
+      fields: selector ? [documentRows([...core, ...manuscript])] : [
+        node("p", "Core documents", "eyebrow advice-field-label"), documentRows(core),
+        node("p", "Manuscript", "eyebrow advice-field-label"), documentRows(manuscript)
       ],
-      controls: [["Back to lobby", pauseSession], ["New manuscript", newDocument, "primary"]]
+      controls: selector ? [["Cancel", close]] : [["Back to lobby", pauseSession], ["New manuscript", newDocument, "primary"]]
     });
   }
 
@@ -164,6 +184,21 @@ function createEditorFlows({
   function pauseSession() {
     if (isDirty()) return leave("Leave the editor?", pause);
     return pause();
+  }
+
+  function closeEditor() {
+    if (!isDirty()) return returnToSession();
+    show({
+      title: "Leave the editor?",
+      view: "leave",
+      description: "Unsaved changes stay in memory while the session is attached.",
+      fields: [node("p", "Unsaved edits", "writing-status leave-status")],
+      controls: [
+        ["Keep editing", close],
+        ["Save and return", () => save(returnToSession)],
+        ["Return to session", returnToSession, "primary"]
+      ]
+    });
   }
 
   function present(result, onComplete, decision = "editor-decide", onCancel = close) {
@@ -236,7 +271,6 @@ function createEditorFlows({
   }
 
   function newDocument() {
-    if (isDirty()) return leave("Leave the editor?", choosePart);
     choosePart();
   }
 
@@ -249,15 +283,28 @@ function createEditorFlows({
       return option;
     }));
     const name = node("input");
-    name.value = "chapter-01.md";
+    function nextFilename() {
+      let number = 1;
+      const paths = new Set(getState().manuscripts);
+      const filename = () => "chapter-" + String(number).padStart(2, "0") + ".md";
+      while (paths.has(select.value + "/" + filename())) number++;
+      return filename();
+    }
+    name.value = nextFilename();
     name.maxLength = 240;
+    const row = node("div", undefined, "editor-new-file-inputs");
+    row.append(field("Part", select), field("Filename", name));
+    const fullPath = node("p", select.value + "/" + name.value, "path");
+    select.addEventListener("change", () => { name.value = nextFilename(); fullPath.textContent = select.value + "/" + name.value; });
+    name.addEventListener("input", () => { fullPath.textContent = select.value + "/" + name.value; });
     show({
       title: "New manuscript",
       view: "new",
-      fields: [field("Part", select), field("Filename", name)],
+      description: "Choose a part and enter a Markdown filename. Save creates the file.",
+      fields: [row, fullPath],
       controls: [
         ["Cancel", close],
-        ["Create draft", () => perform("editor-new", { path: select.value + "/" + name.value.trim() }, result => {
+        ["Open new draft", () => perform("editor-new", { path: select.value + "/" + name.value.trim() }, result => {
           close();
           applyDocument(result.document, true);
         }), "primary"]
@@ -269,12 +316,15 @@ function createEditorFlows({
   function file() {
     const document = getDocument();
     const manuscript = document?.mode === "manuscript";
-    const options = [["Open a document", documents], ["New manuscript", newDocument]];
+    const options = [["New manuscript", newDocument]];
     if (manuscript && document.sha256 && !isDirty()) {
       options.push(["Rename manuscript", () => rename(document)], ["Delete manuscript", () => remove(document)]);
     }
-    options.push(["Commit status", commitStatus], ["Close editor", pauseSession]);
-    show({ title: "Manuscript actions", view: "file", description: document?.path, fields: [choices(options)] });
+    options.push(["Review saved changes", commits], ["Close editor", closeEditor]);
+    show({
+      title: "Manuscript actions", view: "file", description: document?.path, fields: [choices(options, "quiet rail-row")],
+      controls: [["Cancel", close]]
+    });
   }
 
   function rename(document) {
@@ -312,21 +362,33 @@ function createEditorFlows({
     const use = handler => {
       close();
       input.focus();
+      input.setSelectionRange(start, end);
       handler();
     };
+    function replace(value, first, last) {
+      input.setSelectionRange(first, last);
+      const command = value ? "insertText" : "delete";
+      if (!document.execCommand(command, false, value)) {
+        input.setRangeText(value, first, last, "end");
+        input.dispatchEvent(new Event("input"));
+      }
+    }
     show({
       title: "Edit manuscript",
       view: "edit",
+      description: "Editing commands apply to the active text buffer.",
       fields: [choices([
+        ["Undo", () => use(() => document.execCommand("undo"))],
+        ["Redo", () => use(() => document.execCommand("redo"))],
         ["Select all", () => use(() => input.select())],
         ["Indent selection", () => use(() => {
           const offset = input.value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
           const selected = input.value.slice(offset, end);
-          input.setRangeText("  " + selected.replaceAll("\n", "\n  "), offset, end, "select");
-          input.dispatchEvent(new Event("input"));
+          replace("  " + selected.replaceAll("\n", "\n  "), offset, end);
         })],
-        ["Clear selection", () => use(() => input.setSelectionRange(end, end))]
-      ])]
+        ["Delete selected text", () => use(() => { if (end > start) replace("", start, end); })]
+      ], "quiet rail-row")],
+      controls: [["Close", close]]
     });
   }
 
@@ -343,40 +405,54 @@ function createEditorFlows({
     });
   }
 
-  async function references() {
+  async function references(returnTo = close) {
     const inventory = await request("editor-references");
-    const fields = inventory.paths.map(path => {
+    const list = node("div", undefined, "reference-options");
+    const checkboxes = inventory.paths.map(path => {
       const line = node("label", undefined, "editor-check");
       const check = node("input");
       check.type = "checkbox";
       check.value = path;
       check.checked = sources.has(path);
       line.append(check, node("span", coreDocuments.find(item => item[1] === path)?.[0] || path));
-      return line;
+      list.append(line);
+      return check;
     });
-    show({
+    const checked = () => checkboxes.filter(input => input.checked);
+    const [, apply] = show({
       title: "Choose saved references",
+      description: "The next request includes these saved files.",
       view: "references",
-      fields,
-      controls: [["Cancel", close], ["Clear all", () => {
-        for (const line of fields) line.firstElementChild.checked = false;
-      }], ["Apply references", () => {
-        sources = new Set(fields.map(line => line.firstElementChild).filter(input => input.checked).map(input => input.value));
+      fields: [node("p", "Saved documents", "eyebrow advice-field-label"), list],
+      controls: [["Cancel", returnTo], ["Use references", () => {
+        sources = new Set(checked().map(input => input.value));
         element("editor-references").textContent = sources.size ? sources.size + " references selected" : "Choose references";
-        close();
-      }, "primary"]]
+        return returnTo();
+      }, "primary"]],
+      cancel: returnTo
     });
+    function updateReferences() {
+      const count = checked().length;
+      element("editor-dialog-title").textContent = "Choose saved references · " + (count ? count + " selected" : "none");
+      apply.textContent = !count ? "Use no references" : count === 1 ? "Use 1 reference" : "Use " + count + " references";
+    }
+    list.addEventListener("change", updateReferences);
+    updateReferences();
   }
 
-  async function ask() {
+  async function ask(question = "") {
     const input = node("textarea");
-    input.rows = 4;
+    input.rows = 3;
+    input.value = question;
     show({
       title: "Ask a specialist",
       view: "ask",
-      description: specialist.label,
-      fields: [field("Question", input)],
-      controls: [["Cancel", close], ["Ask", () => {
+      description: specialist.label + " · Saved document and selected references",
+      fields: [
+        field("Question", input),
+        choices([["Choose references", () => references(() => ask(input.value))]])
+      ],
+      controls: [["Cancel", close], ["Send question", () => {
         if (!input.value.trim()) return showError("Enter a question.");
         return requestAdvice("editor-ask", {
           agent_id: specialist.id, question: input.value, sources: [...sources], mode: getDocument()?.mode || null
@@ -384,6 +460,18 @@ function createEditorFlows({
       }, "primary"]],
       focus: input
     });
+  }
+
+  function reviewScope(value, change) {
+    const picker = node("select");
+    for (const [choice, label] of [["whole", "Entire saved document"], ["range", "Saved line range"]]) {
+      const option = node("option", label);
+      option.value = choice;
+      picker.append(option);
+    }
+    picker.value = value;
+    picker.addEventListener("change", () => change(picker.value));
+    return field("Review scope", picker);
   }
 
   function review() {
@@ -395,30 +483,48 @@ function createEditorFlows({
     show({
       title: "Review saved manuscript",
       view: "review",
-      description: document.path,
-      controls: [
-        ["Cancel", close], ["Choose line range", () => range(run)],
-        ["Review saved manuscript", () => run(null), "primary"]
-      ]
+      description: specialist.label + " · " + document.path + " · Saved revision " + document.sha256.slice(0, 7),
+      fields: [reviewScope("whole", () => range(run, document)), node("p",
+        "The review uses the saved revision shown above. Any unsaved edits stay in the editor.", "editor-dialog-description")],
+      controls: [["Cancel", close], ["Request review", () => run(null), "primary"]]
     });
   }
 
-  function range(run) {
+  function range(run, saved) {
+    const lines = Math.max(1, saved.text.replace(/(?:\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/u).length);
     const start = node("input");
     const end = node("input");
-    for (const input of [start, end]) { input.type = "number"; input.min = "1"; input.step = "1"; }
-    start.value = end.value = "1";
-    show({
+    for (const input of [start, end]) {
+      input.type = "number";
+      input.min = "1";
+      input.max = String(lines);
+      input.step = "1";
+    }
+    start.value = "1";
+    end.value = String(lines);
+    const row = node("div", undefined, "editor-range-inputs");
+    row.append(field("From line", start), field("To line", end));
+    const selection = () => {
+      const [first, last] = [start.valueAsNumber, end.valueAsNumber];
+      return Number.isInteger(first) && Number.isInteger(last) && first >= 1 && last <= lines && first <= last ?
+        { start: first, end: last } : null;
+    };
+    const [, approve] = show({
       title: "Review saved lines",
       view: "range",
-      fields: [field("From line", start), field("To line", end)],
-      controls: [["Back", review], ["Review selected lines", () => {
-        if (!start.valueAsNumber || !end.valueAsNumber || start.valueAsNumber > end.valueAsNumber) {
-          return showError("Enter an increasing range of line numbers.");
-        }
-        return run({ start: start.valueAsNumber, end: end.valueAsNumber });
+      description: saved.path + " · Saved revision " + saved.sha256.slice(0, 7) + " · Lines 1–" + lines + " available",
+      fields: [reviewScope("range", review), row],
+      controls: [["Cancel", close], ["Review lines 1–" + lines, () => {
+        const valid = selection();
+        if (!valid) return showError("Choose a range within the saved document.");
+        return run(valid);
       }, "primary"]],
       focus: start
+    });
+    row.addEventListener("input", () => {
+      const valid = selection();
+      approve.disabled = !valid;
+      approve.textContent = valid ? "Review lines " + valid.start + "–" + valid.end : "Review selected lines";
     });
   }
 

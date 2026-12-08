@@ -54,12 +54,13 @@ function createStoryEditor({ request, button, report, signIn }) {
   let sourceLineCount = 1;
   let composing = false;
   let pending = false;
+  const drafts = new Map();
   const flows = createEditorFlows({
     request, button, element,
-    getState: () => state,
+    getState: () => ({ ...state, manuscripts: visibleManuscripts() }),
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
-    openDocument, applyDocument, save, pause, report
+    openDocument, applyDocument, save, pause, returnToSession, report
   });
 
   function resizeBody() {
@@ -72,6 +73,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     rawTitle = title.value;
     rawBody = preserveLineEndings(rawBody, body.value);
     source = titlePrefix ? titlePrefix + rawTitle + titleEnd + rawBody : rawBody;
+    rememberDraft();
     resizeBody();
     renderStatus();
   }
@@ -87,6 +89,12 @@ function createStoryEditor({ request, button, report, signIn }) {
     return piece.split(/[-_]+/).map(word => word[0]?.toUpperCase() + word.slice(1)).join(" ");
   }
 
+  function visibleManuscripts() {
+    const paths = new Set(state.manuscripts);
+    for (const [path, draft] of drafts) if (draft.document.mode === "manuscript") paths.add(path);
+    return [...paths].sort();
+  }
+
   const selectedRow = path => active?.path === path ? "page" : "false";
   function row(label, mode, path) {
     const control = button(label, () => openDocument(mode, path), "quiet rail-row");
@@ -100,7 +108,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     element("core-choices").replaceChildren(...coreDocuments.map(([label, path]) => row(label, path, path)));
     const list = element("manuscript-choices");
     const groups = new Map();
-    for (const path of state.manuscripts) {
+    for (const path of visibleManuscripts()) {
       const part = path.split("/").slice(1, -1).join("/");
       if (!groups.has(part)) groups.set(part, []);
       groups.get(part).push(path);
@@ -122,8 +130,10 @@ function createStoryEditor({ request, button, report, signIn }) {
     const dirty = Boolean(active && (source !== active.text || !active.sha256));
     const badge = element("writing-status");
     badge.dataset.state = dirty ? "dirty" : "saved";
-    badge.textContent = dirty ? "Unsaved changes" : active?.sha256 ? "Saved · rev " + active.sha256.slice(0, 7) : "";
-    element("editor-save").disabled = !active || composing || pending;
+    badge.textContent = dirty ? "Unsaved edits" : active?.sha256 ? "Saved · rev " + active.sha256.slice(0, 7) : "";
+    const saveControl = element("editor-save");
+    saveControl.disabled = !active || composing || pending;
+    saveControl.classList.toggle("primary", dirty);
     element("editor-review").disabled = !active?.sha256;
     element("editor-review").title = active?.sha256 ? "" : "Save this document before requesting a review.";
     for (const id of ["editor-source", "editor-preview", "editor-edit", "editor-file"]) {
@@ -148,9 +158,16 @@ function createStoryEditor({ request, button, report, signIn }) {
     body.value = rawBody;
   }
 
+  function rememberDraft() {
+    if (!active) return;
+    if (active.text === source && active.sha256) drafts.delete(active.path);
+    else drafts.set(active.path, { document: active, source });
+  }
+
   function applyDocument(document, focus = false) {
-    active = document;
-    source = document?.text || "";
+    const buffered = document ? drafts.get(document.path) : undefined;
+    active = buffered?.document || document;
+    source = buffered?.source ?? (document?.text || "");
     displayWriterBuffer();
     element("current-document-path").textContent = document?.path || "";
     element("writing-paper").hidden = !document;
@@ -185,11 +202,17 @@ function createStoryEditor({ request, button, report, signIn }) {
   }
 
   async function openDocument(mode, path) {
+    const local = drafts.get(path);
+    if (local && !local.document.sha256) {
+      applyDocument(local.document, true);
+      flows.close();
+      return;
+    }
     const run = () => flows.perform("editor-open", { mode, path }, result => {
       applyDocument(result.document, true);
       flows.close();
     });
-    if (active && source !== active.text) return flows.leave("Switch documents?", run);
+    rememberDraft();
     return run();
   }
 
@@ -204,6 +227,7 @@ function createStoryEditor({ request, button, report, signIn }) {
         if (active?.path !== path) return;
         // Save may finish after another keystroke. Update the saved revision without replacing the input.
         active = result.document;
+        rememberDraft();
         renderStatus();
         if (source === requestedText) return onSaved?.();
         return onCancelled?.();
@@ -212,6 +236,12 @@ function createStoryEditor({ request, button, report, signIn }) {
       pending = false;
       renderStatus();
     }
+  }
+
+  function returnToSession() {
+    rememberDraft();
+    applyDocument(null);
+    flows.documents();
   }
 
   async function pause() {
@@ -237,10 +267,19 @@ function createStoryEditor({ request, button, report, signIn }) {
     element("editor-footer").hidden = root.hidden;
     element("workspace-lobby").hidden = visible;
     element("lobby-footer").hidden = visible;
-    if (!visible || was === next.session) {
-      if (visible) renderRail();
-      return visible;
+    if (!visible) {
+      if (was) {
+        drafts.clear();
+        flows.reset();
+        applyDocument(null);
+      }
+      return false;
     }
+    if (was === next.session) {
+      renderRail();
+      return true;
+    }
+    drafts.clear();
     flows.reset();
     setLayout("");
     applyDocument(null);
@@ -261,6 +300,7 @@ function createStoryEditor({ request, button, report, signIn }) {
   });
   function updateSource() {
     source = preserveLineEndings(source, sourceText.value);
+    rememberDraft();
     displayWriterBuffer();
     sourceLineCount = sourceText.value.split("\n").length;
     lineNumbers();

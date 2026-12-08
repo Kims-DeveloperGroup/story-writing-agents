@@ -369,3 +369,42 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 #editor-source-edit { align-self: start; margin: auto 0 0 32px; min-width: 145px; }
 #editor-dialog { overflow: auto; }
 #editor-dialog .dialog-actions { flex-wrap: wrap; }
+
+#editor-dialog:is([data-view="references"], [data-view="ask"], [data-view="review"], [data-view="range"]) .dialog-actions {
+  justify-content: space-between;
+}
+#editor-dialog:is([data-view="references"], [data-view="ask"], [data-view="review"], [data-view="range"]) #editor-dialog-content {
+  margin-top: 26px;
+}
+#editor-dialog[data-view="ask"] textarea { min-height: 90px; background: var(--surface); resize: vertical; }
+#editor-dialog[data-view="ask"] .editor-choice-list { justify-content: start; margin-top: 12px; }
+.editor-field .eyebrow, .advice-field-label { color: var(--subtle); }
+.editor-range-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.reference-options { display: grid; gap: 1px; max-height: min(350px, 42vh); overflow: auto; }
+.reference-options .editor-check { min-height: 40px; }
+.reference-options input {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--subtle);
+  border-radius: 6px;
+  background: var(--paper);
+}
+.reference-options input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.reference-options input:checked::after { content: "✓"; font: 600 12px / 16px Inter, sans-serif; }
+.document-dialog-rows { display: grid; gap: 3px; }
+#editor-dialog:is([data-view="documents"], [data-view="document-selector"], [data-view="new"], [data-view="leave"]) .dialog-actions {
+  justify-content: space-between;
+}
+#editor-dialog:is([data-view="file"], [data-view="edit"]) .dialog-actions { justify-content: flex-start; }
+#editor-dialog:is([data-view="file"], [data-view="edit"]) .editor-choice-list { gap: 6px; }
+#editor-dialog[data-view="document-selector"] .dialog-actions { justify-content: flex-start; }
+.editor-new-file-inputs { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; }
+.leave-status { background: var(--warning-soft); color: var(--warning); }
