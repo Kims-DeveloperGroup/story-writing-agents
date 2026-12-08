@@ -112,7 +112,9 @@ def _hit_choice(event: str, hit_rows: dict[int, tuple[Choice, int]]) -> Choice |
     return hit[0]
 
 
-def _run_menu(host: ExternalViewerHost, picker: Picker, theme: MenuTheme) -> ControlOutcome:
+def _run_menu(
+    host: ExternalViewerHost, picker: Picker, theme: MenuTheme, *, space_select: bool,
+) -> ControlOutcome:
     state = initialize_picker(picker)
     size: tuple[int, int] | None = None
     hit_rows: dict[int, tuple[Choice, int]] = {}
@@ -126,7 +128,7 @@ def _run_menu(host: ExternalViewerHost, picker: Picker, theme: MenuTheme) -> Con
             size = observed
 
         event = host.read_event()
-        key = _KEYS.get(event)
+        key = KeyKind.ENTER if space_select and event == "text\t " else _KEYS.get(event)
         if key not in {KeyKind.ESCAPE, KeyKind.EOF, KeyKind.INTERRUPT} and host.terminal_size() != size:
             size = None
             continue
@@ -158,7 +160,7 @@ class InteractiveChoiceMenu:
 
     def read(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None,
+        theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
     ) -> ControlOutcome:
         prompt = Prompt(title)
         picker = Picker(prompt, choices, highlighted_id=selected_id, selected_id=selected_id)
@@ -166,7 +168,7 @@ class InteractiveChoiceMenu:
 
         def visit(host: ExternalViewerHost) -> None:
             nonlocal outcome
-            outcome = _run_menu(host, picker, theme)
+            outcome = _run_menu(host, picker, theme, space_select=space_select)
 
         try:
             self._viewer.open(visit, pointer_events=True)

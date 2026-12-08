@@ -66,9 +66,11 @@ class _Terminal:
 
     def choose(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None,
+        theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
     ) -> str | None:
-        outcome = self._choice_menu.read(title, choices, theme=theme, selected_id=selected_id)
+        outcome = self._choice_menu.read(
+            title, choices, theme=theme, selected_id=selected_id, space_select=space_select,
+        )
         if outcome.kind is ControlOutcomeKind.INTERRUPT:
             raise KeyboardInterrupt
         return outcome.text
@@ -271,7 +273,13 @@ def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
         ui.show(f"Destination session · {name}")
         if ui.choose(
             "Copy archived Markdown",
-            (Choice("cancel", "Cancel"), Choice("save", f"Save copy into {destination}")),
+            (
+                Choice("archive", f"Archive · {root}", enabled=False),
+                Choice("source", f"Source · {source}", enabled=False),
+                Choice("workspace", f"Workspace · {workspace.main_root}", enabled=False),
+                Choice("session", f"Session · {name}", enabled=False),
+                Choice("cancel", "Cancel"), Choice("save", f"Save copy into {destination}"),
+            ),
             theme=theme,
         ) != "save":
             return
@@ -418,13 +426,19 @@ class _WritingMenu:
             "Workspace tools",
             (
                 Choice("open", "Open workspace"), Choice("inspect", "Inspect workspace"),
-                Choice("initialize", "Initialize workspace"), Choice("auth", "Codex sign-in status"),
+                Choice("initialize", "Initialize workspace"), Choice("archive", "Open v2 archive"),
+                Choice("auth", "Codex sign-in status"),
             ),
             theme=self._theme,
         )
         match action:
             case "open":
                 return _choose_workspace(self.ui)
+            case "archive":
+                archive = _prompt_path(self.ui, "V2 archive folder")
+                if archive is not None and workspace_format(archive) != 2:
+                    raise ValueError("Choose an existing v2 archive workspace.")
+                return archive
             case "inspect":
                 self.ui.show(f"Writing workspace · {self.root}")
                 self.ui.show("Schema · Story v3")

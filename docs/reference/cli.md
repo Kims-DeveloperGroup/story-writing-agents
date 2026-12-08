@@ -37,7 +37,8 @@ is enabled, the menu uses host colors and retains its focus and selection labels
 See the [v3 Interactive CLI design system](../design/interactive-cli-v3.md).
 
 Choose **Actions → Workspace tools** to open a different workspace, inspect
-its local status, initialize a v3 folder, or check Codex sign-in. Initialization
+its local status, initialize a v3 folder, open a read-only v2 archive, or check
+Codex sign-in. Initialization
 asks for the exact location before writing. **Settings → Advice settings**
 opens model and reply-language controls, including the workspace defaults.
 
@@ -71,7 +72,7 @@ Browse or filter conversations, toggle archived results, and select the
 displayed session and conversation. **Read transcript** accepts Count and From
 separately. With Count alone it reads the last events. From starts at the
 specified sequence and applies Count forward. Search and Export use the same
-read-only archive service.
+read-only archive service. Export asks you to confirm the exact new file path.
 
 **Copy saved manuscript** selects an existing archive document and a ready v3
 session. Choose a new manuscript path or an empty core document, then review

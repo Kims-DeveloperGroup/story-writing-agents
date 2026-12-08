@@ -26,6 +26,7 @@ from story_writing_agents.cli_context import (
 from story_writing_agents.conversation_storage import (
     WorkspaceConversationStorageMutationCoordinator,
     compose_filesystem_conversation_archive,
+    serialize_conversation_archive,
 )
 from story_writing_agents.conversation_storage.filesystem import (
     FilesystemCollaborationEventStore,
@@ -2094,8 +2095,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         from tests._external_view_support import PortableTerminalScreen
 
         archive = pristine_initialized_workspace(self)
+        archive_contents = representative_archive()
         with WorkspaceConversationStorageMutationCoordinator(archive).borrow(timeout_seconds=2) as lease:
-            compose_filesystem_conversation_archive(archive).import_archive(lease, representative_archive())
+            compose_filesystem_conversation_archive(archive).import_archive(lease, archive_contents)
         manuscript = "core_documents/global_outline.md"
         payload = "첫째 줄\r\nSecond line\r마지막 줄\n".encode("utf-8")
         (archive.root / manuscript).write_bytes(payload)
@@ -2137,7 +2139,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             return process.wait_for_text(expected, after=mark)
 
         def browse() -> None:
-            self.assertIn("Archive actions", select(b"\r", "Browse conversations"))
+            self.assertIn("Archive actions · Read only", select(b"\r", "Browse conversations"))
             click("Browse conversations", "[ ] Include archived")
 
         browse()
@@ -2146,6 +2148,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x1b", archive_prompt)
         browse()
         click("[ ] Include archived", "[x] Include archived")
+        toggle_include = b"\x1b[B\x1b[B "
+        select(toggle_include, "[ ] Include archived")
+        select(toggle_include, "[x] Include archived")
         click("Select conversation", "session_a/conversation_unknown")
         select_mark = process.output_mark()
         click("session_a/conversation_unknown", "Conversation session_a/conversation_unknown · Archived outcome unknown")
@@ -2174,6 +2179,24 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         choose_copy("Choose a new manuscript or an empty core document in the v3 session.")
         process.wait_for_text(archive_prompt, after=copy_mark)
         self.assertEqual(copied.read_bytes(), payload)
+
+        exported = (self.temporary_root / "archive.json").resolve()
+        export_label = f"Export to {exported}"
+
+        def confirm_export() -> None:
+            select(b"\r", "Export archive")
+            click("Export archive", "New archive export path")
+            self.assertIn("Confirm archive export", submit(str(exported), export_label))
+
+        confirm_export()
+        self.assertFalse(exported.exists())
+        click("Cancel", archive_prompt)
+        self.assertFalse(exported.exists())
+        confirm_export()
+        export_mark = process.output_mark()
+        click(export_label, f"Exported {exported}")
+        process.wait_for_text(archive_prompt, after=export_mark)
+        self.assertEqual(exported.read_bytes(), serialize_conversation_archive(archive_contents))
 
         submit("/? /transcript", "Read archived conversation records")
         submit("/list", "conversation_completed")

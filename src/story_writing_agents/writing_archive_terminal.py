@@ -29,7 +29,7 @@ class _Terminal(Protocol):
 
     def choose(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None,
+        theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
     ) -> str | None: ...
 
 
@@ -190,8 +190,23 @@ class _ArchiveMenu:
         if can_switch:
             choices += (Choice("workspace", "Open workspace"),)
         return self.ui.choose(
-            "Archive actions", (*choices, Choice("help", "Help"), Choice("quit", "Quit")), theme=self.theme,
+            "Archive actions · Read only",
+            (*choices, Choice("help", "Help"), Choice("quit", "Quit")),
+            theme=self.theme,
         )
+
+    def export(self) -> None:
+        destination = self.ui.ask("New archive export path")
+        if not destination:
+            return
+        path = Path(destination).absolute()
+        choice = self.ui.choose(
+            "Confirm archive export",
+            (Choice("cancel", "Cancel"), Choice("export", f"Export to {path}")),
+            theme=self.theme,
+        )
+        if choice == "export":
+            _export(self.ui, self.root, destination)
 
     def browse(self) -> None:
         while True:
@@ -204,6 +219,7 @@ class _ArchiveMenu:
                     Choice("back", "Back"),
                 ),
                 theme=self.theme,
+                space_select=True,
             )
             match choice:
                 case "list":
@@ -251,7 +267,7 @@ class _ArchiveMenu:
         count = start = None
         while True:
             choice = self.ui.choose(
-                "Read transcript",
+                f"Read transcript · {selected}",
                 (
                     Choice("count", f"Count · {count if count is not None else 'All'}"),
                     Choice("start", f"From · {start if start is not None else 'Beginning'}"),
@@ -299,9 +315,7 @@ def run_archive_terminal(
                         if query is not None:
                             _show_search(ui, root, [query])
                     case "export":
-                        destination = ui.ask("New archive export path")
-                        if destination:
-                            _export(ui, root, destination)
+                        menu.export()
                     case "copy" if copy is not None:
                         copy(root, ui)
                     case "workspace" if open_workspace is not None:
