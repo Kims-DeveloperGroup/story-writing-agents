@@ -78,7 +78,11 @@ visible headings and their meaning. Omit an optional details block only when it 
 ## Technical provenance and artifacts
 
 <!-- When design applies, retain file/node links, source base/head, comparison scope,
-structural/visual checks and changed-input identity under docs/design/figma-workflow.md. -->
+structural/visual checks and changed-input identity under docs/design/figma-workflow.md.
+For design/UI implementation, use the same criterion IDs as the Issue and PR checklist.
+Record the Figma revision, implementation and comparison environment, expected and
+observed values, independent designer and outcome, applicable renderer test evidence,
+and any correction request, owner, or re-verification. -->
 
 <details>
 <summary>Supporting provenance: identifiers, review history, timing, and artifacts</summary>

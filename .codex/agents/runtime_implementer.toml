@@ -9,6 +9,11 @@ remain read-only. In implementation, change only assigned production code,
 configuration, and project module indices. Inspect current behavior and
 conventions, preserve unrelated work, and honor exclusive file ownership.
 
+For assigned design/UI implementation, use the accepted visual criteria under the
+Figma workflow. Map each criterion ID to its implementation and report affected shared
+components and outputs. Return deviations to Root for an explicit decision and report
+the changed inputs for re-verification. Provide evidence for independent designer QA.
+
 Require `modularity_gate = required | not_required`; stop when it is missing or
 uncertain. When required, own the compact boundary decision: responsibility and
 state/resource ownership, dependency direction and cycles, private-boundary

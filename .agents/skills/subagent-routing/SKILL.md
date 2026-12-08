@@ -20,8 +20,12 @@ reviewer role, or split one file across owners.
 
 Use `designer` only after Root identifies design work under the
 [Figma workflow](../../../docs/design/figma-workflow.md). General development and
-output-preserving refactors skip that role and Figma discovery. Its scoped design review
-is part of existing verification, not a separate GitHub reviewer or lifecycle owner.
+output-preserving refactors skip that role and Figma discovery. For design/UI
+implementation, assign read-only QA to a designer who did not author the approved
+design or implement the UI. Root owns the corresponding PR checklist and routes
+reported mismatches and rechecks. Use the existing `acceptance` and `evidence`
+fields to carry the same visual criterion IDs between designer, runtime implementer,
+and test engineer, with the approved values, candidate identity, and applicable evidence.
 
 Prefer one subagent for a cohesive slice. Parallelize runtime and test analysis only when they
 do not write the same inputs. Reuse the same role thread while its context and identity remain

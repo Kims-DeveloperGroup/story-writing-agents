@@ -119,11 +119,12 @@ tracks evaluation of the general procedure.
 ## Design-related work
 
 Root records design impact and its reason in the owning Issue's implementation
-summary. Only applicable design work follows the canonical
-[Figma workflow](docs/design/figma-workflow.md), including target/source links,
-scoped designer ownership, task-specific synchronization, and design evidence in
-the existing stage handoffs. General development skips these operations. Existing
-Issue/Project fields, stage authority, CI, review severity, and closure rules apply.
+summary. Follow the [Figma workflow](docs/design/figma-workflow.md) for design
+work, including separate core/API and design/UI delivery units when both are
+needed, and visual criteria in the design/UI Issue. For a design/UI implementation
+PR, independent design QA and the completed Root-owned checklist are part of
+verified closure and completing integration. Existing Issue/Project fields,
+stage authority, CI, and review severity rules apply.
 
 ## Planning Metadata
 
