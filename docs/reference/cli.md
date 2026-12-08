@@ -36,6 +36,18 @@ configuration directory. A missing or invalid preference uses Light. When `NO_CO
 is enabled, the menu uses host colors and retains its focus and selection labels.
 See the [v3 Interactive CLI design system](../design/interactive-cli-v3.md).
 
+On macOS, Terminal uses **View → Allow Mouse Reporting**. In iTerm2, the
+active profile's **Terminal** settings must enable mouse reporting and mouse
+clicks. Arrow keys, Tab, Enter, and Escape operate the same actions when the
+host keeps mouse reports off. [Terminal on Mac](https://support.apple.com/guide/terminal/trmlc69728a5/mac) · [iTerm2 Terminal preferences](https://iterm2.com/documentation-preferences-profiles-terminal.html)
+
+Choose **Actions → Workspace tools** to open a different workspace, inspect
+its local status, initialize a v3 folder, open a read-only v2 archive, or check
+Codex sign-in. **Inspect Commit status** also works for sessions that cannot
+be attached. Initialization
+asks for the exact location before writing. **Settings → Advice settings**
+opens model and reply-language controls, including the workspace defaults.
+
 | Writing workspace command | Purpose |
 | --- | --- |
 | `/session` or `/session list` | List local sessions and readiness |
@@ -68,6 +80,18 @@ keeps the document's original Unicode and line endings, and Review validates
 the entered range against the saved revision.
 
 ## Read-only archive navigation
+
+At `story[archive]>`, press Enter on an empty line for **Archive actions**.
+Browse or filter conversations, toggle archived results, and select the
+displayed session and conversation. **Read transcript** accepts Count and From
+separately. With Count alone it reads the last events. From starts at the
+specified sequence and applies Count forward. Search and Export use the same
+read-only archive service. Export asks you to confirm the exact new file path.
+
+**Copy saved manuscript** selects an existing archive document and a ready v3
+session. Choose a new manuscript path or an empty core document, then review
+the exact destination before saving. A Save warning requires a separate
+**Ignore once** decision. The archive and original file bytes remain read-only.
 
 | Archive command | Purpose |
 | --- | --- |

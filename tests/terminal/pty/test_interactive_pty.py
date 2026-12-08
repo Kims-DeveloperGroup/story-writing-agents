@@ -26,6 +26,7 @@ from story_writing_agents.cli_context import (
 from story_writing_agents.conversation_storage import (
     WorkspaceConversationStorageMutationCoordinator,
     compose_filesystem_conversation_archive,
+    serialize_conversation_archive,
 )
 from story_writing_agents.conversation_storage.filesystem import (
     FilesystemCollaborationEventStore,
@@ -2018,6 +2019,19 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         process.wait_for_text(lobby)
         process.wait_for_text("Enter: Actions")
         before = workspace_snapshot(root)
+        select(b"\r", "Workspace tools")
+        click("Workspace tools", "Inspect Commit status")
+        inspect_mark = process.output_mark()
+        click("Inspect workspace", "Schema · Story v3")
+        process.wait_for_text(lobby, after=inspect_mark)
+        self.assertEqual(workspace_snapshot(root), before)
+        select(b"\r", "Workspace tools")
+        click("Workspace tools", "Initialize workspace")
+        click("Initialize workspace", "New workspace folder")
+        new_root = self.temporary_root / "not-initialized-v3"
+        self.assertIn(str(new_root), select((str(new_root) + "\r").encode(), "[Initialize workspace]"))
+        click("[Cancel]", lobby)
+        self.assertFalse(new_root.exists())
         mark = process.output_mark()
         select(b"\r", "Settings")
         click("Settings", "Appearance")
@@ -2153,22 +2167,137 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
     def _exercise_archive_slash_commands_pty(self) -> None:
         """Use v2 archive navigation without changing source workspace bytes."""
 
+        from story_writing_agents.workspace.session_resources import provision_session_resources
+        from tests._external_view_support import PortableTerminalScreen
+
         archive = pristine_initialized_workspace(self)
+        archive_contents = representative_archive()
         with WorkspaceConversationStorageMutationCoordinator(archive).borrow(timeout_seconds=2) as lease:
-            compose_filesystem_conversation_archive(archive).import_archive(lease, representative_archive())
+            compose_filesystem_conversation_archive(archive).import_archive(lease, archive_contents)
+        manuscript = "core_documents/global_outline.md"
+        payload = "첫째 줄\r\nSecond line\r마지막 줄\n".encode("utf-8")
+        (archive.root / manuscript).write_bytes(payload)
         before = workspace_snapshot(archive.root)
+        destination = (self.temporary_root / "v3-copy-destination").resolve()
+        with workspace_git_identity():
+            initialize_writing_workspace(destination)
+            receiver = provision_session_resources(destination, "receiver")
+        copied = receiver.identity.worktree_root / manuscript
+        archive_prompt = "story[archive]> "
         process = self._spawn_command(
             (sys.executable, "-m", "story_writing_agents"),
             cwd=archive.root,
-            environment_overrides={"TERM": "xterm-256color"},
+            environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(self.temporary_root)},
             terminal_columns=112,
         )
-        process.wait_for_text("story[archive]> ")
+        process.wait_for_text(archive_prompt)
+
+        def select(event: bytes, expected: str) -> str:
+            mark = process.output_mark()
+            process.send_bytes(event)
+            return process.wait_for_text(expected, after=mark)
+
+        def menu_rows(*, raw: bool = False) -> list[str]:
+            screen = PortableTerminalScreen(width=112, height=24)
+            screen.write(process.normalized_text)
+            rows = ["".join(row) for row in screen.screen]
+            return rows if raw else [row.strip().removeprefix(">").strip() for row in rows]
+
+        def click(label: str, expected: str) -> str:
+            rows = menu_rows(raw=True)
+            inline = label.startswith("[") and label.endswith("]")
+            locations = [
+                (row.index(label) + 1, number)
+                for number, row in enumerate(rows, 1)
+                if row.strip().removeprefix(">").strip() == label or (inline and label in row)
+            ]
+            self.assertEqual(len(locations), 1, rows)
+            column, row = locations[0]
+            report = f"\x1b[<0;{column};{row}"
+            return select((report + "M" + report + "m").encode(), expected)
 
         def submit(line: str, expected: str) -> str:
             mark = process.output_mark()
             process.send_line(line)
             return process.wait_for_text(expected, after=mark)
+
+        def browse() -> None:
+            self.assertIn("Archive actions · Read only", select(b"\r", "Browse conversations"))
+            click("Browse conversations", "[ ] Include archived")
+
+        browse()
+        click("Select conversation", "session_a/conversation_completed")
+        self.assertNotIn("session_a/conversation_unknown", menu_rows())
+        select(b"\x1b", archive_prompt)
+        browse()
+        click("[ ] Include archived", "[x] Include archived")
+        toggle_include = b"\x1b[B\x1b[B "
+        select(toggle_include, "[ ] Include archived")
+        select(toggle_include, "[x] Include archived")
+        click("Select conversation", "session_a/conversation_unknown")
+        select_mark = process.output_mark()
+        click("session_a/conversation_unknown", "Conversation session_a/conversation_unknown · Archived outcome unknown")
+        process.wait_for_text(archive_prompt, after=select_mark)
+        select(b"\r", "Read transcript")
+        click("Read transcript", "Transcript · session_a/conversation_unknown")
+        click("Count · All", "Transcript count")
+        submit("2", "Count · 2")
+        click("From · Beginning", "From sequence")
+        submit("17", "From · 17")
+        click("Back", archive_prompt)
+
+        def assert_confirmation(*details: str) -> None:
+            rendered = "".join(row.rstrip() for row in menu_rows(raw=True))
+            for detail in (*details, ">[Cancel]"):
+                self.assertIn(detail, rendered)
+
+        def choose_copy(expected: str) -> None:
+            select(b"\r", "Copy saved manuscript")
+            click("Copy saved manuscript", "Choose saved Markdown")
+            process.wait_for_text(manuscript, readiness=lambda: manuscript in menu_rows())
+            click(manuscript, "Destination v3 workspace folder")
+            self.assertIn("Destination writing session", submit(str(destination), "receiver"))
+            self.assertIn("Copy destination", click("receiver", "Use the same relative path"))
+            click("Use the same relative path", expected)
+
+        save_label = "[Save copy]"
+        choose_copy(save_label)
+        assert_confirmation(
+            "Copy archived Markdown", f"Source archive · {archive.root}", f"Saved source · {manuscript}",
+            f"Destination workspace · {destination}", "Destination session · receiver",
+            f"Destination path · {manuscript}",
+        )
+        click("[Cancel]", archive_prompt)
+        self.assertEqual(copied.read_bytes(), b"")
+        choose_copy(save_label)
+        copy_mark = process.output_mark()
+        click(save_label, f"Saved archive copy · {manuscript}")
+        process.wait_for_text(archive_prompt, after=copy_mark)
+        self.assertEqual(copied.read_bytes(), payload)
+        self.assertEqual((destination / manuscript).read_bytes(), b"")
+        copy_mark = process.output_mark()
+        choose_copy("Choose a new manuscript or an empty core document in the v3 session.")
+        process.wait_for_text(archive_prompt, after=copy_mark)
+        self.assertEqual(copied.read_bytes(), payload)
+
+        exported = (self.temporary_root / "archive.json").resolve()
+        export_label = "[Export archive]"
+
+        def confirm_export() -> None:
+            select(b"\r", "Export archive")
+            click("Export archive", "New archive export path")
+            submit(str(exported), export_label)
+            assert_confirmation("Confirm archive export", f"Source archive · {archive.root}", f"Destination · {exported}")
+
+        confirm_export()
+        self.assertFalse(exported.exists())
+        click("[Cancel]", archive_prompt)
+        self.assertFalse(exported.exists())
+        confirm_export()
+        export_mark = process.output_mark()
+        click(export_label, f"Exported {exported}")
+        process.wait_for_text(archive_prompt, after=export_mark)
+        self.assertEqual(exported.read_bytes(), serialize_conversation_archive(archive_contents))
 
         submit("/? /transcript", "Read archived conversation records")
         submit("/list", "conversation_completed")
@@ -2188,6 +2317,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
         self.assertNotIn("awaiting_confirmation", process.normalized_text)
         self.assertEqual(workspace_snapshot(archive.root), before)
+        self.assertFalse(self.provider_log.exists())
 
     def test_conversation_management_routes_controls_and_main_interrupt(
         self,

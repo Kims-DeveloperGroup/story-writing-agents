@@ -15,6 +15,7 @@ from .interactive_terminal import (
     AdvisoryProgressRequest,
     Choice,
     ControlOutcomeKind,
+    ExternalViewUnavailableError,
     InteractiveAdvisoryProgress,
     InteractiveChoiceMenu,
     InteractiveInputLifecycle,
@@ -28,9 +29,11 @@ from .interactive_terminal import (
     TerminalActionKind,
     build_stream_terminal,
 )
+from .interactive_terminal.selected_commit_view import SelectedCommitView
 from .workspace.schema import validate_workspace_identifier
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
+from .writing_archive import archive_markdown_paths, prepare_archive_copy, read_archive_markdown
 from .writing_archive_terminal import run_archive_terminal
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_commands import CommandScope, complete_command, help_lines, parse_command
@@ -65,12 +68,23 @@ class _Terminal:
 
     def choose(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None,
+        theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
     ) -> str | None:
-        outcome = self._choice_menu.read(title, choices, theme=theme, selected_id=selected_id)
+        outcome = self._choice_menu.read(
+            title, choices, theme=theme, selected_id=selected_id, space_select=space_select,
+        )
         if outcome.kind is ControlOutcomeKind.INTERRUPT:
             raise KeyboardInterrupt
         return outcome.text
+
+    def confirm(self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme) -> bool:
+        try:
+            return SelectedCommitView(self.terminal, theme=theme).confirm(title, text, choice, shortcut)
+        except ExternalViewUnavailableError:
+            self.show(text)
+            return self.choose(
+                title, (Choice("cancel", "Cancel"), Choice("approve", choice)), theme=theme,
+            ) == "approve"
 
     def show(self, message: str) -> None:
         self._output.write_component(Notice(message))
@@ -86,7 +100,7 @@ class _Terminal:
                 return None
 
         result = self._main.read_commands(
-            project, session_id=session_id, allow_empty=scope is not CommandScope.ARCHIVE,
+            project, session_id=session_id, allow_empty=True,
         )
         if result.kind is TerminalActionKind.INTERRUPT:
             raise KeyboardInterrupt
@@ -195,6 +209,102 @@ def _writing_action(
             _apply_file_action(ui, session, runner, action, args, theme=decision_theme)
         case _:
             ui.show("Unknown writing command. Enter /help for available commands.")
+
+
+def _prompt_path(ui: _Terminal, label: str) -> Path | None:
+    value = ui.ask(label)
+    if not value:
+        return None
+    try:
+        return Path(value).expanduser().absolute()
+    except RuntimeError as error:
+        raise ValueError("Choose an accessible workspace path.") from error
+
+
+def _confirm_initialize(root: Path, ui: _Terminal, theme: MenuTheme) -> bool:
+    if not ui.confirm(
+        "Initialize writing workspace", f"Workspace location · {root}",
+        "Initialize workspace", "i", theme=theme,
+    ):
+        return False
+    initialize_writing_workspace(root)
+    return True
+
+
+def _choose_workspace(ui: _Terminal) -> Path | None:
+    path = _prompt_path(ui, "Workspace folder")
+    if path is not None and workspace_format(path) == 3:
+        require_writing_workspace(path)
+    return path
+
+
+def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
+    paths = archive_markdown_paths(root)
+    if not paths:
+        ui.show("No saved Markdown documents are available.")
+        return
+    source = ui.choose("Choose saved Markdown", tuple(Choice(path, path) for path in paths), theme=theme)
+    if source is None:
+        return
+    target = _prompt_path(ui, "Destination v3 workspace folder")
+    if target is None:
+        return
+    workspace = require_writing_workspace(target)
+    sessions = tuple(
+        item.identity.session_id for item in WritingSession.list(workspace.main_root).sessions
+        if item.state is GitSessionResourceState.READY
+        and (workspace.session_id is None or item.identity.session_id == workspace.session_id)
+    )
+    if not sessions:
+        ui.show("No ready writing sessions in the destination workspace.")
+        return
+    name = ui.choose("Destination writing session", tuple(Choice(item, item) for item in sessions), theme=theme)
+    if name is None:
+        return
+    choice = ui.choose(
+        "Copy destination",
+        (
+            Choice("same", "Use the same relative path"),
+            Choice("manuscript", "New manuscript path"),
+            Choice("core", "Choose an empty core document"),
+        ),
+        theme=theme,
+    )
+    if choice is None:
+        return
+    with WritingSession(workspace.main_root, name) as session, Runner() as runner:
+        destination = source
+        if choice == "manuscript":
+            destination = ui.ask("New manuscript path")
+            if destination:
+                destination = CreateManuscript(destination).path
+        elif choice == "core":
+            empty = tuple(
+                Choice(mode.value, mode.name.replace("_", " ").capitalize())
+                for mode in AuthoringTarget if mode is not AuthoringTarget.MANUSCRIPT
+                and session.load_document(mode.value).text in (None, "")
+            )
+            if not empty:
+                ui.show("No empty core documents in this session.")
+                return
+            destination = ui.choose("Empty core document", empty, theme=theme)
+        if not destination:
+            return
+        content = read_archive_markdown(root, source)
+        command = prepare_archive_copy(session.load_document(destination), content)
+        detail = "\n".join((
+            f"Source archive · {root}", f"Saved source · {source}",
+            f"Destination workspace · {workspace.main_root}", f"Destination session · {name}",
+            f"Destination path · {destination}",
+        ))
+        if not ui.confirm("Copy archived Markdown", detail, "Save copy", "s", theme=theme):
+            return
+        outcome = _submit(ui, session, runner, command, theme=theme)
+        if outcome.result.status is CommandStatus.COMPLETED:
+            ui.show(f"Saved archive copy · {destination}")
+        else:
+            ui.show(outcome.result.message or outcome.result.status.value.capitalize())
+
 
 class _WritingMenu:
     def __init__(self, root: Path, ui: _Terminal, codex_model: str | None) -> None:
@@ -306,6 +416,61 @@ class _WritingMenu:
         self._theme = theme
         self.ui.show(f"Appearance · {theme.value.title()}")
 
+    def _show_advice_settings(self) -> None:
+        self._apply_settings([])
+        choice = self.ui.choose(
+            "Advice settings",
+            (Choice("model", "Codex model"), Choice("language", "Reply language")),
+            theme=self._theme,
+        )
+        if choice is None:
+            return
+        action = self.ui.choose(
+            "Advice preference",
+            (Choice("default", "Use workspace default"), Choice("override", "Enter an override")),
+            theme=self._theme,
+        )
+        if action == "default":
+            self._apply_settings([choice, "default"])
+        elif action == "override":
+            value = self.ui.ask("Codex model" if choice == "model" else "Reply language")
+            if value:
+                self._apply_settings([choice, value])
+
+    def _show_workspace_tools(self) -> Path | None:
+        action = self.ui.choose(
+            "Workspace tools",
+            (
+                Choice("open", "Open workspace"), Choice("inspect", "Inspect workspace"),
+                Choice("initialize", "Initialize workspace"), Choice("archive", "Open v2 archive"),
+                Choice("auth", "Codex sign-in status"),
+                Choice("commit-status", "Inspect Commit status"),
+            ),
+            theme=self._theme,
+        )
+        match action:
+            case "open":
+                return _choose_workspace(self.ui)
+            case "archive":
+                archive = _prompt_path(self.ui, "V2 archive folder")
+                if archive is not None and workspace_format(archive) != 2:
+                    raise ValueError("Choose an existing v2 archive workspace.")
+                return archive
+            case "inspect":
+                self.ui.show(f"Writing workspace · {self.root}")
+                self.ui.show("Schema · Story v3")
+                self._list_sessions()
+            case "initialize":
+                root = _prompt_path(self.ui, "New workspace folder")
+                if root is not None and _confirm_initialize(root, self.ui, self._theme):
+                    return root
+            case "auth":
+                for line in codex_auth_lines(self.root):
+                    self.ui.show(line)
+            case "commit-status":
+                self._choose_commit_status_session()
+        return None
+
     def _show_settings(self) -> None:
         choices = (Choice("appearance", "Appearance"), Choice("advice", "Advice settings"))
         while True:
@@ -314,7 +479,7 @@ class _WritingMenu:
                 self._choose_appearance()
             else:
                 if choice == "advice":
-                    self._apply_settings([])
+                    self._show_advice_settings()
                 return
 
     def _choose_manuscript(self, session: WritingSession, title: str) -> str | None:
@@ -340,8 +505,21 @@ class _WritingMenu:
                 return
         session.editor(self.ui.terminal, OpenDocument(mode, path), theme=self._theme)
 
-    def _show_commit_status(self, session: WritingSession) -> None:
-        result = WritingSession.inspect_commit(self.root, session.session_id)
+    def _choose_commit_status_session(self) -> None:
+        sessions = WritingSession.list(self.root).sessions
+        if not sessions:
+            self.ui.show("No writing sessions to inspect.")
+            return
+        selected = self.ui.choose(
+            "Commit status session",
+            tuple(Choice(item.identity.session_id, item.identity.session_id) for item in sessions),
+            theme=self._theme,
+        )
+        if selected is not None:
+            self._show_commit_status(selected)
+
+    def _show_commit_status(self, session_id: str) -> None:
+        result = WritingSession.inspect_commit(self.root, session_id)
         if result is None:
             self.ui.show("No pending Commit.")
             return
@@ -367,7 +545,7 @@ class _WritingMenu:
             case "edit":
                 self._open_document(session)
             case "recovery":
-                self._show_commit_status(session)
+                self._show_commit_status(session.session_id)
             case "commit":
                 session.commit(self.ui.terminal, theme=self._theme)
             case "new":
@@ -386,7 +564,7 @@ class _WritingMenu:
                     paths.append(target)
                 _apply_file_action(self.ui, session, runner, choice, paths, theme=self._theme)
 
-    def _show_actions(self, scope: CommandScope, runner: Runner) -> bool:
+    def _show_actions(self, scope: CommandScope, runner: Runner) -> bool | Path:
         progress = "Off" if self.ui.terminal.progress_frame_collapsed else "On"
         choices = (
             Choice("open", "Open session"),
@@ -400,6 +578,7 @@ class _WritingMenu:
             Choice("progress", f"Progress display: {progress}"),
             Choice("help", "Help"),
             Choice("quit", "Quit"),
+            Choice("workspace", "Workspace tools"),
         )
         match self.ui.choose("Actions", choices, theme=self._theme):
             case "open":
@@ -428,6 +607,10 @@ class _WritingMenu:
                 self._dispatch("/help", [], scope, runner)
             case "quit":
                 return True
+            case "workspace":
+                workspace = self._show_workspace_tools()
+                if workspace is not None:
+                    return workspace
         return False
 
     def _dispatch(self, action: str, args: list[str], scope: CommandScope, runner: Runner) -> None:
@@ -461,7 +644,7 @@ class _WritingMenu:
             case _:
                 self.ui.show("Enter /help for available commands.")
 
-    def run(self, selected: str | None) -> int:
+    def run(self, selected: str | None) -> int | Path:
         if selected is None:
             self._orientation()
         try:
@@ -479,7 +662,10 @@ class _WritingMenu:
                         if action in {"exit", "/quit"} and not args:
                             return 0
                         if request == "":
-                            if self._show_actions(scope, runner):
+                            action = self._show_actions(scope, runner)
+                            if isinstance(action, Path):
+                                return action
+                            if action:
                                 return 0
                         else:
                             self._dispatch(action, args, scope, runner)
@@ -494,22 +680,44 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
     terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
     ui = _Terminal(terminal)
     with InteractiveInputLifecycle(terminal).session():
-        version = workspace_format(root)
-        if version == 2:
-            return run_archive_terminal(root, ui)
-        if version is None:
-            ui.show("Story v3 writing workspace")
-            if ui.ask(f"Initialize {root}. Type init to continue") != "init":
-                return 0
-            initialize_writing_workspace(root)
-        workspace = require_writing_workspace(root)
-        if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
-            raise WorkspaceFormatError("The workspace belongs to a different writing session.")
-        return _WritingMenu(workspace.main_root, ui, codex_model).run(selected or workspace.session_id)
+        while True:
+            version = workspace_format(root)
+            if version == 2:
+                theme = load_appearance(appearance_path())
+                result = run_archive_terminal(
+                    root, ui, theme=theme,
+                    copy=lambda archive, _: _copy_from_archive(archive, ui, theme),
+                    open_workspace=lambda _archive, _: _choose_workspace(ui),
+                )
+            else:
+                if version is None:
+                    theme = load_appearance(appearance_path())
+                    ui.show("Story v3 writing workspace")
+                    choice = ui.choose(
+                        f"Workspace · {root}",
+                        (Choice("open", "Open workspace"), Choice("init", "Initialize workspace"),
+                         Choice("quit", "Quit")),
+                        theme=theme,
+                    )
+                    if choice == "open":
+                        alternate = _choose_workspace(ui)
+                        if alternate is not None:
+                            root, selected = alternate, None
+                        continue
+                    if choice != "init" or not _confirm_initialize(root, ui, theme):
+                        return 0
+                workspace = require_writing_workspace(root)
+                if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
+                    raise WorkspaceFormatError("The workspace belongs to a different writing session.")
+                result = _WritingMenu(workspace.main_root, ui, codex_model).run(selected or workspace.session_id)
+            if not isinstance(result, Path):
+                return result
+            root, selected = result, None
 
 
 def run_archive_copy(session: WritingSession, runner: Runner, command: SaveDocument):
     """Present active v3 save preflight for a file the user selected explicitly."""
     terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
     with InteractiveInputLifecycle(terminal).session():
-        return _submit(_Terminal(terminal), session, runner, command)
+        theme = load_appearance(appearance_path())
+        return _submit(_Terminal(terminal), session, runner, command, theme=theme)

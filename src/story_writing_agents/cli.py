@@ -91,17 +91,14 @@ def _archive(root: Path, args: argparse.Namespace) -> int:
 def _copy(root: Path, args: argparse.Namespace) -> int:
     from asyncio import Runner
 
-    from .writing_archive import read_archive_markdown
-    from .writing_commands import CommandStatus, SaveDocument
+    from .writing_archive import prepare_archive_copy, read_archive_markdown
+    from .writing_commands import CommandStatus
     from .writing_session import WritingSession
 
     content = read_archive_markdown(root, args.path)
     destination = args.destination or args.path
     with WritingSession(args.into.absolute(), args.session) as session, Runner() as runner:
-        current = session.load_document(destination)
-        if current.text not in (None, ""):
-            raise ValueError("Choose a new manuscript or an empty core document in the v3 session.")
-        command = SaveDocument(destination, current.sha256, content)
+        command = prepare_archive_copy(session.load_document(destination), content)
         if _interactive():
             from .writing_cli_terminal import run_archive_copy
 
