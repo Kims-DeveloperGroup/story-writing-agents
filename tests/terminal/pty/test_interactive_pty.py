@@ -2013,6 +2013,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         process.wait_for_text(lobby)
         process.wait_for_text("Enter: Actions")
         before = workspace_snapshot(root)
+        select(b"\r", "Workspace tools")
+        click("Workspace tools", "Inspect workspace")
+        inspect_mark = process.output_mark()
+        click("Inspect workspace", "Schema · Story v3")
+        process.wait_for_text(lobby, after=inspect_mark)
+        self.assertEqual(workspace_snapshot(root), before)
         mark = process.output_mark()
         select(b"\r", "Settings")
         click("Settings", "Appearance")
@@ -2084,22 +2090,90 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
     def _exercise_archive_slash_commands_pty(self) -> None:
         """Use v2 archive navigation without changing source workspace bytes."""
 
+        from story_writing_agents.workspace.session_resources import provision_session_resources
+        from tests._external_view_support import PortableTerminalScreen
+
         archive = pristine_initialized_workspace(self)
         with WorkspaceConversationStorageMutationCoordinator(archive).borrow(timeout_seconds=2) as lease:
             compose_filesystem_conversation_archive(archive).import_archive(lease, representative_archive())
+        manuscript = "core_documents/global_outline.md"
+        payload = "첫째 줄\r\nSecond line\r마지막 줄\n".encode("utf-8")
+        (archive.root / manuscript).write_bytes(payload)
         before = workspace_snapshot(archive.root)
+        destination = self.temporary_root / "v3-copy-destination"
+        with workspace_git_identity():
+            initialize_writing_workspace(destination)
+            receiver = provision_session_resources(destination, "receiver")
+        copied = receiver.identity.worktree_root / manuscript
+        archive_prompt = "story[archive]> "
         process = self._spawn_command(
             (sys.executable, "-m", "story_writing_agents"),
             cwd=archive.root,
-            environment_overrides={"TERM": "xterm-256color"},
+            environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(self.temporary_root)},
             terminal_columns=112,
         )
-        process.wait_for_text("story[archive]> ")
+        process.wait_for_text(archive_prompt)
+
+        def select(event: bytes, expected: str) -> str:
+            mark = process.output_mark()
+            process.send_bytes(event)
+            return process.wait_for_text(expected, after=mark)
+
+        def menu_rows() -> list[str]:
+            screen = PortableTerminalScreen(width=112, height=24)
+            screen.write(process.normalized_text)
+            return ["".join(row).strip().removeprefix(">").strip() for row in screen.screen]
+
+        def click(label: str, expected: str) -> str:
+            rows = menu_rows()
+            self.assertEqual(rows.count(label), 1, rows)
+            row = rows.index(label) + 1
+            report = f"\x1b[<0;3;{row}"
+            return select((report + "M" + report + "m").encode(), expected)
 
         def submit(line: str, expected: str) -> str:
             mark = process.output_mark()
             process.send_line(line)
             return process.wait_for_text(expected, after=mark)
+
+        def browse() -> None:
+            self.assertIn("Archive actions", select(b"\r", "Browse conversations"))
+            click("Browse conversations", "[ ] Include archived")
+
+        browse()
+        click("Select conversation", "session_a/conversation_completed")
+        self.assertNotIn("session_a/conversation_unknown", menu_rows())
+        select(b"\x1b", archive_prompt)
+        browse()
+        click("[ ] Include archived", "[x] Include archived")
+        click("Select conversation", "session_a/conversation_unknown")
+        select_mark = process.output_mark()
+        click("session_a/conversation_unknown", "Conversation session_a/conversation_unknown · Archived outcome unknown")
+        process.wait_for_text(archive_prompt, after=select_mark)
+
+        def choose_copy(expected: str) -> str:
+            select(b"\r", "Copy saved manuscript")
+            click("Copy saved manuscript", "Choose saved Markdown")
+            process.wait_for_text(manuscript, readiness=lambda: manuscript in menu_rows())
+            click(manuscript, "Destination v3 workspace folder")
+            self.assertIn("Destination writing session", submit(str(destination), "receiver"))
+            self.assertIn("Copy destination", click("receiver", "Use the same relative path"))
+            return click("Use the same relative path", expected)
+
+        save_label = f"Save copy into {manuscript}"
+        self.assertIn("Copy archived Markdown", choose_copy(save_label))
+        click("Cancel", archive_prompt)
+        self.assertEqual(copied.read_bytes(), b"")
+        choose_copy(save_label)
+        copy_mark = process.output_mark()
+        click(save_label, f"Saved archive copy · {manuscript}")
+        process.wait_for_text(archive_prompt, after=copy_mark)
+        self.assertEqual(copied.read_bytes(), payload)
+        self.assertEqual((destination / manuscript).read_bytes(), b"")
+        copy_mark = process.output_mark()
+        choose_copy("Choose a new manuscript or an empty core document in the v3 session.")
+        process.wait_for_text(archive_prompt, after=copy_mark)
+        self.assertEqual(copied.read_bytes(), payload)
 
         submit("/? /transcript", "Read archived conversation records")
         submit("/list", "conversation_completed")
@@ -2119,6 +2193,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
         self.assertNotIn("awaiting_confirmation", process.normalized_text)
         self.assertEqual(workspace_snapshot(archive.root), before)
+        self.assertFalse(self.provider_log.exists())
 
     def test_conversation_management_routes_controls_and_main_interrupt(
         self,

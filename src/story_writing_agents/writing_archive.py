@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from hashlib import sha256
 from pathlib import Path
 
@@ -18,8 +19,12 @@ from .workspace.root_filesystem import (
     write_create_only,
 )
 from .workspace.schema import WORKSPACE_MARKER_PATH, decode_workspace_marker
-from .writing_artifacts.catalog import canonical_artifact_kind
+from .writing_artifacts.catalog import CORE_ARTIFACT_PATHS, canonical_artifact_kind, validate_artifact_path_syntax
 from .writing_artifacts.relationship_policy import MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES
+from .writing_commands import DocumentRevision, SaveDocument
+
+
+_MAX_MARKDOWN_INVENTORY_ENTRIES = 8_192
 
 
 def archive_overview(root: Path) -> dict[str, object]:
@@ -117,6 +122,47 @@ def export_archive(root: Path, destination: Path) -> dict[str, object]:
             "bytes": len(payload)}
 
 
+def archive_markdown_paths(root: Path) -> tuple[str, ...]:
+    """List the canonical saved paths through the read-only archive descriptor."""
+    with open_v2_source(root) as source:
+        decode_workspace_marker(source.read(Path(WORKSPACE_MARKER_PATH), limit=64 * 1024))
+        paths: list[str] = []
+        for path in CORE_ARTIFACT_PATHS:
+            try:
+                current = source.stat(Path(path))
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(current.st_mode):
+                paths.append(path)
+        directories = [Path("manuscript")]
+        visited = 0
+        while directories:
+            directory = directories.pop()
+            try:
+                current = source.stat(directory)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(current.st_mode):
+                continue
+            with source.entries(directory) as entries:
+                for name in entries:
+                    visited += 1
+                    if visited > _MAX_MARKDOWN_INVENTORY_ENTRIES:
+                        raise ValueError("The archived manuscript list exceeds its browsing limit.")
+                    child = directory / name
+                    text = child.as_posix()
+                    try:
+                        validate_artifact_path_syntax(text)
+                    except ValueError:
+                        continue
+                    entry = source.stat(child)
+                    if stat.S_ISDIR(entry.st_mode):
+                        directories.append(child)
+                    elif stat.S_ISREG(entry.st_mode) and canonical_artifact_kind(text) is not None:
+                        paths.append(text)
+        return tuple(sorted(paths))
+
+
 def read_archive_markdown(root: Path, path: str) -> str:
     """Read one user-selected canonical Markdown path with its exact line endings."""
     if canonical_artifact_kind(path) is None:
@@ -131,3 +177,10 @@ def read_archive_markdown(root: Path, path: str) -> str:
     if "\x00" in text:
         raise ValueError("The selected Markdown contains a null character.")
     return text
+
+
+def prepare_archive_copy(current: DocumentRevision, content: str) -> SaveDocument:
+    """Bind the copy to an absent manuscript or empty core revision."""
+    if current.text is not None and (current.text or current.path not in CORE_ARTIFACT_PATHS):
+        raise ValueError("Choose a new manuscript or an empty core document in the v3 session.")
+    return SaveDocument(current.path, current.sha256, content)
