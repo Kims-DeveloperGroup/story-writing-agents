@@ -40,7 +40,8 @@ This adds no lifecycle authority or extra approval stage.
    the required owner/action; this stage does not automatically execute planning or initial
    implementation. Preserve unrelated work and reject scope expansion without its decision.
 2. Create or update the PR from the raw template. Verify the base and native Development and
-   Project links. Use `Refs #N` unless a completing `main` PR may use `Closes #N`.
+   Project links. Use `Refs #N` and the matching `Delivery` under the
+   [acceptance gate](../../../GITHUB_WORKFLOW.md#acceptance-gate).
    Draft PRs may hold incomplete work; mark ready only when scope, description, affected
    verification, docs, final diff, base, and native links are current.
 3. At ready-for-review, follow

@@ -146,12 +146,14 @@ from the independent designer.
 Root alone creates and updates the checklist in the design/UI PR's existing
 Verification section. Carry over the Issue criterion IDs and expected values,
 and link the implementation, observed results, and applicable QA evidence.
-Check only criteria the independent designer verified as passing. Leave failed
+Check visual criteria only after the independent designer verifies that they pass. Leave failed
 or unverified criteria open. Reopen affected items when the design, relevant
 implementation, or comparison conditions change. Record the final applicable
 PR head and Figma revision. Open criteria prevent verified closure and completing
 integration for that design/UI delivery. Accepted changes to a criterion are
 recorded on the owning Issue before Root updates the checklist.
+Use these criterion IDs and the designer's evidence link in the
+[shared acceptance gate](../../GITHUB_WORKFLOW.md#acceptance-gate).
 
 ## Project handoffs
 

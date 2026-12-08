@@ -1,0 +1,76 @@
+name: Acceptance records
+
+on:
+  pull_request:
+    paths: ['.github/workflows/acceptance-gate.yml', '.github/scripts/acceptance-*.mjs']
+  workflow_run:
+    workflows: ["PR validation"]
+    types: [requested, completed]
+  issues:
+    types: [edited, closed, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR number to check
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Test acceptance gate changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test .github/scripts/acceptance-gate.test.mjs
+  evaluate:
+    name: Evaluate PR acceptance records
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: node .github/scripts/acceptance-github.mjs dispatch "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  audit:
+    name: Audit completed Issue
+    if: >-
+      github.event_name == 'issues' &&
+      github.event.action == 'closed' &&
+      github.event.issue.state == 'closed' &&
+      github.event.issue.state_reason == 'completed' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: acceptance-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: node .github/scripts/acceptance-github.mjs audit "$GITHUB_REPOSITORY" "$ISSUE_NUMBER"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}

@@ -43,6 +43,8 @@ This adds no lifecycle authority or extra approval stage.
    provider review, every review thread/blocking finding, applicable CI evidence, enforced
    required approvals/checks, and mergeability. If fresh verification or review fixes are needed, stop integration and report
    the action needed from PR/review. Do not enable auto-merge or merge queue.
+   Run the [acceptance preflight](../../../GITHUB_WORKFLOW.md#acceptance-gate) on
+   the current PR and use its checked head as the squash merge guard.
    Confirmed Actions non-execution may use complete passing local CI and root-recorded review
    closure under the canonical [fallback](../../../GITHUB_WORKFLOW.md#actions-non-execution-fallback).
    Recheck its exact base/head/checkout and artifacts. It never satisfies an enforced hosted
@@ -53,7 +55,8 @@ This adds no lifecycle authority or extra approval stage.
 4. Verify the merged SHA on the target, Development links, and remote branch disposition.
    Only a completing delivery with every remaining owning-Issue criterion satisfied may
    close that Issue and move its Project item to `Done`; verify the resulting closure and
-   milestone disposition. After partial integration, keep the Issue open and its Project
+   milestone disposition. Record completion evidence and rerun the Issue preflight against
+   the integrated work before closing. After partial integration, keep the Issue open and its Project
    item `In progress`, and record remaining criteria and their owner/action. A child PR never
    closes its parent; parents close only after all required children are integrated.
    Keep failed checks visible and repair authorized post-merge record updates without
