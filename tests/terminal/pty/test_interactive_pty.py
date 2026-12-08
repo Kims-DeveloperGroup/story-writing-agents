@@ -1954,8 +1954,11 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             probe.close()
 
     def _exercise_writing_slash_commands_pty(self) -> None:
-        """Exercise v3 completion and Appearance with real terminal input."""
+        """Exercise v3 completion, Appearance, and selected Commit on a real PTY."""
 
+        from hashlib import sha256
+
+        from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from tests._external_view_support import PortableTerminalScreen
 
         root = self.temporary_root / "v3-writing"
@@ -1986,10 +1989,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         def click(label: str, expected: str) -> None:
             rows = visible_rows()
+            inline = label.startswith("[") and label.endswith("]")
             locations = [
                 (row.rindex(label) + 1, number)
                 for number, row in enumerate(rows, 1)
                 if row.strip().removeprefix(">").strip() == label
+                or (inline and label in row)
             ]
             self.assertEqual(len(locations), 1, rows)
             column, row = locations[0]
@@ -2056,6 +2061,70 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         commit_mark = process.output_mark()
         process.send_bytes(b"\x1b")
         process.wait_for_text(attached, after=commit_mark)
+
+        worktree = require_ready_session_resources(root, "draft").identity.worktree_root
+        selected = "core_documents/global_outline.md"
+        document = worktree / selected
+        unselected = worktree / "manuscript/part-01/unselected.md"
+        unselected.parent.mkdir(parents=True, exist_ok=True)
+        unselected.write_bytes(b"Unselected bytes\r\n")
+        original = document.read_bytes()
+        content = "Selected revision"
+
+        def git(*arguments: str) -> bytes:
+            return subprocess.check_output(("git", "-C", str(worktree), *arguments))
+
+        head, index = git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")
+        editor = submit("/edit global_outline", "F9 Save")
+        source_header = f"MARKDOWN SOURCE · {selected}"
+        self.assertIn("DOCUMENTS", editor)
+        self.assertIn(source_header, editor)
+        select(b"\x1b[21~", "Editor actions")
+        select(b"\x1b", source_header)
+        click("[References]", "[ ] core_documents/")
+        select(b"\t ", "[x] core_documents/")
+        click("Done", "1 selected sources")
+        select(content.encode("utf-8"), content)
+        preview_mark = process.output_mark()
+        click("[Preview]", "[Back]")
+        editor_preview = process.text_after(preview_mark)
+        self.assertIn(f"Preview · {selected}", editor_preview)
+        self.assertIn(content, editor_preview)
+        click("[Back]", "[Focus]")
+        click("[Focus]", "[Leave focus]")
+        click("[Leave focus]", "[Focus]")
+        self.assertEqual(document.read_bytes(), original)
+        revision = sha256(content.encode("utf-8")).hexdigest()[:12]
+        click("[Save]", f"Saved · rev {revision}")
+        self.assertEqual(document.read_bytes(), content.encode("utf-8"))
+        select(b"\x11", attached)
+
+        select(b"\r", "Writing tools")
+        click("Writing tools", "Selected Commit")
+        click("Selected Commit", selected)
+        click("[Mark]", "[Unmark]")
+        click("[Continue]", "Commit message")
+        preview = submit("Record the selected revision", "[Commit]")
+        self.assertIn("Commit preview", preview)
+        self.assertIn(selected, preview)
+        self.assertIn("+" + content, preview)
+        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+
+        warning_mark = process.output_mark()
+        click("[Commit]", "[Ignore once]")
+        warnings = process.text_after(warning_mark)
+        self.assertIn("Commit warnings", warnings)
+        self.assertIn("Missing evidence", warnings)
+        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+        commit_mark = process.output_mark()
+        click("[Ignore once]", "Committed ")
+        process.wait_for_text(attached, after=commit_mark)
+        self.assertEqual(git("rev-parse", "HEAD^"), head)
+        self.assertEqual(git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").decode().splitlines(), [selected])
+        self.assertEqual(git("show", f"HEAD:{selected}"), document.read_bytes())
+        self.assertEqual(git("diff", "--cached", "--binary"), b"")
+        self.assertEqual(unselected.read_bytes(), b"Unselected bytes\r\n")
+
         submit("/progress off", "Progress display · off")
         submit("/toggle", "Progress display · on")
         submit("/settings model gpt-5.2", "gpt-5.2")

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from ._choice_menu import MenuTheme
 from ._core import InteractiveExternalViewer, InteractiveTerminal
 from ._external_view import ExternalViewerHost
-from ._model import display_character_width, sanitize_terminal_text
+from ._model import SemanticRole, display_character_width, sanitize_terminal_text
 
 
-_CANCEL = {None, "key	escape", "key	interrupt", "key	eof"}
+_CANCEL = {None, "key\tescape", "key\tinterrupt", "key\teof"}
 _MIN_COLUMNS = 30
 _MIN_ROWS = 9
 
@@ -15,92 +18,269 @@ _MIN_ROWS = 9
 class SelectedCommitView:
     """Keep selection and reviewed pages local to the borrowed terminal."""
 
-    def __init__(self, terminal: InteractiveTerminal) -> None:
+    def __init__(self, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None) -> None:
         self._view = InteractiveExternalViewer(terminal)
+        self._theme = theme
 
-    def select(self, groups: tuple[tuple[str, ...], ...]) -> tuple[str, ...]:
+    def select(
+        self, groups: tuple[tuple[str, ...], ...], *, states: Mapping[str, str] | None = None,
+    ) -> tuple[str, ...]:
         selected: set[int] = set()
         focus = 0
         accepted = False
+        states = states or {}
 
         def open_picker(view: ExternalViewerHost) -> None:
             nonlocal accepted, focus
             while True:
                 width, rows = view.terminal_size()
-                contents = _lines("\n".join(groups[focus]), width) if groups and width >= _MIN_COLUMNS else ()
-                readable = 0 < len(contents) <= rows - 4 and width >= _MIN_COLUMNS and rows >= _MIN_ROWS
+                actions = (
+                    ("Previous", "key\tup"),
+                    ("Unmark" if focus in selected else "Mark", "text\t "),
+                    ("Next", "key\tdown"),
+                    ("Continue", "key\tenter" if selected else None),
+                    ("Cancel", "key\tescape"),
+                )
+                buttons, hits = _buttons(actions, width - 1)
+                wide = width >= 80 and rows >= 24
+                title = ("Select saved files", "", "─" * (width - 1),
+                         "Commit message · entered after file selection", "",
+                         _state_column("  SAVED CHANGES", "STATE")) if wide else ("Select saved files",)
+                available = 12 if wide else rows - len(title) - 2 - len(buttons)
+                visible, path_hits = _file_rows(groups, states, selected, focus, width, available, wide=wide)
+                readable = bool(visible) and width >= _MIN_COLUMNS and rows >= _MIN_ROWS
                 if not groups:
                     frame = ("Select saved files", "No saved changes.", "Esc return")
                 elif not readable:
                     frame = ("Select saved files", "Resize to read the exact paths.", "Esc cancel")
                 else:
-                    frame = (
-                        "Select saved files",
-                        f"{focus + 1}/{len(groups)} · {'Marked' if focus in selected else 'Unmarked'}",
-                        *contents,
-                        f"{len(selected)} {'group' if len(selected) == 1 else 'groups'} marked",
-                        "↑↓ choose · Space mark · Enter next",
-                    )
-                view.present("\n".join(_safe_frame(frame, width, rows)))
+                    count = f"{len(selected)} {'group' if len(selected) == 1 else 'groups'} marked"
+                    shortcuts = "↑↓ move · Space mark · Enter continue · Esc cancel"
+                    if wide:
+                        frame = (*title, *visible, *([""] * (available - len(visible))), count,
+                                 *buttons, "", "", "─" * (width - 1), shortcuts)
+                    else:
+                        frame = (*title, *visible, count, *buttons, shortcuts)
+                button_start = len(title) + (available if wide else len(visible)) + 1
+                self._present(
+                    view, frame, (width, rows), button_start if readable else len(frame),
+                    focus_rows=tuple(len(title) + index for index, line in enumerate(visible) if line.startswith(" > "))
+                    if readable else (),
+                )
                 event = view.read_event()
                 if event in _CANCEL or not groups:
                     return
                 if view.terminal_size() != (width, rows):
                     continue
-                if event == "key	up":
+                if readable:
+                    clicked = _button_event(event, path_hits, len(title))
+                    if clicked is not None and clicked.startswith("group:"):
+                        focus = int(clicked.removeprefix("group:"))
+                        event = "text\t "
+                    else:
+                        event = _button_event(event, hits, button_start)
+                if event in _CANCEL:
+                    return
+                if event == "key\tup":
                     focus = max(0, focus - 1)
-                elif event == "key	down":
+                elif event == "key\tdown":
                     focus = min(len(groups) - 1, focus + 1)
-                elif readable and event == "text	 ":
+                elif readable and event == "text\t ":
                     selected.symmetric_difference_update({focus})
-                elif readable and selected and event == "key	enter":
+                elif readable and selected and event == "key\tenter":
                     accepted = True
                     return
 
-        self._view.open(open_picker, transient_only=True)
+        self._view.open(open_picker, pointer_events=True)
         if not accepted:
             return ()
         return tuple(path for index, group in enumerate(groups) if index in selected for path in group)
 
-    def confirm(self, title: str, text: str, choice: str, shortcut: str) -> bool:
+    def confirm(
+        self, title: str, text: str, choice: str, shortcut: str, *, diff: str | None = None,
+    ) -> bool:
         accepted = False
+        controls = (
+            ("Previous", "key\tpage_up"),
+            ("Next", "key\tpage_down"),
+            ("Cancel", "key\tescape"),
+        )
+        confirm_action = (choice, f"text\t{shortcut}")
 
         def open_reader(view: ExternalViewerHost) -> None:
             nonlocal accepted
             geometry = (0, 0)
             offset = 0
             content: tuple[str, ...] = ()
+            roles: tuple[SemanticRole, ...] = ()
+            focus: str | None = None
+            window = 1
             while True:
                 width, rows = view.terminal_size()
                 supported = width >= _MIN_COLUMNS and rows >= _MIN_ROWS
                 if geometry != (width, rows):
-                    geometry, offset = (width, rows), 0
-                    content = _lines(text, width) if supported else ()
-                window = max(1, rows - 3)
+                    geometry, offset, focus = (width, rows), 0, None
+                    content, roles = _reader_content(text, diff, width - 1) if supported else ((), ())
+                    all_buttons, _ = _buttons((*controls, confirm_action), width - 1, focus="key\tescape")
+                    window = max(1, rows - 4 - len(all_buttons))
                 end = min(len(content), offset + window)
                 complete = supported and end == len(content)
+                visible_actions = (*controls, confirm_action) if complete else controls
+                if focus not in {event for _, event in visible_actions}:
+                    focus = None
+                buttons, hits = _buttons(visible_actions, width - 1, focus=focus or "key\tescape")
                 frame = (
                     title,
                     *content[offset:end],
                     f"Lines {offset + 1}–{end} / {len(content)}",
+                    *buttons,
+                    "Tab focus · Enter activate",
                     f"{shortcut.upper()} {choice} · Esc cancel" if complete else "PgDn next · Esc cancel",
                 ) if supported else (title, "Resize to read the full text.", "Esc cancel")
-                view.present("\n".join(_safe_frame(frame, width, rows)))
+                button_start = 2 + end - offset
+                self._present(
+                    view, frame, geometry, button_start if supported else len(frame),
+                    roles=roles[offset:end],
+                )
                 event = view.read_event()
                 if event in _CANCEL:
                     return
                 if not supported or view.terminal_size() != geometry:
                     continue
-                if complete and event == f"text\t{shortcut}":
+                if event in {"key\ttab", "key\tshift_tab"}:
+                    destinations = tuple(action for _, action in visible_actions if action is not None)
+                    current = destinations.index(focus or "key\tescape")
+                    step = 1 if event == "key\ttab" else -1
+                    focus = destinations[(current + step) % len(destinations)]
+                    continue
+                if event == "key\tenter":
+                    event = focus or "key\tescape"
+                else:
+                    event = _button_event(event, hits, button_start)
+                if event in _CANCEL:
+                    return
+                if complete and event == confirm_action[1]:
                     accepted = True
                     return
-                if event in {"key	page_down", "key	down"}:
-                    offset = min(offset + (window if event == "key	page_down" else 1), max(0, len(content) - window))
-                elif event in {"key	page_up", "key	up"}:
-                    offset = max(0, offset - (window if event == "key	page_up" else 1))
+                if event in {"key\tpage_down", "key\tdown"}:
+                    offset = min(offset + (window if event == "key\tpage_down" else 1), max(0, len(content) - window))
+                elif event in {"key\tpage_up", "key\tup"}:
+                    offset = max(0, offset - (window if event == "key\tpage_up" else 1))
 
-        self._view.open(open_reader, transient_only=True)
+        self._view.open(open_reader, pointer_events=True)
         return accepted
+
+    def _present(
+        self, view: ExternalViewerHost, frame: tuple[str, ...], geometry: tuple[int, int], button_start: int,
+        *, roles: tuple[SemanticRole, ...] = (), focus_rows: tuple[int, ...] = (),
+    ) -> None:
+        width, rows = geometry
+        lines = _safe_frame(frame, width - 1, rows)
+        if self._theme is not None and view.color_enabled():
+            lines = tuple(
+                self._theme.style(
+                    line, focused=index in focus_rows or (index >= button_start and ">[" in line),
+                    role=roles[index - 1] if 1 <= index <= len(roles) else SemanticRole.DEFAULT,
+                )
+                for index, line in enumerate(lines)
+            )
+        view.present("\n".join(lines))
+
+
+def _state_column(label: str, state: str) -> str:
+    cells = sum(display_character_width(char) for char in label)
+    return f"{label}{' ' * (65 - cells)}{state}"
+
+
+def _file_rows(
+    groups: tuple[tuple[str, ...], ...], states: Mapping[str, str], selected: set[int], focus: int,
+    width: int, available: int, *, wide: bool,
+) -> tuple[tuple[str, ...], tuple[tuple[int, int, int, str], ...]]:
+    if not groups or width < _MIN_COLUMNS or available < 1:
+        return (), ()
+    rendered = []
+    for index, group in enumerate(groups):
+        marker = ">" if index == focus else " "
+        checked = "[x]" if index in selected else "[ ]"
+        lines = []
+        for path in group:
+            first, *rest = _lines(path, 58 if wide else width - 8)
+            label = f" {marker} {checked} {first}"
+            lines.append(_state_column(label, states.get(path, "")) if wide else label)
+            lines.extend(f"       {line}" for line in rest)
+        rendered.append(lines)
+    remaining = available - len(rendered[focus])
+    if remaining < 0:
+        return (), ()
+    start = stop = focus
+    while start > 0 and len(rendered[start - 1]) <= remaining:
+        start -= 1
+        remaining -= len(rendered[start])
+    while stop + 1 < len(rendered) and len(rendered[stop + 1]) <= remaining:
+        stop += 1
+        remaining -= len(rendered[stop])
+    visible = []
+    hits = []
+    for index in range(start, stop + 1):
+        for line in rendered[index]:
+            visible.append(line)
+            cells = sum(display_character_width(char) for char in line.rstrip())
+            hits.append((len(visible), 2, cells, f"group:{index}"))
+    return tuple(visible), tuple(hits)
+
+
+def _reader_content(text: str, diff: str | None, width: int) -> tuple[tuple[str, ...], tuple[SemanticRole, ...]]:
+    lines = list(_lines(text, width))
+    roles = [SemanticRole.WARNING if diff is None else SemanticRole.DEFAULT] * len(lines)
+    if diff is not None:
+        for raw in diff.split("\n"):
+            rows = _lines(raw, width)
+            role = SemanticRole.DEFAULT
+            if raw.startswith("+") and not raw.startswith("+++ "):
+                role = SemanticRole.SUCCESS
+            elif raw.startswith("-") and not raw.startswith("--- "):
+                role = SemanticRole.ERROR
+            lines.extend(rows)
+            roles.extend([role] * len(rows))
+    return tuple(lines), tuple(roles)
+
+
+def _buttons(
+    actions: tuple[tuple[str, str | None], ...], width: int, *, focus: str | None = None,
+) -> tuple[tuple[str, ...], tuple[tuple[int, int, int, str], ...]]:
+    lines = [""]
+    hits = []
+    for label, event in actions:
+        marker = "" if focus is None else ">" if focus == event else " "
+        button = f"{marker}[{label}]"
+        if len(button) > width:
+            continue
+        if lines[-1] and len(lines[-1]) + len(button) + 1 > width:
+            lines.append("")
+        column = len(lines[-1]) + (2 if lines[-1] else 1)
+        separator = " " if lines[-1] else ""
+        lines[-1] += separator + button
+        if event is not None:
+            hits.append((len(lines), column, column + len(button) - 1, event))
+    return tuple(lines), tuple(hits)
+
+
+def _button_event(
+    event: str | None, hits: tuple[tuple[int, int, int, str], ...], preceding_rows: int,
+) -> str | None:
+    if event is None or not event.startswith("pointer\t"):
+        return event
+    parts = event.split("\t")
+    if len(parts) != 5 or parts[1] != "0" or parts[4] != "M":
+        return event
+    try:
+        column, row = int(parts[2]), int(parts[3]) - preceding_rows
+    except ValueError:
+        return event
+    return next(
+        (action for line, start, end, action in hits if row == line and start <= column <= end),
+        event,
+    )
 
 
 def _safe_frame(lines: tuple[str, ...], width: int, rows: int) -> tuple[str, ...]:

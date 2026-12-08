@@ -3256,7 +3256,7 @@ class PackageBoundaryFoundationTests(unittest.TestCase):
         self.assertIs(strip_decorative_sgr, strip_owned)
         self.assertIs(render_startup_welcome_frame, render_owned)
         expected_dependencies = {
-            '__init__.py': {'._advisory_progress', '._choice_menu', '._core'},
+            '__init__.py': {'._advisory_progress', '._choice_menu', '._core', '._markdown'},
             '_advisory_progress.py': {'..agent_context.actions', '..agent_context.progress', '..agent_context.contracts.events', '._progress_process'},
             '_choice_menu.py': {'._controls', '._core', '._external_view', '._model'},
             '_collaboration_view.py': {"..document_plan", '..conversations.event_contracts.synchronization',
@@ -3280,7 +3280,7 @@ class PackageBoundaryFoundationTests(unittest.TestCase):
             '_viewer_render.py': {'._box', '._model', '._viewer_model'},
             '_transcript_view.py': {'..conversations', '._collaboration_view', '._external_view', '._model', '._render'},
             '_reference_activation.py': {'..writing_artifacts', '._model'},
-            'selected_commit_view.py': {'._core', '._external_view', '._model'},
+            'selected_commit_view.py': {'._choice_menu', '._core', '._external_view', '._model'},
             '_driver.py': {'._external_view', '._input_lifecycle', '._input_sources', '._input_sources_linux', '._input_sources_macos', '._live_composer', '._model', '._output_history', '._pointer', '._progress_process', '._reference_activation', '._render', '._viewer_model'},
             '_core.py': {'._metadata_text', '..agent_context.progress', '..agent_context.contracts.events', '..agents', '..conversations', '..errors', '..interactive_commands', '._advisory_progress', '._collaboration_view', '._controls', '._driver', '._external_view', '._live_composer', '._model', '._reference_activation', '._render', '._transcript_view', '._viewer_controls', '._viewer_model', '._viewer_render'},
             '_box.py': {'._model'},

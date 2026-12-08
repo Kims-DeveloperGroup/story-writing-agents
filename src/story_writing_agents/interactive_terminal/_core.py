@@ -2086,9 +2086,9 @@ class InteractiveExternalViewer:
             raise TypeError("editor_keys must be a bool")
         if type(pointer_events) is not bool:
             raise TypeError("pointer_events must be a bool")
-        if pointer_events:
-            if editor_keys:
-                raise ValueError("editor key and pointer view modes are separate")
+        if editor_keys and pointer_events:
+            self._open(operation, transient_only=True, editor_keys=True, pointer_events=True)
+        elif pointer_events:
             self._open(operation, transient_only=True, pointer_events=True)
         elif editor_keys:
             self._open(operation, transient_only=True, editor_keys=True)

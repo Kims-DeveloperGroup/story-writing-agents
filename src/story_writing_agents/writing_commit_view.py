@@ -8,6 +8,7 @@ from .interactive_terminal import (
     InteractivePromptInput,
     InteractiveSemanticOutput,
     InteractiveTerminal,
+    MenuTheme,
     Notice,
     Prompt,
 )
@@ -18,14 +19,20 @@ from .writing_commands import CommandDecision, CommandResult, CommandStatus, Dec
 from .writing_commit_host import WritingCommitHost
 
 
-def open_selected_commit(host: WritingCommitHost, terminal: InteractiveTerminal) -> CommandResult | None:
+def open_selected_commit(
+    host: WritingCommitHost, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None,
+) -> CommandResult | None:
     """Let the user choose and inspect saved revisions in the existing terminal."""
-    view = SelectedCommitView(terminal)
+    view = SelectedCommitView(terminal, theme=theme)
     output = InteractiveSemanticOutput(terminal)
     try:
         candidates = host.candidates()
         groups = tuple(dict.fromkeys(item.rename_group for item in candidates))
-        paths = view.select(groups)
+        states = {
+            item.path: ("Added" if item.before_sha256 is None else "Deleted" if item.after_sha256 is None else "Modified")
+            for item in candidates
+        }
+        paths = view.select(groups, states=states)
         if not paths:
             return None
         message = InteractivePromptInput(terminal).read_prompt(Prompt("Commit message"))
@@ -38,7 +45,7 @@ def open_selected_commit(host: WritingCommitHost, terminal: InteractiveTerminal)
     except (SessionArtifactBindingError, ManualDocumentConflict):
         output.write_component(Notice("Commit requires a ready worktree and an unstaged index."))
         return None
-    if not view.confirm("Commit preview", _preview_text(preview), "Commit", "c"):
+    if not view.confirm("Commit preview", _preview_text(preview), "Commit", "c", diff=preview.diff):
         return None
     result = host.confirm(preview.preview_id)
     if result.status is CommandStatus.AWAITING_DECISION:
@@ -67,7 +74,6 @@ def _preview_text(preview: SelectedCommitPreview) -> str:
         "Message",
         preview.message,
         "Diff",
-        preview.diff,
     ))
 
 

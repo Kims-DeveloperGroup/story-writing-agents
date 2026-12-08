@@ -15,6 +15,7 @@ from ._model import (
     Picker,
     PickerControlState,
     Prompt,
+    SemanticRole,
     display_character_width,
     sanitize_terminal_text,
 )
@@ -26,10 +27,26 @@ class MenuTheme(StrEnum):
     LIGHT = "light"
     DARK = "dark"
 
+    def style(self, text: str, *, focused: bool = False, role: SemanticRole = SemanticRole.DEFAULT) -> str:
+        """Apply the menu palette to one already sanitized line."""
+        normal, highlight = _PALETTES[self]
+        foreground = highlight if focused else _ROLE_PALETTES[self].get(role, normal)
+        return f"\x1b[38;5;{foreground}m{text}\x1b[0m"
+
 
 _PALETTES = {
     MenuTheme.LIGHT: ("17;48;5;255", "15;48;5;25"),
     MenuTheme.DARK: ("252;48;5;234", "16;48;5;81"),
+}
+_ROLE_PALETTES = {
+    MenuTheme.LIGHT: {
+        SemanticRole.SUCCESS: "23;48;5;255", SemanticRole.ERROR: "125;48;5;255",
+        SemanticRole.WARNING: "60;48;5;255",
+    },
+    MenuTheme.DARK: {
+        SemanticRole.SUCCESS: "115;48;5;235", SemanticRole.ERROR: "211;48;5;236",
+        SemanticRole.WARNING: "222;48;5;236",
+    },
 }
 _KEYS = {
     "key\tup": KeyKind.UP,
@@ -65,13 +82,11 @@ def _render_menu(
     picker = viewport.picker
     painted: list[str] = []
     hit_rows: dict[int, tuple[Choice, int]] = {}
-    normal, focused = _PALETTES[theme]
 
     def add(text: str, *, focus: bool = False) -> tuple[int, bool]:
         line, cells, complete = _visible_text(text, width)
         if color_enabled and width > 0:
-            foreground = focused if focus else normal
-            line = f"\x1b[38;5;{foreground}m{line}{' ' * (width - cells)}\x1b[0m"
+            line = theme.style(line.ljust(len(line) + width - cells), focused=focus)
         painted.append(line)
         return cells, complete
 
@@ -112,7 +127,9 @@ def _hit_choice(event: str, hit_rows: dict[int, tuple[Choice, int]]) -> Choice |
     return hit[0]
 
 
-def _run_menu(host: ExternalViewerHost, picker: Picker, theme: MenuTheme) -> ControlOutcome:
+def _run_menu(
+    host: ExternalViewerHost, picker: Picker, theme: MenuTheme, *, space_select: bool,
+) -> ControlOutcome:
     state = initialize_picker(picker)
     size: tuple[int, int] | None = None
     hit_rows: dict[int, tuple[Choice, int]] = {}
@@ -126,7 +143,7 @@ def _run_menu(host: ExternalViewerHost, picker: Picker, theme: MenuTheme) -> Con
             size = observed
 
         event = host.read_event()
-        key = _KEYS.get(event)
+        key = KeyKind.ENTER if space_select and event == "text\t " else _KEYS.get(event)
         if key not in {KeyKind.ESCAPE, KeyKind.EOF, KeyKind.INTERRUPT} and host.terminal_size() != size:
             size = None
             continue
@@ -158,20 +175,22 @@ class InteractiveChoiceMenu:
 
     def read(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None,
+        theme: MenuTheme, selected_id: str | None = None, highlighted_id: str | None = None,
+        space_select: bool = False,
     ) -> ControlOutcome:
         prompt = Prompt(title)
-        picker = Picker(prompt, choices, highlighted_id=selected_id, selected_id=selected_id)
+        focus = selected_id if highlighted_id is None else highlighted_id
+        picker = Picker(prompt, choices, highlighted_id=focus, selected_id=selected_id)
         outcome = ControlOutcome(ControlOutcomeKind.CANCEL)
 
         def visit(host: ExternalViewerHost) -> None:
             nonlocal outcome
-            outcome = _run_menu(host, picker, theme)
+            outcome = _run_menu(host, picker, theme, space_select=space_select)
 
         try:
             self._viewer.open(visit, pointer_events=True)
         except ExternalViewUnavailableError:
             return self._fallback.read_picker(
-                prompt, choices, highlighted_id=selected_id, selected_id=selected_id,
+                prompt, choices, highlighted_id=focus, selected_id=selected_id,
             )
         return outcome

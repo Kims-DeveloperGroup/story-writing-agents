@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from hashlib import sha256
 from importlib import import_module
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
-from .interactive_terminal import InteractiveExternalViewer, InteractiveTerminal
+from .interactive_terminal import (
+    InteractiveExternalViewer,
+    InteractiveTerminal,
+    MenuTheme,
+    project_markdown,
+)
 from .writing_advice import AdviceMessage, AdvicePurpose
 from .writing_advisory_host import AdvisoryCommandOutcome
-from .writing_artifacts import ArtifactLineRange, ArtifactReference
+from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_commands import (
     AskSpecialist,
     AuthoringTarget,
@@ -28,6 +35,8 @@ from .writing_commands import (
     WritingWarning,
 )
 
+from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
+
 if TYPE_CHECKING:
     from asyncio import Runner
 
@@ -36,6 +45,8 @@ if TYPE_CHECKING:
     from .advisory_native_read import NativeReadReceipt
     from .writing_advisory_host import WritingAdvisoryHost
 
+
+_SAVED_RANGE = re.compile(r"([1-9][0-9]{0,8})(?:\s*[-–:]\s*([1-9][0-9]{0,8}))?")
 
 _MODE_LABELS = {
     AuthoringTarget.GLOBAL_OUTLINE: "Global outline",
@@ -110,6 +121,8 @@ class WritingEditor:
         self._workspace = workspace
         self._initial: OpenDocument | None = initial
         self._new_manuscripts: set[str] = set()
+        self._dirty_paths: set[str] = set()
+        self._focused = False
         self._initial_draft: DocumentRevision | None = None
         self._pending: tuple[str, _EditorCommand] | None = None
         self._state: EditorSession = self._api.EditorSession(
@@ -147,26 +160,242 @@ class WritingEditor:
             self._source_scope(ref) for ref in dict.fromkeys(self._workspace.available_references())
         )
 
-    def open(self, terminal: InteractiveTerminal) -> None:
-        """Borrow the current terminal and run the retained editor in its own view."""
-        InteractiveExternalViewer(terminal).open(self._run, editor_keys=True)
+    def has_unsaved_changes(self, path: str) -> bool:
+        """Check the active buffer or its last observed state before a document switch."""
+        if self._state.document.path == path:
+            return self._state.dirty
+        return path in self._dirty_paths
+
+    def _remember_draft(self) -> None:
+        path = self._state.document.path
+        if path:
+            if self._state.dirty:
+                self._dirty_paths.add(path)
+            else:
+                self._dirty_paths.discard(path)
+
+    def open(
+        self, terminal: InteractiveTerminal, *,
+        theme: MenuTheme | None = None, commit: Callable[[], None] | None = None,
+    ) -> None:
+        """Borrow the current terminal and continue the same editor session."""
+        try:
+            if theme is None:
+                InteractiveExternalViewer(terminal).open(self._run, editor_keys=True)
+            else:
+                self._open_themed(WritingEditorView(terminal, theme, can_commit=commit is not None), commit)
+        finally:
+            self._remember_draft()
 
     def _run(self, terminal: EditorTerminal) -> None:
-        if self._initial is not None:
-            arguments = self._initial
-            draft = self._initial_draft
-            self._initial = None
-            self._initial_draft = None
-            event = self._api.ChangeMode(arguments.mode.value, arguments.path)
-            reply = (
-                self.handle(event) if draft is None
-                else self._api.EditorReply(document=self._editor_document(arguments.mode, draft))
-            )
-            self._state.receive(event, reply)
+        self._load_initial()
         self._api.run_editor(terminal, self._state, self)
+
+    def _load_initial(self, view: WritingEditorView | None = None) -> None:
+        if self._initial is None:
+            return
+        arguments = self._initial
+        draft = self._initial_draft
+        self._initial = None
+        self._initial_draft = None
+        event = self._api.ChangeMode(arguments.mode.value, arguments.path)
+        if draft is not None:
+            self._receive(event, self._api.EditorReply(document=self._editor_document(arguments.mode, draft)))
+        elif view is None:
+            self._receive(event, self.handle(event))
+        else:
+            self._dispatch(view, event)
+
+    def _receive(self, event: EditorEvent, reply: EditorReply) -> None:
+        self._remember_draft()
+        self._state.receive(event, reply)
+        self._remember_draft()
+
+    def _run_focused(self, terminal: EditorTerminal) -> None:
+        if not self._focused:
+            self._api.run_editor(terminal, self._state, self)
+            return
+        advice = self._state.advice
+        self._state.advice = None
+        try:
+            self._api.run_editor(terminal, self._state, self)
+        finally:
+            self._state.advice = advice
+
+    def _open_themed(self, view: WritingEditorView, commit: Callable[[], None] | None) -> None:
+        self._load_initial(view)
+        while True:
+            action = view.edit(self._run_focused, state=self._state, focused=self._focused)
+            if action is None:
+                return
+            self._remember_draft()
+            if action is EditorAction.ACTIONS:
+                action = view.actions(focused=self._focused, can_review=self._state.revision is not None)
+            if isinstance(action, DocumentSelection):
+                self._choose_document(view, mode=action.mode)
+            elif action is EditorAction.COMMIT:
+                if commit is not None:
+                    commit()
+            elif action is EditorAction.EXIT:
+                if not self._dirty_paths or view.choose(
+                    "Keep unsaved drafts and exit?",
+                    (("continue", "Keep editing"), ("exit", "Exit editor")),
+                ) == "exit":
+                    return
+            elif action is not None:
+                self._perform(view, action)
+
+    def _perform(self, view: WritingEditorView, action: EditorAction) -> None:
+        if action is EditorAction.DOCUMENT:
+            self._choose_document(view)
+        elif action is EditorAction.FOCUS:
+            self._focused = not self._focused
+        elif action is EditorAction.PREVIEW:
+            text = "\n".join(line.text for line in project_markdown(self._state.text))
+            view.page(f"Preview · {self._state.document.path}", text)
+        elif action is EditorAction.SPECIALIST:
+            self._choose_specialist(view)
+        elif action is EditorAction.REFERENCES:
+            self._choose_references(view)
+        elif action is EditorAction.ADVICE:
+            self._show_advice(view)
+        else:
+            self._run_command(view, action)
+
+    def _choose_document(self, view: WritingEditorView, *, mode: str | None = None) -> None:
+        if mode is None:
+            mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
+                               selected=self._state.document.mode)
+        if mode is None:
+            return
+        path = None
+        if mode == AuthoringTarget.MANUSCRIPT.value:
+            event = self._api.ChangeMode(mode)
+            options = self.handle(event)
+            if not options.document_options:
+                self._receive(event, options)
+                return
+            path = view.choose("Choose manuscript", ((item.value, item.label) for item in options.document_options))
+            if path is None:
+                return
+        self._dispatch(view, self._api.ChangeMode(mode, path))
+
+    def _choose_specialist(self, view: WritingEditorView) -> None:
+        specialist = view.choose("Specialist", ((item.value, item.label) for item in self._state.specialists),
+                                 selected=self._state.specialist)
+        if specialist is not None:
+            self._state.specialist = specialist
+            self._state.message = dict(_SPECIALIST_LABELS)[specialist]
+            self._state.status = self._api.ReplyStatus.COMPLETED
+
+    def _choose_references(self, view: WritingEditorView) -> None:
+        sources = tuple(self._source_scope(ref) for ref in dict.fromkeys(self._workspace.available_references()))
+        self._state.available_sources = sources
+        selected = set(self._state.selected_sources) & set(sources)
+        focus = None
+        while True:
+            options = [("done", "Done")]
+            for index, source in enumerate(sources):
+                marker = "[x]" if source in selected else "[ ]"
+                options.append((str(index), f"{marker} {source.label}"))
+            selection = view.choose("Reference sources", options, highlighted=focus, toggle=True)
+            if selection is None:
+                return
+            if selection == "done":
+                self._state.selected_sources = tuple(source for source in sources if source in selected)
+                self._state.status = self._api.ReplyStatus.COMPLETED
+                self._state.message = f"{len(selected)} selected sources"
+                return
+            focus = selection
+            source = sources[int(selection)]
+            if source in selected:
+                selected.remove(source)
+            elif len(selected) < MAX_REFERENCE_COUNT:
+                selected.add(source)
+            else:
+                view.page("Reference sources", f"Choose at most {MAX_REFERENCE_COUNT} sources.")
+
+    def _run_command(self, view: WritingEditorView, action: EditorAction) -> None:
+        state = self._state
+        if not state.document.path:
+            self._notice("Open a writing document first.")
+            return
+        if action is EditorAction.SAVE:
+            event = self._api.Save(state.document.path, state.revision, state.text)
+        elif state.specialist is None:
+            self._notice("Choose a specialist first (F3).")
+            return
+        elif action is EditorAction.ASK:
+            question = view.prompt("Ask specialist")
+            if question is None:
+                return
+            if not question.strip():
+                self._notice("Enter a question.")
+                return
+            event = self._api.Ask(state.specialist, question, state.selected_sources, state.document.mode)
+        else:
+            event = self._review_event(view)
+            if event is None:
+                return
+        self._dispatch(view, event)
+
+    def _review_event(self, view: WritingEditorView) -> EditorEvent | None:
+        state = self._state
+        if state.revision is None:
+            self._notice("Save this document before requesting a review.")
+            return None
+        scope = view.choose("Review saved document", (("whole", "Whole saved file"), ("range", "Saved line range")))
+        if scope is None:
+            return None
+        start = end = None
+        if scope == "range":
+            value = view.prompt("Saved lines (for example, 3–8)")
+            if value is None:
+                return None
+            match = _SAVED_RANGE.fullmatch(value.strip())
+            if match is None or (match[2] is not None and int(match[1]) > int(match[2])):
+                self._notice("Enter an inclusive saved line range.")
+                return None
+            start, end = int(match[1]), int(match[2] or match[1])
+        source = self._api.SourceScope(state.document.path, start, end, revision=state.revision)
+        return self._api.Review(state.specialist, source, state.revision, state.selected_sources)
+
+    def _show_advice(self, view: WritingEditorView) -> None:
+        advice = self._state.advice
+        history = self._state.previous_reviews
+        if advice is not None and history and history[-1] is advice:
+            history = history[:-1]
+        entries = ([advice] if advice is not None else []) + list(reversed(history))
+        text = "\n\n".join(_advice_text(entry) for entry in entries) or "No advice yet"
+        view.page("Advice and review history", text)
+
+    def _notice(self, message: str) -> None:
+        self._state.status = self._api.ReplyStatus.NEEDS_INPUT
+        self._state.message = message
+
+    def _dispatch(self, view: WritingEditorView, event: EditorEvent) -> None:
+        reply = self._guarded_reply(event)
+        if reply.pending_id is not None:
+            ignore = False
+            try:
+                ignore = view.page("Review this warning", reply.message, confirm="Ignore once")
+            finally:
+                reply = self._guarded_reply(self._api.Decide(reply.pending_id, ignore))
+                self._receive(event, reply)
+        else:
+            self._receive(event, reply)
+
+    def _guarded_reply(self, event: EditorEvent) -> EditorReply:
+        try:
+            return self.handle(event)
+        except KeyboardInterrupt:
+            return self._api.EditorReply(self._api.ReplyStatus.CANCELLED, "Operation interrupted. Edits kept.")
+        except Exception:
+            return self._api.EditorReply(self._api.ReplyStatus.FAILED, "The host operation failed. Edits kept.")
 
     def handle(self, event: EditorEvent) -> EditorReply:
         """Implement the editor host with exact scoped Story command submissions."""
+        self._remember_draft()
         try:
             if isinstance(event, self._api.Decide):
                 return self._decide(event.pending_id, event.ignore)
@@ -376,3 +605,15 @@ def _warning_text(warning: WritingWarning) -> str:
     if warning.related_path:
         parts.append(warning.related_path)
     return " · ".join(parts)
+
+
+def _advice_text(advice: Advice) -> str:
+    title = advice.kind if advice.specialist is None else f"{advice.kind} · {advice.specialist}"
+    lines = [title, advice.text]
+    for label, sources in (("Read sources", advice.reads), ("Cited evidence", advice.citations)):
+        if sources:
+            lines.append(label)
+            for source in sources:
+                revision = f" · rev {source.revision}" if source.revision is not None else ""
+                lines.append(f"{source.label}{revision}")
+    return "\n".join(lines)
