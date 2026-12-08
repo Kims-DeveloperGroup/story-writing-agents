@@ -28,7 +28,11 @@ def open_selected_commit(
     try:
         candidates = host.candidates()
         groups = tuple(dict.fromkeys(item.rename_group for item in candidates))
-        paths = view.select(groups)
+        states = {
+            item.path: ("Added" if item.before_sha256 is None else "Deleted" if item.after_sha256 is None else "Modified")
+            for item in candidates
+        }
+        paths = view.select(groups, states=states)
         if not paths:
             return None
         message = InteractivePromptInput(terminal).read_prompt(Prompt("Commit message"))
@@ -41,7 +45,7 @@ def open_selected_commit(
     except (SessionArtifactBindingError, ManualDocumentConflict):
         output.write_component(Notice("Commit requires a ready worktree and an unstaged index."))
         return None
-    if not view.confirm("Commit preview", _preview_text(preview), "Commit", "c"):
+    if not view.confirm("Commit preview", _preview_text(preview), "Commit", "c", diff=preview.diff):
         return None
     result = host.confirm(preview.preview_id)
     if result.status is CommandStatus.AWAITING_DECISION:
@@ -70,7 +74,6 @@ def _preview_text(preview: SelectedCommitPreview) -> str:
         "Message",
         preview.message,
         "Diff",
-        preview.diff,
     ))
 
 

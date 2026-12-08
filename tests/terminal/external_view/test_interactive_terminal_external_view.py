@@ -444,9 +444,17 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             )
             route = iter(pointer_steps)
             self.assertTrue(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
+
+            keyboard_steps = (
+                ("key\tpage_down", first, False, 12),
+                ("key\ttab", last, True, 12),
+                ("key\tenter", ">[Ignore once]", True, 12),
+            )
+            route = iter(keyboard_steps)
+            self.assertTrue(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
             route = iter((("[Cancel]", first, False, 12),))
             self.assertFalse(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
-            self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + 1)
+            self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + len(keyboard_steps) + 1)
         self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})
 
         for editor_keys, expected in (

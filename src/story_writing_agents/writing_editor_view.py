@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -22,7 +23,7 @@ from .interactive_terminal import (
 )
 
 if TYPE_CHECKING:
-    from terminal_markdown_editor import EditorTerminal
+    from terminal_markdown_editor import EditorSession, EditorTerminal
 
 
 class EditorAction(StrEnum):
@@ -36,7 +37,13 @@ class EditorAction(StrEnum):
     ASK = "ask"
     REVIEW = "review"
     ADVICE = "advice"
+    COMMIT = "commit"
     EXIT = "exit"
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentSelection:
+    mode: str
 
 
 _COMMAND_KEYS = {
@@ -48,14 +55,21 @@ _COMMAND_KEYS = {
     "key\tf7": EditorAction.ADVICE,
     "key\tf8": EditorAction.ACTIONS,
     "key\tf9": EditorAction.SAVE,
+    "key\tf10": EditorAction.ACTIONS,
     "key\tctrl_s": EditorAction.SAVE,
     "key\tctrl_q": EditorAction.EXIT,
     "key\tinterrupt": EditorAction.EXIT,
 }
+_RAIL_COLUMNS = 21
+_RAIL_MINIMUM_COLUMNS = 72
+_RAIL_MINIMUM_ROWS = 14
+_DOCUMENT_HIT = "document:"
 _STOP = (None, "key\teof", "key\tescape", "key\tinterrupt", "key\tctrl_q")
 
 
-def _action_label(action: EditorAction, focused: bool) -> str:
+def _action_label(action: EditorAction, focused: bool, can_review: bool) -> str:
+    if action is EditorAction.REVIEW and not can_review:
+        return "Review unavailable"
     if action is EditorAction.FOCUS and focused:
         return "Leave focus"
     return action.value.title()
@@ -99,42 +113,94 @@ def _hit(event: str | None, hits: _Hits) -> str | None:
     return next((identity for start, stop, identity in hits.get(row, ()) if start <= column < stop), None)
 
 
+def _pad(text: str, width: int) -> str:
+    return text + " " * max(0, width - editor_display_width(text, joined_emoji=False))
+
+
 def _themed_rows(rows: Iterable[str], width: int, theme: MenuTheme, color: bool) -> str:
     if not color:
         return "\n".join(rows)
     return "\n".join(
-        theme.style(row + " " * max(0, width - editor_display_width(row, joined_emoji=False)))
+        theme.style(_pad(row, width))
         for row in rows
     )
 
 
-class _EditorChrome:
-    """Adapt the pinned editor frame without owning its body, cursor, or buffer."""
+@dataclass(frozen=True, slots=True)
+class _EditorLayout:
+    physical: tuple[int, int]
+    toolbar: list[str]
+    headers: list[str]
+    footer: list[str]
+    rail_columns: int
 
-    def __init__(self, host: EditorTerminal, theme: MenuTheme, *, focused: bool) -> None:
+    @property
+    def pane_size(self) -> tuple[int, int]:
+        columns, height = self.physical
+        return columns - self.rail_columns, height - len(self.toolbar) - len(self.headers) - len(self.footer)
+
+
+class _EditorChrome:
+    """Place Story controls outside the pinned editor's body and cursor geometry."""
+
+    def __init__(
+        self, host: EditorTerminal, theme: MenuTheme, state: EditorSession, *,
+        focused: bool, can_commit: bool,
+    ) -> None:
         self._host = host
         self._theme = theme
+        self._state = state
         self._focused = focused
+        self._can_commit = can_commit
         self._size: tuple[int, int] | None = None
         self._hits: _Hits = {}
-        self.action: EditorAction | None = None
+        self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
+        self.action: EditorAction | DocumentSelection | None = None
 
     def _toolbar(self, size: tuple[int, int]) -> tuple[list[str], _Hits]:
         columns, height = size
         if height < 5:
             return [], {}
+        can_review = self._state.revision is not None
         actions = tuple(
-            (action.value, "Actions F8" if action is EditorAction.ACTIONS else _action_label(action, self._focused))
-            for action in EditorAction
+            (action.value, "Actions F10" if action is EditorAction.ACTIONS else
+             _action_label(action, self._focused, can_review))
+            for action in EditorAction if action is not EditorAction.COMMIT or self._can_commit
         )
         rows, hits = _buttons(actions, columns - 1)
         if len(rows) > min(2, height - 4) or sum(map(len, hits.values())) != len(actions):
-            return _buttons(((EditorAction.ACTIONS.value, "Actions F8"),), columns - 1)
+            return _buttons(((EditorAction.ACTIONS.value, "Actions F10"),), columns - 1)
+        if not can_review:
+            hits = {row: [hit for hit in targets if hit[2] != EditorAction.REVIEW.value]
+                    for row, targets in hits.items()}
         return rows, hits
+
+    def _layout(self, size: tuple[int, int], toolbar: list[str]) -> _EditorLayout:
+        columns, height = size
+        rail_columns = (
+            _RAIL_COLUMNS
+            if columns >= _RAIL_MINIMUM_COLUMNS and height >= _RAIL_MINIMUM_ROWS and not self._focused
+            else 0
+        )
+        width = max(1, columns - rail_columns - 1)
+        headers: list[str] = []
+        footer: list[str] = []
+        if height - len(toolbar) >= 8:
+            path = sanitize_terminal_text(self._state.document.path).replace("\n", " ")
+            headers = _wrap(f"MARKDOWN SOURCE · {path or 'Choose a document'}", width)[:2]
+            if self._state.revision is None:
+                status = "Draft · Save a revision first"
+            elif self._state.dirty:
+                status = "Draft · Unsaved changes"
+            else:
+                status = "Saved"
+            footer = _wrap(f"Status · {status}", width)[:2]
+        return _EditorLayout(size, toolbar, headers, footer, rail_columns)
 
     def terminal_size(self) -> tuple[int, int]:
         size = self._host.terminal_size()
-        return size[0], size[1] - len(self._toolbar(size)[0])
+        toolbar, _ = self._toolbar(size)
+        return self._layout(size, toolbar).pane_size
 
     def color_enabled(self) -> bool:
         # The wrapper applies the Story palette to the finished plain editor frame.
@@ -143,18 +209,54 @@ class _EditorChrome:
     def present(self, frame: str) -> None:
         self.present_editor_frame(frame, size=self.terminal_size(), cursor=None)
 
+    def _paint_layout(
+        self, frame: str, layout: _EditorLayout, hits: _Hits, *, color: bool,
+    ) -> str:
+        columns, _ = layout.physical
+        toolbar = layout.toolbar
+        pane_columns, pane_rows = layout.pane_size
+        body = frame.split("\n")[:pane_rows]
+        body.extend([""] * (pane_rows - len(body)))
+        right = [*layout.headers, *body, *layout.footer]
+        if not layout.rail_columns:
+            return _themed_rows([*toolbar, *right], max(1, columns - 1), self._theme, color)
+
+        parts = [_themed_rows(toolbar, columns - 1, self._theme, color)] if toolbar else []
+        active = self._state.document.mode
+        rail = [("DOCUMENTS", False)]
+        label_width = layout.rail_columns - 2
+        for index, mode in enumerate(self._state.modes, 1):
+            selected = mode.value == active
+            label = f"{'> ' if selected else '  '}{mode.label}"
+            cells = editor_display_width(label)
+            if cells <= label_width:
+                hits[len(toolbar) + index + 1] = [(1, cells + 1, _DOCUMENT_HIT + mode.value)]
+            rail.append((_wrap(label, label_width)[0], selected))
+
+        for index, content in enumerate(right):
+            label, selected = rail[index] if index < len(rail) else ("", False)
+            left = _pad(label, label_width)
+            if color:
+                parts.append(
+                    self._theme.style(left, focused=selected)
+                    + self._theme.style("│ " + _pad(content, pane_columns - 1)),
+                )
+            else:
+                parts.append(left + "│ " + content)
+        return "\n".join(parts)
+
     def present_editor_frame(
         self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None,
     ) -> bool:
         self._size, self._hits = None, {}
         physical = self._host.terminal_size()
         toolbar, hits = self._toolbar(physical)
-        if (physical[0], physical[1] - len(toolbar)) != size:
+        layout = self._layout(physical, toolbar)
+        if layout.pane_size != size:
             return False
-        lines = (toolbar + frame.split("\n"))[:physical[1]]
-        lines.extend([""] * (physical[1] - len(lines)))
-        painted = _themed_rows(lines, max(1, physical[0] - 1), self._theme, self._host.color_enabled())
-        shifted = (cursor[0] + len(toolbar), cursor[1]) if cursor is not None else None
+        painted = self._paint_layout(frame, layout, hits, color=self._host.color_enabled())
+        offset = len(toolbar) + len(layout.headers)
+        shifted = (cursor[0] + offset, cursor[1] + layout.rail_columns) if cursor is not None else None
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
             if not native(painted, size=physical, cursor=shifted):
@@ -164,20 +266,32 @@ class _EditorChrome:
             if self._host.terminal_size() != physical:
                 return False
         self._size, self._hits = physical, hits
+        self._frame = frame, size, cursor
         return True
 
     def read_event(self) -> str | None:
         event = self._host.read_event()
-        action = _COMMAND_KEYS.get(event)
-        if event is not None and event.startswith("pointer\t"):
-            if self._host.terminal_size() != self._size:
-                return "idle"
+        pointer = event is not None and event.startswith("pointer\t")
+        if (pointer or event == "idle") and self._host.terminal_size() != self._size:
+            if self._frame is not None:
+                frame, size, cursor = self._frame
+                if self.terminal_size() == size:
+                    # Crossing the rail breakpoint can leave the logical pane size unchanged.
+                    self.present_editor_frame(frame, size=size, cursor=cursor)
+            return "idle"
+        action: EditorAction | DocumentSelection | None = _COMMAND_KEYS.get(event)
+        if pointer:
             hit = _hit(event, self._hits)
             if hit is None:
                 return "idle"
-            action = EditorAction(hit)
+            action = (
+                DocumentSelection(hit.removeprefix(_DOCUMENT_HIT))
+                if hit.startswith(_DOCUMENT_HIT) else EditorAction(hit)
+            )
         if action is None:
             return event
+        if action is EditorAction.REVIEW and self._state.revision is None:
+            return "idle"
         self.action = action
         # Ending this borrowed view lets Story open menus or dispatch after raw cleanup.
         return None
@@ -189,18 +303,21 @@ class _EditorChrome:
 class WritingEditorView:
     """Run one editor borrow at a time, plus short-lived menus and pagers."""
 
-    def __init__(self, terminal: InteractiveTerminal, theme: MenuTheme) -> None:
+    def __init__(self, terminal: InteractiveTerminal, theme: MenuTheme, *, can_commit: bool) -> None:
         self._terminal = InteractiveExternalViewer(terminal)
         self._picker = InteractiveChoiceMenu(terminal)
         self._prompt = InteractivePromptInput(terminal)
         self._theme = theme
+        self._can_commit = can_commit
 
-    def edit(self, run: Callable[[EditorTerminal], None], *, focused: bool) -> EditorAction | None:
+    def edit(
+        self, run: Callable[[EditorTerminal], None], *, state: EditorSession, focused: bool,
+    ) -> EditorAction | DocumentSelection | None:
         action = None
 
         def visit(host: EditorTerminal) -> None:
             nonlocal action
-            chrome = _EditorChrome(host, self._theme, focused=focused)
+            chrome = _EditorChrome(host, self._theme, state, focused=focused, can_commit=self._can_commit)
             run(chrome)
             action = chrome.action
 
@@ -209,20 +326,29 @@ class WritingEditorView:
 
     def choose(
         self, title: str, options: Iterable[tuple[str, str]], *,
-        selected: str | None = None, highlighted: str | None = None,
+        selected: str | None = None, highlighted: str | None = None, toggle: bool = False,
+        disabled: frozenset[str] = frozenset(),
     ) -> str | None:
-        choices = tuple(Choice(identity, label) for identity, label in options)
+        choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in options)
         if not choices:
             return None
         outcome = self._picker.read(
             title, choices, theme=self._theme, selected_id=selected, highlighted_id=highlighted,
+            space_select=toggle,
         )
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
 
-    def actions(self, *, focused: bool) -> EditorAction | None:
-        choice = self.choose("Editor actions", (
-            (action.value, _action_label(action, focused)) for action in EditorAction if action is not EditorAction.ACTIONS
-        ))
+    def actions(self, *, focused: bool, can_review: bool) -> EditorAction | None:
+        options = []
+        for action in EditorAction:
+            if action is EditorAction.ACTIONS or (action is EditorAction.COMMIT and not self._can_commit):
+                continue
+            label = _action_label(action, focused, can_review)
+            if action is EditorAction.REVIEW and not can_review:
+                label += " · Save a revision first"
+            options.append((action.value, label))
+        disabled = frozenset() if can_review else frozenset({EditorAction.REVIEW.value})
+        choice = self.choose("Editor actions", options, disabled=disabled)
         return EditorAction(choice) if choice is not None else None
 
     def prompt(self, label: str) -> str | None:

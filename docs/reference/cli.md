@@ -52,7 +52,7 @@ create or manage manuscripts, preview and Commit selected files, or inspect the
 outcome of an interrupted Commit. The editor toolbar opens the document and
 specialist selectors, references, Ask, Review, and advice history. **Preview**
 reads the draft as Markdown and **Focus** folds away the advice panel. **Save**
-writes the active document explicitly. Press F8 to open the same toolbar actions
+writes the active document explicitly. Press F10 to open the same toolbar actions
 with the keyboard.
 
 From the lobby, you can also enter an existing session ID or `/new SESSION`. Within a session, use `/edit MODE [PATH]`, `/new PATH`, `/rename PATH NEW_PATH`, `/delete PATH`, or `/commit`. The corresponding bare forms remain available. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it. A model override applies to roles configured to use Codex.

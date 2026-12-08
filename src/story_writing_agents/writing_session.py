@@ -211,7 +211,10 @@ class WritingSession:
             self._editor_runner = Runner()
             self._editor = WritingEditor(_EditorCommands(self, self._editor_runner), self._workspace, initial)
         self._editor.select_document(initial, draft=draft)
-        self._editor.open(terminal, theme=theme)
+        def open_commit() -> None:
+            self.commit(terminal, theme=theme)
+
+        self._editor.open(terminal, theme=theme, commit=open_commit)
         return self._editor
 
     def commit(

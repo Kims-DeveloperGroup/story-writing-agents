@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from hashlib import sha256
 from importlib import import_module
 from pathlib import PurePosixPath
@@ -34,7 +35,7 @@ from .writing_commands import (
     WritingWarning,
 )
 
-from .writing_editor_view import EditorAction, WritingEditorView
+from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
 
 if TYPE_CHECKING:
     from asyncio import Runner
@@ -173,13 +174,16 @@ class WritingEditor:
             else:
                 self._dirty_paths.discard(path)
 
-    def open(self, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None) -> None:
+    def open(
+        self, terminal: InteractiveTerminal, *,
+        theme: MenuTheme | None = None, commit: Callable[[], None] | None = None,
+    ) -> None:
         """Borrow the current terminal and continue the same editor session."""
         try:
             if theme is None:
                 InteractiveExternalViewer(terminal).open(self._run, editor_keys=True)
             else:
-                self._open_themed(WritingEditorView(terminal, theme))
+                self._open_themed(WritingEditorView(terminal, theme, can_commit=commit is not None), commit)
         finally:
             self._remember_draft()
 
@@ -218,13 +222,21 @@ class WritingEditor:
         finally:
             self._state.advice = advice
 
-    def _open_themed(self, view: WritingEditorView) -> None:
+    def _open_themed(self, view: WritingEditorView, commit: Callable[[], None] | None) -> None:
         self._load_initial(view)
-        while (action := view.edit(self._run_focused, focused=self._focused)) is not None:
+        while True:
+            action = view.edit(self._run_focused, state=self._state, focused=self._focused)
+            if action is None:
+                return
             self._remember_draft()
             if action is EditorAction.ACTIONS:
-                action = view.actions(focused=self._focused)
-            if action is EditorAction.EXIT:
+                action = view.actions(focused=self._focused, can_review=self._state.revision is not None)
+            if isinstance(action, DocumentSelection):
+                self._choose_document(view, mode=action.mode)
+            elif action is EditorAction.COMMIT:
+                if commit is not None:
+                    commit()
+            elif action is EditorAction.EXIT:
                 if not self._dirty_paths or view.choose(
                     "Keep unsaved drafts and exit?",
                     (("continue", "Keep editing"), ("exit", "Exit editor")),
@@ -250,9 +262,10 @@ class WritingEditor:
         else:
             self._run_command(view, action)
 
-    def _choose_document(self, view: WritingEditorView) -> None:
-        mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
-                           selected=self._state.document.mode)
+    def _choose_document(self, view: WritingEditorView, *, mode: str | None = None) -> None:
+        if mode is None:
+            mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
+                               selected=self._state.document.mode)
         if mode is None:
             return
         path = None
@@ -285,7 +298,7 @@ class WritingEditor:
             for index, source in enumerate(sources):
                 marker = "[x]" if source in selected else "[ ]"
                 options.append((str(index), f"{marker} {source.label}"))
-            selection = view.choose("Reference sources", options, highlighted=focus)
+            selection = view.choose("Reference sources", options, highlighted=focus, toggle=True)
             if selection is None:
                 return
             if selection == "done":

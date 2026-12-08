@@ -4453,8 +4453,11 @@ class RawTerminalDriver:
                 return f"pointer\t{pointer.button}\t{pointer.column}\t{pointer.row}\t{phase}"
             if not editor_keys and sequence == "\x1b[Z":
                 return "key\tshift_tab"
-        if editor_keys and pointer_events and sequence == "\x1b[19~":
-            return "key\tf8"
+        if editor_keys and pointer_events:
+            if sequence == "\x1b[21~":
+                return "key\tf10"
+            if sequence == "\x1b[19~":
+                return "key\tf8"
         if editor_keys and sequence in _EDITOR_VIEW_ESCAPES:
             return "key\t" + _EDITOR_VIEW_ESCAPES[sequence]
         if sequence == "\x1b[5~":
