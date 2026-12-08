@@ -94,7 +94,10 @@ const data = method !== 'GET' ? JSON.parse(fs.readFileSync(0, 'utf8')) : undefin
 const previous = fs.existsSync(f.log) ? fs.readFileSync(f.log, 'utf8') : '';
 fs.appendFileSync(f.log, JSON.stringify({ target, method, data }) + '\n');
 let reply;
-if (target === 'graphql') reply = { data: { repository: {
+if (target === 'graphql' && data.query.includes('mergeCommit')) reply = {
+  data: { repository: { pullRequest: { mergeCommit: { oid: 'd'.repeat(40) } } } }
+};
+else if (target === 'graphql') reply = { data: { repository: {
   issue: { linkedBranches: { nodes: [] } },
   pullRequest: { closingIssuesReferences: { nodes: [{ number: 49, repository: { nameWithOwner: 'owner/repo' } }] } }
 } } };
@@ -102,6 +105,7 @@ else if (target.endsWith('/sub_issues?per_page=100')) reply = [[]];
 else if (target.endsWith('/pulls/50/commits?per_page=100')) reply = [[{ commit: { message: 'Deliver #49' } }]];
 else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [[f.pr]];
 else if (target.endsWith('/pulls/50')) reply = f.pr;
+else if (target.endsWith('/compare/' + 'd'.repeat(40) + '...main?per_page=1')) reply = { behind_by: 0 };
 else if (target.endsWith('/issues/49') && method === 'GET') reply = f.stale && previous.includes(target)
   ? { ...f.issue, body: f.issue.body.replace('- [x]', '- [ ]') } : f.issue;
 else if (target.endsWith('/issues/49') && method === 'PATCH') reply = { state: data.state };
@@ -138,4 +142,15 @@ test('closure audit reopens a completed Issue with a missing criterion and expla
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(calls.find(call => call.method === 'PATCH').data, { state: 'open' });
   assert.match(calls.find(call => call.method === 'POST').data.body, /A2: Issue acceptance checkbox is open/);
+});
+
+test('completion verifies the GraphQL merge commit when REST omits it', t => {
+  const model = records();
+  model.pr.state = 'closed';
+  model.pr.merged = true;
+  const verify = cliFixture(t, model);
+  const { run, calls } = verify('issue', 49);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /Acceptance gate passed/);
+  assert.ok(calls.some(call => call.target.includes('/compare/')));
 });
