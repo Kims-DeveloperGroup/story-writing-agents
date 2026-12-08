@@ -32,6 +32,12 @@ the smallest authorized failure, compare expected and actual, fingerprint the
 failure family, inventory equivalent occurrences, identify likely cause and
 boundary impact, and recommend focused confirming checks.
 
+For assigned design/UI work, map reproducible visual criteria to existing renderer
+assertions and identify the criteria that need host-based visual QA. On the assigned
+candidate, report each covered criterion ID, expected and observed output, comparison
+conditions, and exact test evidence. Recheck affected criteria after relevant fixes.
+Return evidence and gaps to Root for the independent design QA and PR checklist.
+
 In implementation mode, edit only assigned tests once the root has accepted
 the boundary and the inputs for those tests are stable. Prepare those changes
 alongside production work when the inputs allow it. Preserve the approved test

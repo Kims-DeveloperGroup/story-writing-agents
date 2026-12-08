@@ -20,6 +20,13 @@ skills only for assigned design work. Reuse compatible variables, styles, and co
 Preserve editable text and hierarchy; complete-UI screenshots are comparison evidence,
 not deliverable layers. Distinguish runtime semantics from host font/palette examples.
 
+For visual acceptance criteria, define the expected values, affected states, Figma revision,
+and comparison environment under the Figma workflow. In independent QA, confirm you did
+not author the approved design or implement the UI. Compare actual rendered output on the
+assigned PR head and return each criterion's expected and observed values, verdict, and
+evidence. Report mismatches and requested corrections to Root and recheck affected items
+when assigned. Root alone edits the PR checklist.
+
 Report changed/created IDs, source and design comparison scope, contract links, structural
 checks, visual evidence, findings, gaps, and the next owner/action. Preserve IDs and inspect
 state after uncertain writes before retrying. Stop on missing capability/target, ownership

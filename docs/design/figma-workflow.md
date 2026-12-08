@@ -39,17 +39,18 @@ are the targets for current work.
 ## Ownership and task context
 
 Root owns requirements, workflow policy, general documentation, GitHub records,
-integration, and the design-impact decision. The optional development `designer`
-owns only assigned design documents and Figma work. Production implementation
-and runtime tests retain their existing owners. These roles are separate from
-the novel-writing agents under `config/agents/`.
+integration, and the design-impact decision. The development `designer` owns
+assigned design documents, Figma work, and scoped design QA. The
+`runtime_implementer` owns assigned production UI code. The `test_engineer`
+owns assigned runtime test coverage and reproducible renderer checks. These
+roles are separate from the novel-writing agents under `config/agents/`.
 
 In an Issue's existing implementation summary, record `Design impact: required`
-or `not_required` and the reason. Required means the design procedure applies;
-it does not force delegation of a trivial task. Use designer when its specialized
-ownership provides a clear benefit under [subagent routing](../../.agents/skills/subagent-routing/SKILL.md).
-Do not add Project fields, statuses, a separate approval stage, or an extra generic
-reviewer role to implement this procedure.
+or `not_required` and the reason. Root may handle small design edits and link
+maintenance directly. Required design work that delivers a UI implementation
+uses an independent designer for QA within the existing PR review stage. Use
+[subagent routing](../../.agents/skills/subagent-routing/SKILL.md) for assignments.
+Use the existing Issue and PR records, Project fields, and stage boundaries.
 
 For a designer assignment, add `design_context` to the normal task packet:
 
@@ -57,16 +58,54 @@ For a designer assignment, add `design_context` to the normal task packet:
 | --- | --- |
 | Target | File URL/key, page/node IDs, and exclusively owned nodes/document sections. |
 | Contract and source | Relevant canonical document anchors, source owners, accepted design intent, and source base/head. |
-| Baseline | Existing design IDs and inspected source/design state; identify fixtures or proposals. |
+| Baseline | Figma file and node IDs, identifiable design revision, and inspected source/design state, including any fixtures or proposals. |
 | Allowed operations | Read-only analysis/review, or exact implementation changes; no inferred GitHub/publishing authority. |
 | Session | Root creates/reuses one Figma task session and supplies its UUID when supported; pass it unchanged to eligible tools. |
-| Evidence | Required structural checks, affected states, source comparison, and visual evidence. |
+| Evidence | Applicable acceptance IDs, comparison environment, required structural checks, affected states, and expected and observed results. |
 
 `analysis` and `review` inspect and report without file, canvas, comment, or
 prototype edits. `implementation` changes only the assigned design targets.
 Report proposed product-code or workflow-policy changes to their owners.
 The profile inherits the parent's model, permissions, provider, and MCP servers;
 instructions constrain ownership, not a separate technical sandbox.
+
+## Delivery units
+
+When one feature needs both core/API changes and design/UI implementation, plan
+the two independently verifiable, necessary sibling sub-Issues under the owning
+feature Issue. The core/API sub-Issue owns the public contract, state transitions,
+and their verification. The design/UI sub-Issue owns the approved design, UI
+implementation, and visual acceptance criteria. Use the existing Issue for a
+UI-only change. Follow the [native relationship rules](../../GITHUB_WORKFLOW.md#planning-gate).
+
+Record a native `blocked by` relationship when the UI delivery requires new
+core/API behavior. Design preparation can proceed against an agreed API contract
+under the applicable stage authority. Verify the final UI against the real API
+once the dependency is satisfied. Close the parent only after the required
+children and the parent's integration criteria are complete.
+
+## Visual acceptance criteria
+
+Root records the affected criteria in the design/UI Issue before implementing
+the corresponding UI. For each criterion, use a stable ID, such as `UI-01`, and
+record the affected component and state, approved Figma node and identifiable
+revision, expected value, and comparison environment. Reference the shared
+component's criteria and identify the changed attributes and representative
+consumers when updating a shared component.
+
+Express terminal margins, padding, and gaps in display columns and rows. Specify
+styles through the supported color roles, borders, and state markers. Treat
+terminal-owned typography and palettes as comparison environment settings.
+Record the host, dimensions, font, size, and theme where relevant. Include
+affected narrow widths or `NO_COLOR` when they change the expected output.
+When a runtime constraint requires a different value, Root records the agreed
+change and reason on the Issue and carries the updated criterion into the PR.
+
+The `runtime_implementer` maps each ID to the UI implementation and reports
+affected shared components and outputs. The `test_engineer` maps reproducible
+criteria to existing renderer tests, reports expected and measured output and
+test evidence for the candidate, and identifies cases that require visual QA.
+Use existing test inventory and ownership rules.
 
 ## Synchronize and verify
 
@@ -92,14 +131,36 @@ Use actual source references for new work; do not invent a new token or publish
 a library solely to fill this document. The existing baseline remains reusable
 when its affected source and design inputs are unchanged.
 
+## Independent design QA and PR checklist
+
+Root assigns read-only QA to a `designer` who did not author the approved design
+or implement the UI change. The reviewer compares the agreed Figma revision and
+criteria with actual rendered output on the candidate PR head. Use renderer
+measurements for cell geometry and capture the relevant states in the agreed host
+when judging visual presentation. Runtime test evidence supports this comparison.
+For a mismatch, report the criterion ID, expected and observed values, reproduction
+conditions, and requested correction to Root. Root routes the correction to the
+appropriate design or implementation owner and requests targeted re-verification
+from the independent designer.
+
+Root alone creates and updates the checklist in the design/UI PR's existing
+Verification section. Carry over the Issue criterion IDs and expected values,
+and link the implementation, observed results, and applicable QA evidence.
+Check only criteria the independent designer verified as passing. Leave failed
+or unverified criteria open. Reopen affected items when the design, relevant
+implementation, or comparison conditions change. Record the final applicable
+PR head and Figma revision. Open criteria prevent verified closure and completing
+integration for that design/UI delivery. Accepted changes to a criterion are
+recorded on the owning Issue before Root updates the checklist.
+
 ## Project handoffs
 
 | Stage | Additional handoff only when design is required |
 | --- | --- |
-| Plan | Design impact/reason, target, accepted intent, source baseline, ownership and observable completion criteria. Read-only design discovery; planning authority does not authorize canvas edits. |
-| Implement | Assigned document/Figma changes, returned IDs and source links, comparison results and remaining gaps. Product code stays with its implementation owner. |
-| PR/review | Read-only contract/implementation/Figma comparison against the current affected inputs. Scope any fixes explicitly in implementation mode; integrate findings into existing review/severity/closure rules. |
-| Complete | Verify the reviewed design state still matches the final affected change and record the reviewed head/merged SHA correspondence. Follow the existing integration gate; new design fixes return to PR/review. |
+| Plan | Design impact and reason, delivery unit and dependencies, target and baseline, and visual criteria in the owning Issue. Design discovery is read-only. |
+| Implement | Assigned Figma and UI changes, criterion-to-implementation mapping, runtime evidence, and affected states or gaps. |
+| PR/review | Independent read-only design QA on the candidate, any targeted fixes and rechecks, and the Root-owned checklist with applicable evidence. |
+| Complete | Recheck the completed checklist against the final affected inputs and record the reviewed head and merged SHA correspondence. Return open criteria to PR/review. |
 
 Each standalone Project stage retains its existing authority and stop point.
 Design review supplements current PR validation; it does not replace required
@@ -125,9 +186,10 @@ their original scope.
 | Scenario | Expected decision / evidence |
 | --- | --- |
 | Backend fix or identical-output renderer refactor | `not_required`; no Figma discovery or designer call. |
-| Screen layout, interaction, or design-system change | `required`; scoped target/context and design comparison; designer when specialized ownership helps. |
+| Screen layout, interaction, or design-system change | `required`; scoped target/context, visual criteria, and independent design QA for UI delivery. |
 | Link-only maintenance | Root may handle directly; no automatic delegation. |
-| Design review | Inspect/report only; no document, canvas, comment, or prototype writes. |
+| Criterion passes | Root checks the matching PR item after the independent reviewer confirms the actual output and records applicable evidence. |
+| Criterion fails, lacks evidence, or is affected by a later change | Root keeps or returns the item to unchecked and obtains the missing comparison or a correction and recheck before completing delivery. |
 | Access failure or ownership conflict | Dependent step stops with explicit gaps and recovery owner. |
 | Interrupted update | Inspect prior IDs; reuse completed assets, reconcile partial writes, and refresh affected evidence. |
 

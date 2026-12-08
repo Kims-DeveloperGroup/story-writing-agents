@@ -52,13 +52,17 @@ and diff review. Distinguish planned verification from observed results.
 ## Implementation summary
 
 <!-- Record Design impact: required|not_required and the reason. For required work,
-link the accepted target/intent/criteria under docs/design/figma-workflow.md. -->
+apply the delivery-unit and target rules in docs/design/figma-workflow.md. -->
 
 {{Briefly explain the issue-specific mechanisms or responsibility changes that produce the expected results. Surface the most important design decision or preserved boundary here. Distinguish confirmed decisions from proposals; label new paths or APIs as proposed. Keep the detailed steps below.}}
 
 [Detailed implementation plan](#implementation-plan)
 
 ## Acceptance criteria
+
+<!-- For design/UI implementation, assign stable IDs to the affected visual criteria.
+Record component/state, accepted Figma node and revision, expected value, and comparison
+environment. Use the same IDs in the design/UI PR and Evidence. -->
 
 - [ ] {{A named scenario has the stated observable result, with a clear way to verify it.}}
 - [ ] {{A separate, relevant failure, recovery, compatibility, or preserved-boundary condition has the stated observable result. Remove this item if it adds no independent completion judgment.}}
