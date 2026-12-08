@@ -13,13 +13,16 @@ from .errors import StoryWritingAgentsError, WorkspaceFormatError
 from .git.session_contracts import GitSessionResourceState
 from .interactive_terminal import (
     AdvisoryProgressRequest,
+    Choice,
     ControlOutcomeKind,
     InteractiveAdvisoryProgress,
+    InteractiveChoiceMenu,
     InteractiveInputLifecycle,
     InteractiveMainInput,
     InteractivePromptInput,
     InteractiveSemanticOutput,
     InteractiveTerminal,
+    MenuTheme,
     Notice,
     Prompt,
     TerminalActionKind,
@@ -29,6 +32,7 @@ from .workspace.schema import validate_workspace_identifier
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
 from .writing_archive_terminal import run_archive_terminal
+from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_commands import CommandScope, complete_command, help_lines, parse_command
 from .writing_cli_settings import AdviceSettings, codex_auth_lines
 from .writing_commands import (
@@ -51,12 +55,22 @@ class _Terminal:
         self.terminal = terminal
         self._prompt = InteractivePromptInput(terminal)
         self._main = InteractiveMainInput(terminal)
+        self._choice_menu = InteractiveChoiceMenu(terminal)
         self._progress = InteractiveAdvisoryProgress(terminal)
         self._output = InteractiveSemanticOutput(terminal)
 
     def ask(self, label: str) -> str | None:
         result = self._prompt.read_prompt(Prompt(label))
         return result.text if result.kind is ControlOutcomeKind.COMMIT else None
+
+    def choose(
+        self, title: str, choices: tuple[Choice, ...], *,
+        theme: MenuTheme, selected_id: str | None = None,
+    ) -> str | None:
+        outcome = self._choice_menu.read(title, choices, theme=theme, selected_id=selected_id)
+        if outcome.kind is ControlOutcomeKind.INTERRUPT:
+            raise KeyboardInterrupt
+        return outcome.text
 
     def show(self, message: str) -> None:
         self._output.write_component(Notice(message))
@@ -71,7 +85,9 @@ class _Terminal:
             except (StoryWritingAgentsError, OSError, ValueError):
                 return None
 
-        result = self._main.read_commands(project, session_id=session_id)
+        result = self._main.read_commands(
+            project, session_id=session_id, allow_empty=scope is not CommandScope.ARCHIVE,
+        )
         if result.kind is TerminalActionKind.INTERRUPT:
             raise KeyboardInterrupt
         return result.text if result.kind is TerminalActionKind.LINE else None
@@ -153,6 +169,8 @@ class _WritingMenu:
         self.root = root
         self.ui = ui
         self.settings = AdviceSettings(codex_model)
+        self._appearance_path = appearance_path()
+        self._theme = load_appearance(self._appearance_path)
         self.session: WritingSession | None = None
         self.last_session_id: str | None = None
 
@@ -173,7 +191,7 @@ class _WritingMenu:
         self.ui.show("Writing · Codex" if self.session is not None else "Story v3 · Writing sessions")
         self.ui.show(f"Workspace: {self.root}")
         self.ui.show(f"Session: {self.session.session_id}" if self.session is not None else "Session: lobby")
-        self.ui.show("/help · Tab · /quit")
+        self.ui.show("Enter: Actions · /help · Tab · /quit")
 
     def _replace_session(self, replacement: WritingSession | None) -> None:
         previous, self.session = self.session, replacement
@@ -238,6 +256,77 @@ class _WritingMenu:
         for line in lines:
             self.ui.show(line)
 
+    def _choose_appearance(self) -> None:
+        selected = self.ui.choose(
+            "Appearance",
+            tuple(Choice(theme.value, theme.value.title()) for theme in MenuTheme),
+            theme=self._theme,
+            selected_id=self._theme.value,
+        )
+        if selected is None or selected == self._theme.value:
+            return
+        theme = MenuTheme(selected)
+        try:
+            save_appearance(self._appearance_path, theme)
+        except OSError:
+            self.ui.show("Appearance unchanged: the local preference could not be saved.")
+            return
+        self._theme = theme
+        self.ui.show(f"Appearance · {theme.value.title()}")
+
+    def _show_settings(self) -> None:
+        choices = (Choice("appearance", "Appearance"), Choice("advice", "Advice settings"))
+        while True:
+            choice = self.ui.choose("Settings", choices, theme=self._theme)
+            if choice == "appearance":
+                self._choose_appearance()
+            else:
+                if choice == "advice":
+                    self._apply_settings([])
+                return
+
+    def _show_actions(self, scope: CommandScope, runner: Runner) -> bool:
+        progress = "Off" if self.ui.terminal.progress_frame_collapsed else "On"
+        choices = (
+            Choice("open", "Open session"),
+            Choice("create", "Create session"),
+            Choice("list", "List sessions"),
+        )
+        if self.session is not None:
+            choices += (Choice("pause", "Pause session"),)
+        choices += (
+            Choice("settings", "Settings"),
+            Choice("progress", f"Progress display: {progress}"),
+            Choice("help", "Help"),
+            Choice("quit", "Quit"),
+        )
+        match self.ui.choose("Actions", choices, theme=self._theme):
+            case "open":
+                names = self._ready_ids()
+                if not names:
+                    self.ui.show("No ready sessions. Use Actions to create a session.")
+                    return False
+                name = self.ui.choose(
+                    "Open session", tuple(Choice(name, name) for name in names), theme=self._theme,
+                )
+                if name is not None:
+                    self._session_command(["resume", name])
+            case "create":
+                name = self.ui.ask("Session name")
+                if name:
+                    self._session_command(["create", name])
+            case "list" | "pause" as action:
+                self._session_command([action])
+            case "settings":
+                self._show_settings()
+            case "progress":
+                self._dispatch("/progress", [], scope, runner)
+            case "help":
+                self._dispatch("/help", [], scope, runner)
+            case "quit":
+                return True
+        return False
+
     def _dispatch(self, action: str, args: list[str], scope: CommandScope, runner: Runner) -> None:
         match action, args:
             case "", []:
@@ -245,9 +334,10 @@ class _WritingMenu:
             case "/help", _:
                 for line in help_lines(scope, args):
                     self.ui.show(line)
+                if not args:
+                    self.ui.show("Press Enter on an empty prompt to open Actions.")
             case "help", [] if self.session is not None:
-                for line in help_lines(scope, []):
-                    self.ui.show(line)
+                self._dispatch("/help", [], scope, runner)
             case "/session", _:
                 self._session_command(args)
             case "/auth", []:
@@ -285,7 +375,11 @@ class _WritingMenu:
                         action, args = parse_command(scope, request)
                         if action in {"exit", "/quit"} and not args:
                             return 0
-                        self._dispatch(action, args, scope, runner)
+                        if request == "":
+                            if self._show_actions(scope, runner):
+                                return 0
+                        else:
+                            self._dispatch(action, args, scope, runner)
                     except (StoryWritingAgentsError, OSError, ValueError) as error:
                         self.ui.show(str(error))
         finally:

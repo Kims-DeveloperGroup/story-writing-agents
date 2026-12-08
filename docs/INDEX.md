@@ -5,6 +5,7 @@ Story v3 provides direct local Markdown editing, explicit Codex advice, selected
 - [Get started with v3](../README.md)
 - [Active CLI and archive reference](reference/cli.md)
 - [Repository and Git session internals](reference/git-adapter.md)
+- [Story v3 Interactive CLI design system](design/interactive-cli-v3.md)
 - [Figma workflow](design/figma-workflow.md)
 
 The following references describe the v2 architecture and stored records.
@@ -65,7 +66,7 @@ The following references describe the v2 architecture and stored records.
 - [Lead 두 국면의 최종 native 검증](design/lead-two-phase-native-verification.md)
 - [Lead review-stage authority design](design/lead-review-stages.md)
 - [Consensus algorithm record](design/consensus-workflow.md)
-- [Interactive CLI design record](design/interactive-cli-design-system.md)
+- [Archived Interactive CLI design record](design/interactive-cli-design-system.md)
 - [Persistence](design/persistence.md)
 - [Filesystem safety](operations/filesystem-safety.md)
 - [Privacy and provider exposure](operations/privacy-and-provider.md)

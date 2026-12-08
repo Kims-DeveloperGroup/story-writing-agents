@@ -1954,20 +1954,77 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             probe.close()
 
     def _exercise_writing_slash_commands_pty(self) -> None:
-        """Use the active v3 entry and its scoped completion with a real PTY."""
+        """Exercise v3 completion and Appearance with real terminal input."""
+
+        from tests._external_view_support import PortableTerminalScreen
 
         root = self.temporary_root / "v3-writing"
-        with workspace_git_identity():
-            initialize_writing_workspace(root)
-            process = self._spawn_command(
-                (sys.executable, "-m", "story_writing_agents"),
-                cwd=root,
-                environment_overrides={"TERM": "xterm-256color"},
-                terminal_columns=112,
-            )
+        config = self.temporary_root / "v3-appearance-config"
+        preference = config / "story-writing-agents" / "appearance"
+        columns = 112
         lobby = "story[lobby]> "
         attached = "story[draft]> "
+
+        def launch(*, decorative_color: bool = False) -> PtyCliProcess:
+            return self._spawn_command(
+                (sys.executable, "-m", "story_writing_agents"),
+                cwd=root,
+                environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)},
+                terminal_columns=columns,
+                decorative_color=decorative_color,
+            )
+
+        def visible_rows() -> list[str]:
+            screen = PortableTerminalScreen(width=columns, height=24)
+            screen.write(process.normalized_text)
+            return ["".join(row) for row in screen.screen]
+
+        def select(event: bytes, expected: str) -> str:
+            mark = process.output_mark()
+            process.send_bytes(event)
+            return process.wait_for_text(expected, after=mark)
+
+        def click(label: str, expected: str) -> None:
+            rows = visible_rows()
+            locations = [
+                (row.rindex(label) + 1, number)
+                for number, row in enumerate(rows, 1)
+                if row.strip().removeprefix(">").strip() == label
+            ]
+            self.assertEqual(len(locations), 1, rows)
+            column, row = locations[0]
+            report = f"\x1b[<0;{column};{row}"
+            select((report + "M" + report + "m").encode(), expected)
+
+        def quit_and_check_restoration() -> None:
+            process.send_line("/quit")
+            self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
+            assert termios is not None
+            before, after = process.original_terminal_attributes, process.final_terminal_attributes
+            assert after is not None
+            self.assertEqual((after[:3], after[4:]), (before[:3], before[4:]))
+            self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
+            mouse_modes = b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes))
+            self.assertRegex(mouse_modes, rb"\Al*(?:hl+)+\Z")
+
+        with workspace_git_identity():
+            initialize_writing_workspace(root)
+            process = launch()
         process.wait_for_text(lobby)
+        process.wait_for_text("Enter: Actions")
+        before = workspace_snapshot(root)
+        mark = process.output_mark()
+        select(b"\r", "Settings")
+        click("Settings", "Appearance")
+        click("Appearance", "[ ] Dark")
+        select(b"\x1b", "Advice settings")
+        self.assertFalse(preference.exists())
+        click("Appearance", "[ ] Dark")
+        click("[ ] Dark", "Advice settings")
+        select(b"\x1b", lobby)
+        self.assertEqual(preference.read_bytes(), b"dark\n")
+        self.assertEqual(workspace_snapshot(root), before)
+        self.assertFalse(set(_ANSI_SGR_BYTES.findall(process.normalized_bytes[mark:])) - {b"\x1b[0m"})
         process.send_text("/ses")
         process.wait_for_text("/session")
         process.send_bytes(b"\tlist\r")
@@ -2008,8 +2065,20 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         submit("/session resume draft", attached)
         submit("/session pause", lobby)
         submit("draft", attached)
-        process.send_line("/quit")
-        self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
+        quit_and_check_restoration()
+
+        process = launch(decorative_color=True)
+        process.wait_for_text(lobby)
+        select(b"\r", "Settings")
+        dark_settings = select(b"\x1b[B" * 3 + b"\r", "Advice settings")
+        self.assertIn("\x1b[38;5;252;48;5;234m", dark_settings)
+        select(b"\r", "> [x] Dark")
+        select(b"\x1b[A", "> [ ] Light")
+        light_settings = select(b"\r", "Advice settings")
+        self.assertIn("\x1b[38;5;17;48;5;255m", light_settings)
+        self.assertEqual(preference.read_bytes(), b"light\n")
+        select(b"\x1b", lobby)
+        quit_and_check_restoration()
         self.assertFalse(self.provider_log.exists())
 
     def _exercise_archive_slash_commands_pty(self) -> None:

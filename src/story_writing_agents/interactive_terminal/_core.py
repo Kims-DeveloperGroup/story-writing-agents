@@ -1415,6 +1415,7 @@ class InteractiveTerminal:
         initial_alerts: tuple[Notice, ...] = (),
         *,
         command_provider: Callable[[str, int], CommandCompletionProjection | None] | None = None,
+        allow_empty: bool = False,
     ) -> str:
         """Present queued notices through ordinary callback-only input."""
 
@@ -1717,10 +1718,13 @@ class InteractiveMainInput:
         provider: Callable[[str, int], tuple[str, int, int, tuple[str, ...]] | None],
         *,
         session_id: str | None = None,
+        allow_empty: bool = False,
     ) -> TerminalAction:
-        """Read using the caller's completion position, token span, and replacements."""
+        """Read using the caller's completion tokens and optional empty-line action."""
         if not callable(provider):
             raise TypeError("command provider must be callable")
+        if type(allow_empty) is not bool:
+            raise TypeError("allow_empty must be a bool")
 
         def project(buffer: str, cursor: int) -> CommandCompletionProjection | None:
             result = provider(buffer, cursor)
@@ -1739,6 +1743,7 @@ class InteractiveMainInput:
             line = self._read(
                 prompt, lambda _buffer, _cursor: None, None, None, None, None,
                 initial_alerts, command_provider=project,
+                **({"allow_empty": True} if allow_empty else {}),
             )
         except KeyboardInterrupt:
             return TerminalAction(TerminalActionKind.INTERRUPT)
@@ -2069,6 +2074,7 @@ class InteractiveExternalViewer:
         *,
         transient_only: bool = False,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
         """Run one injected view while its host owns no terminal resource."""
 
@@ -2078,7 +2084,13 @@ class InteractiveExternalViewer:
             raise TypeError("operation must be callable")
         if type(editor_keys) is not bool:
             raise TypeError("editor_keys must be a bool")
-        if editor_keys:
+        if type(pointer_events) is not bool:
+            raise TypeError("pointer_events must be a bool")
+        if pointer_events:
+            if editor_keys:
+                raise ValueError("editor key and pointer view modes are separate")
+            self._open(operation, transient_only=True, pointer_events=True)
+        elif editor_keys:
             self._open(operation, transient_only=True, editor_keys=True)
         else:
             self._open(operation, transient_only=transient_only)
@@ -2820,12 +2832,13 @@ def _plain_external_view_opener(
         *,
         transient_only: bool = False,
         editor_keys: bool = False,
+        pointer_events: bool = False,
     ) -> None:
         if type(transient_only) is not bool:
             raise TypeError("transient_only must be a bool")
         if not callable(operation):
             raise TypeError("operation must be callable")
-        if transient_only or editor_keys:
+        if transient_only or editor_keys or pointer_events:
             raise ExternalViewUnavailableError(
                 "external viewer requires an alternate screen"
             )
@@ -3023,6 +3036,7 @@ def read_main_command_line(
     input_context_provider: Callable[[str, int], Notice | None] | None = None,
     initial_alerts: tuple[Notice, ...] = (),
     command_provider: Callable[[str, int], CommandCompletionProjection | None] | None = None,
+    allow_empty: bool = False,
 ) -> str:
     """Read one canonical selectable main command through the sole driver."""
 
@@ -3135,6 +3149,7 @@ def read_main_command_line(
             palette_projector,
             render_component,
             initial_alerts=initial_alerts,
+            **({"allow_empty": True} if allow_empty else {}),
         )
     return driver.read_reference_main_command_line(
         prompt,
@@ -3234,7 +3249,7 @@ def build_stream_terminal(
     )
     terminal._main_context_read_line = (
         lambda prompt, choices, scope, paths, text, header, initial_alerts=(), *,
-        command_provider=None: (
+        command_provider=None, allow_empty=False: (
             read_main_command_line(
                 driver,
                 prompt,
@@ -3250,6 +3265,7 @@ def build_stream_terminal(
                 input_context_provider=header,
                 initial_alerts=initial_alerts,
                 command_provider=command_provider,
+                allow_empty=allow_empty,
             )
         )
     )

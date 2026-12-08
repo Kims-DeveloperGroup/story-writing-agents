@@ -25,6 +25,17 @@ The working directory and its ancestors are searched when an explicit workspace 
 
 The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` and `/exit` close Story. On supported local macOS and Linux desktop terminals, a leading `/` temporarily selects an available English keyboard input source. Story restores the OS default or the source it captured at startup after submission, cancellation, or removal of the leading slash. See the [command input language reference](interactive-terminal.md#command-input-language) for platform and fallback details.
 
+At the v3 lobby or writing prompt, press Enter on an empty line to open **Actions**.
+Use the arrow keys or Tab to move, Enter to select, and Escape to return to the prompt.
+When the terminal reports mouse clicks, the menu also accepts a left click on a visible
+option. Line-only terminals keep the command interface.
+
+Choose **Settings → Appearance** in Actions to set **Light** or **Dark** for the action
+menus. Story remembers the selection in its local preferences under the user's
+configuration directory. A missing or invalid preference uses Light. When `NO_COLOR`
+is enabled, the menu uses host colors and retains its focus and selection labels.
+See the [v3 Interactive CLI design system](../design/interactive-cli-v3.md).
+
 | Writing workspace command | Purpose |
 | --- | --- |
 | `/session` or `/session list` | List local sessions and readiness |

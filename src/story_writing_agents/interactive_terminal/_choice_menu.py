@@ -1,0 +1,177 @@
+"""Present the shared picker control on a transient, clickable terminal screen."""
+
+from dataclasses import replace
+from enum import StrEnum
+
+from ._controls import initialize_picker, project_picker_viewport, transition_picker
+from ._core import InteractiveExternalViewer, InteractivePickerInput, InteractiveTerminal
+from ._external_view import ExternalViewerHost, ExternalViewUnavailableError
+from ._model import (
+    Choice,
+    ControlOutcome,
+    ControlOutcomeKind,
+    KeyEvent,
+    KeyKind,
+    Picker,
+    PickerControlState,
+    Prompt,
+    display_character_width,
+    sanitize_terminal_text,
+)
+
+
+class MenuTheme(StrEnum):
+    """Select the semantic foreground, background, and focus palette."""
+
+    LIGHT = "light"
+    DARK = "dark"
+
+
+_PALETTES = {
+    MenuTheme.LIGHT: ("17;48;5;255", "15;48;5;25"),
+    MenuTheme.DARK: ("252;48;5;234", "16;48;5;81"),
+}
+_KEYS = {
+    "key\tup": KeyKind.UP,
+    "key\tdown": KeyKind.DOWN,
+    "key\tshift_tab": KeyKind.UP,
+    "key\ttab": KeyKind.DOWN,
+    "key\tenter": KeyKind.ENTER,
+    "key\tescape": KeyKind.ESCAPE,
+    "key\tinterrupt": KeyKind.INTERRUPT,
+    "key\teof": KeyKind.EOF,
+    None: KeyKind.EOF,
+}
+
+
+def _visible_text(text: str, width: int) -> tuple[str, int, bool]:
+    line = sanitize_terminal_text(text).replace("\n", " ")
+    used = 0
+    for index, character in enumerate(line):
+        cells = display_character_width(character)
+        if used + cells > width:
+            return line[:index], used, False
+        used += cells
+    return line, used, True
+
+
+def _render_menu(
+    state: PickerControlState, geometry: tuple[int, int],
+    theme: MenuTheme, *, color_enabled: bool,
+) -> tuple[str, dict[int, tuple[Choice, int]]]:
+    columns, height = geometry
+    width = columns - 1
+    viewport = project_picker_viewport(state)
+    picker = viewport.picker
+    painted: list[str] = []
+    hit_rows: dict[int, tuple[Choice, int]] = {}
+    normal, focused = _PALETTES[theme]
+
+    def add(text: str, *, focus: bool = False) -> tuple[int, bool]:
+        line, cells, complete = _visible_text(text, width)
+        if color_enabled and width > 0:
+            foreground = focused if focus else normal
+            line = f"\x1b[38;5;{foreground}m{line}{' ' * (width - cells)}\x1b[0m"
+        painted.append(line)
+        return cells, complete
+
+    add(picker.prompt.name)
+    if height < 3:
+        if height == 2:
+            add("Resize terminal or Esc")
+        return "\n".join(painted), hit_rows
+    for row, choice in enumerate(picker.choices[viewport.start:viewport.stop], 2):
+        focus = picker.highlighted_id == choice.identity
+        selection = ""
+        if picker.selected_id is not None:
+            selection = "[x] " if picker.selected_id == choice.identity else "[ ] "
+        prefix = ">" if focus else " "
+        unavailable = "" if choice.enabled else " (unavailable)"
+        cells, complete = add(f"{prefix} {selection}{choice.label}{unavailable}", focus=focus)
+        if choice.enabled and complete:
+            hit_rows[row] = choice, cells
+    highlighted = picker.highlighted_id
+    if highlighted is not None and not any(choice.identity == highlighted for choice, _ in hit_rows.values()):
+        add("Widen terminal to select, or Esc")
+    else:
+        add("Click or arrows/Tab, Enter, Esc")
+    return "\n".join(painted), hit_rows
+
+
+def _hit_choice(event: str, hit_rows: dict[int, tuple[Choice, int]]) -> Choice | None:
+    parts = event.split("\t")
+    if len(parts) != 5 or parts[:2] != ["pointer", "0"] or parts[-1] != "M":
+        return None
+    try:
+        column, row = int(parts[2]), int(parts[3])
+    except ValueError:
+        return None
+    hit = hit_rows.get(row)
+    if hit is None or not 1 <= column <= hit[1]:
+        return None
+    return hit[0]
+
+
+def _run_menu(host: ExternalViewerHost, picker: Picker, theme: MenuTheme) -> ControlOutcome:
+    state = initialize_picker(picker)
+    size: tuple[int, int] | None = None
+    hit_rows: dict[int, tuple[Choice, int]] = {}
+    while True:
+        observed = host.terminal_size()
+        if size != observed:
+            limit = min(9, max(1, observed[1] - 2))
+            state = replace(state, picker=replace(state.picker, visible_choice_limit=limit))
+            frame, hit_rows = _render_menu(state, observed, theme, color_enabled=host.color_enabled())
+            host.present(frame)
+            size = observed
+
+        event = host.read_event()
+        key = _KEYS.get(event)
+        if key not in {KeyKind.ESCAPE, KeyKind.EOF, KeyKind.INTERRUPT} and host.terminal_size() != size:
+            size = None
+            continue
+        if event is not None and event.startswith("pointer\t"):
+            choice = _hit_choice(event, hit_rows)
+            if choice is not None:
+                state = replace(state, picker=replace(state.picker, highlighted_id=choice.identity))
+                key = KeyKind.ENTER
+        if key is None:
+            continue
+        if key is KeyKind.ENTER and not any(
+            choice.identity == state.picker.highlighted_id for choice, _ in hit_rows.values()
+        ):
+            continue
+        updated, outcome = transition_picker(state, KeyEvent(key))
+        if outcome is not None:
+            return outcome
+        if updated != state:
+            state = updated
+            size = None
+
+
+class InteractiveChoiceMenu:
+    """Run a pointer-capable menu or its existing numbered line fallback."""
+
+    def __init__(self, terminal: InteractiveTerminal) -> None:
+        self._viewer = InteractiveExternalViewer(terminal)
+        self._fallback = InteractivePickerInput(terminal)
+
+    def read(
+        self, title: str, choices: tuple[Choice, ...], *,
+        theme: MenuTheme, selected_id: str | None = None,
+    ) -> ControlOutcome:
+        prompt = Prompt(title)
+        picker = Picker(prompt, choices, highlighted_id=selected_id, selected_id=selected_id)
+        outcome = ControlOutcome(ControlOutcomeKind.CANCEL)
+
+        def visit(host: ExternalViewerHost) -> None:
+            nonlocal outcome
+            outcome = _run_menu(host, picker, theme)
+
+        try:
+            self._viewer.open(visit, pointer_events=True)
+        except ExternalViewUnavailableError:
+            return self._fallback.read_picker(
+                prompt, choices, highlighted_id=selected_id, selected_id=selected_id,
+            )
+        return outcome

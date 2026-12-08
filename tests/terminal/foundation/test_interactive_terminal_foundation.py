@@ -3256,8 +3256,9 @@ class PackageBoundaryFoundationTests(unittest.TestCase):
         self.assertIs(strip_decorative_sgr, strip_owned)
         self.assertIs(render_startup_welcome_frame, render_owned)
         expected_dependencies = {
-            '__init__.py': {'._advisory_progress', '._core'},
+            '__init__.py': {'._advisory_progress', '._choice_menu', '._core'},
             '_advisory_progress.py': {'..agent_context.actions', '..agent_context.progress', '..agent_context.contracts.events', '._progress_process'},
+            '_choice_menu.py': {'._controls', '._core', '._external_view', '._model'},
             '_collaboration_view.py': {"..document_plan", '..conversations.event_contracts.synchronization',
                                        '._metadata_text', '..agents', '..conversations', '..core_document_readiness', '..editorial_state', '..lead_premise_decisions', '..lead_task_transitions', '..reply_trace', '..specialist_routing', '..writing_artifacts', '._model', '._response_usage', '..review_contracts'},
             '_external_view.py': set(), '_input_lifecycle.py': set(),
@@ -3291,16 +3292,14 @@ class PackageBoundaryFoundationTests(unittest.TestCase):
             set(expected_dependencies),
         )
         for filename, expected in expected_dependencies.items():
-            tree = ast.parse(
-                (terminal_root / filename).read_text(encoding="utf-8")
-            )
+            tree = ast.parse((terminal_root / filename).read_text(encoding="utf-8"))
             dependencies = {
                 "." * node.level + (node.module or "")
                 for node in ast.walk(tree)
                 if isinstance(node, ast.ImportFrom) and node.level
             }
             # Keep the frozen subtest count; each new dependency set is still checked exactly.
-            if filename in {"_ansi.py", "_startup_welcome_render.py", "_metadata_text.py", "_box.py", "_markdown.py", "_response_usage.py", "_transcript_view.py", "_pointer.py", "_output_history.py", "_input_sources.py", "_input_sources_linux.py", "_input_sources_macos.py", "_progress_process.py", "selected_commit_view.py"}:
+            if filename in {"_ansi.py", "_startup_welcome_render.py", "_metadata_text.py", "_box.py", "_markdown.py", "_response_usage.py", "_transcript_view.py", "_pointer.py", "_output_history.py", "_input_sources.py", "_input_sources_linux.py", "_input_sources_macos.py", "_progress_process.py", "selected_commit_view.py", "_choice_menu.py"}:
                 self.assertEqual(dependencies, expected)
                 continue
             with self.subTest(filename=filename):
@@ -3327,6 +3326,7 @@ class PackageBoundaryFoundationTests(unittest.TestCase):
             "story_writing_agents.interactive_terminal.selected_commit_view",
             "story_writing_agents.interactive_terminal._driver",
             "story_writing_agents.interactive_terminal._core",
+            "story_writing_agents.interactive_terminal._choice_menu",
             "story_writing_agents.interactive_terminal",
             "story_writing_agents.interactive_line_editor",
         )

@@ -14,36 +14,27 @@ need accepted requirements and implementation evidence. There is no background s
 ## Target and source map
 
 The official file is [story-writing-project · Interactive UI](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE).
-Its file key is `js6oJ5Eskarh2Gy8h6xxRE`. Verify IDs and current content before use;
-these links identify assets, not an assertion that their content is always current.
+The active design is [Story v3 · Interactive CLI](interactive-cli-v3.md).
+Verify target IDs and affected source before updating the file.
 
-| Contract / source owner | Figma target |
+| Contract or design | Active Figma reference |
 | --- | --- |
-| [Current terminal contract](../reference/interactive-terminal.md), `interactive_terminal._core` / `_render`, `interactive_controller` | [Current UI: eight state fixtures](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=4-24) |
-| [Message frames](../reference/interactive-terminal.md#message-frames-markdown-and-response-metadata), `_model` / `_render` | [Reusable blocks](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=4-28) |
-| [Confirmation decisions](../reference/interactive-terminal.md#confirmation-decisions), `_collaboration_view` / `_render` | [Review](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=6-21), [Apply](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=6-46), [Commit](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=6-56) |
-| Width-dependent message layout, `_render` | [Compact reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=6-70) |
-| Session → Lead → review → Apply → Commit navigation | [Prototype start](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=9-33) |
+| [v3 CLI](../reference/cli.md), writing shell and terminal driver | [Interactive CLI · 80×24 terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-56) |
+| Action, selector, toggle, focus, disabled and status semantics | [Design System · terminal controls](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=147-47) |
+| Appearance, Light/Dark and host colors | [Light and Dark examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=129-2665) and [keyboard-only reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-534) |
+| Command replacements and design review | [Command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723) |
+| Supporting browser interaction | [Theme and workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666) |
 
-The Design System page links back to this map, the current contract, the
-[historical CLI design record](interactive-cli-design-system.md), source owners,
-the repository, and [Project #1](https://github.com/orgs/Kims-DeveloperGroup/projects/1).
-The maintained [Design System page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=18-55)
-has page ID `18:54` and documentation root ID `18:55` (verified on 2026-11-15).
+The terminal references use JetBrains Mono at a reference size and an 80×24 cell grid.
+Terminal implementations project the Light/Dark palette through supported ANSI colors.
+Preserve the same control and decision meaning with host colors, small terminals, and
+keyboard navigation. Cite implemented workflows from the CLI reference. The Figma
+coverage shows accepted design states and can include upcoming runtime work.
 
-The original fixtures were rendered from source `65ad7c277d1da5ad7b1cab931f48364607067d67`.
-At the accepted baseline `8e730b3e8f5b092d34e8d249da56a1275fc3ded4`, Git comparison
-shows no changes to `interactive_terminal`, `interactive_controller`, or the terminal
-reference since that snapshot. This establishes source continuity only; it does not
-turn illustrative settings/usage values into live runtime observations. Revalidate
-affected source and Figma nodes for each later task.
-
-The existing 16 variables, five text styles, and nine reusable blocks are the
-initial reference assets. The runtime emits semantic SGR roles and terminal-cell
-geometry, not fixed RGB colors or a prescribed typeface. JetBrains Mono 14px/20px
-and the Dark palette are a reference host theme. Preserve `NO_COLOR`, fallback,
-compact layout, and confirmation meaning independently of that theme. Python
-source links are documentation links, not native Code Connect bindings.
+The file's Archive pages preserve earlier Issue and PR links. The
+[historical CLI design record](interactive-cli-design-system.md) describes those
+earlier terminal fixtures and behavior. The v3 terminal and design-system pages
+are the targets for current work.
 
 ## Ownership and task context
 

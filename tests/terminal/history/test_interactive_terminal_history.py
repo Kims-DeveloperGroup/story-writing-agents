@@ -121,12 +121,9 @@ class MainInputHistoryContractTests(unittest.TestCase):
             tuple(inspect.signature(RawTerminalDriver.read_main_line).parameters),
             ("self", "prompt", "suggestion_provider"),
         )
+        command_signature = inspect.signature(RawTerminalDriver.read_main_command_line)
         self.assertEqual(
-            tuple(
-                inspect.signature(
-                    RawTerminalDriver.read_main_command_line
-                ).parameters
-            ),
+            tuple(command_signature.parameters),
             (
                 "self",
                 "prompt",
@@ -134,8 +131,11 @@ class MainInputHistoryContractTests(unittest.TestCase):
                 "palette_projector",
                 "palette_renderer",
                 "initial_alerts",
+                "allow_empty",
             ),
         )
+        self.assertIs(command_signature.parameters["allow_empty"].kind, inspect.Parameter.KEYWORD_ONLY)
+        self.assertIs(command_signature.parameters["allow_empty"].default, False)
         self.assertEqual(
             tuple(inspect.signature(RawTerminalDriver.read_live_line).parameters),
             ("self", "prompt", "suggestion_provider"),
