@@ -222,13 +222,10 @@ def _prompt_path(ui: _Terminal, label: str) -> Path | None:
 
 
 def _confirm_initialize(root: Path, ui: _Terminal, theme: MenuTheme) -> bool:
-    ui.show(f"Workspace location · {root}")
-    choice = ui.choose(
-        "Initialize writing workspace",
-        (Choice("cancel", "Cancel"), Choice("init", f"Initialize {root}")),
-        theme=theme,
-    )
-    if choice != "init":
+    if not ui.confirm(
+        "Initialize writing workspace", f"Workspace location · {root}",
+        "Initialize workspace", "i", theme=theme,
+    ):
         return False
     initialize_writing_workspace(root)
     return True
