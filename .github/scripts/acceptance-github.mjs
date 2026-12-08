@@ -43,17 +43,24 @@ function openPulls() {
   return api(root + '/pulls?state=open&base=main&per_page=100', { pages: true });
 }
 
-function linkedBranch(pr, number) {
+function linkedInDevelopment(pr, number) {
   const [owner, name] = repository.split('/');
-  const query = 'query($owner:String!,$name:String!,$number:Int!) {' +
+  const query = 'query($owner:String!,$name:String!,$number:Int!,$pull:Int!) {' +
     'repository(owner:$owner,name:$name){issue(number:$number){linkedBranches(first:100)' +
-    '{nodes{ref{name repository{nameWithOwner}}}}}}}';
-  const data = api('graphql', { method: 'POST', data: { query, variables: { owner, name, number } } });
-  if (data.errors || !Array.isArray(data.data?.repository?.issue?.linkedBranches?.nodes)) {
-    throw new Error('Unable to read native Development branch links');
+    '{nodes{ref{name repository{nameWithOwner}}}}}pullRequest(number:$pull)' +
+    '{closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}}}}';
+  const response = api('graphql', {
+    method: 'POST', data: { query, variables: { owner, name, number, pull: pr.number } },
+  });
+  const records = response.data?.repository;
+  const branches = records?.issue?.linkedBranches?.nodes;
+  const issues = records?.pullRequest?.closingIssuesReferences?.nodes;
+  if (response.errors || !Array.isArray(branches) || !Array.isArray(issues)) {
+    throw new Error('Unable to read native Development links');
   }
-  return data.data.repository.issue.linkedBranches.nodes.some(({ ref }) =>
-    ref?.name === pr.head.ref && ref.repository?.nameWithOwner === pr.head.repo?.full_name);
+  return branches.some(({ ref }) =>
+    ref?.name === pr.head.ref && ref.repository?.nameWithOwner === pr.head.repo?.full_name) ||
+    issues.some(issue => issue.number === number && issue.repository?.nameWithOwner === repository);
 }
 
 function currentProblemIds(pr, issue) {
@@ -70,8 +77,8 @@ function evaluatePull(pr, issue) {
   if (pr.state === 'open' && issue?.state === 'closed') {
     problems.push('The owning Issue is closed');
   }
-  if (pr.state === 'open' && issue && !linkedBranch(pr, issue.number)) {
-    problems.push('The candidate branch must be linked in the owning Issue Development section');
+  if (pr.state === 'open' && issue && !linkedInDevelopment(pr, issue.number)) {
+    problems.push('Link the branch or PR in the owning Issue Development section');
   }
   problems.push(...childProblems(children));
   return { problems, children };
@@ -100,7 +107,7 @@ function evaluateStable(pr) {
   if (before !== snapshot(current, latestIssue, latestChildren)) {
     problems.push('PR or Issue inputs changed during evaluation; run the gate again');
   }
-  if (current.state === 'open' && latestIssue && !linkedBranch(current, latestIssue.number)) {
+  if (current.state === 'open' && latestIssue && !linkedInDevelopment(current, latestIssue.number)) {
     problems.push('The candidate Development link is missing');
   }
   if (pr.draft) problems.push('PR is still a draft');

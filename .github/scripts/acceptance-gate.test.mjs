@@ -94,9 +94,10 @@ const data = method !== 'GET' ? JSON.parse(fs.readFileSync(0, 'utf8')) : undefin
 const previous = fs.existsSync(f.log) ? fs.readFileSync(f.log, 'utf8') : '';
 fs.appendFileSync(f.log, JSON.stringify({ target, method, data }) + '\n');
 let reply;
-if (target === 'graphql') reply = { data: { repository: { issue: { linkedBranches: { nodes: [
-  { ref: { name: f.pr.head.ref, repository: { nameWithOwner: 'owner/repo' } } }
-] } } } } };
+if (target === 'graphql') reply = { data: { repository: {
+  issue: { linkedBranches: { nodes: [] } },
+  pullRequest: { closingIssuesReferences: { nodes: [{ number: 49, repository: { nameWithOwner: 'owner/repo' } }] } }
+} } };
 else if (target.endsWith('/sub_issues?per_page=100')) reply = [[]];
 else if (target.endsWith('/pulls/50/commits?per_page=100')) reply = [[{ commit: { message: 'Deliver #49' } }]];
 else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [[f.pr]];
