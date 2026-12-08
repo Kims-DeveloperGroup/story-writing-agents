@@ -7,7 +7,9 @@
 | Command | Purpose |
 | --- | --- |
 | `story` | Find the current workspace and open the interactive menu |
+| `story --terminal` | Open the terminal interface explicitly |
 | `story chat [SESSION] [--workspace PATH] [--codex-model MODEL]` | Choose or open a v3 session, or open a v2 archive |
+| `story gui [--workspace PATH] [--codex-model MODEL]` | Open the graphical lobby and Settings preview on macOS |
 | `story init [WORKSPACE]` | Initialize a v3 workspace and open its menu in an interactive terminal |
 | `story inspect [--workspace PATH]` | Report the workspace version and read-only status as JSON |
 | `story session list [--workspace PATH]` | List local writing sessions and readiness |
@@ -20,6 +22,14 @@
 | `story archive copy PATH --into V3_WORKSPACE --session SESSION [--destination PATH] [--workspace PATH]` | Copy the selected saved v2 Markdown into an absent manuscript or empty core document in a v3 session |
 
 The working directory and its ancestors are searched when an explicit workspace path is omitted. A v2 workspace opens in archive mode. A v2 source remains readable at its original location and is never promoted by `init`. Export needs an existing destination directory outside the source workspace and refuses to replace a file. A copy writes only through the v3 Save contract. Use a terminal when the resulting command requires a warning decision.
+
+## Graphical preview
+
+From a v3 workspace on macOS, run `story gui` to open the graphical lobby.
+The preview shows the local writing sessions and can open or create a session.
+Use **Settings** to change the theme and advice preferences or check Codex sign-in.
+Light and Dark share the terminal preference file. Use `story --terminal` for
+document authoring, Commit, and archive actions during the preview.
 
 ## Interactive terminal
 

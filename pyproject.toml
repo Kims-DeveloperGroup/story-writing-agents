@@ -30,6 +30,9 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+story_writing_agents = ["desktop_assets/*.html", "desktop_assets/*.css", "desktop_assets/*.js", "desktop_assets/fonts/*.ttf", "desktop_assets/fonts/*.txt"]
+
 
 [dependency-groups]
 

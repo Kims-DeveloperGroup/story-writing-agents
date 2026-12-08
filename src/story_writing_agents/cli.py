@@ -13,11 +13,15 @@ from .errors import StoryWritingAgentsError
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="story", description="Edit and commit your writing. Ask Codex for advice.")
+    parser.add_argument("--terminal", action="store_true", help="open the interactive terminal")
     commands = parser.add_subparsers(dest="command")
     chat = commands.add_parser("chat", help="open the interactive writing workspace")
     chat.add_argument("session", nargs="?")
     chat.add_argument("--workspace", type=Path)
     chat.add_argument("--codex-model")
+    desktop = commands.add_parser("gui", help="open the v3 graphical workspace preview on macOS")
+    desktop.add_argument("--workspace", type=Path)
+    desktop.add_argument("--codex-model")
     initialize = commands.add_parser("init", help="initialize a new v3 writing workspace")
     initialize.add_argument("workspace", nargs="?", type=Path, default=Path("."))
     inspect = commands.add_parser("inspect", help="inspect a writing workspace without modifying it")
@@ -114,6 +118,13 @@ def _run(args: argparse.Namespace) -> int:
     from .workspace.writing_workspace import initialize_writing_workspace, workspace_format
 
     root = _root(getattr(args, "workspace", None))
+    if args.command == "gui":
+        from .writing_desktop import DesktopUnavailableError, run_writing_desktop
+
+        try:
+            return run_writing_desktop(root, codex_model=args.codex_model)
+        except DesktopUnavailableError as error:
+            raise ValueError(str(error)) from error
     if args.command == "archive":
         return _archive(root, args)
     if args.command == "init":
@@ -151,7 +162,10 @@ def _run(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch the active v3 commands without loading the legacy runtime."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.terminal and args.command not in (None, "chat"):
+        parser.error("--terminal is only available for interactive writing")
     if args.command in (None, "chat") and not _interactive():
         print("Story requires an interactive terminal. Run story --help for other commands.", file=sys.stderr)
         return 2
