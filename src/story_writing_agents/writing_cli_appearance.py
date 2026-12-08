@@ -16,16 +16,24 @@ def appearance_path() -> Path:
     return root / "story-writing-agents" / "appearance"
 
 
-def load_appearance(path: Path) -> MenuTheme:
-    """Use Light when the local preference is missing, invalid, or unreadable."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+def load_appearance(path: Path) -> MenuTheme | None:
+    """Default a missing preference to Light and report unusable preferences to the caller."""
+    def open_preference(filename: str, flags: int) -> int:
+        return os.open(filename, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
     try:
-        with os.fdopen(os.open(path, flags), "rb") as stream:
-            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) and stream.read(8) == b"dark\n":
-                return MenuTheme.DARK
+        with open(path, "rb", opener=open_preference) as stream:
+            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                match stream.read(8):
+                    case b"light\n":
+                        return MenuTheme.LIGHT
+                    case b"dark\n":
+                        return MenuTheme.DARK
+    except FileNotFoundError:
+        return MenuTheme.LIGHT
     except OSError:
         pass
-    return MenuTheme.LIGHT
+    return None
 
 
 def save_appearance(path: Path, theme: MenuTheme) -> None:

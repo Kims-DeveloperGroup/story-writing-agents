@@ -1988,7 +1988,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             process.send_bytes(event)
             return process.wait_for_text(expected, after=mark)
 
-        def click(label: str, expected: str) -> None:
+        def click(label: str, expected: str) -> str:
             rows = visible_rows()
             inline = label.startswith("[") and label.endswith("]")
             locations = [
@@ -2000,7 +2000,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             self.assertEqual(len(locations), 1, rows)
             column, row = locations[0]
             report = f"\x1b[<0;{column};{row}"
-            select((report + "M" + report + "m").encode(), expected)
+            return select((report + "M" + report + "m").encode(), expected)
 
         def quit_and_check_restoration() -> None:
             process.send_line("/quit")
@@ -2013,17 +2013,17 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             mouse_modes = b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes))
             self.assertRegex(mouse_modes, rb"\Al*(?:hl+)+\Z")
 
+        preference.parent.mkdir(parents=True)
+        preference.write_bytes(b"dark\ninvalid")
         with workspace_git_identity():
             initialize_writing_workspace(root)
             process = launch()
-        process.wait_for_text(lobby)
+        self.assertIn("The saved appearance setting is invalid or unreadable. Using Light.", process.wait_for_text(lobby))
         process.wait_for_text("Enter: Actions")
         before = workspace_snapshot(root)
         select(b"\r", "Workspace tools")
         click("Workspace tools", "Inspect Commit status")
-        inspect_mark = process.output_mark()
-        click("Inspect workspace", "Schema · Story v3")
-        process.wait_for_text(lobby, after=inspect_mark)
+        self.assertIn("Schema · Story v3", click("Inspect workspace", lobby))
         self.assertEqual(workspace_snapshot(root), before)
         select(b"\r", "Workspace tools")
         click("Workspace tools", "Initialize workspace")
@@ -2037,7 +2037,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("Settings", "Appearance")
         click("Appearance", "[ ] Dark")
         select(b"\x1b", "Advice settings")
-        self.assertFalse(preference.exists())
+        self.assertEqual(preference.read_bytes(), b"dark\ninvalid")
         click("Appearance", "[ ] Dark")
         click("[ ] Dark", "Advice settings")
         select(b"\x1b", lobby)

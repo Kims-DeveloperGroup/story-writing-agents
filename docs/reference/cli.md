@@ -32,7 +32,8 @@ option. Line-only terminals keep the command interface.
 
 Choose **Settings → Appearance** in Actions to set **Light** or **Dark** for the action
 menus. Story remembers the selection in its local preferences under the user's
-configuration directory. A missing or invalid preference uses Light. When `NO_COLOR`
+configuration directory. A missing preference uses Light. Story also uses Light and
+shows a notice if a saved preference is invalid or unreadable. When `NO_COLOR`
 is enabled, the menu uses host colors and retains its focus and selection labels.
 See the [v3 Interactive CLI design system](../design/interactive-cli-v3.md).
 
