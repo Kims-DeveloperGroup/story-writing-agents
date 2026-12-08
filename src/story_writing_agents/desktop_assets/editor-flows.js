@@ -69,18 +69,17 @@ function createEditorFlows({
     else close();
   });
 
+  function wrapSelector(input) {
+    const selector = node("span", undefined, "editor-select");
+    const chevron = node("span", "⌄", "chevron");
+    chevron.setAttribute("aria-hidden", "true");
+    selector.append(input, chevron);
+    return selector;
+  }
+
   function field(label, input) {
     const wrapper = node("label", undefined, "editor-field");
-    wrapper.append(node("span", label, "eyebrow"));
-    if (input.localName === "select") {
-      const selector = node("span", undefined, "editor-select");
-      const chevron = node("span", "⌄", "chevron");
-      chevron.setAttribute("aria-hidden", "true");
-      selector.append(input, chevron);
-      wrapper.append(selector);
-    } else {
-      wrapper.append(input);
-    }
+    wrapper.append(node("span", label, "eyebrow"), input.localName === "select" ? wrapSelector(input) : input);
     return wrapper;
   }
 
@@ -397,14 +396,20 @@ function createEditorFlows({
     const split = document.path.lastIndexOf("/");
     input.value = document.path.slice(split + 1);
     input.maxLength = 240;
+    const target = () => document.path.slice(0, split + 1) + input.value.trim();
+    const proposed = node("p", target(), "path");
+    const existing = node("div", undefined, "editor-field");
+    existing.append(node("span", "Current path", "eyebrow"), node("p", document.path, "path"));
+    const destination = node("div", undefined, "editor-field");
+    destination.append(node("span", "Proposed path", "eyebrow"), proposed);
+    input.addEventListener("input", () => { proposed.textContent = target(); });
     show({
       title: "Rename manuscript",
       view: "rename",
-      description: document.path,
-      fields: [field("New filename", input)],
+      description: "Review the current and proposed canonical paths.",
+      fields: [existing, field("New filename", input), destination],
       controls: [["Cancel", close], ["Rename", () => perform("editor-rename", {
-        path: document.path, new_path: document.path.slice(0, split + 1) + input.value.trim(),
-        expected_sha256: document.sha256
+        path: document.path, new_path: target(), expected_sha256: document.sha256
       }, result => { close(); applyDocument(result.document); }), "primary"]],
       focus: input
     });
@@ -917,10 +922,13 @@ function createEditorFlows({
     }
     let busy = false;
     const back = () => showChanges(draft);
-    const remaining = draft.paths.length - prepared.paths.length;
+    const selection = new Set(prepared.paths.map(item => item.path));
+    const retained = draft.paths.filter(item => !selection.has(item.path));
+    const details = [node("h3", "Exact diff"), node("p", [...selection].join(" · "), "path"), diffView(prepared.diff), messageField];
+    if (retained.length === 1) details.push(node("p", retained[0].path + " stays in the working tree."));
     const actions = commitScreen("Confirm local commit", "Confirm the selected paths, message and exact diff.",
-      [node("h3", "Selected files"), node("p", prepared.paths.length + " selected · " + remaining + " left in worktree"), rows, commitMeta(prepared)],
-      [node("h3", "Exact diff"), node("p", prepared.paths.map(item => item.path).join(" · "), "path"), diffView(prepared.diff), messageField],
+      [node("h3", "Selected files"), node("p", prepared.paths.length + " selected · " + retained.length + " left in worktree"), rows, commitMeta(prepared)],
+      details,
       [["Back", back], ["Confirm local commit", async () => {
         if (busy) return;
         busy = true;
@@ -956,22 +964,39 @@ function createEditorFlows({
     return panel;
   }
 
-  async function commitStatus() {
-    const { outcome } = await request("commit-status");
+  async function commitStatus(sessionId = getState().session) {
+    const state = getState();
+    const { outcome } = sessionId === state.session ? await request("commit-status") :
+      await request("commit-session-status", { session_id: sessionId });
     const recovery = Boolean(outcome?.settlement_required);
-    const fields = recovery ? [
-      outcomeCard("Outcome unknown",
-        "Inspect the session branch" + (outcome.preview_id ? " and preview " + outcome.preview_id.slice(0, 7) : "") +
-        " before attempting another commit.", true),
-      node("p", "Further commits are blocked while recovery is required.", "editor-dialog-description")
-    ] : [
-      outcomeCard(outcome?.commit_id ? "Commit " + outcome.commit_id.slice(0, 7) : "No interrupted commit",
-        "The selected session is ready.")
-    ];
+    const fields = [];
+    if (recovery) {
+      fields.push(
+        outcomeCard("Outcome unknown",
+          "Inspect the session branch" + (outcome.preview_id ? " and preview " + outcome.preview_id.slice(0, 7) : "") +
+          " before attempting another commit.", true),
+        node("p", "Further commits are blocked while recovery is required.", "editor-dialog-description")
+      );
+    } else {
+      const selector = node("select");
+      selector.setAttribute("aria-label", "Commit status session");
+      for (const session of state.sessions) {
+        const choice = node("option", session.name);
+        choice.value = session.name;
+        selector.append(choice);
+      }
+      selector.value = sessionId;
+      selector.addEventListener("change", () => invoke(() => commitStatus(selector.value)));
+      const session = state.sessions.find(item => item.name === sessionId);
+      fields.push(wrapSelector(selector), outcomeCard(
+        outcome?.commit_id ? "Commit " + outcome.commit_id.slice(0, 7) : "No interrupted commit",
+        session?.ready ? "The selected session is ready." : "The selected session needs attention."
+      ));
+    }
     show({
       title: recovery ? "Commit needs inspection" : "Commit status",
-      description: recovery ? getState().session + " · The last attempt did not report a terminal result." :
-        "Inspect the last local commit outcome for " + getState().session + ".",
+      description: recovery ? sessionId + " · The last attempt did not report a terminal result." :
+        "Inspect the last local commit outcome for the selected session.",
       view: recovery ? "commit-recovery" : "commit-status",
       fields, controls: [["Close", close]]
     });

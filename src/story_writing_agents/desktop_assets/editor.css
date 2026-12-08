@@ -462,3 +462,4 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
 button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
 #writing-editor[data-layout="wide"] #editor-advice-show { margin-left: auto; }
 #writing-editor[data-layout="wide"] #editor-file { margin-left: 4px; }
+#editor-dialog[data-view="rename"] .dialog-actions { justify-content: space-between; }

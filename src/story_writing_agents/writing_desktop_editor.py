@@ -14,6 +14,7 @@ from markdown_it.utils import EnvType, OptionsDict
 from .advisory_native_read import NativeReadReceipt
 from .agents import AGENT_SPECS, SPECIALIST_IDS
 from .git.selected_story_commits import SelectedCommitError, SelectedCommitPathSummary
+from .git.session_contracts import GitSessionResourceError
 from .workspace.session_artifact_binding import SessionArtifactBindingError
 from .writing_advice import AdviceMessage
 from .writing_advisory_host import AdvisoryCommandOutcome
@@ -55,6 +56,7 @@ EDITOR_ACTION_FIELDS = {
     "commit-confirm": {"preview_id"},
     "commit-decide": {"pending_id", "choice"},
     "commit-status": set(),
+    "commit-session-status": {"session_id"},
 }
 
 
@@ -140,14 +142,22 @@ class DesktopEditor:
             case "commit-decide":
                 return _command(self._session.decide_commit(_decision(data)))
             case "commit-status":
-                outcome = self._session.inspect_commit(self._session.root, self._session.session_id)
-                return {"outcome": None if outcome is None else {
-                    "state": outcome.state.value,
-                    "preview_id": outcome.preview_id,
-                    "commit_id": outcome.commit_id,
-                    "settlement_required": outcome.settlement_required,
-                }}
+                return self._commit_status(self._session.session_id)
+            case "commit-session-status":
+                try:
+                    return self._commit_status(_text(data["session_id"]))
+                except GitSessionResourceError as error:
+                    raise ValueError(str(error)) from error
         raise ValueError("Unknown desktop editor action.")
+
+    def _commit_status(self, session_id: str) -> dict[str, object]:
+        outcome = self._session.inspect_commit(self._session.root, session_id)
+        return {"outcome": None if outcome is None else {
+            "state": outcome.state.value,
+            "preview_id": outcome.preview_id,
+            "commit_id": outcome.commit_id,
+            "settlement_required": outcome.settlement_required,
+        }}
 
     def _submit(self, arguments: WritingArguments) -> dict[str, object]:
         outcome = self._runner.run(self._session.submit(arguments))
