@@ -1,8 +1,9 @@
 # Story v3 Interactive CLI design system
 
-The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-56)
-and [terminal control library](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=147-47)
-define the active Story v3 design. The [CLI reference](../reference/cli.md) lists shipped actions.
+The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
+defines the active Story v3 design. The [iTerm2 reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135)
+maps its screens to terminal cells and links each screen to the corresponding
+Workflow frame. The [CLI reference](../reference/cli.md) lists shipped actions.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
 tracks the move from typed commands to visible controls across the application.
 
@@ -30,7 +31,7 @@ carry meaning when decoration or mouse reporting is unavailable.
 
 Use terminal cell geometry for all click targets. Recompute the mapping after a
 resize, preserve a clear Escape path, and keep controls readable in narrow windows.
-The [keyboard-only frame](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=135-534)
+The [host-color frame](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=199-209)
 shows the Appearance selector with host colors.
 
 ## Cutover

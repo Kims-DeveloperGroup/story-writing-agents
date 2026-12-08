@@ -23,6 +23,13 @@ The working directory and its ancestors are searched when an explicit workspace 
 
 ## Interactive terminal
 
+On a screen-capable terminal, Story opens the writing lobby immediately. The lobby
+shows the local workspace, session cards and readiness, and visible controls for opening
+or creating a session, opening Settings or Workspace tools, and browsing the v2 archive.
+Use Tab or the arrow keys to focus controls and Enter to activate them. You can also
+click a visible control when the terminal reports mouse clicks. Press Escape to use the
+command prompt. Line-only terminals start at that prompt.
+
 The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` and `/exit` close Story. On supported local macOS and Linux desktop terminals, a leading `/` temporarily selects an available English keyboard input source. Story restores the OS default or the source it captured at startup after submission, cancellation, or removal of the leading slash. See the [command input language reference](interactive-terminal.md#command-input-language) for platform and fallback details.
 
 At the v3 lobby or writing prompt, press Enter on an empty line to open **Actions**.
