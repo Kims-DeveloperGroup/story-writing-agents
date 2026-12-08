@@ -43,24 +43,35 @@ function openPulls() {
   return api(root + '/pulls?state=open&base=main&per_page=100', { pages: true });
 }
 
-function linkedInDevelopment(pr, number) {
+function repositoryQuery(query, variables) {
   const [owner, name] = repository.split('/');
+  const response = api('graphql', {
+    method: 'POST', data: { query, variables: { owner, name, ...variables } },
+  });
+  if (response.errors || !response.data?.repository) throw new Error('Unable to read GitHub repository records');
+  return response.data.repository;
+}
+
+function linkedInDevelopment(pr, number) {
   const query = 'query($owner:String!,$name:String!,$number:Int!,$pull:Int!) {' +
     'repository(owner:$owner,name:$name){issue(number:$number){linkedBranches(first:100)' +
     '{nodes{ref{name repository{nameWithOwner}}}}}pullRequest(number:$pull)' +
     '{closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}}}}';
-  const response = api('graphql', {
-    method: 'POST', data: { query, variables: { owner, name, number, pull: pr.number } },
-  });
-  const records = response.data?.repository;
+  const records = repositoryQuery(query, { number, pull: pr.number });
   const branches = records?.issue?.linkedBranches?.nodes;
   const issues = records?.pullRequest?.closingIssuesReferences?.nodes;
-  if (response.errors || !Array.isArray(branches) || !Array.isArray(issues)) {
+  if (!Array.isArray(branches) || !Array.isArray(issues)) {
     throw new Error('Unable to read native Development links');
   }
   return branches.some(({ ref }) =>
     ref?.name === pr.head.ref && ref.repository?.nameWithOwner === pr.head.repo?.full_name) ||
     issues.some(issue => issue.number === number && issue.repository?.nameWithOwner === repository);
+}
+
+function mergedCommit(number) {
+  const query = 'query($owner:String!,$name:String!,$number:Int!) {' +
+    'repository(owner:$owner,name:$name){pullRequest(number:$number){mergeCommit{oid}}}}';
+  return repositoryQuery(query, { number }).pullRequest?.mergeCommit?.oid;
 }
 
 function currentProblemIds(pr, issue) {
@@ -156,10 +167,12 @@ function completion(issue) {
   }
   if (evidence.prNumber) {
     const pr = getPull(evidence.prNumber);
-    if (!pr.merged || pr.base.ref !== 'main' || delivery(pr.body).mode !== 'complete' || !shaPattern.test(pr.merge_commit_sha || '')) {
+    if (!pr.merged || pr.base.ref !== 'main' || delivery(pr.body).mode !== 'complete') {
       prProblems.push('Completion PR must be a completing delivery merged to main');
     } else {
-      const compare = api(root + '/compare/' + pr.merge_commit_sha + '...main?per_page=1');
+      const sha = mergedCommit(pr.number);
+      if (!shaPattern.test(sha || '')) throw new Error('Unable to verify the PR merge commit');
+      const compare = api(root + '/compare/' + sha + '...main?per_page=1');
       if (compare.behind_by !== 0) prProblems.push('Completion merge is not integrated on current main');
       prProblems.push(...currentProblemIds(pr, issue));
     }
