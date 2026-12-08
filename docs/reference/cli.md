@@ -9,7 +9,7 @@
 | `story` | Find the current workspace and open the interactive menu |
 | `story --terminal` | Open the terminal interface explicitly |
 | `story chat [SESSION] [--workspace PATH] [--codex-model MODEL]` | Choose or open a v3 session, or open a v2 archive |
-| `story gui [--workspace PATH] [--codex-model MODEL]` | Open the graphical lobby and Settings preview on macOS |
+| `story gui [--workspace PATH] [--codex-model MODEL]` | Open the graphical Writing workspace on macOS |
 | `story init [WORKSPACE]` | Initialize a v3 workspace and open its menu in an interactive terminal |
 | `story inspect [--workspace PATH]` | Report the workspace version and read-only status as JSON |
 | `story session list [--workspace PATH]` | List local writing sessions and readiness |
@@ -26,10 +26,20 @@ The working directory and its ancestors are searched when an explicit workspace 
 ## Graphical preview
 
 From a v3 workspace on macOS, run `story gui` to open the graphical lobby.
-The preview shows the local writing sessions and can open or create a session.
-Use **Settings** to change the theme and advice preferences or check Codex sign-in.
-Light and Dark share the terminal preference file. Use `story --terminal` for
-document authoring, Commit, and archive actions during the preview.
+Open or create a writing session and choose a manuscript or core document.
+The editor offers **Source**, **Preview**, and **Focus**. **Save** writes the
+current buffer against the opened revision. Closing an edited document gives
+you a chance to keep working, save, or discard the draft.
+
+Choose a specialist and saved references in **Advice**. **Ask** uses your
+question and selected references. **Review saved** uses a saved revision and
+can restrict the review to an inclusive line range. **Review saved changes**
+lets you select paths, inspect the exact diff, and confirm a local Git commit.
+A warning asks for a separate decision.
+
+**Settings** changes the theme and advice preferences and checks Codex sign-in.
+Light and Dark share the terminal preference file. Use `story --terminal` to
+open the terminal interface, including the v2 archive.
 
 ## Interactive terminal
 

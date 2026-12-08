@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import select
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from .workspace.schema import validate_workspace_identifier
 from .workspace.writing_workspace import require_writing_workspace
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_settings import AdviceSettings, codex_auth_lines
+from .writing_desktop_editor import EDITOR_ACTION_FIELDS, DesktopEditor
 from .writing_session import WritingSession
 
 _HOST = Path("/usr/bin/osascript")
@@ -24,8 +26,13 @@ _ASSETS = Path(__file__).resolve().with_name("desktop_assets")
 _READY = b'{"event":"ready"}\n'
 _SHUTDOWN = b'{"event":"shutdown"}\n'
 _STARTUP_SECONDS = 8.0
-_REQUEST_LIMIT = 4096
-_RESPONSE_LIMIT = 1_048_576
+# One supported 8 MiB document or diff may expand by 6x in ASCII JSON.
+# Match the native bridge's frame bounds and leave room for its metadata.
+_REQUEST_LIMIT = 56 * 1024 * 1024
+_RESPONSE_LIMIT = 56 * 1024 * 1024
+# Native requests put the ID first, even if WebKit reordered message fields.
+_ID_PREFIX = re.compile(rb'\s*\{\s*"id"\s*:\s*("(?:[^"\\]|\\.)*"|[0-9]+)\s*[,}]')
+_DRAIN_CHUNK = 64 * 1024
 _ACTION_FIELDS = {
     "state": set(),
     "create-session": {"name"},
@@ -36,6 +43,7 @@ _ACTION_FIELDS = {
     "language": {"value"},
     "progress": {"value"},
     "auth": set(),
+    **EDITOR_ACTION_FIELDS,
 }
 
 
@@ -52,6 +60,7 @@ class _DesktopLobby:
         except (StoryWritingAgentsError, OSError, ValueError) as error:
             self._workspace_error = str(error)
         self._session: WritingSession | None = None
+        self._editor: DesktopEditor | None = None
         self._advice = AdviceSettings(codex_model)
         self._progress = True
         self._appearance = appearance_path()
@@ -62,9 +71,9 @@ class _DesktopLobby:
         )
 
     def close(self) -> None:
-        if self._session is not None:
-            self._session.close()
-            self._session = None
+        editor, self._editor = self._editor, None
+        session, self._session = self._session, None
+        _close_attachment(editor, session)
 
     def _open(self, name: str, *, create: bool) -> None:
         name = validate_workspace_identifier(name)
@@ -77,9 +86,9 @@ class _DesktopLobby:
             codex_model_override=self._advice.model_override,
             language_by_agent=self._advice.languages(),
         )
-        previous, self._session = self._session, replacement
-        if previous is not None:
-            previous.close()
+        previous_session, self._session = self._session, replacement
+        previous_editor, self._editor = self._editor, DesktopEditor(replacement)
+        _close_attachment(previous_editor, previous_session)
 
     def _set_advice(self, action: str, value: str) -> None:
         updated = self._advice.update([action, value])
@@ -90,6 +99,10 @@ class _DesktopLobby:
         self._advice = updated
 
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object] | None:
+        if action in EDITOR_ACTION_FIELDS:
+            if self._editor is None:
+                raise ValueError("Open a writing session before using the editor.")
+            return self._editor.dispatch(action, data)
         if self._workspace_error is not None and action in ("create-session", "open-session", "auth"):
             raise ValueError(self._workspace_error)
         match action:
@@ -171,6 +184,15 @@ class _DesktopLobby:
         return response
 
 
+def _close_attachment(editor: DesktopEditor | None, session: WritingSession | None) -> None:
+    try:
+        if editor is not None:
+            editor.close()
+    finally:
+        if session is not None:
+            session.close()
+
+
 def _request_id(value: object) -> str | int:
     if isinstance(value, str) and 0 < len(value) <= 64:
         return value
@@ -185,13 +207,34 @@ def _short_text(value: object) -> str:
     raise ValueError("This desktop action requires a short text value.")
 
 
+def _oversized_id(prefix: bytes) -> str | int | None:
+    match = _ID_PREFIX.match(prefix, 0, 1024)
+    if match is not None:
+        try:
+            return _request_id(json.loads(match[1]))
+        except ValueError:
+            pass
+    return None
+
+
+def _encode_reply(reply: dict[str, object]) -> bytes:
+    return json.dumps(reply, ensure_ascii=True, allow_nan=False).encode("ascii") + b"\n"
+
+
 def _serve(lobby: _DesktopLobby, requests: BinaryIO, responses: BinaryIO) -> None:
     while line := requests.readline(_REQUEST_LIMIT + 1):
         if len(line) > _REQUEST_LIMIT or not line.endswith(b"\n"):
-            raise ValueError("Invalid desktop message length.")
-        response = json.dumps(lobby.receive(line), ensure_ascii=True, allow_nan=False).encode("ascii") + b"\n"
+            identifier = _oversized_id(line)
+            while line and not line.endswith(b"\n"):
+                line = requests.readline(_DRAIN_CHUNK)
+            reply = {"id": identifier, "ok": False, "error": "The desktop request exceeds the message limit."}
+        else:
+            reply = lobby.receive(line)
+        response = _encode_reply(reply)
         if len(response) > _RESPONSE_LIMIT:
-            raise ValueError("The desktop state exceeds the window message limit.")
+            response = _encode_reply({
+                "id": reply["id"], "ok": False, "error": "The desktop response exceeds the message limit.",
+            })
         responses.write(response)
         responses.flush()
 
