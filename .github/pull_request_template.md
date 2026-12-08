@@ -46,9 +46,12 @@ other major components and tradeoffs that matter to the reader.}}
 
 ## Verification
 
-<!-- For required design work, link current contract/source/Figma comparison, changed
-node IDs and visual/structural evidence; identify stale inputs or remaining gaps.
-See docs/design/figma-workflow.md. Omit design artifacts for unrelated work. -->
+<!-- For design/UI implementation, Root adds and maintains a task-list item here for
+each Issue visual criterion. Include its ID, expected value, implementation reference,
+observed result, and independent designer QA evidence. Record the applicable Figma
+revision and PR head. Check only verified passes and reopen affected items when inputs
+change. For other required design work, link the applicable structural/visual evidence.
+See docs/design/figma-workflow.md. -->
 
 {{Results mapped to scenarios/criteria, with exact runtime IDs or named static checks.}}
 
