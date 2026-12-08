@@ -327,14 +327,14 @@ class WritingEditorView:
     def choose(
         self, title: str, options: Iterable[tuple[str, str]], *,
         selected: str | None = None, highlighted: str | None = None, toggle: bool = False,
-        disabled: frozenset[str] = frozenset(),
+        disabled: frozenset[str] = frozenset(), pointer_pages: bool = False,
     ) -> str | None:
         choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in options)
         if not choices:
             return None
         outcome = self._picker.read(
             title, choices, theme=self._theme, selected_id=selected, highlighted_id=highlighted,
-            space_select=toggle,
+            space_select=toggle, pointer_pages=pointer_pages,
         )
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
 
@@ -348,7 +348,7 @@ class WritingEditorView:
                 label = "Review · Save first"
             options.append((action.value, label))
         disabled = frozenset() if can_review else frozenset({EditorAction.REVIEW.value})
-        choice = self.choose("Editor actions", options, disabled=disabled)
+        choice = self.choose("Editor actions", options, disabled=disabled, pointer_pages=True)
         return EditorAction(choice) if choice is not None else None
 
     def prompt(self, label: str) -> str | None:

@@ -72,16 +72,56 @@ def _visible_text(text: str, width: int) -> tuple[str, int, bool]:
     return line, used, True
 
 
+# Hits use half-open, one-based column ranges. A page hit moves focus without committing.
+_MenuTarget = tuple[Choice, bool]
+_MenuHits = dict[int, list[tuple[int, int, _MenuTarget]]]
+
+
+def _menu_page(
+    state: PickerControlState, height: int, *, pointer_pages: bool,
+) -> tuple[tuple[Choice, ...], tuple[tuple[str, Choice], ...]]:
+    choices = state.picker.choices
+    if not pointer_pages or height < 4:
+        viewport = project_picker_viewport(state)
+        return choices[viewport.start:viewport.stop], ()
+    if len(choices) <= height - 2:
+        return choices, ()
+
+    # Reserve a separate navigation row only when all actions cannot fit.
+    limit = height - 3
+    highlighted = next((
+        index for index, choice in enumerate(choices)
+        if choice.identity == state.picker.highlighted_id
+    ), 0)
+    start = (highlighted // limit) * limit
+    stop = start + limit
+    links: list[tuple[str, Choice]] = []
+    previous = next((choice for choice in reversed(choices[:start]) if choice.enabled), None)
+    following = next((choice for choice in choices[stop:] if choice.enabled), None)
+    if previous is not None:
+        links.append(("[Prev page]", previous))
+    if following is not None:
+        links.append(("[Next page]", following))
+    return choices[start:stop], tuple(links)
+
+
+def _visible_choice(identity: str | None, hit_rows: _MenuHits) -> bool:
+    return any(
+        choice.identity == identity and not page
+        for hits in hit_rows.values() for _, _, (choice, page) in hits
+    )
+
+
 def _render_menu(
     state: PickerControlState, geometry: tuple[int, int],
-    theme: MenuTheme, *, color_enabled: bool,
-) -> tuple[str, dict[int, tuple[Choice, int]]]:
+    theme: MenuTheme, *, color_enabled: bool, pointer_pages: bool,
+) -> tuple[str, _MenuHits]:
     columns, height = geometry
     width = columns - 1
-    viewport = project_picker_viewport(state)
-    picker = viewport.picker
+    choices, page_links = _menu_page(state, height, pointer_pages=pointer_pages)
+    picker = state.picker
     painted: list[str] = []
-    hit_rows: dict[int, tuple[Choice, int]] = {}
+    hit_rows: _MenuHits = {}
 
     def add(text: str, *, focus: bool = False) -> tuple[int, bool]:
         line, cells, complete = _visible_text(text, width)
@@ -95,7 +135,7 @@ def _render_menu(
         if height == 2:
             add("Resize terminal or Esc")
         return "\n".join(painted), hit_rows
-    for row, choice in enumerate(picker.choices[viewport.start:viewport.stop], 2):
+    for row, choice in enumerate(choices, 2):
         focus = picker.highlighted_id == choice.identity
         selection = ""
         if picker.selected_id is not None:
@@ -104,41 +144,54 @@ def _render_menu(
         unavailable = "" if choice.enabled else " (unavailable)"
         cells, complete = add(f"{prefix} {selection}{choice.label}{unavailable}", focus=focus)
         if choice.enabled and complete:
-            hit_rows[row] = choice, cells
+            hit_rows[row] = [(1, cells + 1, (choice, False))]
+    if page_links:
+        row = len(painted) + 1
+        column = 1
+        for label, choice in page_links:
+            end = column + len(label)
+            if end <= width + 1:
+                hit_rows.setdefault(row, []).append((column, end, (choice, True)))
+            column = end + 2
+        add("  ".join(label for label, _ in page_links))
     highlighted = picker.highlighted_id
-    if highlighted is not None and not any(choice.identity == highlighted for choice, _ in hit_rows.values()):
+    if highlighted is not None and not _visible_choice(highlighted, hit_rows):
         add("Widen terminal to select, or Esc")
     else:
         add("Click or arrows/Tab, Enter, Esc")
     return "\n".join(painted), hit_rows
 
 
-def _hit_choice(event: str, hit_rows: dict[int, tuple[Choice, int]]) -> Choice | None:
+def _hit_choice(event: str, hit_rows: _MenuHits) -> tuple[str, _MenuTarget] | None:
     parts = event.split("\t")
-    if len(parts) != 5 or parts[:2] != ["pointer", "0"] or parts[-1] != "M":
+    if len(parts) != 5 or parts[:2] != ["pointer", "0"] or parts[-1] not in {"M", "m"}:
         return None
     try:
         column, row = int(parts[2]), int(parts[3])
     except ValueError:
         return None
-    hit = hit_rows.get(row)
-    if hit is None or not 1 <= column <= hit[1]:
-        return None
-    return hit[0]
+    for start, end, target in hit_rows.get(row, ()):
+        if start <= column < end:
+            return parts[-1], target
+    return None
 
 
 def _run_menu(
-    host: ExternalViewerHost, picker: Picker, theme: MenuTheme, *, space_select: bool,
+    host: ExternalViewerHost, picker: Picker, theme: MenuTheme, *, space_select: bool, pointer_pages: bool,
 ) -> ControlOutcome:
     state = initialize_picker(picker)
     size: tuple[int, int] | None = None
-    hit_rows: dict[int, tuple[Choice, int]] = {}
+    hit_rows: _MenuHits = {}
+    pressed: _MenuTarget | None = None
     while True:
         observed = host.terminal_size()
         if size != observed:
+            pressed = None
             limit = min(9, max(1, observed[1] - 2))
             state = replace(state, picker=replace(state.picker, visible_choice_limit=limit))
-            frame, hit_rows = _render_menu(state, observed, theme, color_enabled=host.color_enabled())
+            frame, hit_rows = _render_menu(
+                state, observed, theme, color_enabled=host.color_enabled(), pointer_pages=pointer_pages,
+            )
             host.present(frame)
             size = observed
 
@@ -148,15 +201,26 @@ def _run_menu(
             size = None
             continue
         if event is not None and event.startswith("pointer\t"):
-            choice = _hit_choice(event, hit_rows)
-            if choice is not None:
+            hit = _hit_choice(event, hit_rows)
+            if pointer_pages:
+                if hit is not None and hit[0] == "M":
+                    pressed = hit[1]
+                    continue
+                target = hit[1] if hit is not None and hit[1] == pressed else None
+                pressed = None
+            else:
+                target = hit[1] if hit is not None and hit[0] == "M" else None
+            if target is not None:
+                choice, page = target
                 state = replace(state, picker=replace(state.picker, highlighted_id=choice.identity))
+                if page:
+                    size = None
+                    continue
                 key = KeyKind.ENTER
         if key is None:
             continue
-        if key is KeyKind.ENTER and not any(
-            choice.identity == state.picker.highlighted_id for choice, _ in hit_rows.values()
-        ):
+        pressed = None
+        if key is KeyKind.ENTER and not _visible_choice(state.picker.highlighted_id, hit_rows):
             continue
         updated, outcome = transition_picker(state, KeyEvent(key))
         if outcome is not None:
@@ -176,7 +240,7 @@ class InteractiveChoiceMenu:
     def read(
         self, title: str, choices: tuple[Choice, ...], *,
         theme: MenuTheme, selected_id: str | None = None, highlighted_id: str | None = None,
-        space_select: bool = False,
+        space_select: bool = False, pointer_pages: bool = False,
     ) -> ControlOutcome:
         prompt = Prompt(title)
         focus = selected_id if highlighted_id is None else highlighted_id
@@ -185,7 +249,7 @@ class InteractiveChoiceMenu:
 
         def visit(host: ExternalViewerHost) -> None:
             nonlocal outcome
-            outcome = _run_menu(host, picker, theme, space_select=space_select)
+            outcome = _run_menu(host, picker, theme, space_select=space_select, pointer_pages=pointer_pages)
 
         try:
             self._viewer.open(visit, pointer_events=True)
