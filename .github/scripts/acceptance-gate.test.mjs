@@ -104,7 +104,6 @@ else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [[
 else if (target.endsWith('/pulls/50')) reply = f.pr;
 else if (target.endsWith('/issues/49') && method === 'GET') reply = f.stale && previous.includes(target)
   ? { ...f.issue, body: f.issue.body.replace('- [x]', '- [ ]') } : f.issue;
-else if (target.endsWith('/planning-statuses')) reply = [{ id: 4, name: 'In progress' }];
 else if (target.endsWith('/issues/49') && method === 'PATCH') reply = { state: data.state };
 else if (target.includes('/statuses/') || target.endsWith('/issues/49/comments')) reply = {};
 else throw new Error('Unexpected call: ' + target);
@@ -137,6 +136,6 @@ test('closure audit reopens a completed Issue with a missing criterion and expla
   const verify = cliFixture(t, model);
   const { run, calls } = verify('audit', 49);
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(calls.find(call => call.method === 'PATCH').data, { state: 'open', status: 4 });
+  assert.deepEqual(calls.find(call => call.method === 'PATCH').data, { state: 'open' });
   assert.match(calls.find(call => call.method === 'POST').data.body, /A2: Issue acceptance checkbox is open/);
 });
