@@ -1,7 +1,7 @@
 "use strict";
 
 function createEditorFlows({
-  request, button, element, getState, getDocument, isDirty, openDocument, applyDocument, save, pause, returnToSession, report
+  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToSession, report
 }) {
   const dialog = element("editor-dialog");
   const content = element("editor-dialog-content");
@@ -13,6 +13,7 @@ function createEditorFlows({
   let adviceSession;
   let version = 0;
   let commitView = false;
+  let previewVersion = 0;
 
   function node(tag, text, style) {
     const item = document.createElement(tag);
@@ -137,52 +138,69 @@ function createEditorFlows({
       fields: [choices(state.sessions.filter(item => item.ready).map(item => [item.name, async () => {
         if (item.name === state.session) return close();
         const change = () => request("open-session", { name: item.name });
-        if (isDirty()) return leave("Switch sessions?", change);
+        if (hasDrafts()) return leave("Switch sessions?", change);
         return change();
       }]))],
       controls: [["Back to lobby", pauseSession], ["Done", close, "primary"]]
     });
   }
 
-  function preview(container, markdown) {
-    const fragment = document.createDocumentFragment();
-    for (const block of markdown.trim().split(/\r?\n[ \t]*\r?\n/u)) {
-      const heading = /^(#{1,6})[ \t]+([^\r\n]+)(?:\r?\n|$)/u.exec(block);
-      if (heading) {
-        fragment.append(node("h" + heading[1].length, heading[2]));
-        const rest = block.slice(heading[0].length);
-        if (rest) fragment.append(node("p", rest));
-      } else if (block.startsWith("```")) {
-        fragment.append(node("pre", block.replace(/^```[^\r\n]*(?:\r?\n)?|\r?\n?```$/gu, "")));
-      } else if (block) {
-        fragment.append(node("p", block));
+  async function preview(container, markdown) {
+    const version = ++previewVersion;
+    container.replaceChildren();
+    const response = await request("editor-render", { text: markdown });
+    if (version !== previewVersion) return;
+
+    const allowed = new Set([
+      "blockquote", "br", "code", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
+      "li", "ol", "p", "pre", "span", "strong", "ul"
+    ]);
+    const template = node("template");
+    template.innerHTML = response.html;
+    function appendTextAndMarkup(source, destination) {
+      for (const child of source.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          destination.append(document.createTextNode(child.textContent));
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          const tag = child.localName;
+          if (!allowed.has(tag)) continue;
+          const element = node(tag);
+          if (tag === "ol" && child.hasAttribute("start")) {
+            const first = child.getAttribute("start");
+            if (/^[0-9]+$/.test(first)) element.start = Number(first);
+          }
+          appendTextAndMarkup(child, element);
+          destination.append(element);
+        }
       }
     }
-    container.replaceChildren(fragment);
+    appendTextAndMarkup(template.content, container);
   }
 
   function leave(title, run) {
     show({
       title,
       view: "leave",
-      description: "This document has unsaved changes.",
+      description: "This session has unsaved changes.",
       controls: [["Keep writing", close], ["Discard changes", run, "primary"]]
     });
   }
 
   function closeWindow({ save, discard, cancel }) {
     const stay = async () => { await cancel(); close(); };
+    const controls = [["Keep writing", stay], ["Discard drafts", discard, save ? undefined : "primary"]];
+    if (save) controls.push(["Save and close", save, "primary"]);
     show({
       title: "Leave the editor?",
       view: "leave",
-      description: "This document has unsaved changes.",
-      controls: [["Keep writing", stay], ["Discard changes", discard], ["Save and close", save, "primary"]],
+      description: "This session has unsaved changes.",
+      controls,
       cancel: stay
     });
   }
 
   function pauseSession() {
-    if (isDirty()) return leave("Leave the editor?", pause);
+    if (hasDrafts()) return leave("Leave the editor?", pause);
     return pause();
   }
 
@@ -241,8 +259,11 @@ function createEditorFlows({
     function display() {
       const fields = result.warnings.map(warning => {
         const item = node("div", undefined, "editor-warning");
-        item.append(node("strong", warning.heading || warning.code));
-        const location = [warning.path, warning.related_path].filter(Boolean).join(" · ");
+        const reason = warning.code.replaceAll("_", " ");
+        const label = reason.charAt(0).toUpperCase() + reason.slice(1);
+        item.append(node("strong", [label, warning.heading].filter(Boolean).join(" · ")));
+        const path = warning.line == null ? warning.path : warning.path + ":" + warning.line;
+        const location = [path, warning.related_path].filter(Boolean).join(" · ");
         if (location) item.append(node("p", location, "path"));
         return item;
       });

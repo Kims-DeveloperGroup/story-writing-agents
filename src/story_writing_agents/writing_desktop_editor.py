@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 from asyncio import Runner
+from collections.abc import Iterator, Sequence
+from html import escape
+
+from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
 
 from .advisory_native_read import NativeReadReceipt
 from .agents import AGENT_SPECS, SPECIALIST_IDS
@@ -29,7 +36,11 @@ from .writing_commands import (
 )
 from .writing_session import WritingSession
 
+PREVIEW_ACTION = "editor-render"
+_PREVIEW_HTML_BYTES = 48 * 1024 * 1024
+
 EDITOR_ACTION_FIELDS = {
+    PREVIEW_ACTION: {"text"},
     "editor-open": {"mode", "path"},
     "editor-save": {"path", "expected_sha256", "buffer"},
     "editor-new": {"path"},
@@ -66,6 +77,8 @@ class DesktopEditor:
             raise ValueError(str(error)) from error
 
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
+        if action == PREVIEW_ACTION:
+            return {"html": _render_preview(_text(data["text"]))}
         match action:
             case "editor-open":
                 return self._submit(OpenDocument(_mode(data["mode"]), _optional_text(data["path"])))
@@ -189,6 +202,41 @@ class DesktopEditor:
         if references and not set(references).issubset(self._session.available_references()):
             raise ValueError("Choose currently saved references in this session.")
         return references
+
+
+def _render_preview(text: str) -> str:
+    if len(text) > MAX_VIEWER_UTF8_BYTES or len(text.encode("utf-8")) > MAX_VIEWER_UTF8_BYTES:
+        raise ValueError("This manuscript exceeds the size supported by Markdown Preview.")
+    parser = MarkdownIt("commonmark", {"html": False})
+    parser.add_render_rule("link_open", _inert_link)
+    parser.add_render_rule("link_close", _inert_link)
+    parser.add_render_rule("image", _image_label)
+    rendered = parser.render(text)
+    if len(rendered.encode("utf-8")) > _PREVIEW_HTML_BYTES:
+        raise ValueError("The rendered Markdown exceeds the Preview size limit.")
+    return rendered
+
+
+def _inert_link(
+    _renderer: RendererHTML, tokens: Sequence[Token], index: int, _options: OptionsDict, _env: EnvType,
+) -> str:
+    return "<span>" if tokens[index].nesting > 0 else "</span>"
+
+
+def _image_label(
+    _renderer: RendererHTML, tokens: Sequence[Token], index: int, _options: OptionsDict, _env: EnvType,
+) -> str:
+    return escape("".join(_alternate_text(tokens[index].children or ())))
+
+
+def _alternate_text(tokens: Sequence[Token]) -> Iterator[str]:
+    for token in tokens:
+        if token.type in {"text", "text_special", "code_inline"}:
+            yield token.content
+        elif token.type in {"softbreak", "hardbreak"}:
+            yield "\n"
+        elif token.children:
+            yield from _alternate_text(token.children)
 
 
 def _text(value: object) -> str:

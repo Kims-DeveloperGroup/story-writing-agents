@@ -60,6 +60,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     getState: () => ({ ...state, manuscripts: visibleManuscripts() }),
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
+    hasDrafts: () => [...drafts.values()].some(item => item.source !== item.document.text || !item.document.sha256),
     openDocument, applyDocument, save, pause, returnToSession, report
   });
 
@@ -189,7 +190,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     title.hidden = next !== "write" || !titlePrefix;
     element("editor-preview").setAttribute("aria-pressed", String(next === "preview"));
     element("editor-source").setAttribute("aria-pressed", String(next === "source"));
-    if (next === "preview") flows.preview(preview, source);
+    if (next === "preview") flows.preview(preview, source).catch(error => report(error.message));
     if (next === "source") {
       sourceText.readOnly = true;
       sourceEdit.setAttribute("aria-pressed", "false");
@@ -346,9 +347,12 @@ function createStoryEditor({ request, button, report, signIn }) {
   window.storyWindowCloseRequested = token => {
     const decide = approved => request("window-close-decision", { token, approved });
     if (composing || pending || flows.showingDecision()) return decide(false).catch(error => report(error.message));
-    if (!active || (source === active.text && active.sha256)) return decide(true).catch(error => report(error.message));
+    rememberDraft();
+    const unsaved = [...drafts.values()].filter(item => item.source !== item.document.text || !item.document.sha256);
+    if (!unsaved.length) return decide(true).catch(error => report(error.message));
+    const onlyActive = unsaved.length === 1 && unsaved[0].document.path === active?.path;
     return flows.closeWindow({
-      save: () => save(() => decide(true), () => decide(false)),
+      save: onlyActive ? () => save(() => decide(true), () => decide(false)) : undefined,
       discard: () => decide(true),
       cancel: () => decide(false)
     });

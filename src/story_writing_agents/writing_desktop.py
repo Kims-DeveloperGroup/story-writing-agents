@@ -18,7 +18,7 @@ from .workspace.schema import validate_workspace_identifier
 from .workspace.writing_workspace import require_writing_workspace
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_settings import AdviceSettings, codex_auth_lines
-from .writing_desktop_editor import EDITOR_ACTION_FIELDS, DesktopEditor
+from .writing_desktop_editor import EDITOR_ACTION_FIELDS, PREVIEW_ACTION, DesktopEditor
 from .writing_session import WritingSession
 
 _HOST = Path("/usr/bin/osascript")
@@ -161,6 +161,7 @@ class _DesktopLobby:
 
     def receive(self, raw: bytes) -> dict[str, object]:
         identifier = None
+        action = None
         result = None
         error = None
         try:
@@ -176,7 +177,9 @@ class _DesktopLobby:
             result = self._dispatch(action, data)
         except (StoryWritingAgentsError, OSError, ValueError, RecursionError) as problem:
             error = str(problem)
-        response = {"id": identifier, "ok": error is None, "state": self._state(error)}
+        response = {"id": identifier, "ok": error is None}
+        if action != PREVIEW_ACTION:
+            response["state"] = self._state(error)
         if result is not None:
             response["result"] = result
         if error is not None:
