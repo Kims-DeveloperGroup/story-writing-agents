@@ -57,6 +57,18 @@ def _cells(text: str) -> int:
     return editor_display_width(text, joined_emoji=False)
 
 
+def _workspace_path(root: Path, width: int) -> str:
+    path = sanitize_terminal_text(str(root)).replace("\n", " ")
+    if _cells(path) <= width:
+        return path
+    occupied = _cells("…")
+    for index in range(len(path) - 1, -1, -1):
+        occupied += _cells(path[index])
+        if occupied > width:
+            return "…" + path[index + 1:]
+    return path
+
+
 class _Frame:
     def __init__(self, width: int, height: int) -> None:
         self.width = width
@@ -199,7 +211,7 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
     frame.text(5, 3, "LOCAL WORKSPACE", "accent")
     frame.text(8, 3, root.name or str(root), stop=split - 2)
     frame.text(12, 3, "─" * (split - 8), "line")
-    frame.text(14, 3, str(root), "muted", stop=split - 2)
+    frame.text(14, 3, _workspace_path(root, split - 5), "muted", stop=split - 2)
     frame.text(16, 3, "Story v3 workspace", "muted")
     frame.control(19, 3, "[Inspect workspace]", "inspect")
     frame.text(5, left, "Writing sessions")
