@@ -492,11 +492,11 @@ body:has(#editor-dialog[open]:is(
 .editor-range-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .reference-options { display: grid; gap: 1px; max-height: min(350px, 42vh); overflow: auto; }
 .reference-options .editor-check { min-height: 40px; }
+.reference-options input[type="checkbox"] { margin: 0; }
 :is(.reference-options, .commit-file-row) input[type="checkbox"] {
   appearance: none;
   display: grid;
   place-items: center;
-  margin: 0;
   width: 18px;
   height: 18px;
   border: 1px solid var(--subtle);
