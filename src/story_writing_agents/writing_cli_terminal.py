@@ -307,12 +307,15 @@ def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
 
 
 class _WritingMenu:
-    def __init__(self, root: Path, ui: _Terminal, codex_model: str | None) -> None:
+    def __init__(
+        self, root: Path, ui: _Terminal, codex_model: str | None, *,
+        preference: Path, theme: MenuTheme,
+    ) -> None:
         self.root = root
         self.ui = ui
         self.settings = AdviceSettings(codex_model)
-        self._appearance_path = appearance_path()
-        self._theme = load_appearance(self._appearance_path)
+        self._appearance_path = preference
+        self._theme = theme
         self.session: WritingSession | None = None
         self.last_session_id: str | None = None
 
@@ -676,14 +679,23 @@ class _WritingMenu:
                 self.session.close()
 
 
+def _read_menu_appearance(path: Path, ui: _Terminal) -> MenuTheme:
+    theme = load_appearance(path)
+    if theme is None:
+        ui.show("The saved appearance setting is invalid or unreadable. Using Light.")
+        return MenuTheme.LIGHT
+    return theme
+
+
 def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str | None) -> int:
     terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
     ui = _Terminal(terminal)
     with InteractiveInputLifecycle(terminal).session():
         while True:
             version = workspace_format(root)
+            preference = appearance_path()
+            theme = _read_menu_appearance(preference, ui)
             if version == 2:
-                theme = load_appearance(appearance_path())
                 result = run_archive_terminal(
                     root, ui, theme=theme,
                     copy=lambda archive, _: _copy_from_archive(archive, ui, theme),
@@ -691,7 +703,6 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                 )
             else:
                 if version is None:
-                    theme = load_appearance(appearance_path())
                     ui.show("Story v3 writing workspace")
                     choice = ui.choose(
                         f"Workspace · {root}",
@@ -709,7 +720,8 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                 workspace = require_writing_workspace(root)
                 if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
                     raise WorkspaceFormatError("The workspace belongs to a different writing session.")
-                result = _WritingMenu(workspace.main_root, ui, codex_model).run(selected or workspace.session_id)
+                menu = _WritingMenu(workspace.main_root, ui, codex_model, preference=preference, theme=theme)
+                result = menu.run(selected or workspace.session_id)
             if not isinstance(result, Path):
                 return result
             root, selected = result, None
@@ -718,6 +730,7 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
 def run_archive_copy(session: WritingSession, runner: Runner, command: SaveDocument):
     """Present active v3 save preflight for a file the user selected explicitly."""
     terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
+    ui = _Terminal(terminal)
     with InteractiveInputLifecycle(terminal).session():
-        theme = load_appearance(appearance_path())
-        return _submit(_Terminal(terminal), session, runner, command, theme=theme)
+        theme = _read_menu_appearance(appearance_path(), ui)
+        return _submit(ui, session, runner, command, theme=theme)
