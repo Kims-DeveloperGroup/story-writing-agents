@@ -184,11 +184,8 @@ function audit(number) {
     throw new Error('Issue changed during audit; verify its current disposition');
   }
 
-  const planning = api(root + '/planning-statuses');
-  const inProgress = planning.find(statusItem => statusItem.name === 'In progress');
-  if (!Number.isSafeInteger(inProgress?.id)) throw new Error('In progress Issue status unavailable');
   const reopened = api(root + '/issues/' + number, {
-    method: 'PATCH', data: { state: 'open', status: inProgress.id },
+    method: 'PATCH', data: { state: 'open' },
   });
   if (reopened.state !== 'open') throw new Error('Issue did not reopen');
   api(root + '/issues/' + number + '/comments', {
