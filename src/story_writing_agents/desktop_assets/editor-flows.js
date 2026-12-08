@@ -1052,7 +1052,7 @@ function createEditorFlows({
             if (previewTicket !== ticket) invoke(loadInspection);
           }
         }
-      }, "primary"]]);
+      }, "primary commit-preview-action"]]);
     continueButton = buttons[1];
     message.addEventListener("input", () => { draft.message = message.value; updateSelection(); });
     renderInspection();
