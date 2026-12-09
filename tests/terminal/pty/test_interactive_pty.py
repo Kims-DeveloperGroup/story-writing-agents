@@ -1997,7 +1997,6 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
-        from hashlib import sha256
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
         root = self.temporary_root / "v3-writing"
@@ -2113,8 +2112,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         process.resize(112)
         wait(editor_ready)
         self.assertEqual(document.read_bytes(), original)
-        revision = sha256(content.encode("utf-8")).hexdigest()[:12]
-        click("Save F9", f"Saved · rev {revision}")
+        click("Save F9", "Global outline  ·  Saved")
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
         select(b"\x11", attached)
 
