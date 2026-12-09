@@ -663,32 +663,20 @@ class LiveEditingTests(unittest.TestCase):
         self.assertNotIn("\u2028", rendered)
 
     def test_widths_wrap_at_one_reserved_column_with_fixed_redraw(self) -> None:
-        from tests._external_view_support import PortableTerminalScreen, recording_driver
+        from tests._external_view_support import recording_driver
         prompt, value = "story> ", "x" * 82 + "가나다라"
         characters = value + "\x1b[D" * 2 + "마\x7f\x1b[3~\r"
-        def visible(screen):
+        def visible(rows):
             return "".join(
                 "".join(cell for col, cell in enumerate(row)
                         if not col or unicodedata.east_asian_width(row[col - 1]) not in "WF"
                 ).rstrip(" ")
-                for row in screen.screen
+                for row in rows
             ).removeprefix(prompt)
-        control = PortableTerminalScreen(width=20, height=4)
-        control.write("\x1b[2J\x1b[H가나다라")
-        control.cursor = (0, 4)
-        control.write("마")
-        self.assertEqual(visible(control), "가나마라")
         for width in (20, 40, 80):
             with self.subTest(width=width), recording_driver(characters, width=width, response="none") as rig:
                 def observe():
                     before = tuple(tuple(row) for row in rig.screen.screen)
-                    if rig.incoming.characters[:3] == list("마".encode("utf-8")):
-                        for mark in ("ㅁ", "마", "만"):
-                            shadow = rig.screen.clone()
-                            shadow.write(mark)
-                            shadow.cursor = rig.screen.cursor
-                            self.assertEqual(visible(shadow), "x" * 82 + "가나" + mark + "다라")
-                        self.assertEqual(before, tuple(tuple(row) for row in rig.screen.screen))
                     return before, "".join(rig.output.records).count("\x1b[2J")
                 rig.observe = observe
                 with rig.driver.input_session():
@@ -697,11 +685,9 @@ class LiveEditingTests(unittest.TestCase):
                     edits = [read for read in rig.reads if read.character in {"마", "\x7f", "~", "\r"}]
                     self.assertEqual(len(edits), 4)
                     for read, left, right in zip(edits, ("가나", "가나마", "가나", "가나"), ("다라", "다라", "다라", "라")):
-                        shadow = rig.screen.clone()
-                        shadow.screen = [list(row) for row in read.data[0]]
-                        shadow.cursor = read.cursor
-                        shadow.write("마")
-                        self.assertEqual(visible(shadow), "x" * 82 + left + "마" + right)
+                        row, column = read.cursor
+                        self.assertEqual(read.data[0][row][column:column + 2], (" ", right[0]))
+                        self.assertEqual(visible(read.data[0]), "x" * 82 + left + " " + right)
                     committed = edits[-1]
                     self.assertTrue(all(row[-1] == " " for row in committed.data[0]))
                     self.assertGreater(sum(any(cell != " " for cell in row) for row in committed.data[0]), 1)

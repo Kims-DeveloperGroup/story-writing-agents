@@ -215,11 +215,8 @@ class RawLiveComposerTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all("Z" in read.text for read in rig.reads))
             last = rig.reads[-1]
             self.assertEqual(last.cursor[1], 6)
-            shadow = rig.screen.clone()
-            shadow.screen = [list(row) for row in last.data]
-            shadow.cursor = last.cursor
-            shadow.write("마")
-            self.assertEqual(shadow.screen[last.cursor[0]][6:10], ["마", " ", "X", "Z"])
+            row, column = last.cursor
+            self.assertEqual(last.data[row][column:column + 3], (" ", "X", "Z"))
 
         self.assertEqual(result.kind, LiveComposerDeliveryKind.REPLAN)
         self.assertEqual(result.state, LineInputState(prefix + "/statusXZ", 17))

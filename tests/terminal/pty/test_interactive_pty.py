@@ -1895,15 +1895,15 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             probe.wait_for_text("Saved · rev " + sha256(outline.encode("utf-8")).hexdigest()[:12])
             mark = probe.output_mark()
             probe.send_bytes(b"\x1b[B\x1b[C\x1b[C")
-            probe.wait_for_text("가나\u3000다라 A sequence.", after=mark,
+            probe.wait_for_text("가나 다라 A sequence.", after=mark,
                                 readiness=lambda: "\x1b[3;9H" in probe.text_after(mark))
             mark = probe.output_mark()
             probe.send_text("마")
-            probe.wait_for_text("가나마\u3000다라 A sequence.", after=mark,
+            probe.wait_for_text("가나마 다라 A sequence.", after=mark,
                                 readiness=lambda: "\x1b[3;11H" in probe.text_after(mark))
             mark = probe.output_mark()
             probe.resize(40, 18)
-            probe.wait_for_text("가나마\u3000다라 A sequence.", after=mark,
+            probe.wait_for_text("가나마 다라 A sequence.", after=mark,
                                 readiness=lambda: "\x1b[3;11H" in probe.text_after(mark))
             probe.send_bytes(b"\x1b[17~")
             probe.wait_for_text("Reference sources")
@@ -1912,7 +1912,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             mark = probe.output_mark()
             probe.send_text("가나다라?")
             probe.send_bytes(b"\x01\x1b[C\x1b[C")
-            probe.wait_for_text("> 가나\u3000다라?", after=mark)
+            probe.wait_for_text("> 가나 다라?", after=mark)
             probe.send_text("마")
             probe.send_bytes(b"\r\x1b[18~")
             probe.wait_for_text("Fixture answer")

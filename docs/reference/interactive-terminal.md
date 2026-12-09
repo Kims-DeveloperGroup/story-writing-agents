@@ -334,12 +334,12 @@ syllables for consistent cell width and wrapping; submitted text and recalled
 history retain the original Unicode sequence. Enter keeps its existing
 submission and completion behavior.
 
-In main message input and the active working draft, moving the caret before
-existing text reserves a temporary insertion area two cells wide. This area
-accommodates one composing Hangul syllable before the existing suffix. It stays
-visible at that insertion position until the caret reaches the end or input
-finishes. The spacing is only for display and is absent from submitted text
-and recalled history.
+In main message input, an active working draft, and Markdown input fields,
+moving the caret before existing text displays a one-cell insertion gap.
+The terminal draws Hangul composition previews. A two-cell preview can briefly
+cover the start of the following text. The next application frame restores the
+suffix after input is committed. Submitted text and recalled history exclude
+the display gap.
 
 iTerm2 3.7.7 forwards the arrow key that finishes native composition, allowing
 the same press to commit a syllable and move the caret. Older versions such as
