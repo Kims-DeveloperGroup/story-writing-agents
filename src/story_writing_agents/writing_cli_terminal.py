@@ -49,7 +49,9 @@ from .writing_commands import (
     WritingArguments,
 )
 from .writing_desktop_auth import DesktopCodexAuth
-from .writing_lobby_view import LobbySelection, LobbySession, LobbySettings, run_lobby, run_lobby_settings
+from .writing_lobby_view import (
+    LobbySelection, LobbySession, LobbySettings, confirm_story_quit, run_lobby, run_lobby_settings,
+)
 from .writing_session import WritingSession
 
 _EDITOR_HELP = (
@@ -401,9 +403,12 @@ class _WritingMenu:
         return self._workspace_action(action, lobby=lobby) or False
 
     def _confirm_quit(self) -> bool:
-        return self.ui.confirm(
-            "Quit Story?", "Close this local Story workspace?", "Quit Story", "q", theme=self._theme,
-        )
+        try:
+            return confirm_story_quit(self.ui.terminal, theme=self._theme)
+        except ExternalViewUnavailableError:
+            return self.ui.choose(
+                "Quit Story?", (Choice("cancel", "Cancel"), Choice("quit", "Quit Story")), theme=self._theme,
+            ) == "quit"
 
     def _workspace_action(self, action: str | None, *, lobby: bool = False) -> Path | None:
         match action:

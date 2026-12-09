@@ -4459,7 +4459,7 @@ class RawTerminalDriver:
                 return f"pointer\t{pointer.button}\t{pointer.column}\t{pointer.row}\t{phase}"
             if sequence in _POINTER_VIEW_SHORTCUTS:
                 return "key\t" + _POINTER_VIEW_SHORTCUTS[sequence]
-            if not editor_keys and sequence == "\x1b[Z":
+            if sequence == "\x1b[Z":
                 return "key\tshift_tab"
         if editor_keys and pointer_events:
             if sequence == "\x1b[21~":

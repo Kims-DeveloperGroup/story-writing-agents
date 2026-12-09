@@ -1972,13 +1972,18 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             process.send_bytes(event)
             return wait(expected, after=mark)
 
-        def click(label: str, expected: str | None = None) -> str:
+        def click(label: str, expected: str | None = None, *, hold: float = 0) -> str:
             wait(label)
             frame = rows()
             locations = [(row.index(label) + 1, index) for index, row in enumerate(frame, 1) if label in row]
             self.assertEqual(len(locations), 1, frame)
             column, row = locations[0]
             report = f"\x1b[<0;{column};{row}"
+            if hold and expected is None:
+                process.send_bytes((report + "M").encode())
+                time.sleep(hold)
+                process.send_bytes((report + "m").encode())
+                return ""
             event = (report + "M" + report + "m").encode()
             if expected is None:
                 process.send_bytes(event)
@@ -2101,6 +2106,8 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\t ", "[x] core_documents/")
         click("Done  Enter", "1 selected sources")
         select(content.encode("utf-8"), "Modified")
+        select(b"\x1b[Z", "> [ Part outlines Ent ]")
+        process.send_bytes(b"\x7f\x15")
         preview = click("Preview Ent", "Back Esc")
         self.assertIn(f"Markdown preview · {selected}", preview)
         self.assertIn(content, preview)
@@ -2142,8 +2149,16 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("Pause session  Enter", "Open session")
         click("Open session", "Writing mode")
         select(b"\x1b", attached)
-        click("Quit Story  Enter", "[Quit Story Q]")
-        click("[Quit Story Q]")
+        quit_confirmation = "[ Quit Story Enter ]"
+        quit_dialog = click("Quit Story  Enter", quit_confirmation)
+        self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
+        self.assertIn("> [ Cancel Esc ]", quit_dialog)
+        self.assertNotIn("Previous PgUp", quit_dialog)
+        select(b"\r", attached)
+        click("Quit Story  Enter", quit_confirmation)
+        select(b"\x1b", attached)
+        click("Quit Story  Enter", quit_confirmation)
+        click(quit_confirmation, hold=0.65)
         self._assert_v3_pty_restored(process)
 
         process = launch(decorative_color=True)
@@ -2157,8 +2172,13 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(preference.read_bytes(), b"light\n")
         select(b"\x1b", "Open session")
         select(b"\x1b", "Quit Story  Enter")
-        click("Quit Story  Enter", "[Quit Story Q]")
-        process.send_bytes(b"q")
+        click("Quit Story  Enter", quit_confirmation)
+        process.resize(38, 12)
+        compact_wait, compact_select, _, _ = self._v3_pty_controls(process, columns=38, height=12)
+        quit_after_resize = "[ Quit Story Enter ]"
+        compact_wait("before closing the workspace.")
+        compact_select(b"\t", f"> {quit_after_resize}")
+        process.send_bytes(b"\r")
         self._assert_v3_pty_restored(process)
         self.assertFalse(self.provider_log.exists())
 

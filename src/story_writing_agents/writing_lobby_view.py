@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
+from textwrap import wrap
 
 from terminal_text_input import editor_display_width
 
@@ -146,7 +147,7 @@ class _Frame:
             self.control(row, column, label, action, key=key)
             column += _cells(label) + gap
 
-    def paint(self, theme: MenuTheme, focus: LobbySelection | None, *, color: bool) -> str:
+    def paint(self, theme: MenuTheme, focus: LobbySelection | None, *, color: bool, fill_focus: bool = True) -> str:
         for control in self.controls:
             if control.selection != focus:
                 continue
@@ -159,7 +160,9 @@ class _Frame:
             if color:
                 first = column if place is None else place
                 for cell in self._rows[row][first:column + control.width]:
-                    cell.ink, cell.surface = "focus", "focus"
+                    cell.ink = "focus"
+                    if fill_focus:
+                        cell.surface = "focus"
             break
         if not color:
             return "\n".join("".join(cell.text for cell in row).rstrip() for row in self._rows)
@@ -507,3 +510,84 @@ def run_lobby_settings(
 
     InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
     return selected
+
+
+def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
+    frame = _new_frame(size)
+    width, height = frame.width, frame.height
+    message = "Save any drafts you want to keep before closing the workspace."
+    wide = width >= 74 and height >= 23
+    frame.text(0, 2 if wide else 1, "Story  /  Quit Story?" if wide else "Quit Story?")
+    if width < 23 or height < 9:
+        frame.text(2, 1, "Resize window or Esc", "warning")
+        return frame
+
+    if not wide:
+        lines = wrap(message, width=width - 4)
+        for row, line in enumerate(lines, 2):
+            frame.text(row, 1, line, "muted")
+        button_row = max(height - 4, 3 + len(lines))
+        frame.button(button_row, 3 if focus.action == "cancel" else 1, "Cancel", "cancel", "Esc", gap=" ")
+        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit", "Enter", gap=" ")
+        return frame
+
+    panel_width, panel_height = min(90, width - 9), min(24, height - 6)
+    panel_left, panel_top = (width + 1 - panel_width) // 2, (height - panel_height) // 2
+    for row in (0, 1, height - 2, height - 1):
+        frame.fill(row, 0, width, "paper")
+    for row in range(panel_top, panel_top + panel_height):
+        frame.fill(row, panel_left, panel_left + panel_width, "paper")
+    left = panel_left + 2
+    frame.text(panel_top + 1, left, "Quit Story?")
+    for row, line in enumerate(wrap(message, width=panel_width - 4), panel_top + 4):
+        frame.text(row, left, line, "muted")
+    button_row = panel_top + panel_height - 10
+    frame.button(button_row, left + 2, "Cancel", "cancel", "Esc", gap=" ")
+    frame.button(button_row, left + 17, "Quit Story", "quit", "Enter", gap=" ")
+    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter/Ent  Activate   Shortcut shown beside each action", "muted")
+    frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
+    return frame
+
+
+def confirm_story_quit(terminal: InteractiveTerminal, *, theme: MenuTheme) -> bool:
+    """Ask whether to close Story without changing a saved document."""
+    confirmed = False
+
+    def visit(host) -> None:
+        nonlocal confirmed
+        focus = LobbySelection("cancel")
+        pressed = None
+        painted_size = None
+        while True:
+            size = host.terminal_size()
+            if size != painted_size:
+                frame = _quit_frame(size, focus)
+                choices = [control.selection for control in frame.controls]
+                pressed = None
+                host.present(frame.paint(theme, focus, color=host.color_enabled(), fill_focus=False))
+                painted_size = size
+            event = host.read_event()
+            if event in (None, "key\teof", "key\tescape"):
+                return
+            if event == "key\tinterrupt":
+                raise KeyboardInterrupt
+            if host.terminal_size() != painted_size:
+                pressed = None
+                painted_size = None
+                continue
+            if event == "idle":
+                continue
+            if event.startswith("pointer\t"):
+                pressed, choice = frame.click(event, pressed)
+            else:
+                pressed = None
+                choice = focus if event == "key\tenter" and focus in choices else None
+            if choice is not None:
+                confirmed = choice.action == "quit"
+                return
+            if choices and event in _NAVIGATION:
+                focus = _move_focus(choices, focus, event)
+                painted_size = None
+
+    InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
+    return confirmed

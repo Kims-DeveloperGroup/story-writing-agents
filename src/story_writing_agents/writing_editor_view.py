@@ -253,7 +253,10 @@ class _EditorChrome:
         left = _RAIL_COLUMNS if wide and not self._focused else 0
         right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
         first = 10 if wide else min(4, max(0, height - 2))
-        last = max(first + 1, height - (4 if wide else 3))
+        footer_rows = 4 if wide else 3
+        if wide and self._can_commit:
+            footer_rows += 1
+        last = max(first + 1, height - footer_rows)
         return _EditorLayout(size, left, right, first, last, wide)
 
     def terminal_size(self) -> tuple[int, int]:
@@ -543,6 +546,8 @@ class _EditorChrome:
         if event == "key\tpage_down" and not layout.wide:
             action = EditorAction.TOOLS
         if action is None:
+            if self._control is not None and event not in (None, "key\teof"):
+                return "idle"
             if self._observe_edit is not None:
                 self._observe_edit(event)
             return event
