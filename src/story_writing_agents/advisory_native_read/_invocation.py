@@ -224,7 +224,10 @@ class NativeReadInvocation:
                 },
                 separators=(",", ":"),
             ).encode("ascii")
-            framed = header + b"\n" + selected
+            body = selected
+            if not selected and not armored:
+                body = b"NO CONTENT\n"
+            framed = header + b"\n" + body
             output = armor_frame(framed) if armored else framed
             if len(output) > limit:
                 raise ValueError("native read exceeds its output limit")
