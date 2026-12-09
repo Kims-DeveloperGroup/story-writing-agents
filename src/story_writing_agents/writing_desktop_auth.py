@@ -70,6 +70,7 @@ class DesktopCodexAuth:
         self._scope: _PathIdentity | None = None
         self._excluded: set[Path] = set()
         self._job: _Job | None = None
+        self._finished_token: str | None = None
         self._status = ProviderAuthState.INDETERMINATE
 
     def bind(self, root: Path | None, *, excluded: tuple[Path, ...] = ()) -> None:
@@ -89,6 +90,7 @@ class DesktopCodexAuth:
         job, self._job = self._job, None
         if job is not None:
             job.retire()
+        self._finished_token = None
         self._status = ProviderAuthState.INDETERMINATE
 
     def close(self) -> None:
@@ -106,12 +108,15 @@ class DesktopCodexAuth:
         job = self._job
         if job is not None and job.result.done():
             self._status, self._job = job.result.result(), None
+            if job.token is not None:
+                self._finished_token = job.token
             job = None
 
         if action == "auth-cancel":
-            if job is None or job.token is None or token != job.token or job.stop.is_set():
+            if job is not None and job.token is not None and token == job.token:
+                job.stop.set()
+            elif self._finished_token is None or token != self._finished_token:
                 raise ValueError("This Codex sign-in attempt is no longer current.")
-            job.stop.set()
         elif scope is not None:
             self._schedule(scope, action, job)
         return self._projection()
@@ -126,6 +131,8 @@ class DesktopCodexAuth:
             job.retire()
         stop, retired = Event(), Event()
         token = uuid.uuid4().hex if login else None
+        if login:
+            self._finished_token = None
         future = self._worker.submit(_auth_worker, scope, tuple(self._excluded), stop, retired, login=login)
         self._job = _Job(stop, retired, future, token)
 

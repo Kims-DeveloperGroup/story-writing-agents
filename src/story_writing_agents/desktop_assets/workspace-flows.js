@@ -48,6 +48,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     const result = button(label, () => invoke(run), style);
     if (width) result.style.inlineSize = width + "px";
     result.disabled = Boolean(disabled);
+    if (run === escape) result.setAttribute("aria-keyshortcuts", "Escape");
     return result;
   }
 
@@ -311,7 +312,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       });
     };
     input.addEventListener("keydown", event => {
-      if (event.key === "Enter" && !event.isComposing) invoke(create);
+      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !event.repeat) invoke(create);
     });
     show({
       view: "new", title: "Create a writing session",

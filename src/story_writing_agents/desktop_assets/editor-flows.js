@@ -52,9 +52,11 @@ function createEditorFlows({
     content.replaceChildren(...fields);
     cancelAction = cancel;
     const definitions = controls || [["Done", close]];
-    const buttons = definitions.map(([label, handler, style, disabled]) => {
+    const buttons = definitions.map(([label, handler, style, disabled, key]) => {
       const control = button(label, () => invoke(handler), style);
       control.disabled = Boolean(disabled);
+      const shortcut = key || (handler === cancel || handler === close && /^(Back|Cancel|Close|Done)$/.test(label) ? "Escape" : "");
+      if (shortcut) control.setAttribute("aria-keyshortcuts", shortcut);
       return control;
     });
     actions.replaceChildren(...buttons);
@@ -87,7 +89,11 @@ function createEditorFlows({
 
   function choices(items, style) {
     const list = node("div", undefined, "editor-choice-list");
-    for (const [label, handler] of items) list.append(button(label, () => invoke(handler), style));
+    for (const [label, handler, key] of items) {
+      const control = button(label, () => invoke(handler), style);
+      if (key) control.setAttribute("aria-keyshortcuts", key);
+      list.append(control);
+    }
     return list;
   }
 
@@ -439,7 +445,7 @@ function createEditorFlows({
     if (manuscript && document.sha256 && !isDirty()) {
       options.push(["Rename manuscript", () => rename(document)], ["Delete manuscript", () => remove(document)]);
     }
-    options.push(["Review saved changes", commits], ["Close editor", closeEditor]);
+    options.push(["Review saved changes", commits], ["Close editor", closeEditor, "Control+Q"]);
     show({
       title: "Manuscript actions", view: "file", description: document?.path, fields: [choices(options, "quiet rail-row")],
       controls: [["Cancel", close]]
@@ -1200,11 +1206,11 @@ function createEditorFlows({
     });
   }
 
-  function help() {
+  function help(back = close) {
     const keys = node("dl", undefined, "editor-help-keys");
     for (const [action, key] of [
       ["Documents", "F2"], ["Specialist", "F3"], ["Ask", "F4"], ["Review", "F5"],
-      ["References", "F6"], ["Advice", "F7"], ["Save", "F9"], ["Close editor", "Ctrl+Q"]
+      ["References", "F6"], ["Advice", "F7"], ["Save", "F9"], ["File menu", "F10"], ["Close editor", "Ctrl+Q"]
     ]) {
       const pair = node("div");
       pair.append(node("dt", action), node("dd", key));
@@ -1215,7 +1221,8 @@ function createEditorFlows({
       view: "editor-help",
       description: "Keyboard shortcuts remain available alongside click controls.",
       fields: [keys, node("p", "Use the document selector for modes and file selection. The File menu contains manuscript changes and local commit.", "editor-dialog-description")],
-      controls: [["Back", close], ["Go to editor", close, "primary"]]
+      controls: [["Back", () => { close(); back(); }, "", false, "Escape"], ["Go to editor", close, "primary"]],
+      cancel: () => { close(); back(); }
     });
   }
 

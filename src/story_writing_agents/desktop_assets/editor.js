@@ -761,12 +761,24 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     flows.documents();
   }
 
+  function syncAdviceControls() {
+    const { layout, advice } = root.dataset;
+    const visible = layout !== "focus" && (compact.matches ? advice === "open" : layout !== "wide");
+    element("editor-advice-show").hidden = visible;
+    element("editor-advice-hide").hidden = !visible;
+  }
+
+  function setAdvice(visible) {
+    root.dataset.advice = visible ? "open" : "";
+    setLayout(visible || compact.matches ? "" : "wide");
+  }
+
   function setLayout(mode) {
     root.dataset.layout = mode;
     element("editor-focus").textContent = mode === "focus" ? "Exit focus mode" : "Focus";
     if (mode === "focus" && view !== "write") changeView("write");
     element("editor-focus").setAttribute("aria-pressed", String(mode === "focus"));
-    element("editor-advice-show").hidden = !compact.matches && mode !== "wide";
+    syncAdviceControls();
     renderStatus();
   }
 
@@ -795,6 +807,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     drafts.clear();
     blockedRevisions.clear();
     flows.reset();
+    root.dataset.advice = "";
     setLayout("");
     applyDocument(null);
     if (showDocuments) flows.documents();
@@ -887,8 +900,8 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     "editor-source": () => changeView(view === "source" ? "write" : "source"),
     "editor-preview": () => changeView(view === "preview" ? "write" : "preview"),
     "editor-focus": () => setLayout(root.dataset.layout === "focus" ? "" : "focus"),
-    "editor-advice-hide": () => { root.dataset.advice = ""; setLayout("wide"); },
-    "editor-advice-show": () => { root.dataset.advice = "open"; setLayout(""); },
+    "editor-advice-hide": () => setAdvice(false),
+    "editor-advice-show": () => setAdvice(true),
     "editor-edit": beginEdit,
     "editor-file": flows.file,
     "editor-save": () => save(),
@@ -903,24 +916,6 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   for (const [id, run] of Object.entries(handlers)) {
     element(id).addEventListener("click", () => Promise.resolve().then(run).catch(error => report(error.message)));
   }
-  const shortcuts = {
-    F2: flows.documentSelector,
-    F3: flows.specialists,
-    F4: flows.ask,
-    F5: flows.review,
-    F6: flows.references,
-    F7: () => setLayout(root.dataset.layout === "wide" ? "" : "wide"),
-    F9: () => save()
-  };
-  window.addEventListener("keydown", event => {
-    if (root.hidden || event.isComposing || document.querySelector("dialog[open]")) return;
-    const key = event.key.toLowerCase();
-    const run = event.metaKey && key === "s" ? () => save() :
-      event.ctrlKey && key === "q" ? flows.closeEditor : shortcuts[event.key];
-    if (!run) return;
-    event.preventDefault();
-    Promise.resolve().then(run).catch(error => report(error.message));
-  });
   window.storyWindowCloseRequested = token => {
     let answered = false;
     const decide = approved => {
@@ -939,6 +934,12 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
       cancel: () => decide(false)
     });
   };
+  function closeEditor() {
+    if (root.hidden) return false;
+    Promise.resolve().then(flows.closeEditor).catch(error => report(error.message));
+    return true;
+  }
+
   function guardNavigation(run, dismiss) {
     if (composing || pending || flows.showingDecision()) {
       report("Finish the current edit or decision before leaving.");
@@ -957,7 +958,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   }
 
   return {
-    update, guardNavigation, help: flows.help,
+    update, guardNavigation, help: flows.help, closeEditor, canActivate: () => !composing,
     openCore: path => openDocument(path, path),
     newDocument: flows.newDocument,
     commitStatus: flows.commitStatus
