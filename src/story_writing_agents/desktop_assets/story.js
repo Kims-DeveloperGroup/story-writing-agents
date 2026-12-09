@@ -200,14 +200,6 @@ function showSettings() {
   if (current && !settings.open) settings.showModal();
 }
 
-function showHelp() {
-  if (current?.session) return writingEditor.help();
-  showPrompt({
-    title: "Help",
-    description: "Open or create a local session to choose a document. Settings is available from the top bar."
-  });
-}
-
 byId("settings-toggle").addEventListener("click", showSettings);
 byId("new-session").addEventListener("click", () => {
   if (!current) return;

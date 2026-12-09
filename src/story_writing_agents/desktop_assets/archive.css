@@ -326,9 +326,11 @@
   --archive-dialog-width: 657px;
   --archive-dialog-height: 333px;
 }
-#archive-dialog[data-view="copy-check"] .archive-dialog-content { margin-top: 40px; }
-.archive-copy-paths { min-height: 61px; color: var(--ink); }
-#archive-dialog[data-view="copy-check"] .archive-guidance { margin-top: 16px; }
+#archive-dialog[data-view="copy-check"] .archive-dialog-content { margin-top: 41px; }
+.archive-copy-paths { min-height: 54px; margin-inline: 1px; color: var(--ink); }
+#archive-dialog[data-view="copy-check"] .archive-guidance { margin: 23px 1px 0; }
+#archive-dialog[data-view="copy-check"] .archive-dialog-actions { margin-inline: 1px; }
+#archive-dialog[data-view="copy-check"] .archive-dialog-actions button:first-child { width: 85px; padding-inline: 5px; }
 #archive-dialog[data-view="copy-check"] .archive-dialog-actions button:last-child { min-width: 186px; }
 
 #archive-dialog[data-view="copied"] {

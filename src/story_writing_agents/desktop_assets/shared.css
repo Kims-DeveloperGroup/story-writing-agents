@@ -1,7 +1,7 @@
 #shared-dialog {
   --dialog-width: 610px;
   width: min(var(--dialog-width), calc(100vw - 32px));
-  padding: 22px 26px 21px;
+  padding: 23px 27px 21px;
   overflow: auto;
 }
 #shared-dialog[open] { display: flex; flex-direction: column; }
@@ -29,24 +29,29 @@
 #shared-dialog[data-view="auth"] #shared-actions button { padding-inline: 0; letter-spacing: -.22px; }
 #shared-dialog[data-view="auth"] #shared-actions button:nth-child(2):not([aria-keyshortcuts]) { width: 153px; }
 #shared-dialog[data-view="auth"] #shared-actions button[aria-keyshortcuts="F8"] { width: 133px; margin-inline-start: auto; }
-#shared-dialog[data-view="auth"] #shared-actions button[aria-keyshortcuts="F9"] { width: 134px; margin-inline-start: 3px; }
+#shared-dialog[data-view="auth"] #shared-actions button[aria-keyshortcuts="F9"] { width: 134px; margin-inline-start: 3px; letter-spacing: -.36px; }
+#shared-dialog[data-view="auth-pending"] #shared-actions button:first-child { width: 87px; padding-inline: 0; }
 #shared-dialog[data-view="auth-pending"] #shared-actions button:last-child { min-width: 155px; }
 #shared-dialog[data-view="auth-connected"] #shared-actions button:first-child { min-width: 108px; }
 #shared-dialog[data-view="auth-connected"] #shared-actions button:last-child { min-width: 164px; }
 #shared-dialog[data-view="auth-unavailable"] #shared-actions button:first-child { min-width: 96px; }
 #shared-dialog[data-view="auth-unavailable"] #shared-actions button:last-child { min-width: 165px; }
 #shared-dialog[data-view="auth-pending"] { --dialog-width: 615px; --shared-fields-gap: 37px; height: 281px; }
-#shared-dialog[data-view="auth-connected"] { --dialog-width: 602px; height: 284px; }
+#shared-dialog[data-view="auth-connected"] { --dialog-width: 602px; height: 284px; padding-bottom: 19px; }
 #shared-dialog[data-view="auth-unavailable"] { --shared-fields-gap: 28px; height: 305px; }
 .shared-status { padding: 14px 16px; min-height: 78px; border-radius: 12px; }
 .shared-status p { margin-top: 5px; }
 .shared-status.warning { background: var(--warning-soft); color: var(--warning); }
-.shared-status.success { min-height: 74px; background: var(--success-soft); color: var(--success); }
-.shared-status.danger { min-height: 76px; background: var(--danger-soft); color: var(--danger); }
+.shared-status.success { min-height: 74px; padding-block: 13px 12px; background: var(--success-soft); color: var(--success); }
+.shared-status.danger { min-height: 76px; padding-bottom: 13px; background: var(--danger-soft); color: var(--danger); }
 
 #shared-dialog:is([data-view="model"], [data-view="language"]) { --dialog-width: 620px; --shared-fields-gap: 22px; }
-#shared-dialog[data-view="model"] { height: 331px; }
-#shared-dialog[data-view="language"] { height: 362px; }
+#shared-dialog[data-view="model"] { height: 331px; padding-bottom: 19px; }
+#shared-dialog[data-view="language"] { height: 362px; padding-bottom: 20px; }
+#shared-dialog:is([data-view="model"], [data-view="language"]) #shared-actions button { padding-inline: 0; }
+#shared-dialog[data-view="model"] #shared-actions button:first-child { width: 84px; }
+#shared-dialog[data-view="model"] #shared-actions button:last-child { width: 167px; }
+#shared-dialog[data-view="language"] #shared-actions button:last-child { width: 166px; }
 .shared-choices { display: grid; gap: 1px; margin-inline: -4px; }
 .shared-choices button { text-align: left; }
 .shared-field { display: grid; gap: 8px; margin-top: 23px; }
@@ -61,7 +66,13 @@
   color: var(--ink);
 }
 .shared-field .eyebrow { color: var(--subtle); }
-#shared-dialog[data-view="help"] { --dialog-width: 615px; --shared-fields-gap: 21px; height: 352px; }
+#shared-dialog[data-view="help"] {
+  --dialog-width: 615px;
+  --shared-fields-gap: 21px;
+  height: 352px;
+  padding: 23px 26px 18px;
+}
+#shared-dialog[data-view="help"] #shared-actions button { width: 84px; padding-inline: 0; }
 #shared-dialog[data-view="help"] .shared-choices { gap: 6px; margin-inline: 0; }
 
 @media (max-width: 630px) {
