@@ -112,6 +112,24 @@ body:has(#editor-dialog[open]:is(
   background: var(--success-soft);
 }
 .writing-status[data-state="dirty"] { background: var(--warning-soft); color: var(--warning); }
+.editor-revision-conflict {
+  min-height: 70px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: 400 14px / 22px Inter, sans-serif;
+  overflow-wrap: anywhere;
+}
+.editor-revision-conflict strong { display: block; line-height: 20px; }
+.editor-revision-conflict p { margin-top: 6px; }
+.writing-paper.writing-revision-slot {
+  flex: none;
+  margin-top: 0;
+  padding-bottom: clamp(12px, calc(100dvh - 811px), 49px);
+}
+.writing-revision-slot:has(> .writing-revision-conflict[hidden]) { display: none; }
+.writing-revision-conflict { min-height: 91px; margin-inline-end: -16px; }
 .manuscript-title, .manuscript-preview h1 {
   width: 100%;
   display: block;
@@ -143,6 +161,13 @@ body:has(#editor-dialog[open]:is(
 #manuscript-body > div + div { margin-top: var(--manuscript-paragraph-gap); }
 #manuscript-body > div:nth-child(2) { margin-top: var(--manuscript-lead-gap); }
 #writing-editor[data-layout="wide"] #manuscript-body > div:not(:has(> br:only-child)) { min-height: 99px; }
+/* The conflict backdrop uses paragraph spacing where the draft has a blank separator. */
+body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing-revision-conflict:not([hidden]))
+  #manuscript-body > div:has(> br:only-child):not(div:has(> br:only-child) + div) { display: none; }
+body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing-revision-conflict:not([hidden]))
+  #manuscript-body > div:nth-child(1 of :not(:has(> br:only-child))) { margin-top: 0; }
+body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing-revision-conflict:not([hidden]))
+  #manuscript-body > div:nth-child(2 of :not(:has(> br:only-child))) { margin-top: var(--manuscript-lead-gap); }
 .manuscript-preview p { max-width: 640px; }
 .manuscript-title { color: var(--ink); background: transparent; }
 .manuscript-body:focus-visible, .manuscript-title:focus-visible {
@@ -209,7 +234,17 @@ body:has(#editor-dialog[open]:is(
 #editor-dialog[data-view="rename"] { --dialog-width: 606px; --dialog-height: 366px; }
 #editor-dialog[data-view="delete"] { --dialog-width: 604px; --dialog-height: 308px; }
 #editor-dialog[data-view="leave"] { --dialog-width: 604px; --dialog-height: 305px; }
-#editor-dialog[data-view="conflict"] { --dialog-width: 605px; --dialog-height: 306px; }
+#editor-dialog[data-view="conflict"] {
+  --dialog-width: 605px;
+  --dialog-height: 306px;
+  padding: 23px 27px 24px;
+}
+#editor-dialog[data-view="conflict"] .editor-dialog-description { line-height: 22px; }
+#editor-dialog[data-view="conflict"] #editor-dialog-content { margin-top: 28px; }
+#editor-dialog[data-view="conflict"] .editor-revision-conflict { padding-bottom: 9px; }
+#editor-dialog[data-view="conflict"] .dialog-actions { justify-content: space-between; }
+#editor-dialog[data-view="conflict"] .dialog-actions button:first-child { min-width: 143px; }
+#editor-dialog[data-view="conflict"] .dialog-actions button:last-child { min-width: 189px; }
 #editor-dialog[data-view="commit-done"] { --dialog-width: 618px; --dialog-height: 318px; }
 #editor-dialog[data-view="commit-status"] { --dialog-width: 620px; --dialog-height: 330px; }
 #editor-dialog[data-view="commit-recovery"] { --dialog-width: 620px; --dialog-height: 333px; }
@@ -257,6 +292,7 @@ body:has(#editor-dialog[open]:is(
 }
 @media (max-width: 900px) {
   #writing-editor { grid-template-columns: minmax(0, 1fr); }
+  #writing-editor .writing-revision-slot { margin-inline: 24px; }
   #writing-editor[data-layout="wide"] { grid-template-columns: minmax(0, 1fr); }
   #writing-editor .document-rail { display: none; }
   #writing-editor .advice-rail { display: none; }

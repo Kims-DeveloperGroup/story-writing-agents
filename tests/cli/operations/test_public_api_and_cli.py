@@ -3289,10 +3289,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(reopened["document"], exact_document)
 
             stale = request("editor-save", path=path, expected_sha256=old_sha, buffer="stale replacement")
-            self.assertEqual(stale["status"], "stale", stale)
+            self.assertEqual((stale["status"], stale["document"]), ("stale", exact_document), stale)
             review = request("editor-review", agent_id=PLOT_ARCHITECT, path=path,
                              expected_sha256=old_sha, sources=[], line_range={"start": 1, "end": 2})
-            self.assertEqual((review["status"], review["advice"]), ("stale", None), review)
+            self.assertEqual((review["status"], review["advice"], review["document"]), ("stale", None, None), review)
             with mock.patch.object(desktop, "_REQUEST_LIMIT", 512):
                 oversized = frame("oversize", "editor-save", path=path, expected_sha256=saved_sha,
                                   buffer="x" * (desktop._DRAIN_CHUNK + 1024))

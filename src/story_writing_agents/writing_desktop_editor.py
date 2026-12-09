@@ -184,6 +184,13 @@ class DesktopEditor:
         document = None
         if result.status is CommandStatus.COMPLETED:
             document = self._document(arguments, result.request_id)
+        elif result.status is CommandStatus.STALE and isinstance(arguments, SaveDocument):
+            try:
+                revision = self._session.load_document(arguments.path)
+                document = _revision(_path_mode(arguments.path), revision)
+            except (SessionArtifactBindingError, OSError, ValueError):
+                # A failed read cannot replace the stale Save outcome.
+                pass
         return _command(result, document=document, advice=outcome.advice)
 
     def _document(

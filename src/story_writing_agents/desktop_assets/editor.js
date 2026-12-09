@@ -27,16 +27,22 @@ function changedText(before, after) {
   return { start, end: before.length - tail, inserted: after.slice(start, after.length - tail) };
 }
 
-function replaceRawText(raw, start, end, inserted) {
+function spliceRawText(raw, start, end, replacement) {
   const prefix = raw.slice(0, rawOffset(raw, start));
   const suffix = raw.slice(rawOffset(raw, end));
-  const ending = raw.match(/\r\n|\r|\n/)?.[0] || "\n";
-  let replacement = normalizeLineEndings(inserted).replaceAll("\n", ending);
-  // A newly inserted line break must remain separate from neighboring raw breaks.
+  if (!replacement && prefix.endsWith("\r") && suffix.startsWith("\n")) {
+    // Keep the preceding CR and encode the following LF as CRLF without moving the caret.
+    return { raw: prefix + "\r" + suffix, caret: normalizeLineEndings(prefix).length };
+  }
   if (prefix.endsWith("\r") && replacement.startsWith("\n")) replacement = "\r" + replacement;
   if (replacement.endsWith("\r") && suffix.startsWith("\n")) replacement += "\n";
   const head = prefix + replacement;
   return { raw: head + suffix, caret: normalizeLineEndings(head).length };
+}
+
+function replaceRawText(raw, start, end, inserted) {
+  const ending = raw.match(/\r\n|\r|\n/)?.[0] || "\n";
+  return spliceRawText(raw, start, end, normalizeLineEndings(inserted).replaceAll("\n", ending));
 }
 
 function preserveLineEndings(raw, edited) {
@@ -450,6 +456,19 @@ function createStoryEditor({ request, button, report, signIn }) {
     changed: updateSource, compositionChanged: setComposing
   });
   const sourceEdit = element("editor-source-edit");
+  const revisionBanner = document.createElement("div");
+  revisionBanner.className = "editor-revision-conflict writing-revision-conflict";
+  revisionBanner.setAttribute("role", "status");
+  const revisionTitle = document.createElement("strong");
+  revisionTitle.textContent = "Save blocked · revision changed";
+  const revisionGuidance = document.createElement("p");
+  revisionGuidance.textContent = "Your draft is retained. Compare the latest saved version before retrying.";
+  revisionBanner.append(revisionTitle, revisionGuidance);
+  revisionBanner.hidden = true;
+  const revisionSlot = document.createElement("div");
+  revisionSlot.className = "writing-paper writing-revision-slot";
+  revisionSlot.append(revisionBanner);
+  element("writing-paper").closest(".writing-panel").append(revisionSlot);
   const compact = matchMedia("(max-width: 900px)");
   let state;
   let active;
@@ -459,6 +478,7 @@ function createStoryEditor({ request, button, report, signIn }) {
   let titleEnd = "";
   let rawTitle = "";
   let view = "write";
+  let comparison;
   let sourceLineCount = 1;
   let countedSource;
   let words = 0;
@@ -466,6 +486,7 @@ function createStoryEditor({ request, button, report, signIn }) {
   let deferredDocument;
   let pending = false;
   const drafts = new Map();
+  const blockedRevisions = new Set();
   const flows = createEditorFlows({
     request, button, element,
     getState: () => ({ ...state, manuscripts: visibleManuscripts() }),
@@ -544,10 +565,11 @@ function createStoryEditor({ request, button, report, signIn }) {
   function renderStatus() {
     const dirty = Boolean(active && (source !== active.text || !active.sha256));
     const badge = element("writing-status");
-    badge.dataset.state = dirty ? "dirty" : "saved";
-    badge.textContent = dirty ? "Unsaved edits" : active?.sha256 ? "Saved · rev " + active.sha256.slice(0, 7) : "";
+    const shownRevision = comparison?.document.sha256 || active?.sha256;
+    badge.dataset.state = dirty && !comparison ? "dirty" : "saved";
+    badge.textContent = dirty && !comparison ? "Unsaved edits" : shownRevision ? "Saved · rev " + shownRevision.slice(0, 7) : "";
     const saveControl = element("editor-save");
-    saveControl.disabled = !active || composing || pending;
+    saveControl.disabled = !active || composing || pending || Boolean(comparison);
     saveControl.classList.toggle("primary", dirty);
     element("editor-review").disabled = !active?.sha256;
     element("editor-review").title = active?.sha256 ? "" : "Save this document before requesting a review.";
@@ -555,6 +577,7 @@ function createStoryEditor({ request, button, report, signIn }) {
       element(id).disabled = !active;
     }
     const path = active?.path || "";
+    revisionBanner.hidden = view !== "write" || !blockedRevisions.has(path);
     if (countedSource !== source) {
       countedSource = source;
       const text = source.replace(/^#[ \t]+(?=[^\r\n]*[\r\n])/, "");
@@ -591,6 +614,7 @@ function createStoryEditor({ request, button, report, signIn }) {
       return;
     }
     const buffered = document ? drafts.get(document.path) : undefined;
+    if (document && !buffered) blockedRevisions.delete(document.path);
     active = buffered?.document || document;
     source = buffered?.source ?? (document?.text || "");
     displayWriterBuffer(true);
@@ -606,13 +630,19 @@ function createStoryEditor({ request, button, report, signIn }) {
 
   function changeView(next) {
     if (composing) return;
+    if (next !== "source" && comparison) {
+      const { start, end, direction } = comparison.selection;
+      sourceText.value = sourceBuffer.value;
+      sourceBuffer.setSelectionRange(start, end, direction);
+      comparison = undefined;
+    }
     view = next;
     if (next === "write" && writerSource !== source) displayWriterBuffer();
     preview.hidden = next !== "preview";
     element("editor-preview-label").hidden = preview.hidden;
     sourcePanel.hidden = next !== "source";
     writer.setVisibility(next === "write");
-    sourceBuffer.setVisibility(next === "source");
+    sourceBuffer.setVisibility(next === "source" && !comparison);
     title.hidden = next !== "write" || !titlePrefix;
     element("editor-preview").setAttribute("aria-pressed", String(next === "preview"));
     element("editor-source").setAttribute("aria-pressed", String(next === "source"));
@@ -620,21 +650,62 @@ function createStoryEditor({ request, button, report, signIn }) {
     if (next === "source") {
       sourceText.readOnly = true;
       sourceEdit.setAttribute("aria-pressed", "false");
-      sourceEdit.textContent = "Edit source";
-      sourceBuffer.load(source);
+      sourceText.setAttribute("aria-label", comparison ? "Saved Markdown source, read only" : "Markdown source");
+      sourceEdit.textContent = comparison ? "Reload saved revision" : "Edit source";
+      if (comparison) {
+        sourceText.hidden = false;
+        sourceText.value = comparison.document.text;
+        sourceText.setSelectionRange(0, 0);
+        sourceText.scrollTop = 0;
+      } else {
+        sourceBuffer.load(source);
+      }
       updateSourceLines();
+    }
+    renderStatus();
+  }
+
+  function showRevisionConflict(document, current) {
+    blockedRevisions.add(document.path);
+    renderStatus();
+    const session = state.session;
+    flows.revisionConflict(document.sha256, current?.sha256, () => {
+      if (state.session !== session || composing || pending) return;
+      if (current?.sha256) return compare(current);
+      return flows.perform("editor-open", { mode: document.mode, path: document.path }, result => compare(result.document));
+    });
+
+    function compare(saved) {
+      if (!saved?.sha256 || saved.path !== document.path) throw new Error("There is no saved version to compare. Your draft is retained.");
+      if (state.session !== session || composing) return;
+      rememberDraft();
+      if (active?.path !== saved.path) applyDocument(document);
+      blockedRevisions.add(saved.path);
+      comparison = {
+        base: active,
+        document: saved,
+        selection: comparison?.selection || { start: sourceBuffer.selectionStart, end: sourceBuffer.selectionEnd, direction: sourceBuffer.selectionDirection }
+      };
+      flows.close();
+      changeView("source");
     }
   }
 
   async function openDocument(mode, path, citedRevision) {
     if (composing) return;
     const local = drafts.get(path);
-    if (local && !local.document.sha256) {
+    if (local && !local.document.sha256 && !blockedRevisions.has(path)) {
       applyDocument(local.document, true);
       flows.close();
       return;
     }
     const run = () => flows.perform("editor-open", { mode, path }, result => {
+      if (!result.document) throw new Error("The saved document is unavailable.");
+      const buffered = drafts.get(result.document.path);
+      if (buffered && buffered.document.sha256 !== result.document.sha256) {
+        showRevisionConflict(buffered.document, result.document);
+        return;
+      }
       applyDocument(result.document, true);
       flows.close();
       if (citedRevision && result.document.sha256 !== citedRevision) report("The current document differs from the cited saved revision.");
@@ -644,21 +715,39 @@ function createStoryEditor({ request, button, report, signIn }) {
   }
 
   async function save(onSaved, onCancelled) {
-    if (!active || composing || pending) return;
+    if (!active || composing || pending || comparison) return onCancelled?.();
     pending = true;
     renderStatus();
     const requestedText = source;
-    const path = active.path;
+    const document = active;
+    const session = state.session;
+    const data = { path: document.path, expected_sha256: document.sha256, buffer: requestedText };
+    let settled = false;
+    const settle = callback => {
+      if (settled) return;
+      settled = true;
+      return callback?.();
+    };
+    const abandon = () => settle(onCancelled);
     try {
-      await flows.perform("editor-save", { path, expected_sha256: active.sha256, buffer: requestedText }, result => {
-        if (active?.path !== path) return;
+      await flows.perform("editor-save", data, result => {
+        if (active !== document || !result.document) return abandon();
         // Save may finish after another keystroke. Update the saved revision without replacing the input.
         active = result.document;
+        blockedRevisions.delete(document.path);
         rememberDraft();
         renderStatus();
-        if (source === requestedText) return onSaved?.();
-        return onCancelled?.();
-      }, "editor-decide", onCancelled);
+        if (source === requestedText && !composing) return settle(onSaved);
+        return abandon();
+      }, "editor-decide", () => {
+        flows.close();
+        return abandon();
+      }, {
+        action: "editor-save", data, onFailure: abandon,
+        onStale: result => {
+          if (state.session === session) showRevisionConflict(document, result.document);
+        }
+      });
     } finally {
       pending = false;
       renderStatus();
@@ -696,6 +785,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     if (!visible) {
       if (was) {
         drafts.clear();
+        blockedRevisions.clear();
         flows.reset();
         applyDocument(null);
       }
@@ -706,6 +796,7 @@ function createStoryEditor({ request, button, report, signIn }) {
       return true;
     }
     drafts.clear();
+    blockedRevisions.clear();
     flows.reset();
     setLayout("");
     applyDocument(null);
@@ -718,6 +809,16 @@ function createStoryEditor({ request, button, report, signIn }) {
   title.addEventListener("compositionend", () => { changeBuffer(); setComposing(false); });
   sourceEdit.addEventListener("click", () => {
     if (composing) return;
+    if (comparison) {
+      const reviewed = comparison;
+      flows.confirmRevisionReload(() => {
+        if (comparison !== reviewed || active !== reviewed.base || composing || pending) return;
+        drafts.delete(reviewed.document.path);
+        applyDocument(reviewed.document, true);
+        flows.close();
+      });
+      return;
+    }
     sourceText.readOnly = !sourceText.readOnly;
     sourceEdit.setAttribute("aria-pressed", String(!sourceText.readOnly));
     sourceEdit.textContent = sourceText.readOnly ? "Edit source" : "Done editing";
@@ -725,7 +826,8 @@ function createStoryEditor({ request, button, report, signIn }) {
   });
   function updateSourceLines() {
     sourceLineCount = 1;
-    for (let newline = sourceBuffer.value.indexOf("\n"); newline !== -1; newline = sourceBuffer.value.indexOf("\n", newline + 1)) {
+    const value = comparison ? sourceText.value : sourceBuffer.value;
+    for (let newline = value.indexOf("\n"); newline !== -1; newline = value.indexOf("\n", newline + 1)) {
       sourceLineCount++;
     }
     lineNumbers();
@@ -768,9 +870,7 @@ function createStoryEditor({ request, button, report, signIn }) {
       const replacement = kind === "indent"
         ? "  " + before.raw.slice(start, end).replace(/\r\n|\r|\n/g, "$&  ")
         : "";
-      const prefix = before.raw.slice(0, start) + replacement;
-      const raw = prefix + before.raw.slice(end);
-      const caret = normalizeLineEndings(prefix).length;
+      const { raw, caret } = spliceRawText(before.raw, first, last, replacement);
       control.focus();
       control.setSelectionRange(selection.start, selection.end, selection.direction);
       const edit = control.write(raw, caret);
@@ -825,14 +925,19 @@ function createStoryEditor({ request, button, report, signIn }) {
     Promise.resolve().then(run).catch(error => report(error.message));
   });
   window.storyWindowCloseRequested = token => {
-    const decide = approved => request("window-close-decision", { token, approved });
+    let answered = false;
+    const decide = approved => {
+      if (answered) return;
+      answered = true;
+      return request("window-close-decision", { token, approved });
+    };
     if (composing || pending || flows.showingDecision()) return decide(false).catch(error => report(error.message));
     rememberDraft();
     const unsaved = [...drafts.values()].filter(item => item.source !== item.document.text || !item.document.sha256);
     if (!unsaved.length) return decide(true).catch(error => report(error.message));
     const onlyActive = unsaved.length === 1 && unsaved[0].document.path === active?.path;
     return flows.closeWindow({
-      save: onlyActive ? () => save(() => decide(true), () => decide(false)) : undefined,
+      save: onlyActive ? abandon => save(() => decide(true), abandon) : undefined,
       discard: () => decide(true),
       cancel: () => decide(false)
     });

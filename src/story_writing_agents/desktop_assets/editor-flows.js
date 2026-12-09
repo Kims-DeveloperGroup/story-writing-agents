@@ -197,9 +197,20 @@ function createEditorFlows({
   }
 
   function closeWindow({ save, discard, cancel }) {
-    const stay = async () => { await cancel(); close(); };
+    let rendered;
+    const stay = async () => {
+      await cancel();
+      if (version === rendered) close();
+    };
     const controls = [["Keep writing", stay], ["Discard drafts", discard, save ? undefined : "primary"]];
-    if (save) controls.push(["Save and close", save, "primary"]);
+    if (save) controls.push(["Save and close", async () => {
+      try {
+        await save(stay);
+      } catch (error) {
+        await stay();
+        throw error;
+      }
+    }, "primary"]);
     show({
       title: "Leave the editor?",
       view: "leave",
@@ -207,6 +218,7 @@ function createEditorFlows({
       controls,
       cancel: stay
     });
+    rendered = version;
   }
 
   function pauseSession() {
@@ -229,29 +241,61 @@ function createEditorFlows({
     });
   }
 
+  function revisionConflict(expected, current, compare) {
+    const details = node("div", undefined, "editor-revision-conflict");
+    details.append(node("strong", "Save blocked"), node("p",
+      "Expected " + (expected?.slice(0, 7) || "new file") + " · Current " + (current?.slice(0, 7) || (current === null ? "missing" : "unavailable"))));
+    show({
+      title: "Saved revision changed",
+      view: "conflict",
+      description: "Your draft is retained. Check the saved file before applying your edits again.",
+      fields: [details],
+      controls: [["Keep editing", close], ["Compare saved version", compare, "primary"]],
+      cancel: close
+    });
+  }
+
+  function confirmRevisionReload(reload) {
+    show({
+      title: "Reload saved revision?",
+      view: "leave",
+      description: "Reloading replaces the unsaved draft with the saved version shown here.",
+      controls: [["Keep draft", close], ["Discard draft and reload", reload, "danger"]],
+      cancel: close
+    });
+  }
+
   function present(result, onComplete, decision = "editor-decide", onCancel = close, context) {
     if (result.status === "completed") return onComplete(result);
     if (result.status === "awaiting_decision") return warning(result, onComplete, decision, onCancel, context);
+    if (result.status === "cancelled") return onCancel();
+    const abandoned = context?.onFailure?.();
     if (result.status === "stale") {
-      show({
+      if (context?.onStale) context.onStale(result);
+      else show({
         title: "Saved revision changed",
         view: "conflict",
         description: result.message || "This action refers to a revision that is no longer current.",
         controls: [["Keep writing", close], ["Open documents", documents, "primary"]]
       });
-      return;
+      return abandoned;
     }
-    if (result.status === "cancelled") return onCancel();
     if (result.status === "recovery_required" && decision === "commit-decide") return commitStatus();
     show({
       title: result.status === "recovery_required" ? "Action needs inspection" : "Story could not complete the action",
       description: result.message || result.status,
       controls: [["Back to editor", close]]
     });
+    return abandoned;
   }
 
   async function perform(action, data, onComplete, decision, onCancel, context = { action, data }) {
-    return present(await request(action, data), onComplete, decision, onCancel, context);
+    try {
+      return await present(await request(action, data), onComplete, decision, onCancel, context);
+    } catch (error) {
+      await context.onFailure?.();
+      throw error;
+    }
   }
 
   function warning(result, onComplete, decision, onCancel, context) {
@@ -1177,6 +1221,7 @@ function createEditorFlows({
 
   return {
     reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
+    revisionConflict, confirmRevisionReload,
     specialists, references, ask, review, commits, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }
