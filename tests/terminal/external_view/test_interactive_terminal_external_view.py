@@ -460,10 +460,10 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})
 
         for editor_keys, expected in (
-            (False, ("unknown_escape", "unknown_escape", "unknown_escape", "unknown")),
-            (True, ("f2", "f2", "unknown_escape", "tab")),
+            (False, ("unknown_escape", "unknown_escape", "unknown")),
+            (True, ("f2", "f2", "tab")),
         ):
-            driver, _input, output, fallback, _termios = _raw_driver("\x1bOQ\x1b[12~\x1b[24~\tq")
+            driver, _input, output, fallback, _termios = _raw_driver("\x1bOQ\x1b[12~\tq")
             joined = "👩\u200d💻"
             events = []
 
@@ -473,7 +473,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         host.present(joined)
-                events.extend(host.read_event() for _ in range(5))
+                events.extend(host.read_event() for _ in range(4))
 
             driver.open_external_view(operation, editor_keys=editor_keys)
             self.assertEqual(events, [*("key\t" + key for key in expected), "text\tq"])

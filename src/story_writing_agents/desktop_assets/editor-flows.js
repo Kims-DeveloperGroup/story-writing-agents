@@ -1219,7 +1219,7 @@ function createEditorFlows({
     show({
       title: "Writing and editor help",
       view: "editor-help",
-      description: "Click an action or use its shown key. For F12·01, press F12, then 0 and 1. Tab moves focus and Enter activates.",
+      description: "Press the key beside a button to run it. Use Tab to leave a text field before pressing a number or letter.",
       fields: [keys, node("p", "Use the document selector for modes and file selection. The File menu contains manuscript changes and local commit.", "editor-dialog-description")],
       controls: [["Back", () => { close(); back(); }, "", false, "Escape"], ["Go to editor", close, "primary"]],
       cancel: () => { close(); back(); }

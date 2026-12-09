@@ -22,7 +22,7 @@ from .interactive_terminal import (
     Prompt,
     sanitize_terminal_text,
 )
-from .interactive_terminal.action_shortcuts import ActionShortcutInput, ActionShortcuts
+from .interactive_terminal.action_shortcuts import ActionShortcuts
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import EditorSession, EditorTerminal
@@ -98,7 +98,6 @@ _SHORTCUTS = {
     EditorAction.TOOLS: "F8",
     EditorAction.SAVE: "F9",
     EditorAction.ACTIONS: "F10",
-    EditorAction.EXIT: "Ctrl+Q",
 }
 _LABELS = {
     EditorAction.ACTIONS: "File menu",
@@ -246,7 +245,6 @@ class _EditorChrome:
         self._size: tuple[int, int] | None = None
         self._hits: _Hits = {}
         self._bindings = ActionShortcuts[str]()
-        self._shortcut_input = ActionShortcutInput[str]()
         self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
         self._control: str | None = None
         self._pressed: tuple[str, tuple[int, int] | None] | None = None
@@ -448,7 +446,7 @@ class _EditorChrome:
                 put(height - 2, 2, _clip("Shift+Tab Controls · Ctrl+Q Close editor", width - 2))
                 status = f"{name}  ·  {saved}  ·  UTF-8  ·  {format_name}"
             else:
-                status = "Ctrl+Q  Close editor"
+                status = "Shift+Tab Controls · Ctrl+Q Close"
             put(height - 1, 1, _clip(status, width - 1))
         # The source footer includes exact revision information and any host result.
         # Display it when actionable, without putting it in the manuscript buffer.
@@ -501,7 +499,6 @@ class _EditorChrome:
         if physical != self._size:
             self._pressed = None
             self._size, self._hits = None, {}
-            self._shortcut_input.cancel()
         painted, hits, bindings, shifted = self._paint_layout(frame, layout, cursor=cursor)
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
@@ -522,19 +519,15 @@ class _EditorChrome:
         stale = physical != self._size
         if stale:
             self._pressed = None
-            self._shortcut_input.cancel()
             if self._frame is not None and (is_pointer or event in _FOCUS_STEPS or event == "idle"):
                 frame, size, cursor = self._frame
                 if self.terminal_size() == size:
                     self.present_editor_frame(frame, size=size, cursor=cursor)
                 return "idle"
-        handled, selected = (
-            (False, None) if stale else self._shortcut_input.resolve(event, self._bindings, scope=physical)
-        )
-        if handled:
+        controls_focused = self._control not in (None, _DRAFT)
+        selected = None if stale else self._bindings.resolve(event, allow_text=controls_focused)
+        if selected is not None:
             self._pressed = None
-            if selected is None:
-                return "idle"
         elif is_pointer:
             hit = _pointer(event, self._hits)
             if hit is not None and hit[0] == "M":
@@ -733,7 +726,6 @@ def _read_actions(
     focus = offsets[0]
     pressed = None
     previous = None
-    shortcut_input = ActionShortcutInput[str]()
     while True:
         size = host.terminal_size()
         columns, height = size
@@ -771,19 +763,16 @@ def _read_actions(
             previous = current
         event = host.read_event()
         if host.terminal_size() != size:
-            shortcut_input.cancel()
             pressed = None
             if event in _STOP:
                 return None
             continue
-        handled, bound = shortcut_input.resolve(event, bindings, scope=(size, start, stop))
+        bound = bindings.resolve(event)
         target = None
-        if handled:
+        if bound is not None:
             pressed = None
-            if bound is None:
-                continue
             target = int(bound)
-        elif event in _STOP:
+        elif event in _STOP and event != "key\tctrl_q":
             return None
         elif event is not None and event.startswith("pointer\t"):
             pointer = _pointer(event, hits)
@@ -798,10 +787,13 @@ def _read_actions(
             focus = offsets[(offsets.index(focus) + step) % len(offsets)]
         elif event == "key\tenter" and any(str(focus) == value for row in hits.values() for _, _, value in row):
             target = focus
-        elif event == "key\tctrl_s":
+        elif event in {"key\tctrl_s", "key\tctrl_q"}:
+            action = _COMMAND_KEYS[event]
             target = next((number for number, (item, _, active) in enumerate(options)
-                           if item is EditorAction.SAVE and active and start <= number < stop
+                           if item is action and active and start <= number < stop
                            and any(str(number) == value for row in hits.values() for _, _, value in row)), None)
+            if target is None and event == "key\tctrl_q":
+                return None
         if target is not None:
             return None if target == back_index else options[target][0]
 
@@ -834,7 +826,6 @@ def _read_page(
     first = 0
     selected_ignore = False
     pressed = None
-    shortcut_input = ActionShortcutInput[str]()
     while True:
         size = host.terminal_size()
         columns, height = size
@@ -848,7 +839,7 @@ def _read_page(
         # Reserve rows for the title, page status, and up to two rows of buttons.
         page_size = max(1, height - 4)
         rest = first + page_size < len(rows)
-        approval_visible = confirm is not None and height >= 5 and width >= _cells(confirm) + 13 and not rest
+        approval_visible = confirm is not None and height >= 5 and width >= _cells(confirm) + 8 and not rest
         bindings = ActionShortcuts[str]()
         options = [("back", "Cancel Esc" if confirm else "Back Esc")]
         if first:
@@ -887,18 +878,14 @@ def _read_page(
             painted_page = page
         event = host.read_event()
         if host.terminal_size() != size:
-            shortcut_input.cancel()
             pressed = None
             if event in _STOP:
                 return False
             continue
-        handled, hit = shortcut_input.resolve(event, bindings, scope=(size, first))
-        if handled and hit is None:
-            pressed = None
-            continue
-        if not handled and event in _STOP:
+        if event in _STOP:
             return False
-        if not handled and event is not None and event.startswith("pointer\t"):
+        hit = bindings.resolve(event)
+        if event is not None and event.startswith("pointer\t"):
             pointer = _pointer(event, button_hits)
             if pointer is not None and pointer[0] == "M":
                 pressed = pointer[1]

@@ -16,7 +16,7 @@ from .interactive_terminal import (
     MenuTheme,
     sanitize_terminal_text,
 )
-from .interactive_terminal.action_shortcuts import ActionShortcutInput, ActionShortcuts
+from .interactive_terminal.action_shortcuts import ActionShortcuts
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,7 +345,6 @@ def run_lobby(
         nonlocal selected, first
         focus = None
         pressed = None
-        shortcuts = ActionShortcutInput[LobbySelection]()
         redraw = True
         painted_size = None
         while True:
@@ -363,24 +362,17 @@ def run_lobby(
                 return
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
-            if host.terminal_size() != painted_size:
-                shortcuts.cancel()
-                redraw = True
-                if event != "key\tescape":
-                    continue
-
-            handled, choice = shortcuts.resolve(event, frame.shortcuts, scope=painted_size)
-            if handled:
-                pressed = None
-                if choice is None:
-                    continue
-            elif event == "key\tescape":
+            if event == "key\tescape":
                 selected = LobbySelection("commands", first=first)
                 return
-            else:
-                pressed, choice = frame.click(event, pressed)
-                if event == "key\tenter":
-                    choice = focus
+            if host.terminal_size() != painted_size:
+                redraw = True
+                continue
+
+            pressed, clicked = frame.click(event, pressed)
+            choice = clicked or frame.shortcuts.resolve(event)
+            if event == "key\tenter":
+                choice = focus
             if choice is not None:
                 if choice.action not in ("previous", "next"):
                     selected = LobbySelection(choice.action, choice.session_id, first)
@@ -489,7 +481,6 @@ def run_lobby_settings(
         nonlocal selected
         focused = LobbySelection(focus or theme.value)
         pressed = None
-        shortcuts = ActionShortcutInput[LobbySelection]()
         painted_size = None
         redraw = True
         while True:
@@ -506,26 +497,17 @@ def run_lobby_settings(
                 host.present(frame.paint(theme, focused, color=color))
                 painted_size, redraw = size, False
             event = host.read_event()
-            if event in (None, "key\teof"):
+            if event in (None, "key\teof", "key\tescape"):
                 return
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if host.terminal_size() != painted_size:
-                shortcuts.cancel()
                 redraw = True
-                if event != "key\tescape":
-                    continue
-            handled, choice = shortcuts.resolve(event, frame.shortcuts, scope=painted_size)
-            if handled:
-                pressed = None
-                if choice is None:
-                    continue
-            elif event == "key\tescape":
-                return
-            else:
-                pressed, choice = frame.click(event, pressed)
-                if event == "key\tenter" and focused in choices:
-                    choice = focused
+                continue
+            pressed, clicked = frame.click(event, pressed)
+            choice = clicked or frame.shortcuts.resolve(event)
+            if event == "key\tenter" and focused in choices:
+                choice = focused
             if choice is not None:
                 selected = choice.action
                 return
@@ -581,7 +563,6 @@ def confirm_story_quit(terminal: InteractiveTerminal, *, theme: MenuTheme) -> bo
         nonlocal confirmed
         focus = LobbySelection("cancel")
         pressed = None
-        shortcuts = ActionShortcutInput[LobbySelection]()
         painted_size = None
         while True:
             size = host.terminal_size()
@@ -592,30 +573,20 @@ def confirm_story_quit(terminal: InteractiveTerminal, *, theme: MenuTheme) -> bo
                 host.present(frame.paint(theme, focus, color=host.color_enabled(), fill_focus=False))
                 painted_size = size
             event = host.read_event()
-            if event in (None, "key\teof"):
+            if event in (None, "key\teof", "key\tescape"):
                 return
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if host.terminal_size() != painted_size:
-                shortcuts.cancel()
                 pressed = None
                 painted_size = None
-                if event != "key\tescape":
-                    continue
+                continue
             if event == "idle":
                 continue
-            handled, choice = shortcuts.resolve(event, frame.shortcuts, scope=painted_size)
-            if handled:
-                pressed = None
-                if choice is None:
-                    continue
-            elif event == "key\tescape":
-                return
-            elif event.startswith("pointer\t"):
-                pressed, choice = frame.click(event, pressed)
-            else:
-                pressed = None
-                choice = focus if event == "key\tenter" and focus in choices else None
+            pressed, clicked = frame.click(event, pressed)
+            choice = clicked or frame.shortcuts.resolve(event)
+            if event == "key\tenter" and focus in choices:
+                choice = focus
             if choice is not None:
                 confirmed = choice.action == "quit"
                 return

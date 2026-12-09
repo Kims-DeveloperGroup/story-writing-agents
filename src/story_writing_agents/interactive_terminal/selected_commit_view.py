@@ -8,7 +8,7 @@ from ._choice_menu import MenuTheme
 from ._core import InteractiveExternalViewer, InteractiveTerminal
 from ._external_view import ExternalViewerHost
 from ._model import SemanticRole, display_character_width, sanitize_terminal_text
-from .action_shortcuts import ActionShortcutInput, ActionShortcuts
+from .action_shortcuts import ActionShortcuts
 
 
 _CANCEL = {None, "key\tescape", "key\tinterrupt", "key\teof"}
@@ -35,7 +35,6 @@ class SelectedCommitView:
         def open_picker(view: ExternalViewerHost) -> None:
             nonlocal accepted, focus
             pressed: str | None = None
-            shortcut_input = ActionShortcutInput[str]()
             while True:
                 width, rows = view.terminal_size()
                 bindings = ActionShortcuts[str]()
@@ -80,17 +79,12 @@ class SelectedCommitView:
                 if not groups:
                     return
                 if view.terminal_size() != (width, rows):
-                    shortcut_input.cancel()
                     pressed = None
                     if event in _CANCEL:
                         return
                     continue
-                handled, bound = shortcut_input.resolve(event, bindings, scope=(width, rows)) if readable else (False, None)
-                if handled:
-                    pressed = None
-                    if bound is None:
-                        continue
-                    event = bound
+                if readable:
+                    event = bindings.resolve(event) or event
                 if event in _CANCEL:
                     return
                 if readable and event.startswith("pointer\t"):

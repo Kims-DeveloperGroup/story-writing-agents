@@ -15,10 +15,6 @@
   white-space: nowrap;
   content: attr(data-story-shortcut) / "";
 }
-body[data-story-shortcut-prefix] :is(button:not(.advice-citation), .advice-citation strong)[data-story-shortcut^="F12·"]::after {
-  border-color: var(--accent);
-  color: var(--accent);
-}
 button:is(.selector, .progress-switch, .archive-inclusion)[data-story-shortcut] {
   justify-content: flex-start;
   gap: 0;
@@ -69,4 +65,14 @@ body:has(dialog:modal) > :is(header, main, footer) button[data-story-shortcut]::
   .topbar nav { flex-wrap: wrap; justify-content: flex-end; }
   .topbar nav button:nth-child(n) { padding-inline: 5px; }
   .settings-theme { flex-wrap: wrap; gap: 8px; }
+}
+
+/* Keep long lists within the current keyboard viewport. */
+:is(.session-list, .archive-session-list, .document-choices, #advice-history-results):has(> :nth-child(13)) {
+  max-block-size: min(48vh, 480px);
+  overflow-y: auto;
+}
+:is(.shared-choices, .editor-choice-list, .archive-picker-list, .commit-file-list):has(> :nth-child(23)) {
+  max-block-size: min(58vh, 720px);
+  overflow-y: auto;
 }

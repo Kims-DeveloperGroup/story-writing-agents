@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from enum import StrEnum
 
-from .action_shortcuts import ActionShortcutInput, ActionShortcuts
+from .action_shortcuts import ActionShortcuts
 from ._controls import initialize_picker, project_picker_viewport, transition_picker
 from ._core import InteractiveExternalViewer, InteractivePickerInput, InteractiveTerminal
 from ._external_view import ExternalViewerHost, ExternalViewUnavailableError
@@ -222,7 +222,6 @@ def _run_menu(
     size: tuple[int, int] | None = None
     hit_rows: _MenuHits = {}
     bindings = ActionShortcuts[_MenuTarget]()
-    shortcut_input = ActionShortcutInput[_MenuTarget]()
     pressed: _MenuTarget | None = None
     while True:
         observed = host.terminal_size()
@@ -240,14 +239,10 @@ def _run_menu(
         event = host.read_event()
         key = KeyKind.ENTER if space_select and event == "text\t " else _KEYS.get(event)
         if key not in {KeyKind.ESCAPE, KeyKind.EOF, KeyKind.INTERRUPT} and host.terminal_size() != size:
-            shortcut_input.cancel()
             size = None
             continue
-        handled, target = shortcut_input.resolve(event, bindings, scope=size)
-        if handled and target is None:
-            pressed = None
-            continue
-        if not handled and event is not None and event.startswith("pointer\t"):
+        target = bindings.resolve(event)
+        if event is not None and event.startswith("pointer\t"):
             hit = _hit_choice(event, hit_rows)
             if pointer_pages:
                 if hit is not None and hit[0] == "M":

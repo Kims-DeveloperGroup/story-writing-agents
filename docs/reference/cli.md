@@ -52,8 +52,8 @@ and the v2 archive. The [terminal design](https://www.figma.com/design/js6oJ5Esk
 shows the 100×30 and 38×12 layouts used for iTerm2 and macOS Terminal.
 
 Use Tab or the arrow keys to move focus. Enter activates the focused control, and
-the shortcut shown beside a button activates it directly. For `F12·01`, press F12,
-then 0, then 1. Click a visible control when the terminal reports mouse events. Escape returns from a selection or cancels its
+the single key shown beside a button activates it directly. In the manuscript
+editor, use Shift+Tab to reach the controls before using number or letter keys. Click a visible control when the terminal reports mouse events. Escape returns from a selection or cancels its
 pending action. Values such as a session name, manuscript path, or search term have
 their own input fields.
 

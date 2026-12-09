@@ -21,7 +21,7 @@ from .interactive_terminal import (
     MenuTheme,
     sanitize_terminal_text,
 )
-from .interactive_terminal.action_shortcuts import ActionShortcutInput, ActionShortcuts
+from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_archive import archive_record, export_archive, search_archive
 
 
@@ -262,7 +262,6 @@ def _show_archive_view(
         focus = "range" if range_label else "back"
         pressed: str | None = None
         presented: tuple[tuple[int, int], str] | None = None
-        shortcut_input = ActionShortcutInput[str]()
         while True:
             columns, height = host.terminal_size()
             width = max(1, columns - 1)
@@ -335,19 +334,15 @@ def _show_archive_view(
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if host.terminal_size() != geometry:
-                shortcut_input.cancel()
                 pressed = None
                 if event == "key\tescape":
                     return
                 continue
 
-            handled, action = shortcut_input.resolve(event, bindings, scope=(geometry, offset))
-            if handled and action is None:
-                pressed = None
-                continue
-            if not handled and event == "key\tescape":
+            action = bindings.resolve(event)
+            if event == "key\tescape":
                 return
-            if not handled and event.startswith("pointer\t"):
+            if event.startswith("pointer\t"):
                 kind, hit = _pointer_target(event, hits)
                 if kind == "M":
                     pressed = hit
@@ -356,7 +351,7 @@ def _show_archive_view(
                     continue
                 if kind == "m" and hit == pressed:
                     action = hit
-            elif not handled and event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown"} and visible:
+            elif event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown"} and visible:
                 step = -1 if event in {"key\tshift_tab", "key\tup"} else 1
                 position = visible.index(focus) if focus in visible else -1
                 focus = visible[(position + step) % len(visible)]
@@ -541,7 +536,6 @@ class _ArchiveMenu:
             focus = self.focus or initial
             pressed: str | None = None
             presented: tuple[tuple[int, int], str] | None = None
-            shortcut_input = ActionShortcutInput[str]()
             while True:
                 current = host.terminal_size()
                 if geometry != current:
@@ -575,15 +569,11 @@ class _ArchiveMenu:
                 if event == "key\tinterrupt":
                     raise KeyboardInterrupt
                 if geometry != host.terminal_size():
-                    shortcut_input.cancel()
                     pressed = None
                     continue
 
-                handled, action = shortcut_input.resolve(event, frame.shortcuts, scope=(geometry, page, more))
-                if handled and action is None:
-                    pressed = None
-                    continue
-                if not handled and event.startswith("pointer\t"):
+                action = frame.shortcuts.resolve(event)
+                if event.startswith("pointer\t"):
                     kind, hit = _pointer_target(event, frame.hits)
                     if kind == "M":
                         pressed = hit
@@ -592,13 +582,13 @@ class _ArchiveMenu:
                         continue
                     if kind == "m" and hit == pressed:
                         action = hit
-                elif not handled and event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
+                elif event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
                                                "key\tleft", "key\tright"}:
                     step = -1 if event in {"key\tshift_tab", "key\tup", "key\tleft"} else 1
                     focus = frame.actions[(frame.actions.index(focus) + step) % len(frame.actions)]
                 elif event == "key\tenter":
                     action = focus
-                elif not handled and event == "key\tescape":
+                elif event == "key\tescape" and action is None:
                     return
 
                 pressed = None

@@ -2,13 +2,11 @@
 
 function installStoryShortcuts({ canActivate, closeEditor }) {
   const focusable = "button, input, textarea, select, a[href], [contenteditable], [tabindex]";
-  const directKeys = /^(?:F[1-9]|F10|Escape|Control\+Q)$/;
-  const keyLabel = { Escape: "Esc", "Control+Q": "Ctrl+Q" };
+  const directKeys = /^(?:F[1-9]|F10|Escape)$/;
+  const buttonKeys = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const blocked = ":disabled, [aria-disabled=true], [hidden], [inert]";
-  const sequenceKey = "F12";
-  let activeScope = document;
   let bindings = new Map();
-  let sequence = null;
+  let dense = false;
   let composing = false;
 
   function visible(node) {
@@ -16,77 +14,75 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
       getComputedStyle(node).visibility === "visible";
   }
 
+  function onScreen(button) {
+    const rect = button.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) return false;
+    for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.overflowY === "visible" && style.overflowX === "visible") continue;
+      const area = parent.getBoundingClientRect();
+      if (style.overflowY !== "visible" && (rect.bottom <= area.top || rect.top >= area.bottom)) return false;
+      if (style.overflowX !== "visible" && (rect.right <= area.left || rect.left >= area.right)) return false;
+    }
+    return true;
+  }
+
   function modalScope() {
     return document.activeElement?.closest("dialog:modal") || document.querySelector("dialog:modal");
   }
 
-  function stopSequence() {
-    if (!sequence) return;
-    clearTimeout(sequence.timer);
-    sequence = null;
-    delete document.body.dataset.storyShortcutPrefix;
-  }
-
-  function setBadge(button, label, code) {
+  function setBadge(button, key) {
     const face = button.matches(".advice-citation") ? button.querySelector("strong") : button;
-    if (label) {
+    if (key) {
+      const label = key === "Escape" ? "Esc" : key;
       button.dataset.storyShortcut = label;
       if (face) face.dataset.storyShortcut = label;
     } else {
       delete button.dataset.storyShortcut;
       if (face) delete face.dataset.storyShortcut;
     }
-    if (code) {
-      button.setAttribute("aria-description", `Shortcut: F12, then ${Array.from(code).join(", ")}.`);
-    } else if (button.getAttribute("aria-description")?.startsWith("Shortcut: F12, then ")) {
+    if (key?.length === 1) {
+      button.setAttribute("aria-description", `Button shortcut: ${key}.`);
+    } else if (button.getAttribute("aria-description")?.startsWith("Button shortcut: ")) {
       button.removeAttribute("aria-description");
     }
   }
 
   function refreshBindings() {
-    const scope = modalScope() || document;
-    const buttons = [...scope.querySelectorAll("button")].filter(visible);
+    const buttons = [...(modalScope() || document).querySelectorAll("button")].filter(visible);
     const next = new Map();
     const claimed = new Set();
-    const codeSize = Math.max(2, buttons.length.toString(36).length);
-    let ordinal = 0;
+    const fallback = [];
     for (const button of buttons) {
-      const key = button.getAttribute("aria-keyshortcuts");
-      if (directKeys.test(key) && !claimed.has(key)) {
-        claimed.add(key);
-        next.set(button, { key, label: keyLabel[key] || key });
+      const declared = button.getAttribute("aria-keyshortcuts");
+      if (directKeys.test(declared) && !claimed.has(declared)) {
+        next.set(button, declared);
+        claimed.add(declared);
       } else {
-        const code = (++ordinal).toString(36).toUpperCase().padStart(codeSize, "0");
-        next.set(button, { code, label: `${sequenceKey}·${code}` });
+        fallback.push(button);
       }
     }
-    let changed = scope !== activeScope || next.size !== bindings.size;
+    dense = fallback.length > buttonKeys.length;
+    const available = dense ? fallback.filter(onScreen) : fallback;
+    available.slice(0, buttonKeys.length).forEach((button, index) => next.set(button, buttonKeys[index]));
     for (const button of bindings.keys()) {
       if (!next.has(button)) setBadge(button);
     }
-    for (const [button, binding] of next) {
-      if (bindings.get(button)?.label !== binding.label) {
-        changed = true;
-        setBadge(button, binding.label, binding.code);
-      }
+    for (const [button, key] of next) {
+      if (bindings.get(button) !== key) setBadge(button, key);
     }
-    if (changed) stopSequence();
-    activeScope = scope;
     bindings = next;
   }
 
   new MutationObserver(records => {
-    if (!records.some(record => !record.target.parentElement?.closest("[contenteditable], textarea, input"))) return;
-    stopSequence();
-    refreshBindings();
+    if (records.some(record => !record.target.parentElement?.closest("[contenteditable], textarea, input"))) refreshBindings();
   }).observe(document.body, {
     childList: true, subtree: true, attributes: true,
     attributeFilter: ["hidden", "disabled", "aria-disabled", "inert", "open", "class", "style", "data-layout", "data-view", "aria-keyshortcuts"]
   });
-  window.addEventListener("resize", () => { stopSequence(); refreshBindings(); });
-  window.addEventListener("blur", stopSequence);
-  document.addEventListener("pointerdown", stopSequence, true);
-  document.addEventListener("compositionstart", () => { composing = true; stopSequence(); });
+  document.addEventListener("scroll", () => { if (dense) refreshBindings(); }, { capture: true, passive: true });
+  window.addEventListener("resize", refreshBindings);
+  document.addEventListener("compositionstart", () => { composing = true; });
   document.addEventListener("compositionend", () => { composing = false; });
   refreshBindings();
 
@@ -99,72 +95,31 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
     controls[next]?.focus();
   }
 
-  function handleSequence(event, plain) {
-    if (!plain || event.shiftKey) {
-      stopSequence();
-      return false;
-    }
-    if (event.key === sequenceKey) {
-      event.preventDefault();
-      if (event.repeat) return true;
-      stopSequence();
-      refreshBindings();
-      if ([...bindings.values()].some(binding => binding.code)) {
-        sequence = { prefix: "", timer: setTimeout(stopSequence, 3000) };
-        document.body.dataset.storyShortcutPrefix = `${sequenceKey}·`;
-      }
-      return true;
-    }
-    if (!sequence) return false;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      stopSequence();
-      return true;
-    }
-    if (!/^[0-9a-z]$/i.test(event.key)) {
-      stopSequence();
-      return false;
-    }
-    event.preventDefault();
-    if (event.repeat) return true;
-    refreshBindings();
-    if (!sequence) return true;
-    const prefix = sequence.prefix + event.key.toUpperCase();
-    const match = [...bindings].find(([, binding]) => binding.code === prefix);
-    if (match) {
-      stopSequence();
-      match[0].click();
-    } else if ([...bindings.values()].some(binding => binding.code?.startsWith(prefix))) {
-      sequence.prefix = prefix;
-      document.body.dataset.storyShortcutPrefix = `${sequenceKey}·${prefix}`;
-    } else {
-      stopSequence();
-    }
-    return true;
-  }
-
   window.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing || !canActivate()) {
-      stopSequence();
-      return;
-    }
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing ||
+        event.repeat || event.altKey || !canActivate()) return;
     const pressed = event.key;
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
-    if (handleSequence(event, plain) || event.repeat || event.altKey) return;
-    const save = event.metaKey && !event.ctrlKey && pressed.toLowerCase() === "s";
-    const quit = event.ctrlKey && !event.metaKey && pressed.toLowerCase() === "q";
+    const plain = !event.metaKey && !event.ctrlKey;
     const tab = plain && pressed === "Tab";
-    if (!tab && (event.shiftKey || !save && !quit && (!plain || !directKeys.test(pressed)))) return;
     const modal = modalScope();
     if (tab) {
       event.preventDefault();
       focusNext(modal || document, event.shiftKey);
       return;
     }
-    if (save && modal) return;
+    if (event.shiftKey) return;
+    const save = event.metaKey && !event.ctrlKey && pressed.toLowerCase() === "s";
+    const quit = event.ctrlKey && !event.metaKey && pressed.toLowerCase() === "q";
+    const typed = plain && /^[a-z0-9]$/i.test(pressed);
+    const active = document.activeElement;
+    if (typed && (active?.isContentEditable || active?.matches("input, textarea, select"))) return;
+    if ((!save && !quit && !typed && (!plain || !directKeys.test(pressed))) || (save && modal)) return;
     refreshBindings();
-    const key = save ? "F9" : quit ? "Control+Q" : pressed;
-    const match = [...bindings].find(([button, binding]) => binding.key === key && (!save || button.id === "editor-save"));
+    const key = save ? "F9" : quit ? "Control+Q" : typed ? pressed.toUpperCase() : pressed;
+    const match = [...bindings].find(([button, assigned]) =>
+      (assigned === key || quit && button.getAttribute("aria-keyshortcuts") === key) &&
+      (!save || button.id === "editor-save")
+    );
     const hiddenEditorControl = !modal && /^F[2-7]$/.test(key) &&
       document.querySelector(`#writing-editor:not([hidden]) button[aria-keyshortcuts="${key}"]:not(:disabled, [aria-disabled=true], [hidden])`);
     const control = match?.[0] || hiddenEditorControl;

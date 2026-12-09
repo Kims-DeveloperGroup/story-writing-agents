@@ -26,12 +26,11 @@ carry meaning when decoration or mouse reporting is unavailable.
 
 ## Button shortcuts
 
-Each enabled button in the active screen or dialog shows its shortcut. Click the
-button, press its displayed direct key, or focus it and press Enter. For a badge
-such as `F12·01`, press F12, then 0, then 1. Codes are assigned to the available
-buttons in the current view. Press Esc to cancel a key sequence. Clicking,
-changing views, or waiting three seconds also cancels the sequence. Ordinary text
-and input method composition retain their normal behavior.
+Each enabled button in the active screen or dialog shows one shortcut key. Click
+its button, press the shown key, or focus the button and press Enter. Numbers and
+letters enter text in an editable field. Move focus to the controls to use those
+keys as shortcuts. In the terminal manuscript editor, Shift+Tab moves focus to the
+controls. Existing direct function keys remain available while writing.
 
 ## Terminal controls
 
@@ -53,7 +52,7 @@ or a checked toggle.
 The [command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723)
 identifies each v3 action's screen. The editor and Commit boards preserve manual Save,
 saved-revision review, selected-file diff, confirmation and one-time Ignore as distinct
-steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=335-29831)
+steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831)
 shows the sequence using sample data. The
 [historical design record](interactive-cli-design-system.md) covers earlier
 terminal behavior.
