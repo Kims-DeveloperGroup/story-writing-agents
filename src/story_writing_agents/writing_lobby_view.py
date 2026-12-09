@@ -468,8 +468,10 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.text(6, 1, "Progress stays on in the editor.", "muted")
     frame.text(7, 1, "Appearance")
     _theme_controls(frame, 8, 1, min(20, frame.width - 15), theme)
-    frame.button(9, 1, "Codex sign-in", "auth", gap=" ")
-    frame.button(9, frame.width - 12, "Done", "done", "Esc", gap=" ")
+    done_left = frame.width - 12
+    auth_label = "Codex sign-in" if frame.width >= 37 else "Sign-in"
+    frame.button(9, 1, auth_label, "auth", edge=done_left, gap=" ")
+    frame.button(9, done_left, "Done", "done", "Esc", gap=" ")
     if notice:
         frame.text(10, 1, notice, "warning")
     frame.text(frame.height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
