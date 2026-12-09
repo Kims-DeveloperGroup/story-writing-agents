@@ -2223,8 +2223,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(workspace_snapshot(archive.root), before)
 
         def prepare_copy(expected: str) -> None:
-            click("Copy Markdown…", manuscript)
-            click(manuscript, "Choose another workspace folder")
+            source_option = f"[ {manuscript}  Enter ]"
+            click("Copy Markdown…", source_option)
+            click(source_option, "Choose another workspace folder")
             click("Choose another workspace folder", "Destination v3 workspace folder")
             select((str(destination) + "\r").encode(), "receiver")
             click("receiver  Enter", "Copy destination")
