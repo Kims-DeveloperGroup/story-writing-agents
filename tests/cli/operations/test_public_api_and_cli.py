@@ -122,6 +122,7 @@ finally:
         "story_writing_agents.lead_preparation.recommendation_requests",
         "story_writing_agents.writing_artifacts._application_store",
         "story_writing_agents.writing_cli_terminal",
+        "story_writing_agents.writing_desktop",
     }
     if sys.argv[1:2] != ["session"]:
         forbidden.add("story_writing_agents.writing_session")
@@ -1669,13 +1670,14 @@ class CliTests(unittest.TestCase):
     def test_module_non_tty_entry_is_exact_and_does_not_touch_cwd(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for module in (True, False):
-                result = _writing_entry(root, "chat", "--workspace", "missing", module=module)
-                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
-                self.assertEqual(
-                    result.stderr,
-                    "Story requires an interactive terminal. Run story --help for other commands.\n",
-                )
+            for arguments in ((), ("chat", "--workspace", "missing")):
+                for module in (True, False):
+                    result = _writing_entry(root, *arguments, module=module)
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                    self.assertEqual(
+                        result.stderr,
+                        "Story requires an interactive terminal. Run story --help for other commands.\n",
+                    )
             self.assertEqual(tuple(root.iterdir()), ())
 
         repository_root = Path(__file__).resolve().parents[3]

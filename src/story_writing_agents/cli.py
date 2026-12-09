@@ -12,14 +12,17 @@ from .errors import StoryWritingAgentsError
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="story", description="Edit and commit your writing. Ask Codex for advice.")
+    parser = argparse.ArgumentParser(
+        prog="story",
+        description="Edit and commit your writing. On macOS, Story opens a graphical workspace by default.",
+    )
     parser.add_argument("--terminal", action="store_true", help="open the interactive terminal")
     commands = parser.add_subparsers(dest="command")
-    chat = commands.add_parser("chat", help="open the interactive writing workspace")
+    chat = commands.add_parser("chat", help="open the writing workspace in the terminal")
     chat.add_argument("session", nargs="?")
     chat.add_argument("--workspace", type=Path)
     chat.add_argument("--codex-model")
-    desktop = commands.add_parser("gui", help="open the v3 graphical workspace preview on macOS")
+    desktop = commands.add_parser("gui", help="open the graphical workspace on macOS")
     desktop.add_argument("--workspace", type=Path)
     desktop.add_argument("--codex-model")
     initialize = commands.add_parser("init", help="initialize a new v3 writing workspace")
@@ -118,13 +121,15 @@ def _run(args: argparse.Namespace) -> int:
     from .workspace.writing_workspace import initialize_writing_workspace, workspace_format
 
     root = _root(getattr(args, "workspace", None))
-    if args.command == "gui":
+    desktop_default = args.command is None and not args.terminal and sys.platform == "darwin"
+    if args.command == "gui" or desktop_default:
         from .writing_desktop import DesktopUnavailableError, run_writing_desktop
 
         try:
-            return run_writing_desktop(root, codex_model=args.codex_model)
+            return run_writing_desktop(root, codex_model=getattr(args, "codex_model", None))
         except DesktopUnavailableError as error:
-            raise ValueError(str(error)) from error
+            if not desktop_default:
+                raise ValueError(str(error)) from error
     if args.command == "archive":
         return _archive(root, args)
     if args.command == "init":

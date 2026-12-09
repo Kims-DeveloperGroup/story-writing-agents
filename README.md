@@ -1,6 +1,6 @@
 # story-writing-agents
 
-Story is a local, Git-backed writing workspace. You edit and save Markdown in the terminal editor, then choose which saved files to commit. Codex can explain a workflow warning, answer a question, or review the saved passage you select.
+Story is a local, Git-backed writing workspace. Edit and save Markdown in a graphical window or in your terminal, then choose which saved files to commit. Codex can explain a workflow warning, answer a question, or review the saved passage you select.
 
 ## Get started
 
@@ -13,26 +13,19 @@ python -m pip install --editable .
 story init ./my-story
 ```
 
-Initialization opens the terminal lobby. Enter `/session create draft` to create and open a session named `draft`. Use Tab to complete commands, `/help` to see the available controls, and `/session pause` to return to the lobby. Open the session again with `/session resume draft` or `story chat draft --workspace ./my-story`. Local editing, Save, and Commit work without signing into a provider. Use `/auth` to check the Codex CLI before requesting advice.
+Initialization opens the terminal lobby. Choose **+ New session**, enter a session name, and select a document. To return later, run `story` from the workspace. On macOS it opens the WebKit window. Use `story --terminal` or `story chat` to work in the terminal.
 
-| In the writing session | Action |
-| --- | --- |
-| `/edit global_outline` | Open the overall outline |
-| `/edit part_outlines` | Open the part outlines |
-| `/edit character_sheets` | Open the character sheets |
-| `/edit narrative_rules` | Open the narrative rules |
-| `/new manuscript/part-01/opening.md` | Open a new manuscript draft |
-| `/edit manuscript manuscript/part-01/opening.md` | Open an existing manuscript |
-| `/rename PATH NEW_PATH` or `/delete PATH` | Manage a saved manuscript with the workspace checks |
-| `/commit` | Select saved files, inspect the diff, and confirm a local commit |
+Select a core document or manuscript from **Documents**, or use **New** to create a draft. Use **File menu** to manage a saved manuscript and **Review saved changes** to select files, inspect the diff, and confirm a local commit. Each button shows its keyboard shortcut. In the terminal, Tab or the arrow keys move focus and Enter activates the focused control.
+
+Local editing, Save, and Commit work without signing into a provider. In **Settings**, open the Codex sign-in status before requesting advice.
 
 In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files, F7 shows advice and evidence, and F9 saves your buffer. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
 
-The app checks a command before execution. When it finds missing criteria or another workflow warning, Lead may provide an explanation. Review the warning before choosing Cancel or a one-time Ignore. Git commits retain their own preview and confirmation. The app displays the files, ranges, and saved revisions verified for each advice response.
+Story checks an action before running it. When it finds missing criteria or another workflow warning, Lead may provide an explanation. Review the warning before choosing Cancel or a one-time Ignore. Git commits retain their own preview and confirmation. The app displays the files, ranges, and saved revisions verified for each advice response.
 
 ## Existing v2 workspaces
 
-Opening a v2 workspace shows its read-only archive. Use `/conversation` to find a conversation, `/transcript` to read it, and `/search` to find historical records. The CLI can also export the canonical archive bytes to a new file. Historical recommendations, questions, critiques, approvals, and uncertain operations are readable without granting current write authority. Create a separate v3 workspace to continue writing. Transfer individual Markdown documents using an explicit archive copy.
+Opening a v2 workspace shows its read-only archive. Choose a conversation to open its transcript, or use **Search records** to find historical text. You can export exact archive bytes to a new file. Historical recommendations, questions, critiques, approvals, and uncertain operations remain readable without granting current write access. Create a separate v3 workspace to continue writing and use the archive copy action to transfer individual Markdown documents.
 
 ```sh
 story archive list --workspace ./old-story
