@@ -23,7 +23,7 @@ Verify target IDs and affected source before updating the file.
 | Action, selector, toggle, focus, disabled and status semantics | [Story v3 design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129) |
 | Appearance, Light and Dark | [Editor theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=129-2665), [Light Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=96-2400), and [Dark Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=142-2665) |
 | Command replacements and design review | [Command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723) |
-| Canonical visual design and interaction | [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666) |
+| Canonical visual design and interaction | [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128) |
 
 Interactive CLI and Workflow demonstration use the same editable screen components
 in the [final design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=205-284).

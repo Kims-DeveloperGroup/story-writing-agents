@@ -1,6 +1,6 @@
 # Story v3 Interactive CLI design system
 
-The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
+The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
 defines the active Story v3 design. The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135)
 and the [Workflow board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
 use the same editable screen components from the [design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
@@ -53,7 +53,7 @@ or a checked toggle.
 The [command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723)
 identifies each v3 action's screen. The editor and Commit boards preserve manual Save,
 saved-revision review, selected-file diff, confirmation and one-time Ignore as distinct
-steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
+steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=335-29831)
 shows the sequence using sample data. The
 [historical design record](interactive-cli-design-system.md) covers earlier
 terminal behavior.
