@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
+from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from hashlib import sha256
 from importlib import import_module
 from pathlib import PurePosixPath
+from sys import getsizeof
 from typing import TYPE_CHECKING, Protocol
+from weakref import WeakKeyDictionary
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from .interactive_terminal import (
@@ -18,7 +22,12 @@ from .interactive_terminal import (
 )
 from .writing_advice import AdviceMessage, AdvicePurpose
 from .writing_advisory_host import AdvisoryCommandOutcome
-from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
+from .writing_artifacts import (
+    MAX_REFERENCE_COUNT,
+    MAX_VIEWER_UTF8_BYTES,
+    ArtifactLineRange,
+    ArtifactReference,
+)
 from .writing_commands import (
     AskSpecialist,
     AuthoringTarget,
@@ -27,8 +36,10 @@ from .writing_commands import (
     CommandStatus,
     CreateManuscript,
     DecisionChoice,
+    DeleteManuscript,
     DocumentRevision,
     OpenDocument,
+    RenameManuscript,
     ReviewDocument,
     SaveDocument,
     WritingArguments,
@@ -41,6 +52,7 @@ if TYPE_CHECKING:
     from asyncio import Runner
 
     from terminal_markdown_editor import Advice, EditorDocument, EditorEvent, EditorReply, EditorSession, EditorTerminal, SourceScope
+    from terminal_text_input import TextInput
 
     from .advisory_native_read import NativeReadReceipt
     from .writing_advisory_host import WritingAdvisoryHost
@@ -107,7 +119,117 @@ class WritingEditorAdvisoryBridge:
         return self._runner.run(self._host.decide(decision))
 
 
-_EditorCommand = OpenDocument | CreateManuscript | SaveDocument | AskSpecialist | ReviewDocument
+_EditorCommand = (
+    OpenDocument | CreateManuscript | RenameManuscript | DeleteManuscript | SaveDocument | AskSpecialist | ReviewDocument
+)
+
+
+_HISTORY_BUFFERS = 8
+_HISTORY_EDITS = 64
+_HISTORY_BYTES = 2 * MAX_VIEWER_UTF8_BYTES
+_MUTATING_KEYS = frozenset({"enter", "tab", "backspace", "delete", "ctrl_u", "ctrl_k", "ctrl_w"})
+
+
+@dataclass(frozen=True, slots=True)
+class _EditSnapshot:
+    text: str
+    cursor: int
+    anchor: int | None
+
+    @classmethod
+    def capture(cls, buffer: TextInput) -> _EditSnapshot:
+        return cls(buffer.text, buffer.cursor, buffer.anchor)
+
+
+@dataclass(frozen=True, slots=True)
+class _EditDelta:
+    start: int
+    removed: str
+    inserted: str
+    before: tuple[int, int | None]
+    after: tuple[int, int | None]
+
+    @classmethod
+    def from_edits(cls, before: _EditSnapshot, after: _EditSnapshot) -> _EditDelta:
+        old, new = before.text, after.text
+        # The source positions locate the change without walking an entire
+        # manuscript one character at a time on every keyboard event.
+        anchor = before.cursor if before.anchor is None else before.anchor
+        start = min(before.cursor, anchor, after.cursor)
+        if not old.startswith(new[:start]):
+            start = next((index for index in range(start) if old[index] != new[index]), start)
+        suffix = min(len(old) - start, len(new) - after.cursor)
+        if suffix and not old.endswith(new[len(new) - suffix:]):
+            suffix = next(
+                (count for count in range(suffix) if old[-count - 1] != new[-count - 1]),
+                suffix,
+            )
+        return cls(
+            start=start,
+            removed=old[start:len(old) - suffix],
+            inserted=new[start:len(new) - suffix],
+            before=(before.cursor, before.anchor),
+            after=(after.cursor, after.anchor),
+        )
+
+    @property
+    def cost(self) -> int:
+        return getsizeof(self.removed) + getsizeof(self.inserted)
+
+    def apply(self, buffer: TextInput, *, undo: bool) -> bool:
+        current, target = (self.inserted, self.removed) if undo else (self.removed, self.inserted)
+        text = buffer.text
+        if not text.startswith(current, self.start):
+            return False
+        end = self.start + len(current)
+        cursor, anchor = buffer.cursor, buffer.anchor
+        buffer.cursor = end
+        buffer.anchor = self.start if current else None
+        if current:
+            # Borrowed selection rounds to grapheme or line-break boundaries.
+            # Reinsert its surrounding context if a delta ends inside one.
+            first, last = buffer.selection or (self.start, end)
+            if first > self.start or last < end:
+                buffer.cursor, buffer.anchor = cursor, anchor
+                return False
+            target = text[first:self.start] + target + text[end:last]
+        buffer.replace_selection(target)
+        buffer.cursor, buffer.anchor = self.before if undo else self.after
+        return True
+
+
+class _EditHistory:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.undo: deque[_EditDelta] = deque()
+        self.redo: deque[_EditDelta] = deque()
+        self._bytes = 0
+
+    def synchronize(self, text: str) -> None:
+        if self.text != text:
+            self.undo.clear()
+            self.redo.clear()
+            self._bytes = 0
+        self.text = text
+
+    def record(self, before: _EditSnapshot, after: _EditSnapshot) -> None:
+        self.synchronize(before.text)
+        if before.text == after.text:
+            return
+        delta = _EditDelta.from_edits(before, after)
+        self._bytes -= sum(item.cost for item in self.redo)
+        self.redo.clear()
+        self.undo.append(delta)
+        self._bytes += delta.cost
+        while len(self.undo) > _HISTORY_EDITS or self._bytes > _HISTORY_BYTES:
+            self._bytes -= self.undo.popleft().cost
+        self.text = after.text
+
+    def apply(self, buffer: TextInput, *, undo: bool) -> None:
+        previous, following = (self.undo, self.redo) if undo else (self.redo, self.undo)
+        if previous and previous[-1].apply(buffer, undo=undo):
+            following.append(previous.pop())
+            self.text = buffer.text
 
 
 class WritingEditor:
@@ -123,6 +245,10 @@ class WritingEditor:
         self._new_manuscripts: set[str] = set()
         self._dirty_paths: set[str] = set()
         self._focused = False
+        self._editing_source = False
+        self._advice_open = True
+        self._edit_histories: WeakKeyDictionary[TextInput, _EditHistory] = WeakKeyDictionary()
+        self._pending_edit: tuple[TextInput, _EditHistory, _EditSnapshot] | None = None
         self._initial_draft: DocumentRevision | None = None
         self._pending: tuple[str, _EditorCommand] | None = None
         self._state: EditorSession = self._api.EditorSession(
@@ -177,13 +303,19 @@ class WritingEditor:
     def open(
         self, terminal: InteractiveTerminal, *,
         theme: MenuTheme | None = None, commit: Callable[[], None] | None = None,
+        navigate: Callable[[str], bool | MenuTheme] | None = None,
+        workspace_name: str = "", session_name: str = "",
     ) -> None:
         """Borrow the current terminal and continue the same editor session."""
         try:
             if theme is None:
                 InteractiveExternalViewer(terminal).open(self._run, editor_keys=True)
             else:
-                self._open_themed(WritingEditorView(terminal, theme, can_commit=commit is not None), commit)
+                view = WritingEditorView(
+                    terminal, theme, can_commit=commit is not None, navigation=navigate is not None,
+                    workspace=workspace_name, session=session_name,
+                )
+                self._open_themed(view, commit, navigate)
         finally:
             self._remember_draft()
 
@@ -209,12 +341,12 @@ class WritingEditor:
     def _receive(self, event: EditorEvent, reply: EditorReply) -> None:
         self._remember_draft()
         self._state.receive(event, reply)
+        if isinstance(event, self._api.ChangeMode) and reply.document is not None:
+            self._editing_source = False
         self._remember_draft()
 
-    def _run_focused(self, terminal: EditorTerminal) -> None:
-        if not self._focused:
-            self._api.run_editor(terminal, self._state, self)
-            return
+    def _run_themed(self, terminal: EditorTerminal) -> None:
+        # The application's Advice rail now displays the result independently.
         advice = self._state.advice
         self._state.advice = None
         try:
@@ -222,54 +354,235 @@ class WritingEditor:
         finally:
             self._state.advice = advice
 
-    def _open_themed(self, view: WritingEditorView, commit: Callable[[], None] | None) -> None:
+    def _open_themed(
+        self, view: WritingEditorView, commit: Callable[[], None] | None,
+        navigate: Callable[[str], bool | MenuTheme] | None,
+    ) -> None:
         self._load_initial(view)
         while True:
-            action = view.edit(self._run_focused, state=self._state, focused=self._focused)
+            action = view.edit(
+                self._run_themed, state=self._state, focused=self._focused, editing_source=self._editing_source,
+                advice_open=self._advice_open, manuscripts=self._workspace.manuscripts(),
+                observe_edit=self._observe_edit,
+            )
             if action is None:
                 return
             self._remember_draft()
-            if action is EditorAction.ACTIONS:
-                action = view.actions(focused=self._focused, can_review=self._state.revision is not None)
             if isinstance(action, DocumentSelection):
-                self._choose_document(view, mode=action.mode)
-            elif action is EditorAction.COMMIT:
-                if commit is not None:
-                    commit()
-            elif action is EditorAction.EXIT:
-                if not self._dirty_paths or view.choose(
-                    "Keep unsaved drafts and exit?",
-                    (("continue", "Keep editing"), ("exit", "Exit editor")),
-                ) == "exit":
-                    return
-            elif action is not None:
-                self._perform(view, action)
+                self._choose_document(view, mode=action.mode, path=action.path)
+            elif self._activate(view, action, commit, navigate):
+                return
+
+    def _activate(
+        self, view: WritingEditorView, action: EditorAction,
+        commit: Callable[[], None] | None, navigate: Callable[[str], bool | MenuTheme] | None,
+    ) -> bool:
+        if action in (EditorAction.ACTIONS, EditorAction.TOOLS):
+            selected = view.actions(
+                action, focused=self._focused, can_review=self._state.revision is not None,
+                has_advice=self._state.advice is not None,
+                can_manage_files=self._can_manage_files(),
+            )
+            return selected is not None and self._activate(view, selected, commit, navigate)
+        if action is EditorAction.ADVICE_TOOLS:
+            while True:
+                selected = view.actions(
+                    action, focused=self._focused, can_review=self._state.revision is not None,
+                    has_advice=self._state.advice is not None,
+                )
+                if selected is None:
+                    return False
+                if selected is EditorAction.ADVICE:
+                    self._perform(view, selected)
+                    return False
+                if self._activate(view, selected, commit, navigate):
+                    return True
+        if action is EditorAction.COMMIT:
+            if commit is not None:
+                commit()
+            return False
+        if action is EditorAction.EXIT:
+            return self._may_leave(view)
+        if action in (
+            EditorAction.HELP, EditorAction.SETTINGS, EditorAction.AUTH,
+            EditorAction.WORKSPACE, EditorAction.SESSIONS, EditorAction.PAUSE,
+        ):
+            if navigate is None:
+                return False
+            leaves = action in (EditorAction.WORKSPACE, EditorAction.SESSIONS, EditorAction.PAUSE)
+            if leaves and not self._may_leave(view):
+                return False
+            result = navigate(action.value)
+            if isinstance(result, MenuTheme):
+                view.set_theme(result)
+            return leaves and result is True
+        self._perform(view, action)
+        return False
+
+    def _may_leave(self, view: WritingEditorView) -> bool:
+        if not self._dirty_paths:
+            return True
+        return view.choose(
+            "Leave the editor with unsaved changes?",
+            (("continue", "Keep editing"), ("exit", "Leave editor")),
+            highlighted="continue",
+        ) == "exit"
 
     def _perform(self, view: WritingEditorView, action: EditorAction) -> None:
-        if action is EditorAction.DOCUMENT:
-            self._choose_document(view)
-        elif action is EditorAction.FOCUS:
-            self._focused = not self._focused
-        elif action is EditorAction.PREVIEW:
-            text = "\n".join(line.text for line in project_markdown(self._state.text))
-            view.page(f"Preview · {self._state.document.path}", text)
-        elif action is EditorAction.SPECIALIST:
-            self._choose_specialist(view)
-        elif action is EditorAction.REFERENCES:
-            self._choose_references(view)
-        elif action is EditorAction.ADVICE:
-            self._show_advice(view)
-        else:
-            self._run_command(view, action)
+        match action:
+            case EditorAction.DOCUMENT:
+                self._choose_document(view)
+            case EditorAction.FOCUS:
+                self._focused = not self._focused
+                if self._focused:
+                    self._editing_source = False
+            case EditorAction.SOURCE:
+                if self._editing_source:
+                    self._editing_source = False
+                else:
+                    self._editing_source = view.page("Markdown source", self._state.text, confirm="Edit source")
+            case EditorAction.PREVIEW:
+                text = "\n".join(line.text for line in project_markdown(self._state.text))
+                view.page(f"Markdown preview · {self._state.document.path}", text)
+            case EditorAction.EDIT:
+                self._edit_selection(view)
+            case EditorAction.NEW:
+                self._create_manuscript(view)
+            case EditorAction.RENAME | EditorAction.DELETE:
+                self._change_manuscript(view, action)
+            case EditorAction.SPECIALIST:
+                self._choose_specialist(view)
+            case EditorAction.REFERENCES:
+                self._choose_references(view)
+            case EditorAction.HISTORY:
+                self._show_advice(view)
+            case EditorAction.ADVICE:
+                if self._focused:
+                    self._focused = False
+                    self._advice_open = True
+                else:
+                    self._advice_open = not self._advice_open
+            case EditorAction.SAVE | EditorAction.ASK | EditorAction.REVIEW:
+                self._run_command(view, action)
 
-    def _choose_document(self, view: WritingEditorView, *, mode: str | None = None) -> None:
+    def _history(self, buffer: TextInput) -> _EditHistory:
+        history = self._edit_histories.pop(buffer, None)
+        if history is None:
+            history = _EditHistory(buffer.text)
+        history.synchronize(buffer.text)
+        self._edit_histories[buffer] = history
+        if len(self._edit_histories) > _HISTORY_BUFFERS:
+            del self._edit_histories[next(iter(self._edit_histories))]
+        return history
+
+    def _observe_edit(self, event: str | None) -> None:
+        previous, self._pending_edit = self._pending_edit, None
+        buffer = self._state.buffer
+        if previous is not None and previous[0] is buffer:
+            _, history, before = previous
+            history.record(before, _EditSnapshot.capture(buffer))
+        if event is None or self._state.dialog is not None:
+            return
+        kind, _, value = event.partition("\t")
+        if kind in {"text", "line"} or kind == "key" and value.removeprefix("shift_") in _MUTATING_KEYS:
+            self._pending_edit = buffer, self._history(buffer), _EditSnapshot.capture(buffer)
+
+    def _edit_selection(self, view: WritingEditorView) -> None:
+        buffer = self._state.buffer
+        history = self._history(buffer)
+        selection = self._state.selection
+        disabled = {action for action, stack in (("undo", history.undo), ("redo", history.redo)) if not stack}
+        if selection is None:
+            disabled.update(("indent", "delete"))
+        action = view.choose(
+            "Edit manuscript",
+            (("undo", "Undo"), ("redo", "Redo"), ("select", "Select all"),
+             ("indent", "Indent selection"), ("delete", "Delete selected text")),
+            disabled=frozenset(disabled),
+        )
+        if action in ("undo", "redo"):
+            history.apply(buffer, undo=action == "undo")
+        elif action == "select":
+            buffer.cursor = len(buffer.text)
+            buffer.anchor = 0
+        elif selection is not None and action in ("indent", "delete"):
+            before = _EditSnapshot.capture(buffer)
+            start, end = selection
+            replacement = ""
+            if action == "indent":
+                replacement = "  " + re.sub(r"(\r\n|\r(?!\n)|\n)(?!\Z)", r"\1  ", buffer.text[start:end])
+            buffer.replace_selection(replacement)
+            history.record(before, _EditSnapshot.capture(buffer))
+
+    def _create_manuscript(self, view: WritingEditorView) -> None:
+        value = view.prompt("New manuscript path")
+        if value is None:
+            return
+        try:
+            path = CreateManuscript(value).path
+        except (TypeError, ValueError) as error:
+            self._notice(str(error))
+            return
+        if path in self._workspace.manuscripts() or path in self._new_manuscripts:
+            self._notice("That manuscript exists. Open it from Documents.")
+            return
+        self._new_manuscripts.add(path)
+        self._dispatch(view, self._api.ChangeMode(AuthoringTarget.MANUSCRIPT.value, path))
+        if self._state.document.path != path:
+            self._new_manuscripts.discard(path)
+
+    def _can_manage_files(self) -> bool:
+        state = self._state
+        return bool(state.document.mode == AuthoringTarget.MANUSCRIPT.value and state.revision and not state.dirty)
+
+    def _change_manuscript(self, view: WritingEditorView, action: EditorAction) -> None:
+        path, revision = self._state.document.path, self._state.revision
+        if revision is None or not self._can_manage_files():
+            self._notice("Save the current manuscript before renaming or deleting it.")
+            return
+        if action is EditorAction.RENAME:
+            target = view.prompt("New manuscript path")
+            if target is None:
+                return
+            try:
+                command = RenameManuscript(path, target, revision)
+            except (TypeError, ValueError) as error:
+                self._notice(str(error))
+                return
+        else:
+            if not view.page("Delete manuscript?", f"Manuscript · {path}", confirm="Delete manuscript"):
+                return
+            command = DeleteManuscript(path, revision, True)
+
+        def receive(reply: EditorReply) -> None:
+            event = self._api.ChangeMode(
+                AuthoringTarget.MANUSCRIPT.value,
+                command.new_path if isinstance(command, RenameManuscript) else command.path,
+            )
+            self._receive(event, reply)
+            if reply.status is self._api.ReplyStatus.COMPLETED and isinstance(command, DeleteManuscript):
+                view.page("Manuscript deleted", f"Manuscript · {command.path}")
+                self._dispatch(view, self._api.ChangeMode(AuthoringTarget.GLOBAL_OUTLINE.value))
+
+        try:
+            reply = self._submit(command)
+        except KeyboardInterrupt:
+            self._notice("Operation interrupted. The editor kept the current draft.")
+            return
+        except Exception:
+            self._notice("The host operation failed. The editor kept the current draft.")
+            return
+        self._deliver(view, reply, receive)
+
+    def _choose_document(
+        self, view: WritingEditorView, *, mode: str | None = None, path: str | None = None,
+    ) -> None:
         if mode is None:
             mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
                                selected=self._state.document.mode)
         if mode is None:
             return
-        path = None
-        if mode == AuthoringTarget.MANUSCRIPT.value:
+        if mode == AuthoringTarget.MANUSCRIPT.value and path is None:
             event = self._api.ChangeMode(mode)
             options = self.handle(event)
             if not options.document_options:
@@ -374,16 +687,19 @@ class WritingEditor:
         self._state.message = message
 
     def _dispatch(self, view: WritingEditorView, event: EditorEvent) -> None:
-        reply = self._guarded_reply(event)
-        if reply.pending_id is not None:
-            ignore = False
-            try:
-                ignore = view.page("Review this warning", reply.message, confirm="Ignore once")
-            finally:
-                reply = self._guarded_reply(self._api.Decide(reply.pending_id, ignore))
-                self._receive(event, reply)
-        else:
-            self._receive(event, reply)
+        self._deliver(view, self._guarded_reply(event), lambda reply: self._receive(event, reply))
+
+    def _deliver(
+        self, view: WritingEditorView, reply: EditorReply, receive: Callable[[EditorReply], None],
+    ) -> None:
+        if reply.pending_id is None:
+            receive(reply)
+            return
+        ignore = False
+        try:
+            ignore = view.page("Review this warning", reply.message, confirm="Ignore once")
+        finally:
+            receive(self._guarded_reply(self._api.Decide(reply.pending_id, ignore)))
 
     def _guarded_reply(self, event: EditorEvent) -> EditorReply:
         try:
@@ -516,6 +832,17 @@ class WritingEditor:
         if isinstance(arguments, CreateManuscript):
             document = self._editor_document(AuthoringTarget.MANUSCRIPT, DocumentRevision(arguments.path, None))
             return self._api.EditorReply(status, message, document=document, advice=advice)
+        if isinstance(arguments, RenameManuscript):
+            revision = DocumentRevision(arguments.new_path, self._state.text)
+            if revision.sha256 != arguments.expected_sha256:
+                return self._missing_projection()
+            document = self._editor_document(AuthoringTarget.MANUSCRIPT, revision)
+            return self._api.EditorReply(status, message or "Manuscript renamed.", document=document)
+        if isinstance(arguments, DeleteManuscript):
+            document = self._api.EditorDocument(
+                "", _MODE_LABELS[AuthoringTarget.MANUSCRIPT], AuthoringTarget.MANUSCRIPT.value, "", None,
+            )
+            return self._api.EditorReply(status, message or "Manuscript deleted.", document=document)
         if isinstance(arguments, OpenDocument):
             document = self._workspace.opened_document(result.request_id)
             if not isinstance(document, DocumentRevision) or document.path != arguments.document_path:

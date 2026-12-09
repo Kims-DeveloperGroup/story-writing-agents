@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from asyncio import Runner
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
@@ -203,6 +203,7 @@ class WritingSession:
 
     def editor(
         self, terminal: InteractiveTerminal, initial: OpenDocument, *, theme: MenuTheme | None = None,
+        navigate: Callable[[str], bool | MenuTheme] | None = None,
     ) -> WritingEditor:
         """Borrow the terminal and retain this session's editor across exits."""
         self._ensure_binding()
@@ -220,7 +221,18 @@ class WritingSession:
         def open_commit() -> None:
             self.commit(terminal, theme=theme)
 
-        self._editor.open(terminal, theme=theme, commit=open_commit)
+        def navigate_editor(action: str) -> bool | MenuTheme:
+            nonlocal theme
+            assert navigate is not None
+            result = navigate(action)
+            if isinstance(result, MenuTheme):
+                theme = result
+            return result
+
+        self._editor.open(
+            terminal, theme=theme, commit=open_commit, navigate=navigate_editor if navigate else None,
+            workspace_name=self.root.name, session_name=self.session_id,
+        )
         return self._editor
 
     def commit(

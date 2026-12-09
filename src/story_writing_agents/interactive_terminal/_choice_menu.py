@@ -1,5 +1,6 @@
 """Present the shared picker control on a transient, clickable terminal screen."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from enum import StrEnum
 
@@ -59,6 +60,7 @@ _KEYS = {
     "key\teof": KeyKind.EOF,
     None: KeyKind.EOF,
 }
+_SHORTCUT_EVENTS = {f"F{number}": f"key\tf{number}" for number in range(1, 4)}
 
 
 def _visible_text(text: str, width: int) -> tuple[str, int, bool]:
@@ -78,8 +80,8 @@ _MenuHits = dict[int, list[tuple[int, int, _MenuTarget]]]
 
 
 def _menu_page(
-    state: PickerControlState, height: int, *, pointer_pages: bool,
-) -> tuple[tuple[Choice, ...], tuple[tuple[str, Choice], ...]]:
+    state: PickerControlState, height: int, *, pointer_pages: bool, show_shortcuts: bool,
+) -> tuple[tuple[Choice, ...], tuple[tuple[str, str, Choice], ...]]:
     choices = state.picker.choices
     if not pointer_pages or height < 4:
         viewport = project_picker_viewport(state)
@@ -95,13 +97,15 @@ def _menu_page(
     ), 0)
     start = (highlighted // limit) * limit
     stop = start + limit
-    links: list[tuple[str, Choice]] = []
+    links: list[tuple[str, str, Choice]] = []
     previous = next((choice for choice in reversed(choices[:start]) if choice.enabled), None)
     following = next((choice for choice in choices[stop:] if choice.enabled), None)
     if previous is not None:
-        links.append(("[Prev page]", previous))
+        label = "[ Prev PgUp ]" if show_shortcuts else "[Prev page]"
+        links.append((label, "key\tpage_up", previous))
     if following is not None:
-        links.append(("[Next page]", following))
+        label = "[ Next PgDn ]" if show_shortcuts else "[Next page]"
+        links.append((label, "key\tpage_down", following))
     return choices[start:stop], tuple(links)
 
 
@@ -112,16 +116,31 @@ def _visible_choice(identity: str | None, hit_rows: _MenuHits) -> bool:
     )
 
 
+def _choice_label(label: str, prefix: str, suffix: str, width: int) -> str | None:
+    available = width - len(prefix) - len(suffix)
+    if available < 1:
+        return None
+    clipped, _, complete = _visible_text(label, available)
+    if not complete:
+        clipped = _visible_text(label, available - 1)[0] + "…"
+    return prefix + clipped + suffix
+
+
 def _render_menu(
     state: PickerControlState, geometry: tuple[int, int],
-    theme: MenuTheme, *, color_enabled: bool, pointer_pages: bool,
-) -> tuple[str, _MenuHits]:
+    theme: MenuTheme, *, color_enabled: bool, pointer_pages: bool, show_shortcuts: bool,
+    shortcuts: Mapping[str, str],
+) -> tuple[str, _MenuHits, dict[str, _MenuTarget]]:
     columns, height = geometry
     width = columns - 1
-    choices, page_links = _menu_page(state, height, pointer_pages=pointer_pages)
+    choices, page_links = _menu_page(
+        state, height, pointer_pages=pointer_pages, show_shortcuts=show_shortcuts,
+    )
     picker = state.picker
     painted: list[str] = []
     hit_rows: _MenuHits = {}
+    key_targets: dict[str, _MenuTarget] = {}
+    enter = "Ent" if columns < 60 else "Enter"
 
     def add(text: str, *, focus: bool = False) -> tuple[int, bool]:
         line, cells, complete = _visible_text(text, width)
@@ -134,32 +153,49 @@ def _render_menu(
     if height < 3:
         if height == 2:
             add("Resize terminal or Esc")
-        return "\n".join(painted), hit_rows
+        return "\n".join(painted), hit_rows, key_targets
     for row, choice in enumerate(choices, 2):
         focus = picker.highlighted_id == choice.identity
         selection = ""
         if picker.selected_id is not None:
             selection = "[x] " if picker.selected_id == choice.identity else "[ ] "
-        prefix = ">" if focus else " "
+        prefix = ("> " if focus else "  ") + selection
         unavailable = "" if choice.enabled else " (unavailable)"
-        cells, complete = add(f"{prefix} {selection}{choice.label}{unavailable}", focus=focus)
-        if choice.enabled and complete:
-            hit_rows[row] = [(1, cells + 1, (choice, False))]
+        shortcut = shortcuts.get(choice.identity, enter)
+        label = f"{prefix}{choice.label}{unavailable}"
+        if show_shortcuts:
+            if choice.enabled:
+                label = _choice_label(choice.label, prefix + "[ ", f"  {shortcut} ]", width)
+            else:
+                label = _choice_label(choice.label, prefix, unavailable, width) or "Unavailable"
+        cells, complete = add(label or f"{prefix}{choice.label}", focus=focus)
+        if choice.enabled and complete and label is not None:
+            target = choice, False
+            first = 3 if show_shortcuts and not focus else 1
+            hit_rows[row] = [(first, cells + 1, target)]
+            if show_shortcuts and shortcut in _SHORTCUT_EVENTS:
+                key_targets[_SHORTCUT_EVENTS[shortcut]] = target
     if page_links:
         row = len(painted) + 1
         column = 1
-        for label, choice in page_links:
+        visible = []
+        for label, event, choice in page_links:
             end = column + len(label)
             if end <= width + 1:
-                hit_rows.setdefault(row, []).append((column, end, (choice, True)))
+                target = choice, True
+                hit_rows.setdefault(row, []).append((column, end, target))
+                if show_shortcuts:
+                    key_targets[event] = target
+                visible.append(label)
             column = end + 2
-        add("  ".join(label for label, _ in page_links))
+        add("  ".join(visible) if show_shortcuts else "  ".join(label for label, _, _ in page_links))
     highlighted = picker.highlighted_id
     if highlighted is not None and not _visible_choice(highlighted, hit_rows):
         add("Widen terminal to select, or Esc")
     else:
-        add("Click or arrows/Tab, Enter, Esc")
-    return "\n".join(painted), hit_rows
+        hint = f"Tab/Arrows · {enter} · Esc" if show_shortcuts else "Click or arrows/Tab, Enter, Esc"
+        add(hint)
+    return "\n".join(painted), hit_rows, key_targets
 
 
 def _hit_choice(event: str, hit_rows: _MenuHits) -> tuple[str, _MenuTarget] | None:
@@ -178,10 +214,12 @@ def _hit_choice(event: str, hit_rows: _MenuHits) -> tuple[str, _MenuTarget] | No
 
 def _run_menu(
     host: ExternalViewerHost, picker: Picker, theme: MenuTheme, *, space_select: bool, pointer_pages: bool,
+    show_shortcuts: bool, shortcuts: Mapping[str, str],
 ) -> ControlOutcome:
     state = initialize_picker(picker)
     size: tuple[int, int] | None = None
     hit_rows: _MenuHits = {}
+    key_targets: dict[str, _MenuTarget] = {}
     pressed: _MenuTarget | None = None
     while True:
         observed = host.terminal_size()
@@ -189,8 +227,9 @@ def _run_menu(
             pressed = None
             limit = min(9, max(1, observed[1] - 2))
             state = replace(state, picker=replace(state.picker, visible_choice_limit=limit))
-            frame, hit_rows = _render_menu(
+            frame, hit_rows, key_targets = _render_menu(
                 state, observed, theme, color_enabled=host.color_enabled(), pointer_pages=pointer_pages,
+                show_shortcuts=show_shortcuts, shortcuts=shortcuts,
             )
             host.present(frame)
             size = observed
@@ -200,6 +239,7 @@ def _run_menu(
         if key not in {KeyKind.ESCAPE, KeyKind.EOF, KeyKind.INTERRUPT} and host.terminal_size() != size:
             size = None
             continue
+        target = key_targets.get(event) if event is not None else None
         if event is not None and event.startswith("pointer\t"):
             hit = _hit_choice(event, hit_rows)
             if pointer_pages:
@@ -210,13 +250,14 @@ def _run_menu(
                 pressed = None
             else:
                 target = hit[1] if hit is not None and hit[0] == "M" else None
-            if target is not None:
-                choice, page = target
-                state = replace(state, picker=replace(state.picker, highlighted_id=choice.identity))
-                if page:
-                    size = None
-                    continue
-                key = KeyKind.ENTER
+        if target is not None:
+            choice, page = target
+            pressed = None
+            state = replace(state, picker=replace(state.picker, highlighted_id=choice.identity))
+            if page:
+                size = None
+                continue
+            key = KeyKind.ENTER
         if key is None:
             continue
         pressed = None
@@ -240,8 +281,13 @@ class InteractiveChoiceMenu:
     def read(
         self, title: str, choices: tuple[Choice, ...], *,
         theme: MenuTheme, selected_id: str | None = None, highlighted_id: str | None = None,
-        space_select: bool = False, pointer_pages: bool = False,
+        space_select: bool = False, pointer_pages: bool = False, show_shortcuts: bool = False,
+        shortcuts: Mapping[str, str] | None = None,
     ) -> ControlOutcome:
+        bindings = dict(shortcuts) if show_shortcuts and shortcuts is not None else {}
+        keys = bindings.values()
+        if any(key not in _SHORTCUT_EVENTS for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Choice shortcuts must be unique keys from F1 through F3.")
         prompt = Prompt(title)
         focus = selected_id if highlighted_id is None else highlighted_id
         picker = Picker(prompt, choices, highlighted_id=focus, selected_id=selected_id)
@@ -249,7 +295,10 @@ class InteractiveChoiceMenu:
 
         def visit(host: ExternalViewerHost) -> None:
             nonlocal outcome
-            outcome = _run_menu(host, picker, theme, space_select=space_select, pointer_pages=pointer_pages)
+            outcome = _run_menu(
+                host, picker, theme, space_select=space_select, pointer_pages=pointer_pages or show_shortcuts,
+                show_shortcuts=show_shortcuts, shortcuts=bindings,
+            )
 
         try:
             self._viewer.open(visit, pointer_events=True)

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import sys
 from asyncio import Runner
-from collections.abc import Awaitable, Callable
-from functools import cache
+from collections.abc import Awaitable, Mapping
 from pathlib import Path
+from time import sleep
 from typing import cast
 
 from .errors import StoryWritingAgentsError, WorkspaceFormatError
-from .git.session_contracts import GitSessionResourceState
+from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX, GitSessionResourceState
 from .interactive_terminal import (
     AdvisoryProgressRequest,
     Choice,
@@ -19,25 +19,23 @@ from .interactive_terminal import (
     InteractiveAdvisoryProgress,
     InteractiveChoiceMenu,
     InteractiveInputLifecycle,
-    InteractiveMainInput,
     InteractivePromptInput,
     InteractiveSemanticOutput,
     InteractiveTerminal,
     MenuTheme,
     Notice,
     Prompt,
-    TerminalActionKind,
     build_stream_terminal,
 )
 from .interactive_terminal.selected_commit_view import SelectedCommitView
 from .workspace.schema import validate_workspace_identifier
+from .workspace.session_resources import require_ready_session_resources
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
 from .writing_archive import archive_markdown_paths, prepare_archive_copy, read_archive_markdown
 from .writing_archive_terminal import run_archive_terminal
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
-from .writing_cli_commands import CommandScope, complete_command, help_lines, parse_command
-from .writing_cli_settings import AdviceSettings, codex_auth_lines
+from .writing_cli_settings import AdviceSettings
 from .writing_commands import (
     CommandDecision,
     CommandStatus,
@@ -49,16 +47,25 @@ from .writing_commands import (
     RenameManuscript,
     SaveDocument,
     WritingArguments,
-    parse_writing_arguments,
 )
-from .writing_lobby_view import LobbySelection, LobbySession, LobbySettings, run_lobby, run_lobby_settings
+from .writing_desktop_auth import DesktopCodexAuth
+from .writing_lobby_view import (
+    LobbySelection, LobbySession, LobbySettings, confirm_story_quit, run_lobby, run_lobby_settings,
+)
 from .writing_session import WritingSession
+
+_EDITOR_HELP = (
+    "F2 Documents · F3 Specialist · F4 Ask",
+    "F5 Review saved · F6 References · F7 Advice",
+    "F9 Save · F10 File menu",
+    "Tab or arrow keys select an action. Enter or click activates it.",
+)
+
 
 class _Terminal:
     def __init__(self, terminal: InteractiveTerminal) -> None:
         self.terminal = terminal
         self._prompt = InteractivePromptInput(terminal)
-        self._main = InteractiveMainInput(terminal)
         self._choice_menu = InteractiveChoiceMenu(terminal)
         self._progress = InteractiveAdvisoryProgress(terminal)
         self._output = InteractiveSemanticOutput(terminal)
@@ -70,55 +77,31 @@ class _Terminal:
     def choose(
         self, title: str, choices: tuple[Choice, ...], *,
         theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
+        shortcuts: Mapping[str, str] | None = None,
     ) -> str | None:
         outcome = self._choice_menu.read(
             title, choices, theme=theme, selected_id=selected_id, space_select=space_select,
+            show_shortcuts=True, shortcuts=shortcuts,
         )
         if outcome.kind is ControlOutcomeKind.INTERRUPT:
             raise KeyboardInterrupt
         return outcome.text
 
-    def confirm(self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme) -> bool:
+    def confirm(
+        self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme, back_label: str = "Cancel",
+    ) -> bool:
         try:
-            return SelectedCommitView(self.terminal, theme=theme).confirm(title, text, choice, shortcut)
+            return SelectedCommitView(self.terminal, theme=theme).confirm(
+                title, text, choice, shortcut, show_shortcuts=True, back_label=back_label,
+            )
         except ExternalViewUnavailableError:
             self.show(text)
             return self.choose(
-                title, (Choice("cancel", "Cancel"), Choice("approve", choice)), theme=theme,
+                title, (Choice("cancel", back_label), Choice("approve", choice)), theme=theme,
             ) == "approve"
 
     def show(self, message: str) -> None:
         self._output.write_component(Notice(message))
-
-    def read_command(
-        self, scope: CommandScope, available_ids: Callable[[], tuple[str, ...]], *,
-        session_id: str | None = None,
-    ) -> str | None:
-        def project(buffer: str, cursor: int):
-            try:
-                return complete_command(scope, buffer, cursor, available_ids)
-            except (StoryWritingAgentsError, OSError, ValueError):
-                return None
-
-        result = self._main.read_commands(
-            project, session_id=session_id, allow_empty=True,
-        )
-        if result.kind is TerminalActionKind.INTERRUPT:
-            raise KeyboardInterrupt
-        return result.text if result.kind is TerminalActionKind.LINE else None
-
-    def progress(self, args: list[str]) -> None:
-        match [value.lower() for value in args]:
-            case [] | ["toggle"]:
-                self.terminal.toggle_progress_frame()
-            case ["on" | "expanded" | "show"]:
-                self.terminal.progress_frame_collapsed = False
-            case ["off" | "collapsed" | "hide"]:
-                self.terminal.progress_frame_collapsed = True
-            case _:
-                raise ValueError("Usage: /progress [on | off | toggle]")
-        state = "off" if self.terminal.progress_frame_collapsed else "on"
-        self.show(f"Progress display · {state}")
 
     async def run_advice(self, operation: Awaitable[AdviceMessage], agent: str) -> AdviceMessage:
         self._progress.begin((AdvisoryProgressRequest(agent, "writing-advice", "Review writing conditions"),))
@@ -131,7 +114,7 @@ def _apply_file_action(
 ) -> None:
     count = 2 if action == "rename" else 1
     if len(arguments) != count:
-        raise ValueError("Enter rename PATH NEW_PATH or delete PATH.")
+        raise ValueError("Choose the saved manuscript and its destination.")
     path = arguments[0]
     if session.has_unsaved_changes(path):
         raise ValueError("Save the manuscript before renaming or deleting it.")
@@ -139,14 +122,9 @@ def _apply_file_action(
     if revision is None:
         raise ValueError("Choose an existing saved manuscript.")
     if action == "delete":
-        if theme is None:
-            confirmed = ui.ask(f"Delete {path}. Type delete to confirm") == "delete"
-        else:
-            confirmed = ui.choose(
-                "Confirm manuscript deletion",
-                (Choice("cancel", "Cancel"), Choice("delete", f"Delete {path}")),
-                theme=theme,
-            ) == "delete"
+        confirmed = ui.confirm(
+            "Delete manuscript?", f"Manuscript · {path}", "Delete manuscript", "d", theme=theme,
+        )
         if not confirmed:
             return
         command = DeleteManuscript(path, revision, True)
@@ -158,7 +136,7 @@ def _apply_file_action(
 
 def _submit(
     ui: _Terminal, session: WritingSession, runner: Runner, command: WritingArguments, *,
-    theme: MenuTheme | None = None,
+    theme: MenuTheme,
 ):
     outcome = runner.run(session.submit(command, run_advice=ui.run_advice))
     pending = outcome.result.pending_id
@@ -174,44 +152,13 @@ def _submit(
     for line in lines:
         ui.show(line)
     try:
-        if theme is None:
-            ignore = ui.ask("Type ignore to continue, or Enter to cancel") == "ignore"
-        elif isinstance(command, SaveDocument):
-            ignore = ui.confirm("Warning decision", "\n".join(lines), "Ignore once", "i", theme=theme)
-        else:
-            choices = tuple(Choice(f"warning-{i}", line, enabled=False) for i, line in enumerate(lines))
-            ignore = ui.choose(
-                "Warning decision", (*choices, Choice("cancel", "Cancel"), Choice("ignore", "Ignore once")),
-                theme=theme,
-            ) == "ignore"
+        ignore = ui.confirm("Warning decision", "\n".join(lines), "Ignore once", "i", theme=theme)
     except KeyboardInterrupt:
         runner.run(session.decide(CommandDecision(pending, DecisionChoice.CANCEL)))
         raise
     return runner.run(session.decide(CommandDecision(
         pending, DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL,
     )))
-
-
-def _writing_action(
-    ui: _Terminal, session: WritingSession, runner: Runner, action: str, args: list[str], *,
-    theme: MenuTheme, menu: bool = False,
-) -> None:
-    decision_theme = theme if menu else None
-    match action, args:
-        case "edit", _:
-            session.editor(ui.terminal, parse_writing_arguments(("open_document", *args)), theme=theme)
-        case "new", [path]:
-            created = _submit(ui, session, runner, CreateManuscript(path), theme=decision_theme)
-            if created.result.status is CommandStatus.COMPLETED:
-                session.editor(ui.terminal, OpenDocument(AuthoringTarget.MANUSCRIPT, path), theme=theme)
-            else:
-                ui.show(created.result.message or created.result.status.value.capitalize())
-        case "commit", []:
-            session.commit(ui.terminal, theme=theme)
-        case "rename" | "delete", _:
-            _apply_file_action(ui, session, runner, action, args, theme=decision_theme)
-        case _:
-            ui.show("Unknown writing command. Enter /help for available commands.")
 
 
 def _prompt_path(ui: _Terminal, label: str) -> Path | None:
@@ -241,15 +188,23 @@ def _choose_workspace(ui: _Terminal) -> Path | None:
     return path
 
 
-def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
+def _copy_from_archive(
+    root: Path, ui: _Terminal, theme: MenuTheme, preferred: Path | None = None,
+) -> None:
     paths = archive_markdown_paths(root)
     if not paths:
         ui.show("No saved Markdown documents are available.")
         return
-    source = ui.choose("Choose saved Markdown", tuple(Choice(path, path) for path in paths), theme=theme)
+    source = ui.choose("Select saved v2 Markdown", tuple(Choice(path, path) for path in paths), theme=theme)
     if source is None:
         return
-    target = _prompt_path(ui, "Destination v3 workspace folder")
+    options = (Choice("other", "Choose another workspace folder"), Choice("cancel", "Back"))
+    if preferred is not None:
+        options = (Choice("known", preferred.name), *options)
+    selected = ui.choose("Select a v3 workspace", options, theme=theme)
+    if selected in (None, "cancel"):
+        return
+    target = preferred if selected == "known" else _prompt_path(ui, "Destination v3 workspace folder")
     if target is None:
         return
     workspace = require_writing_workspace(target)
@@ -261,7 +216,7 @@ def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
     if not sessions:
         ui.show("No ready writing sessions in the destination workspace.")
         return
-    name = ui.choose("Destination writing session", tuple(Choice(item, item) for item in sessions), theme=theme)
+    name = ui.choose("Select a v3 writing session", tuple(Choice(item, item) for item in sessions), theme=theme)
     if name is None:
         return
     choice = ui.choose(
@@ -295,54 +250,46 @@ def _copy_from_archive(root: Path, ui: _Terminal, theme: MenuTheme) -> None:
             return
         content = read_archive_markdown(root, source)
         command = prepare_archive_copy(session.load_document(destination), content)
-        detail = "\n".join((
-            f"Source archive · {root}", f"Saved source · {source}",
-            f"Destination workspace · {workspace.main_root}", f"Destination session · {name}",
-            f"Destination path · {destination}",
-        ))
-        if not ui.confirm("Copy archived Markdown", detail, "Save copy", "s", theme=theme):
+        worktree = require_ready_session_resources(workspace.main_root, name).identity.worktree_root
+        detail = "\n".join((f"V2 · {source}", f"V3 · {worktree / destination}", f"Destination session · {name}"))
+        if not ui.confirm(
+            "Confirm Markdown copy", detail, "Confirm copy to v3", "F9", theme=theme, back_label="Back",
+        ):
             return
         outcome = _submit(ui, session, runner, command, theme=theme)
         if outcome.result.status is CommandStatus.COMPLETED:
             ui.show(f"Saved archive copy · {destination}")
+            ui.choose(
+                "Markdown copied to v3",
+                (
+                    Choice("session", f"Destination session · {name}", enabled=False),
+                    Choice("destination", destination, enabled=False),
+                    Choice("done", "Done"),
+                ),
+                theme=theme, selected_id="done",
+            )
         else:
             ui.show(outcome.result.message or outcome.result.status.value.capitalize())
 
 
 class _WritingMenu:
     def __init__(
-        self, root: Path, ui: _Terminal, codex_model: str | None, *,
+        self, root: Path, ui: _Terminal, settings: AdviceSettings, *,
         preference: Path, theme: MenuTheme,
     ) -> None:
         self.root = root
         self.ui = ui
-        self.settings = AdviceSettings(codex_model)
+        self.settings = settings
         self._appearance_path = preference
         self._theme = theme
         self.session: WritingSession | None = None
         self.last_session_id: str | None = None
 
-    def _ready_ids(self) -> tuple[str, ...]:
-        return tuple(
-            item.identity.session_id for item in WritingSession.list(self.root).sessions
-            if item.state is GitSessionResourceState.READY
-        )
-
-    def _list_sessions(self) -> None:
-        for line in self._session_lines():
-            self.ui.show(line)
-
     def _session_lines(self) -> tuple[str, ...]:
         return tuple(
             f"{item.identity.session_id}  ·  {item.state.value}"
             for item in WritingSession.list(self.root).sessions
-        ) or ("No writing sessions. Use /session create NAME.",)
-
-    def _orientation(self) -> None:
-        self.ui.show("Writing · Codex" if self.session is not None else "Story v3 · Writing sessions")
-        self.ui.show(f"Workspace: {self.root}")
-        self.ui.show(f"Session: {self.session.session_id}" if self.session is not None else "Session: lobby")
-        self.ui.show("Enter: Actions · /help · Tab · /quit")
+        ) or ("No writing sessions. Choose New session to create one.",)
 
     def _replace_session(self, replacement: WritingSession | None) -> None:
         previous, self.session = self.session, replacement
@@ -350,21 +297,19 @@ class _WritingMenu:
             previous.close()
         if replacement is not None:
             self.last_session_id = replacement.session_id
-        self._orientation()
 
     def _attach(self, name: str, *, create: bool = False) -> WritingSession:
         validate_workspace_identifier(name)
         states = {item.identity.session_id: item.state for item in WritingSession.list(self.root).sessions}
         if create and name in states:
-            raise ValueError(f"Writing session {name} already exists. Use /session resume {name}.")
+            raise ValueError(f"Writing session {name} already exists. Open it from the lobby.")
         if not create:
             state = states.get(name)
             if state is None:
-                raise ValueError(f"No writing session named {name}. Use /session list or /session create NAME.")
+                raise ValueError(f"No writing session named {name}. Choose an available session or create one.")
             if state is not GitSessionResourceState.READY:
-                raise ValueError(f"Writing session {name} is {state.value}. Use /session list to check readiness.")
+                raise ValueError(f"Writing session {name} is {state.value}. Inspect the workspace for readiness.")
             if self.session is not None and self.session.session_id == name:
-                self.ui.show(f"Session: {name}")
                 return self.session
         opening = WritingSession.create if create else WritingSession
         session = opening(
@@ -374,51 +319,13 @@ class _WritingMenu:
         self._replace_session(session)
         return session
 
-    def _session_command(self, args: list[str]) -> None:
-        match args:
-            case [] | ["list"]:
-                self._list_sessions()
-            case ["create", name]:
-                self._attach(name, create=True)
-            case ["resume", name]:
-                self._attach(name)
-            case ["resume"]:
-                ready = self._ready_ids()
-                if self.last_session_id is not None and self.last_session_id in ready:
-                    self._attach(self.last_session_id)
-                elif len(ready) == 1:
-                    self._attach(ready[0])
-                else:
-                    self._list_sessions()
-                    if ready:
-                        self.ui.show("Choose a writing session with /session resume NAME.")
-            case ["pause"] if self.session is not None:
-                self._replace_session(None)
-            case _:
-                scope = CommandScope.WRITING if self.session is not None else CommandScope.LOBBY
-                self.ui.show(help_lines(scope, ["/session"])[0])
-
     def _apply_settings(self, args: list[str]) -> None:
         settings = self.settings.update(args)
-        lines = settings.lines(self.root, args)
         if settings != self.settings and self.session is not None:
             self.session.update_advice_settings(
                 settings.profiles(), settings.languages(), codex_model_override=settings.model_override,
             )
         self.settings = settings
-        for line in lines:
-            self.ui.show(line)
-
-    def _choose_appearance(self) -> None:
-        selected = self.ui.choose(
-            "Appearance",
-            tuple(Choice(theme.value, theme.value.title()) for theme in MenuTheme),
-            theme=self._theme,
-            selected_id=self._theme.value,
-        )
-        if selected is None or selected == self._theme.value:
-            return
-        self.ui.show(self._set_appearance(MenuTheme(selected)))
 
     def _set_appearance(self, theme: MenuTheme) -> str:
         try:
@@ -428,41 +335,33 @@ class _WritingMenu:
         self._theme = theme
         return f"Appearance · {theme.value.title()}"
 
-    def _show_advice_settings(self) -> None:
-        self._apply_settings([])
-        choice = self.ui.choose(
-            "Advice settings",
-            (Choice("model", "Codex model"), Choice("language", "Reply language")),
-            theme=self._theme,
-        )
-        if choice is not None:
-            self._show_advice_preference(choice)
-
-    def _show_advice_preference(self, field: str, *, offer_korean: bool = False) -> None:
-        choices = (Choice("default", "Use workspace default"),)
-        if offer_korean and field == "language":
+    def _show_advice_preference(self, field: str) -> None:
+        model = field == "model"
+        choices = (Choice("default", "Use configured default"),)
+        if not model:
             choices += (Choice("ko", "Korean (ko)"),)
         action = self.ui.choose(
-            "Advice preference",
-            (*choices, Choice("override", "Enter an override")),
+            "Codex model override" if model else "Reply language",
+            (*choices, Choice("override", "Custom model" if model else "Custom locale"), Choice("cancel", "Cancel")),
             theme=self._theme,
         )
         if action in ("default", "ko"):
             self._apply_settings([field, action])
         elif action == "override":
-            value = self.ui.ask("Codex model" if field == "model" else "Reply language")
+            value = self.ui.ask("Enter a model ID" if model else "Custom locale")
             if value:
                 self._apply_settings([field, value])
 
-    def _show_live_settings(self, sessions: tuple[LobbySession, ...], first: int) -> None:
+    def _show_live_settings(self, sessions: tuple[LobbySession, ...], first: int, *, allow_auth: bool = True) -> None:
         notice = focus = None
         while True:
-            model, language, _ = self.settings.lines(self.root, [])
+            model = self.settings.model_override or self.settings.launch_model or "Default"
+            language = self.settings.language_override or "Default"
             action = run_lobby_settings(
                 self.ui.terminal, root=self.root, sessions=sessions, theme=self._theme,
                 settings=LobbySettings(
-                    model.removeprefix("Codex model · "),
-                    language.removeprefix("Reply language · "),
+                    model,
+                    "Korean (ko)" if language.lower() == "ko" else language,
                     not self.ui.terminal.progress_frame_collapsed,
                 ),
                 first=first, notice=notice, focus=focus,
@@ -478,12 +377,12 @@ class _WritingMenu:
                     case "progress":
                         self.ui.terminal.toggle_progress_frame()
                     case "model" | "language":
-                        self._show_advice_preference(action, offer_korean=True)
+                        self._show_advice_preference(action)
                     case "auth":
-                        self._show_lobby_summary(
-                            "Codex sign-in status", tuple(codex_auth_lines(self.root)),
-                            back_label="Back to Settings",
-                        )
+                        if allow_auth:
+                            self._show_auth()
+                        else:
+                            notice = "Open a v3 writing workspace to check Codex sign-in."
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
 
@@ -500,10 +399,16 @@ class _WritingMenu:
             theme=self._theme,
         )
         if action == "quit":
-            return self.ui.confirm(
-                "Quit Story", "Close this local Story workspace?", "Quit Story", "q", theme=self._theme,
-            )
+            return self._confirm_quit()
         return self._workspace_action(action, lobby=lobby) or False
+
+    def _confirm_quit(self) -> bool:
+        try:
+            return confirm_story_quit(self.ui.terminal, theme=self._theme)
+        except ExternalViewUnavailableError:
+            return self.ui.choose(
+                "Quit Story?", (Choice("cancel", "Cancel"), Choice("quit", "Quit Story")), theme=self._theme,
+            ) == "quit"
 
     def _workspace_action(self, action: str | None, *, lobby: bool = False) -> Path | None:
         match action:
@@ -525,9 +430,8 @@ class _WritingMenu:
                 if root is not None and _confirm_initialize(root, self.ui, self._theme):
                     return root
             case "auth":
-                self._show_workspace_report(
-                    "Codex sign-in status", tuple(codex_auth_lines(self.root)), lobby=lobby,
-                )
+                if self._show_auth():
+                    self._show_live_settings(self._lobby_sessions(), 0)
             case "commit-status":
                 self._choose_commit_status_session(lobby=lobby)
         return None
@@ -546,11 +450,115 @@ class _WritingMenu:
         )
         self.ui.choose(title, choices, theme=self._theme)
 
+    def _show_auth(self) -> bool:
+        auth = DesktopCodexAuth()
+        sibling = self.root.with_name(f"{self.root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}")
+        auth.bind(self.root, excluded=(sibling,))
+
+        def status(action: str, token: object = None) -> dict[str, object]:
+            result = auth.dispatch(action, token)
+            while result["status"] == "checking":
+                sleep(.05)
+                result = auth.dispatch("auth")
+            return result
+
+        show_unavailable = False
+        try:
+            result = status("auth-refresh")
+            while True:
+                match result["status"]:
+                    case "authenticated":
+                        return self.ui.choose(
+                            "Codex connected",
+                            (Choice("ready", "Signed in · Codex is available for advice", enabled=False),
+                             Choice("settings", "Settings"), Choice("back", "Back to writing")),
+                            theme=self._theme, selected_id="back",
+                        ) == "settings"
+                    case "signing_in":
+                        action = self.ui.choose(
+                            "Continue in Codex",
+                            (Choice("wait", "Return to Story and refresh after sign-in.", enabled=False),
+                             Choice("cancel", "Cancel"), Choice("refresh", "Refresh status")),
+                            theme=self._theme, selected_id="cancel",
+                        )
+                        if action != "refresh":
+                            try:
+                                result = status("auth-cancel", result["pending"])
+                            except ValueError:
+                                result = status("auth")
+                        else:
+                            result = status("auth-refresh")
+                        continue
+                missing = result["status"] == "unavailable"
+                if missing and not show_unavailable:
+                    action = self.ui.choose(
+                        "Codex is unavailable",
+                        (Choice("details", "Install Codex CLI to use Ask or Review", enabled=False),
+                         Choice("back", "Back"), Choice("close", "Continue writing")),
+                        theme=self._theme, selected_id="back",
+                    )
+                    if action != "back":
+                        return False
+                    show_unavailable = True
+                signed_out = result["status"] == "unauthenticated"
+                label = "Sign-in required" if signed_out else "Status could not be checked"
+                choices = (Choice("status", label, enabled=False),)
+                if signed_out:
+                    choices += (Choice("login", "Sign in to Codex"),)
+                action = self.ui.choose(
+                    "Codex sign-in status",
+                    (*choices, Choice("refresh", "Refresh status"), Choice("close", "Close")),
+                    theme=self._theme, selected_id="close",
+                )
+                if action not in ("refresh", "login"):
+                    return False
+                show_unavailable = False
+                result = status("auth-start" if action == "login" else "auth-refresh")
+        finally:
+            auth.close()
+
+    def _show_help(self, sessions: tuple[LobbySession, ...], first: int = 0) -> bool | Path:
+        while True:
+            selected = self.ui.choose(
+                "Help and actions",
+                (
+                    Choice("editor", "Writing and editor"),
+                    Choice("workspace", "Workspace and sessions"),
+                    Choice("settings", "Settings and Codex"),
+                    Choice("archive", "Read-only v2 archive"),
+                    Choice("back", "Back"),
+                ),
+                theme=self._theme,
+            )
+            match selected:
+                case "editor":
+                    self._show_lobby_summary("Writing and editor help", _EDITOR_HELP, back_label="Back to help")
+                case "workspace":
+                    return self._show_workspace_tools(lobby=True)
+                case "settings":
+                    self._show_live_settings(sessions, first)
+                case "archive":
+                    return self._workspace_action("archive") or False
+                case _:
+                    return False
+
+    def _lobby_sessions(self) -> tuple[LobbySession, ...]:
+        return tuple(
+            LobbySession(
+                item.identity.session_id,
+                item.state.value.replace("_", " ").capitalize(),
+                item.state is GitSessionResourceState.READY,
+                "Last opened in this run" if item.identity.session_id == self.last_session_id
+                else "Local writing session",
+            )
+            for item in WritingSession.list(self.root).sessions
+        )
+
     def _dispatch_lobby(self, selection: LobbySelection, sessions: tuple[LobbySession, ...]) -> bool | Path:
         match selection.action:
             case "quit":
-                return True
-            case "workspace":
+                return self._confirm_quit()
+            case "workspace" | "commands" | "menu":
                 return self._show_workspace_tools(lobby=True)
             case "archive":
                 return self._workspace_action("archive") or False
@@ -559,49 +567,31 @@ class _WritingMenu:
             case "inspect":
                 return self._workspace_action("inspect", lobby=True) or False
             case "help":
-                self._show_lobby_summary(
-                    "Help and actions",
-                    (
-                        "Open a local session or create a new one.",
-                        "Use Tab or the arrow keys and press Enter to activate.",
-                        "Use Escape to open the command prompt.",
-                    ),
-                )
+                return self._show_help(sessions, selection.first)
             case "new":
                 name = self.ui.ask("Session name")
                 if name:
-                    self._open_document(self._attach(name, create=True))
+                    return self._open_document(self._attach(name, create=True))
             case "open":
                 if selection.session_id is not None:
-                    self._open_document(self._attach(selection.session_id))
+                    return self._open_document(self._attach(selection.session_id))
         return False
 
-    def _run_lobby(self) -> bool | Path | None:
+    def _run_lobby(self) -> bool | Path:
         notice = None
         first = 0
         while self.session is None:
             try:
-                sessions = tuple(
-                    LobbySession(
-                        item.identity.session_id,
-                        item.state.value.replace("_", " ").capitalize(),
-                        item.state is GitSessionResourceState.READY,
-                        "Last opened in this run" if item.identity.session_id == self.last_session_id
-                        else "Local writing session",
-                    )
-                    for item in WritingSession.list(self.root).sessions
-                )
+                sessions = self._lobby_sessions()
                 selection = run_lobby(
                     self.ui.terminal, root=self.root, sessions=sessions,
                     theme=self._theme, notice=notice, first=first,
                 )
             except ExternalViewUnavailableError:
-                return None
+                return self._show_workspace_tools(lobby=True)
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 self.ui.show(str(error))
-                return None
-            if selection.action == "commands":
-                return None
+                return True
             first, notice = selection.first, None
             try:
                 result = self._dispatch_lobby(selection, sessions)
@@ -614,17 +604,6 @@ class _WritingMenu:
                 return result
         return False
 
-    def _show_settings(self) -> None:
-        choices = (Choice("appearance", "Appearance"), Choice("advice", "Advice settings"))
-        while True:
-            choice = self.ui.choose("Settings", choices, theme=self._theme)
-            if choice == "appearance":
-                self._choose_appearance()
-            else:
-                if choice == "advice":
-                    self._show_advice_settings()
-                return
-
     def _choose_manuscript(self, session: WritingSession, title: str) -> str | None:
         paths = session.manuscripts()
         if not paths:
@@ -632,21 +611,66 @@ class _WritingMenu:
             return None
         return self.ui.choose(title, tuple(Choice(path, path) for path in paths), theme=self._theme)
 
-    def _open_document(self, session: WritingSession) -> None:
+    def _open_document(self, session: WritingSession) -> bool | Path:
         selected = self.ui.choose(
             "Writing mode",
             tuple(Choice(mode.value, mode.name.replace("_", " ").capitalize()) for mode in AuthoringTarget),
             theme=self._theme,
         )
         if selected is None:
-            return
+            return False
         mode = AuthoringTarget(selected)
         path = None
         if mode is AuthoringTarget.MANUSCRIPT:
             path = self._choose_manuscript(session, "Choose manuscript")
             if path is None:
-                return
-        session.editor(self.ui.terminal, OpenDocument(mode, path), theme=self._theme)
+                return False
+        return self._edit_document(session, OpenDocument(mode, path))
+
+    def _edit_document(self, session: WritingSession, document: OpenDocument) -> bool | Path:
+        transition: tuple[str, bool | Path | str] | None = None
+
+        def navigate(action: str) -> bool | MenuTheme:
+            nonlocal transition
+            match action:
+                case "settings":
+                    self._show_live_settings(self._lobby_sessions(), 0)
+                case "auth":
+                    if self._show_auth():
+                        self._show_live_settings(self._lobby_sessions(), 0)
+                case "help":
+                    self._show_lobby_summary("Writing and editor help", _EDITOR_HELP, back_label="Back to writing")
+                case "workspace":
+                    selected = self._show_workspace_tools(lobby=True)
+                    if selected:
+                        transition = ("workspace", selected)
+                        return True
+                case "sessions":
+                    selected = self.ui.choose(
+                        "Writing sessions",
+                        tuple(
+                            Choice(item.identity, item.identity, enabled=item.ready)
+                            for item in self._lobby_sessions()
+                        ),
+                        theme=self._theme, selected_id=session.session_id,
+                    )
+                    if selected is not None and selected != session.session_id:
+                        transition = ("session", selected)
+                        return True
+                case "pause":
+                    transition = ("pause", False)
+                    return True
+            return self._theme
+
+        session.editor(self.ui.terminal, document, theme=self._theme, navigate=navigate)
+        match transition:
+            case ("workspace", bool() | Path() as destination):
+                return destination
+            case ("session", str(name)):
+                self._attach(name)
+            case ("pause", _):
+                self._replace_session(None)
+        return False
 
     def _choose_commit_status_session(self, *, lobby: bool = False) -> None:
         sessions = WritingSession.list(self.root).sessions
@@ -674,7 +698,7 @@ class _WritingMenu:
             lines.append("This Commit still requires recovery.")
         self._show_workspace_report("Commit status", tuple(lines), lobby=lobby)
 
-    def _show_writing_tools(self, session: WritingSession, runner: Runner) -> None:
+    def _show_writing_tools(self, session: WritingSession, runner: Runner) -> bool | Path:
         choice = self.ui.choose(
             "Writing tools",
             (
@@ -686,7 +710,7 @@ class _WritingMenu:
         )
         match choice:
             case "edit":
-                self._open_document(session)
+                return self._open_document(session)
             case "recovery":
                 self._show_commit_status(session.session_id)
             case "commit":
@@ -694,130 +718,77 @@ class _WritingMenu:
             case "new":
                 path = self.ui.ask("New manuscript path")
                 if path:
-                    _writing_action(self.ui, session, runner, choice, [path], theme=self._theme, menu=True)
+                    created = _submit(self.ui, session, runner, CreateManuscript(path), theme=self._theme)
+                    if created.result.status is CommandStatus.COMPLETED:
+                        return self._edit_document(session, OpenDocument(AuthoringTarget.MANUSCRIPT, path))
+                    else:
+                        self.ui.show(created.result.message or created.result.status.value.capitalize())
             case "rename" | "delete":
                 path = self._choose_manuscript(session, f"{choice.capitalize()} manuscript")
                 if path is None:
-                    return
+                    return False
                 paths = [path]
                 if choice == "rename":
                     target = self.ui.ask("New manuscript path")
                     if not target:
-                        return
+                        return False
                     paths.append(target)
                 _apply_file_action(self.ui, session, runner, choice, paths, theme=self._theme)
-
-    def _show_actions(self, scope: CommandScope, runner: Runner) -> bool | Path:
-        progress = "Off" if self.ui.terminal.progress_frame_collapsed else "On"
-        choices = (
-            Choice("open", "Open session"),
-            Choice("create", "Create session"),
-            Choice("list", "List sessions"),
-        )
-        if self.session is not None:
-            choices += (Choice("pause", "Pause session"), Choice("writing", "Writing tools"))
-        choices += (
-            Choice("settings", "Settings"),
-            Choice("progress", f"Progress display: {progress}"),
-            Choice("help", "Help"),
-            Choice("quit", "Quit"),
-            Choice("workspace", "Workspace tools"),
-        )
-        match self.ui.choose("Actions", choices, theme=self._theme):
-            case "open":
-                names = self._ready_ids()
-                if not names:
-                    self.ui.show("No ready sessions. Use Actions to create a session.")
-                    return False
-                name = self.ui.choose(
-                    "Open session", tuple(Choice(name, name) for name in names), theme=self._theme,
-                )
-                if name is not None:
-                    self._session_command(["resume", name])
-            case "create":
-                name = self.ui.ask("Session name")
-                if name:
-                    self._session_command(["create", name])
-            case "list" | "pause" as action:
-                self._session_command([action])
-            case "settings":
-                self._show_settings()
-            case "writing" if self.session is not None:
-                self._show_writing_tools(self.session, runner)
-            case "progress":
-                self._dispatch("/progress", [], scope, runner)
-            case "help":
-                self._dispatch("/help", [], scope, runner)
-            case "quit":
-                return True
-            case "workspace":
-                return self._show_workspace_tools()
         return False
 
-    def _dispatch(self, action: str, args: list[str], scope: CommandScope, runner: Runner) -> None:
-        match action, args:
-            case "", []:
-                return
-            case "/help", _:
-                for line in help_lines(scope, args):
-                    self.ui.show(line)
-                if not args:
-                    self.ui.show("Press Enter on an empty prompt to open Actions.")
-            case "help", [] if self.session is not None:
-                self._dispatch("/help", [], scope, runner)
-            case "/session", _:
-                self._session_command(args)
-            case "/auth", []:
-                for line in codex_auth_lines(self.root):
-                    self.ui.show(line)
-            case "/auth", _:
-                self.ui.show("Usage: /auth")
-            case "/settings", _:
-                self._apply_settings(args)
-            case "/progress", _:
-                self.ui.progress(args)
-            case _, _ if self.session is not None:
-                _writing_action(self.ui, self.session, runner, action, args, theme=self._theme)
-            case "new", [name]:
-                self._attach(name, create=True)
-            case _, [] if not action.startswith("/"):
-                self._attach(action)
-            case _:
-                self.ui.show("Enter /help for available commands.")
+    def _show_session_actions(self, runner: Runner) -> bool | Path:
+        session = self.session
+        if session is None:
+            return False
+        selection = self.ui.choose(
+            f"Writing session · {session.session_id}",
+            (
+                Choice("documents", "Documents"),
+                Choice("writing", "Writing tools"),
+                Choice("commit", "Review saved changes"),
+                Choice("settings", "Settings"),
+                Choice("workspace", "Workspace"),
+                Choice("help", "Help"),
+                Choice("pause", "Pause session"),
+                Choice("quit", "Quit Story"),
+            ),
+            theme=self._theme,
+        )
+        match selection:
+            case "documents":
+                return self._open_document(session)
+            case "writing":
+                return self._show_writing_tools(session, runner)
+            case "commit":
+                session.commit(self.ui.terminal, theme=self._theme)
+            case "settings":
+                self._show_live_settings(self._lobby_sessions(), 0)
+            case "workspace":
+                return self._show_workspace_tools(lobby=True)
+            case "help":
+                return self._show_help(self._lobby_sessions())
+            case "quit":
+                return self._confirm_quit()
+            case None | "pause":
+                self._replace_session(None)
+        return False
 
     def run(self, selected: str | None) -> int | Path:
-        live_lobby = selected is None
         try:
             if selected is not None:
-                self._attach(selected)
+                entered = self._open_document(self._attach(selected))
+                if isinstance(entered, Path):
+                    return entered
+                if entered:
+                    return 0
             with Runner() as runner:
                 while True:
-                    if live_lobby and self.session is None:
-                        result = self._run_lobby()
+                    try:
+                        result = self._run_lobby() if self.session is None else self._show_session_actions(runner)
                         if isinstance(result, Path):
                             return result
                         if result:
                             return 0
-                        if result is None:
-                            live_lobby = False
-                            self._orientation()
-                    scope = CommandScope.LOBBY if self.session is None else CommandScope.WRITING
-                    name = None if self.session is None else self.session.session_id
-                    request = self.ui.read_command(scope, cache(self._ready_ids), session_id=name)
-                    if request is None:
-                        return 0
-                    try:
-                        action, args = parse_command(scope, request)
-                        if action in {"exit", "/quit"} and not args:
-                            return 0
-                        if request == "":
-                            action = self._show_actions(scope, runner)
-                            if isinstance(action, Path):
-                                return action
-                            if action:
-                                return 0
-                        else:
-                            self._dispatch(action, args, scope, runner)
                     except (StoryWritingAgentsError, OSError, ValueError) as error:
                         self.ui.show(str(error))
         finally:
@@ -836,6 +807,17 @@ def _read_menu_appearance(path: Path, ui: _Terminal) -> MenuTheme:
 def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str | None) -> int:
     terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
     ui = _Terminal(terminal)
+    previous_workspace: Path | None = None
+    settings = AdviceSettings(codex_model)
+
+    def archive_settings(current: MenuTheme) -> MenuTheme:
+        nonlocal settings
+        location = previous_workspace or root
+        menu = _WritingMenu(location, ui, settings, preference=appearance_path(), theme=current)
+        menu._show_live_settings((), 0, allow_auth=workspace_format(location) == 3)
+        settings = menu.settings
+        return menu._theme
+
     with InteractiveInputLifecycle(terminal).session():
         while True:
             version = workspace_format(root)
@@ -844,8 +826,9 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
             if version == 2:
                 result = run_archive_terminal(
                     root, ui, theme=theme,
-                    copy=lambda archive, _: _copy_from_archive(archive, ui, theme),
-                    open_workspace=lambda _archive, _: _choose_workspace(ui),
+                    copy=lambda archive, _: _copy_from_archive(archive, ui, theme, previous_workspace),
+                    open_workspace=lambda _archive, _: previous_workspace or _choose_workspace(ui),
+                    open_settings=archive_settings,
                 )
             else:
                 if version is None:
@@ -864,10 +847,12 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                     if choice != "init" or not _confirm_initialize(root, ui, theme):
                         return 0
                 workspace = require_writing_workspace(root)
+                previous_workspace = workspace.main_root
                 if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
                     raise WorkspaceFormatError("The workspace belongs to a different writing session.")
-                menu = _WritingMenu(workspace.main_root, ui, codex_model, preference=preference, theme=theme)
+                menu = _WritingMenu(workspace.main_root, ui, settings, preference=preference, theme=theme)
                 result = menu.run(selected or workspace.session_id)
+                settings = menu.settings
             if not isinstance(result, Path):
                 return result
             root, selected = result, None

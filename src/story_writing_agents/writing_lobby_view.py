@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
+from textwrap import wrap
 
 from terminal_text_input import editor_display_width
 
@@ -40,6 +41,7 @@ class _Control:
     row: int
     column: int
     width: int
+    key: str | None = None
 
 
 @dataclass(slots=True)
@@ -50,16 +52,17 @@ class _Cell:
 
 
 _INK = {
-    MenuTheme.LIGHT: {"ink": 17, "muted": 60, "line": 146, "accent": 25, "ready": 23,
-                      "warning": 89, "focus": 231, "dim": 244},
-    MenuTheme.DARK: {"ink": 252, "muted": 248, "line": 60, "accent": 81, "ready": 115,
-                     "warning": 222, "focus": 16, "dim": 242},
+    MenuTheme.LIGHT: {"ink": 17, "muted": 60, "accent": 26, "ready": 23, "warning": 89, "focus": 26},
+    MenuTheme.DARK: {"ink": 255, "muted": 249, "accent": 111, "ready": 115, "warning": 222, "focus": 117},
 }
 _SURFACE = {
-    MenuTheme.LIGHT: {"canvas": 254, "side": 255, "paper": 231, "focus": 25,
-                      "dim_canvas": 251, "dim_side": 252, "dim_paper": 253},
-    MenuTheme.DARK: {"canvas": 233, "side": 234, "paper": 235, "focus": 81,
-                     "dim_canvas": 232, "dim_side": 233, "dim_paper": 234},
+    MenuTheme.LIGHT: {"canvas": 231, "side": 255, "paper": 255, "focus": 189},
+    MenuTheme.DARK: {"canvas": 233, "side": 234, "paper": 234, "focus": 24},
+}
+_KEY_ACTIONS = {"key\tf1": "F1", "key\tpage_up": "PgUp", "key\tpage_down": "PgDn"}
+_NAVIGATION = {
+    "key\ttab": 1, "key\tshift_tab": -1, "key\tup": -1, "key\tdown": 1,
+    "key\tleft": -1, "key\tright": 1,
 }
 
 
@@ -68,7 +71,11 @@ def _cells(text: str) -> int:
 
 
 def _workspace_path(root: Path, width: int) -> str:
-    path = sanitize_terminal_text(str(root)).replace("\n", " ")
+    try:
+        path = "~/" + str(root.relative_to(Path.home()))
+    except ValueError:
+        path = str(root)
+    path = sanitize_terminal_text(path).replace("\n", " ")
     if _cells(path) <= width:
         return path
     occupied = _cells("…")
@@ -90,22 +97,6 @@ class _Frame:
         for cell in self._rows[row][first:last]:
             cell.surface = surface
 
-    def dim(self) -> None:
-        self.controls.clear()
-        for row in self._rows:
-            for cell in row:
-                cell.ink = "dim"
-                cell.surface = "dim_" + cell.surface
-
-    def cover(self, top: int, left: int, bottom: int, right: int) -> None:
-        for cells in self._rows[top:bottom]:
-            # Clear either half of a wide background character at the panel edge.
-            if left and cells[left].text == "":
-                cells[left - 1].text = " "
-            if right < self.width and cells[right].text == "":
-                cells[right].text = " "
-            cells[left:right] = [_Cell(surface="paper") for _ in range(left, right)]
-
     def text(self, row: int, column: int, value: str, ink: str = "ink", *, stop: int | None = None) -> None:
         if not 0 <= row < self.height or not 0 <= column < self.width:
             return
@@ -126,30 +117,52 @@ class _Frame:
                 continuation.text = ""
             column += width
 
-    def control(self, row: int, column: int, label: str, action: str, session_id: str | None = None) -> None:
+    def control(
+        self, row: int, column: int, label: str, action: str, session_id: str | None = None, *,
+        key: str | None = None,
+    ) -> None:
         width = _cells(label)
         if not 0 <= row < self.height or column < 1 or column + width > self.width:
             return
-        self.text(row, column, label, "accent")
-        self.fill(row, column, column + width, "paper")
-        self.controls.append(_Control(LobbySelection(action, session_id), row, column, width))
+        self.text(row, column, label)
+        self.controls.append(_Control(LobbySelection(action, session_id), row, column, width, key))
 
-    def right_controls(self, row: int, edge: int, controls: tuple[tuple[str, str], ...]) -> None:
-        column = edge - sum(len(label) for label, _ in controls) - 2 * (len(controls) - 1)
-        for label, action in controls:
-            self.control(row, column, label, action)
-            column += len(label) + 2
+    def button(
+        self, row: int, column: int, label: str, action: str, key: str, *,
+        edge: int | None = None, gap: str = "  ", session_id: str | None = None,
+    ) -> None:
+        suffix = f"{gap}{key} ]"
+        available = (self.width if edge is None else edge) - column - 2 - _cells(suffix)
+        if available < 1:
+            return
+        text, _ = _display_prefix(label, available)
+        self.control(row, column, "[ " + text + suffix, action, session_id, key=key)
 
-    def paint(self, theme: MenuTheme, focus: LobbySelection | None, *, color: bool) -> str:
+    def right_buttons(
+        self, row: int, edge: int, controls: tuple[tuple[str, str, str], ...], *, gap: int = 1,
+    ) -> None:
+        labels = tuple((f"[ {label}  {key} ]", action, key) for label, action, key in controls)
+        column = edge - sum(_cells(label) for label, _, _ in labels) - gap * (len(labels) - 1)
+        for label, action, key in labels:
+            self.control(row, column, label, action, key=key)
+            column += _cells(label) + gap
+
+    def paint(self, theme: MenuTheme, focus: LobbySelection | None, *, color: bool, fill_focus: bool = True) -> str:
         for control in self.controls:
             if control.selection != focus:
                 continue
             row, column = control.row, control.column
+            before = min(2, column)
+            place = next((column - n for n in range(before, 0, -1)
+                          if all(cell.text == " " for cell in self._rows[row][column - n:column])), None)
+            if place is not None:
+                self.text(row, place, ">", "focus")
             if color:
-                for cell in self._rows[row][column:column + control.width]:
-                    cell.ink, cell.surface = "focus", "focus"
-            else:
-                self.text(row, column - 1, ">")
+                first = column if place is None else place
+                for cell in self._rows[row][first:column + control.width]:
+                    cell.ink = "focus"
+                    if fill_focus:
+                        cell.surface = "focus"
             break
         if not color:
             return "\n".join("".join(cell.text for cell in row).rstrip() for row in self._rows)
@@ -165,134 +178,138 @@ class _Frame:
             for row in self._rows
         )
 
-    def click(self, event: str) -> LobbySelection | None:
+    def shortcut(self, event: str) -> LobbySelection | None:
+        key = _KEY_ACTIONS.get(event)
+        return next((control.selection for control in self.controls if key and control.key == key), None)
+
+    def click(self, event: str, pressed: LobbySelection | None) -> tuple[LobbySelection | None, LobbySelection | None]:
         fields = event.split("\t")
-        if len(fields) != 5 or fields[:2] != ["pointer", "0"] or fields[-1] != "M":
-            return None
+        if len(fields) != 5 or fields[:2] != ["pointer", "0"] or fields[-1] not in {"M", "m"}:
+            return None, None
         try:
             column, row = (int(value) - 1 for value in fields[2:4])
         except ValueError:
-            return None
-        return next(
+            return None, None
+        target = next(
             (control.selection for control in self.controls
              if control.row == row and control.column <= column < control.column + control.width),
             None,
         )
+        if fields[-1] == "M":
+            return target, None
+        return None, target if target == pressed else None
 
 
-def _pager(frame: _Frame, row: int, start: int, edge: int, page: int, pages: int, *, compact: bool) -> None:
+def _pager(
+    frame: _Frame, row: int, left: int, edge: int, page: int, pages: int, *, compact: bool,
+) -> None:
     if pages < 2:
         return
-    frame.text(row, start, f"{page + 1} of {pages}", "muted")
-    if compact and frame.width >= 36:
-        hint = "↑↓" if 0 < page < pages - 1 else "↑↓ sessions"
-        frame.text(row, start + 9, hint, "muted")
+    if compact:
+        if page:
+            frame.button(row + 1, left, "Prev", "previous", "PgUp", edge=edge, gap=" ")
+        if page + 1 < pages:
+            frame.button(row, left, "Next", "next", "PgDn", edge=edge, gap=" ")
+        return
+    frame.text(row, left, f"{page + 1} of {pages}", "muted")
     buttons = []
     if page:
-        buttons.append(("[Prev]", "previous"))
+        buttons.append(("Prev", "previous", "PgUp"))
     if page + 1 < pages:
-        buttons.append(("[Next]", "next"))
-    frame.right_controls(row, edge, tuple(buttons))
+        buttons.append(("Next", "next", "PgDn"))
+    frame.right_buttons(row, edge, tuple(buttons))
 
 
 def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, *, compact: bool) -> None:
-    bottom = row + (3 if compact else 5)
-    for y in range(row, bottom):
+    if compact:
+        status = f" · {session.state}"
+        if session.ready:
+            key = "Enter" if _cells(session.identity + status) + 10 <= edge - left else "Ent"
+            name, _ = _display_prefix(session.identity, edge - left - _cells(status) - len(key) - 5)
+            frame.button(row, left, name + status, "open", key, edge=edge, gap=" ", session_id=session.identity)
+        else:
+            name, _ = _display_prefix(session.identity, max(1, edge - left - _cells(status)))
+            frame.text(row, left, name + status, "warning", stop=edge)
+        return
+    for y in range(row, row + 6):
         frame.fill(y, left, edge, "paper")
-    if not compact:
-        inner = edge - left - 2
-        frame.text(row, left, "┌" + "─" * inner + "┐", "line")
-        frame.text(bottom - 1, left, "└" + "─" * inner + "┘", "line")
-        for y in range(row + 1, bottom - 1):
-            frame.text(y, left, "│", "line")
-            frame.text(y, edge - 1, "│", "line")
-    name_row = row if compact else row + 1
-    offset = left + (1 if compact else 2)
-    frame.text(name_row, offset, session.identity, stop=edge - 1)
-    if not compact:
-        frame.text(row + 2, offset, session.details, "muted", stop=edge - 1)
-    status_row = row + (1 if compact else 3)
-    button = "[Open session]"
-    button_x = edge - len(button) - 1
-    frame.text(status_row, offset, session.state, "ready" if session.ready else "warning",
-               stop=button_x - 1 if session.ready else edge - 1)
+    frame.text(row + 1, left + 2, session.identity, stop=edge - 1)
+    button_left = edge - 25
+    frame.text(row + 3, left + 2, session.state, "ready" if session.ready else "warning",
+               stop=button_left - 2 if session.ready else edge - 1)
     if session.ready:
-        frame.control(status_row, button_x, button, "open", session.identity)
+        frame.button(row + 3, button_left, "Open session", "open", "Enter", session_id=session.identity)
 
 
 def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None) -> None:
     width, height = frame.width, frame.height
-    split = (width + 1) * 2 // 5
-    left, edge = split + 4, width - 2
-    frame.fill(0, 0, width, "paper")
-    frame.fill(1, 0, width, "paper")
-    frame.text(0, 2, "Story")
-    frame.text(0, 10, "Workspace lobby", "muted")
-    frame.right_controls(0, width, (("[Help]", "help"), ("[Settings]", "settings"), ("[Workspace]", "workspace")))
+    split = max(31, (width + 1) // 3)
+    left, edge = split + 3, width - 3
+    for row in (0, 1, height - 2, height - 1):
+        frame.fill(row, 0, width, "paper")
+    frame.text(0, 2, "Story  /  Workspace lobby")
+    navigation_row = 0 if width >= 83 else 1
+    frame.right_buttons(navigation_row, width - 1, (("Help", "help", "F1"), ("Settings", "settings", "Enter"),
+                                                     ("Workspace", "workspace", "Enter")))
     if notice:
-        frame.text(1, 2, notice, "warning")
-    frame.text(2, 0, "─" * width, "line")
-    for row in range(3, height - 1):
+        frame.text(navigation_row + 1, 2, notice, "warning")
+    for row in range(2, height - 2):
         frame.fill(row, 0, split, "side")
-        frame.text(row, split, "│", "line")
-    frame.text(5, 3, "LOCAL WORKSPACE", "accent")
-    frame.text(8, 3, root.name or str(root), stop=split - 2)
-    frame.text(12, 3, "─" * (split - 8), "line")
-    frame.text(14, 3, _workspace_path(root, split - 5), "muted", stop=split - 2)
-    frame.text(16, 3, "Story v3 workspace", "muted")
-    frame.control(19, 3, "[Inspect workspace]", "inspect")
-    frame.text(5, left, "Writing sessions")
-    frame.right_controls(5, edge, (("[+ New session]", "new"),))
-    frame.text(7, left, "Open a local session to continue writing.", "muted", stop=edge)
+    frame.text(3, 1, "LOCAL WORKSPACE", "accent")
+    frame.text(6, 2, root.name or str(root), stop=split - 1)
+    frame.text(9, 2, _workspace_path(root, split - 3), "muted", stop=split - 1)
+    frame.text(11, 2, "Story v3 workspace", "muted")
+    frame.button(14, 2, "Inspect workspace", "inspect", "Enter", edge=split - 1)
+    frame.text(4, left, "Writing sessions")
+    frame.right_buttons(4 if edge - left >= 42 else 5, edge + 1, (("+ New session", "new", "Enter"),))
+    frame.text(6, left, "Open a local session to continue writing.", "muted", stop=edge)
     if not sessions:
-        frame.text(11, left, "No writing sessions yet.", "muted", stop=edge)
+        frame.text(10, left + 2, "No writing sessions yet.", "muted", stop=edge)
     for index, session in enumerate(sessions):
-        _card(frame, session, 10 + index * 7, left, edge, compact=False)
-    _pager(frame, height - 7, left, edge, page, pages, compact=False)
-    frame.text(height - 6, left, "─" * (edge - left), "line")
-    frame.control(height - 4, left + 1, "[Browse v2 archive]", "archive")
-    frame.text(height - 2, 0, "─" * width, "line")
-    frame.fill(height - 1, 0, width, "side")
+        _card(frame, session, 9 + index * 8, left, edge, compact=False)
+    _pager(frame, height - 6, left, edge, page, pages, compact=False)
+    frame.button(height - 5, left, "Browse v2 archive", "archive", "Enter", edge=edge)
+    frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Back", "muted")
     frame.text(height - 1, 2, "Local workspaces and sessions", "muted")
-    footer = "Codex is optional for writing"
-    frame.text(height - 1, width - len(footer) - 1, footer, "muted")
+    frame.text(height - 1, max(35, width - 28), "Codex optional", "muted")
 
 
 def _compact(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None) -> None:
     width, height = frame.width, frame.height
-    frame.fill(0, 0, width, "paper")
-    frame.text(0, 1, "Story  /  Workspace lobby")
-    if height < 2:
-        return
-    frame.fill(1, 0, width, "paper")
-    frame.text(1, 1, root.name or str(root), "muted")
+    frame.text(0, 1, "Story / Workspace lobby")
     if height < 12 or width < 31:
         frame.text(2, 1, "Resize window or Esc", "warning")
         return
-
-    frame.text(2, 1 if notice else 0, notice or "─" * width, "warning" if notice else "line")
-    frame.text(3, 1, "Writing sessions")
-    frame.right_controls(3, width - 1, (("[+ New]", "new"),))
+    frame.text(2, 1, root.name or str(root))
+    frame.text(3, 1, _workspace_path(root, width - 2), "muted")
+    if notice:
+        frame.text(4, 1, notice, "warning")
     if sessions:
-        _card(frame, sessions[0], 5, 1, width - 1, compact=True)
+        _card(frame, sessions[0], 5, 3, width - 1, compact=True)
     else:
-        frame.text(5, 2, "No writing sessions yet.", "muted")
-    _pager(frame, height - 4, 2, width - 3, page, pages, compact=True)
-    columns = (2, 16, 29) if width >= 37 else (1, 12, 24)
-    nav = (("[Settings]", "settings"), ("[Workspace]", "workspace"), ("[Help]", "help"))
-    for column, (label, action) in zip(columns, nav, strict=True):
-        frame.control(height - 3, column, label, action)
-    frame.fill(height - 1, 0, width, "side")
-    frame.text(height - 1, 1, "Tab Focus   Enter Open   Esc Back", "muted")
+        frame.text(5, 1, "No writing sessions yet.", "muted")
+    for row, label, action, key in (
+        (6, "+ New session", "new", "Enter"), (7, "Workspace", "workspace", "Enter"),
+        (8, "Settings", "settings", "Enter"), (9, "Help", "help", "F1"),
+    ):
+        frame.button(row, 1, label, action, key)
+    pager_row, pager_column = (8, 22) if width >= 36 else (9, 16)
+    _pager(frame, pager_row, pager_column, width, page, pages, compact=True)
+    keys = " · ".join(key for key, visible in (("PgUp", page > 0), ("PgDn", page + 1 < pages)) if visible)
+    frame.text(height - 1, 1, f"Tab/Arrows · Enter · {keys + ' · ' if keys else ''}Esc", "muted")
+
+
+def _new_frame(size: tuple[int, int]) -> _Frame:
+    columns, rows = size
+    return _Frame(max(0, min(columns - 1, 240)), max(1, min(rows, 100)))
 
 
 def _layout(
     size: tuple[int, int], root: Path, sessions: tuple[LobbySession, ...], first: int, notice: str | None,
 ) -> tuple[_Frame, int, int]:
-    columns, rows = size
-    frame = _Frame(max(0, min(columns - 1, 240)), max(1, min(rows, 100)))
+    frame = _new_frame(size)
     wide = frame.width >= 74 and frame.height >= 23
-    per_page = max(1, (frame.height - 15) // 7) if wide else 1
+    per_page = 1 + (frame.height - 22) // 8 if wide else 1
     pages = max(1, (len(sessions) + per_page - 1) // per_page)
     page = min(max(first, 0) // per_page, pages - 1)
     start = page * per_page
@@ -306,6 +323,12 @@ def _default_focus(selections: list[LobbySelection], *, empty: bool) -> LobbySel
     return next((selection for selection in selections if selection.action == action), None)
 
 
+def _move_focus(selections: list[LobbySelection], focus: LobbySelection | None, event: str) -> LobbySelection:
+    step = _NAVIGATION[event]
+    index = selections.index(focus) if focus in selections else (-1 if step == 1 else 0)
+    return selections[(index + step) % len(selections)]
+
+
 def run_lobby(
     terminal: InteractiveTerminal, *, root: Path, sessions: tuple[LobbySession, ...],
     theme: MenuTheme, notice: str | None = None, first: int = 0,
@@ -316,11 +339,13 @@ def run_lobby(
     def visit(host) -> None:
         nonlocal selected, first
         focus = None
+        pressed = None
         redraw = True
         painted_size = None
         while True:
             size = host.terminal_size()
             if redraw or size != painted_size:
+                pressed = None
                 frame, first, per_page = _layout(size, root, sessions, first, notice)
                 selections = [control.selection for control in frame.controls]
                 if focus not in selections:
@@ -339,13 +364,10 @@ def run_lobby(
                 redraw = True
                 continue
 
-            choice = frame.click(event)
+            pressed, clicked = frame.click(event, pressed)
+            choice = clicked or frame.shortcut(event)
             if event == "key\tenter":
                 choice = focus
-            if choice is None and event in ("key\tup", "key\tdown") and per_page == 1:
-                choice = LobbySelection("previous" if event.endswith("up") else "next")
-            if choice is None and event in ("key\tpage_up", "key\tpage_down"):
-                choice = LobbySelection("previous" if event.endswith("up") else "next")
             if choice is not None:
                 if choice.action not in ("previous", "next"):
                     selected = LobbySelection(choice.action, choice.session_id, first)
@@ -355,17 +377,16 @@ def run_lobby(
                     first, focus, redraw = first + offset, None, True
                 continue
 
-            if selections and event in ("key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
-                                         "key\tleft", "key\tright"):
-                step = -1 if event in ("key\tshift_tab", "key\tup", "key\tleft") else 1
-                index = selections.index(focus) if focus in selections else (-1 if step == 1 else 0)
-                focus, redraw = selections[(index + step) % len(selections)], True
+            if selections and event in _NAVIGATION:
+                focus, redraw = _move_focus(selections, focus, event), True
 
     InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
     return selected
 
 
 def _display_prefix(value: str, limit: int) -> tuple[str, int]:
+    if limit <= 0:
+        return "", 0
     value = sanitize_terminal_text(value).replace("\n", " ")
     length = _cells(value)
     if length <= limit:
@@ -379,77 +400,68 @@ def _display_prefix(value: str, limit: int) -> tuple[str, int]:
     return value, used
 
 
-def _settings_selector(frame: _Frame, row: int, column: int, edge: int, value: str, action: str) -> None:
-    span = edge - column
-    if span < 5:
-        return
-    text, cells = _display_prefix(value, span - 4)
-    frame.control(row, column, "[" + text + " " * (span - cells - 3) + "▾]", action)
-
-
-def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme) -> None:
+def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme, *, key: str) -> None:
     for label, column, option in (("Light", light, MenuTheme.LIGHT), ("Dark", dark, MenuTheme.DARK)):
         marker = "x" if theme is option else " "
-        frame.control(row, column, f"[{marker}] {label}", option.value)
+        frame.control(row, column, f"[{marker}] {label} {key}", option.value, key=key)
+
+
+def _settings_progress(frame: _Frame, row: int, column: int, enabled: bool) -> None:
+    marker = "x" if enabled else " "
+    label = "Keep shell advice progress" if frame.width - column >= 36 else "Shell advice progress"
+    frame.control(row, column, f"[{marker}] {label} Space", "progress", key="Space")
 
 
 def _settings_panel(
     frame: _Frame, settings: LobbySettings, theme: MenuTheme, notice: str | None,
 ) -> None:
-    frame.dim()
-    left = (frame.width + 1 - 52) // 2
-    top = (frame.height - 18) // 2
-    right, bottom = left + 52, top + 18
-    content, edge = left + 3, right - 3
-    frame.cover(top, left, bottom, right)
-    frame.text(top, left, "┌" + "─" * 50 + "┐", "line")
-    frame.text(bottom - 1, left, "└" + "─" * 50 + "┘", "line")
-    for row in range(top + 1, bottom - 1):
-        frame.text(row, left, "│", "line")
-        frame.text(row, right - 1, "│", "line")
-    frame.text(top + 1, content, "Settings")
+    width, height = frame.width, frame.height
+    for row in (0, 1, height - 2, height - 1):
+        frame.fill(row, 0, width, "paper")
+    for row in range(3, height - 3):
+        frame.fill(row, 5, width - 4, "paper")
+    heading = "Appearance dark" if theme is MenuTheme.DARK else "Advice preferences"
+    frame.text(0, 2, f"Story  /  {heading}")
+    frame.text(4, 7, "Settings")
     if notice:
-        frame.text(top + 2, content, notice, "warning", stop=edge)
-    frame.text(top + 3, content, "Advice overrides apply until Story closes.", "muted")
-    frame.text(top + 5, content, "CODEX MODEL", "muted")
-    _settings_selector(frame, top + 6, content, edge, settings.model, "model")
-    frame.text(top + 8, content, "REPLY LANGUAGE", "muted")
-    _settings_selector(frame, top + 9, content, edge, settings.language, "language")
-    frame.text(top + 11, content, "─" * (edge - content), "line")
-    marker = "x" if settings.progress else " "
-    frame.control(top + 12, content, f"Keep shell advice progress     [{marker}]", "progress")
-    frame.text(top + 13, content, "The editor always shows waiting progress.", "muted")
-    frame.text(top + 14, content, "Appearance")
-    _theme_controls(frame, top + 14, right - 23, right - 11, theme)
-    frame.control(top + 16, content, "[Codex sign-in status]", "auth")
-    frame.control(top + 16, edge - 6, "[Done]", "done")
+        frame.text(5, 7, notice, "warning", stop=width - 6)
+    frame.text(6, 7, "Advice overrides apply until Story closes.", "muted")
+    frame.text(7, 7, "CODEX MODEL", "muted")
+    frame.button(8, 7, settings.model, "model", "Enter", edge=width - 6, gap=" ")
+    frame.text(9, 7, "REPLY LANGUAGE", "muted")
+    frame.button(10, 7, settings.language, "language", "Enter", edge=width - 6, gap=" ")
+    _settings_progress(frame, 11, 7, settings.progress)
+    frame.text(12, 7, "The editor always shows progress while it waits for advice.", "muted")
+    frame.text(13, 7, "Appearance")
+    _theme_controls(frame, 13, 19, 36, theme, key="Enter")
+    frame.button(14, 7, "Codex sign-in status", "auth", "Enter", gap=" ")
+    frame.button(14, 39, "Done", "done", "Esc", gap=" ")
+    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter/Ent  Activate   Shortcut shown beside each action", "muted")
+    frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
 
 
 def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, notice: str | None) -> None:
-    frame.cover(0, 0, frame.height, frame.width)
-    frame.controls.clear()
-    frame.text(0, 1, "Settings")
+    frame.text(0, 1, "Story / Settings")
     if frame.height < 12 or frame.width < 34:
         frame.text(2, 1, "Resize window or Esc", "warning")
         return
     frame.text(1, 1, "Advice overrides apply until", "muted")
     frame.text(2, 1, "Story closes.", "muted")
     frame.text(3, 1, "CODEX MODEL", "muted")
-    _settings_selector(frame, 3, 16, frame.width - 1, settings.model, "model")
+    frame.button(3, 16, settings.model, "model", "Ent", edge=frame.width - 1, gap=" ")
     frame.text(4, 1, "REPLY LANGUAGE", "muted")
-    _settings_selector(frame, 4, 16, frame.width - 1, settings.language, "language")
-    marker = "x" if settings.progress else " "
-    frame.control(5, 1, f"Keep shell advice progress  [{marker}]", "progress")
+    frame.button(4, 16, settings.language, "language", "Ent", edge=frame.width - 1, gap=" ")
+    _settings_progress(frame, 5, 1, settings.progress)
     frame.text(6, 1, "The editor always shows progress", "muted")
     frame.text(7, 1, "while it waits for advice.", "muted")
-    frame.text(8, 1, "Appearance")
-    _theme_controls(frame, 8, 14, 26, theme)
-    frame.control(9, 1, "[Codex sign-in status]", "auth")
-    frame.control(9, frame.width - 7, "[Done]", "done")
+    frame.text(8, 1, "Appearance" if frame.width >= 36 else "Theme")
+    light, dark = (12, 24) if frame.width >= 36 else (8, 21)
+    _theme_controls(frame, 8, light, dark, theme, key="Ent")
+    frame.button(9, 1, "Codex sign-in", "auth", "Ent", gap=" ")
+    frame.button(9, frame.width - 12, "Done", "done", "Esc", gap=" ")
     if notice:
         frame.text(10, 1, notice, "warning")
-    frame.fill(frame.height - 1, 0, frame.width, "side")
-    frame.text(frame.height - 1, 1, "Tab Focus   Enter Apply  Esc Back", "muted")
+    frame.text(frame.height - 1, 1, "Tab/Arrows · Ent · Esc", "muted")
 
 
 def run_lobby_settings(
@@ -463,16 +475,16 @@ def run_lobby_settings(
     def visit(host) -> None:
         nonlocal selected
         focused = LobbySelection(focus or theme.value)
+        pressed = None
         painted_size = None
         redraw = True
         while True:
             size = host.terminal_size()
             if redraw or size != painted_size:
-                frame, _, _ = _layout(size, root, sessions, first, None)
+                pressed = None
+                frame = _new_frame(size)
                 color = host.color_enabled()
                 if frame.width >= 74 and frame.height >= 23:
-                    if not color:
-                        frame.text(1, 2, "NO_COLOR · host colors in use", "muted")
                     _settings_panel(frame, settings, theme, notice)
                 else:
                     _settings_compact(frame, settings, theme, notice)
@@ -487,17 +499,95 @@ def run_lobby_settings(
             if host.terminal_size() != painted_size:
                 redraw = True
                 continue
-            choice = frame.click(event)
-            if focused in choices and (event == "key\tenter" or event == "text\t "):
+            pressed, choice = frame.click(event, pressed)
+            if focused in choices and (event == "key\tenter" or (event == "text\t " and focused.action == "progress")):
                 choice = focused
             if choice is not None:
                 selected = choice.action
                 return
-            if choices and event in ("key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
-                                     "key\tleft", "key\tright"):
-                step = -1 if event in ("key\tshift_tab", "key\tup", "key\tleft") else 1
-                index = choices.index(focused) if focused in choices else (-1 if step == 1 else 0)
-                focused, redraw = choices[(index + step) % len(choices)], True
+            if choices and event in _NAVIGATION:
+                focused, redraw = _move_focus(choices, focused, event), True
 
     InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
     return selected
+
+
+def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
+    frame = _new_frame(size)
+    width, height = frame.width, frame.height
+    message = "Save any drafts you want to keep before closing the workspace."
+    wide = width >= 74 and height >= 23
+    frame.text(0, 2 if wide else 1, "Story  /  Quit Story?" if wide else "Quit Story?")
+    if width < 23 or height < 9:
+        frame.text(2, 1, "Resize window or Esc", "warning")
+        return frame
+
+    if not wide:
+        lines = wrap(message, width=width - 4)
+        for row, line in enumerate(lines, 2):
+            frame.text(row, 1, line, "muted")
+        button_row = max(height - 4, 3 + len(lines))
+        frame.button(button_row, 3 if focus.action == "cancel" else 1, "Cancel", "cancel", "Esc", gap=" ")
+        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit", "Enter", gap=" ")
+        return frame
+
+    panel_width, panel_height = min(90, width - 9), min(24, height - 6)
+    panel_left, panel_top = (width + 1 - panel_width) // 2, (height - panel_height) // 2
+    for row in (0, 1, height - 2, height - 1):
+        frame.fill(row, 0, width, "paper")
+    for row in range(panel_top, panel_top + panel_height):
+        frame.fill(row, panel_left, panel_left + panel_width, "paper")
+    left = panel_left + 2
+    frame.text(panel_top + 1, left, "Quit Story?")
+    for row, line in enumerate(wrap(message, width=panel_width - 4), panel_top + 4):
+        frame.text(row, left, line, "muted")
+    button_row = panel_top + panel_height - 10
+    frame.button(button_row, left + 2, "Cancel", "cancel", "Esc", gap=" ")
+    frame.button(button_row, left + 17, "Quit Story", "quit", "Enter", gap=" ")
+    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter/Ent  Activate   Shortcut shown beside each action", "muted")
+    frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
+    return frame
+
+
+def confirm_story_quit(terminal: InteractiveTerminal, *, theme: MenuTheme) -> bool:
+    """Ask whether to close Story without changing a saved document."""
+    confirmed = False
+
+    def visit(host) -> None:
+        nonlocal confirmed
+        focus = LobbySelection("cancel")
+        pressed = None
+        painted_size = None
+        while True:
+            size = host.terminal_size()
+            if size != painted_size:
+                frame = _quit_frame(size, focus)
+                choices = [control.selection for control in frame.controls]
+                pressed = None
+                host.present(frame.paint(theme, focus, color=host.color_enabled(), fill_focus=False))
+                painted_size = size
+            event = host.read_event()
+            if event in (None, "key\teof", "key\tescape"):
+                return
+            if event == "key\tinterrupt":
+                raise KeyboardInterrupt
+            if host.terminal_size() != painted_size:
+                pressed = None
+                painted_size = None
+                continue
+            if event == "idle":
+                continue
+            if event.startswith("pointer\t"):
+                pressed, choice = frame.click(event, pressed)
+            else:
+                pressed = None
+                choice = focus if event == "key\tenter" and focus in choices else None
+            if choice is not None:
+                confirmed = choice.action == "quit"
+                return
+            if choices and event in _NAVIGATION:
+                focus = _move_focus(choices, focus, event)
+                painted_size = None
+
+    InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
+    return confirmed

@@ -32,7 +32,7 @@ def open_selected_commit(
             item.path: ("Added" if item.before_sha256 is None else "Deleted" if item.after_sha256 is None else "Modified")
             for item in candidates
         }
-        paths = view.select(groups, states=states)
+        paths = view.select(groups, states=states, show_shortcuts=True)
         if not paths:
             return None
         message = InteractivePromptInput(terminal).read_prompt(Prompt("Commit message"))
@@ -45,12 +45,16 @@ def open_selected_commit(
     except (SessionArtifactBindingError, ManualDocumentConflict):
         output.write_component(Notice("Commit requires a ready worktree and an unstaged index."))
         return None
-    if not view.confirm("Commit preview", _preview_text(preview), "Commit", "c", diff=preview.diff):
+    if not view.confirm(
+        "Commit preview", _preview_text(preview), "Commit", "c", diff=preview.diff, show_shortcuts=True,
+    ):
         return None
     result = host.confirm(preview.preview_id)
     if result.status is CommandStatus.AWAITING_DECISION:
         assert result.pending_id is not None
-        proceed = view.confirm("Commit warnings", _warning_text(result.warnings), "Ignore once", "i")
+        proceed = view.confirm(
+            "Commit warnings", _warning_text(result.warnings), "Ignore once", "i", show_shortcuts=True,
+        )
         result = host.decide(CommandDecision(
             result.pending_id, DecisionChoice.IGNORE if proceed else DecisionChoice.CANCEL,
         ))

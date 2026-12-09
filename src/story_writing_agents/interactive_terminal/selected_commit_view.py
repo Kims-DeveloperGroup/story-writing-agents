@@ -24,6 +24,7 @@ class SelectedCommitView:
 
     def select(
         self, groups: tuple[tuple[str, ...], ...], *, states: Mapping[str, str] | None = None,
+        show_shortcuts: bool = False,
     ) -> tuple[str, ...]:
         selected: set[int] = set()
         focus = 0
@@ -32,14 +33,15 @@ class SelectedCommitView:
 
         def open_picker(view: ExternalViewerHost) -> None:
             nonlocal accepted, focus
+            pressed: str | None = None
             while True:
                 width, rows = view.terminal_size()
                 actions = (
-                    ("Previous", "key\tup"),
-                    ("Unmark" if focus in selected else "Mark", "text\t "),
-                    ("Next", "key\tdown"),
-                    ("Continue", "key\tenter" if selected else None),
-                    ("Cancel", "key\tescape"),
+                    ("Previous ↑" if show_shortcuts else "Previous", "key\tup"),
+                    (("Unmark" if focus in selected else "Mark") + (" Space" if show_shortcuts else ""), "text\t "),
+                    ("Next ↓" if show_shortcuts else "Next", "key\tdown"),
+                    ("Continue ↵" if show_shortcuts and selected else "Continue", "key\tenter" if selected else None),
+                    ("Cancel Esc" if show_shortcuts else "Cancel", "key\tescape"),
                 )
                 buttons, hits = _buttons(actions, width - 1)
                 wide = width >= 80 and rows >= 24
@@ -47,7 +49,9 @@ class SelectedCommitView:
                          "Commit message · entered after file selection", "",
                          _state_column("  SAVED CHANGES", "STATE")) if wide else ("Select saved files",)
                 available = 12 if wide else rows - len(title) - 2 - len(buttons)
-                visible, path_hits = _file_rows(groups, states, selected, focus, width, available, wide=wide)
+                visible, path_hits = _file_rows(
+                    groups, states, selected, focus, width, available, wide=wide, show_shortcuts=show_shortcuts,
+                )
                 readable = bool(visible) and width >= _MIN_COLUMNS and rows >= _MIN_ROWS
                 if not groups:
                     frame = ("Select saved files", "No saved changes.", "Esc return")
@@ -71,14 +75,25 @@ class SelectedCommitView:
                 if event in _CANCEL or not groups:
                     return
                 if view.terminal_size() != (width, rows):
+                    pressed = None
                     continue
-                if readable:
-                    clicked = _button_event(event, path_hits, len(title))
-                    if clicked is not None and clicked.startswith("group:"):
-                        focus = int(clicked.removeprefix("group:"))
+                if readable and event.startswith("pointer\t"):
+                    release = show_shortcuts and event.endswith("\tm")
+                    clicked = _button_event(event, path_hits, len(title), release=release)
+                    if clicked == event:
+                        clicked = _button_event(event, hits, button_start, release=release)
+                    if show_shortcuts:
+                        if not release:
+                            pressed = clicked if event.endswith("\tM") and clicked != event else None
+                            continue
+                        if clicked != pressed:
+                            pressed = None
+                            continue
+                    event = clicked
+                    if event is not None and event.startswith("group:"):
+                        focus = int(event.removeprefix("group:"))
                         event = "text\t "
-                    else:
-                        event = _button_event(event, hits, button_start)
+                pressed = None
                 if event in _CANCEL:
                     return
                 if event == "key\tup":
@@ -98,14 +113,16 @@ class SelectedCommitView:
 
     def confirm(
         self, title: str, text: str, choice: str, shortcut: str, *, diff: str | None = None,
+        show_shortcuts: bool = False, back_label: str = "Cancel",
     ) -> bool:
         accepted = False
         controls = (
-            ("Previous", "key\tpage_up"),
-            ("Next", "key\tpage_down"),
-            ("Cancel", "key\tescape"),
+            ("Previous PgUp" if show_shortcuts else "Previous", "key\tpage_up"),
+            ("Next PgDn" if show_shortcuts else "Next", "key\tpage_down"),
+            (f"{back_label} Esc" if show_shortcuts else back_label, "key\tescape"),
         )
-        confirm_action = (choice, f"text\t{shortcut}")
+        key = "key\tf9" if shortcut == "F9" else f"text\t{shortcut}"
+        confirm_action = (f"{choice} {shortcut.upper()}" if show_shortcuts else choice, key)
 
         def open_reader(view: ExternalViewerHost) -> None:
             nonlocal accepted
@@ -114,12 +131,14 @@ class SelectedCommitView:
             content: tuple[str, ...] = ()
             roles: tuple[SemanticRole, ...] = ()
             focus: str | None = None
+            pressed: str | None = None
             window = 1
             while True:
                 width, rows = view.terminal_size()
                 supported = width >= _MIN_COLUMNS and rows >= _MIN_ROWS
                 if geometry != (width, rows):
                     geometry, offset, focus = (width, rows), 0, None
+                    pressed = None
                     content, roles = _reader_content(text, diff, width - 1) if supported else ((), ())
                     all_buttons, _ = _buttons((*controls, confirm_action), width - 1, focus="key\tescape")
                     window = max(1, rows - 4 - len(all_buttons))
@@ -146,7 +165,18 @@ class SelectedCommitView:
                 if event in _CANCEL:
                     return
                 if not supported or view.terminal_size() != geometry:
+                    pressed = None
                     continue
+                if show_shortcuts and event.startswith("pointer\t"):
+                    if event.endswith("\tM"):
+                        pressed = _button_event(event, hits, button_start)
+                        continue
+                    released = _button_event(event, hits, button_start, release=True)
+                    if pressed is None or pressed != released:
+                        pressed = None
+                        continue
+                    event = released
+                pressed = None
                 if event in {"key\ttab", "key\tshift_tab"}:
                     destinations = tuple(action for _, action in visible_actions if action is not None)
                     current = destinations.index(focus or "key\tescape")
@@ -194,7 +224,7 @@ def _state_column(label: str, state: str) -> str:
 
 def _file_rows(
     groups: tuple[tuple[str, ...], ...], states: Mapping[str, str], selected: set[int], focus: int,
-    width: int, available: int, *, wide: bool,
+    width: int, available: int, *, wide: bool, show_shortcuts: bool = False,
 ) -> tuple[tuple[str, ...], tuple[tuple[int, int, int, str], ...]]:
     if not groups or width < _MIN_COLUMNS or available < 1:
         return (), ()
@@ -204,10 +234,11 @@ def _file_rows(
         checked = "[x]" if index in selected else "[ ]"
         lines = []
         for path in group:
-            first, *rest = _lines(path, 58 if wide else width - 8)
-            label = f" {marker} {checked} {first}"
+            prefix = f" {marker} {checked} " + ("Space " if show_shortcuts else "")
+            first, *rest = _lines(path, (65 if wide else width - 1) - len(prefix))
+            label = prefix + first
             lines.append(_state_column(label, states.get(path, "")) if wide else label)
-            lines.extend(f"       {line}" for line in rest)
+            lines.extend(f"{' ' * len(prefix)}{line}" for line in rest)
         rendered.append(lines)
     remaining = available - len(rendered[focus])
     if remaining < 0:
@@ -266,12 +297,12 @@ def _buttons(
 
 
 def _button_event(
-    event: str | None, hits: tuple[tuple[int, int, int, str], ...], preceding_rows: int,
+    event: str | None, hits: tuple[tuple[int, int, int, str], ...], preceding_rows: int, *, release: bool = False,
 ) -> str | None:
     if event is None or not event.startswith("pointer\t"):
         return event
     parts = event.split("\t")
-    if len(parts) != 5 or parts[1] != "0" or parts[4] != "M":
+    if len(parts) != 5 or parts[1] != "0" or parts[4] != ("m" if release else "M"):
         return event
     try:
         column, row = int(parts[2]), int(parts[3]) - preceding_rows
