@@ -176,7 +176,7 @@
 }
 .archive-range-control { width: min(100%, 250px); }
 .archive-range-controls > button:last-child { width: 173px; padding-inline: 8px; white-space: nowrap; }
-.archive-event-list { gap: 14px; margin-top: 40px; }
+.archive-event-list { gap: 14px; margin-top: 42px; }
 @media (min-width: 1180px) {
   .archive-range-controls { margin-right: -1px; }
 }
