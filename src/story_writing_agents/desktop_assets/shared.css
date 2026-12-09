@@ -81,6 +81,7 @@
   background: var(--paper);
   color: var(--ink);
 }
+.shared-field input::placeholder { color: var(--ink); opacity: 1; }
 .shared-field .eyebrow { color: var(--subtle); }
 #shared-dialog[data-view="help"] {
   --dialog-width: 615px;
