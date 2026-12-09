@@ -84,7 +84,9 @@ selector and gives access to manuscript, advice, and local Commit actions.
 | F10 | Open the file menu |
 
 Review can target an inclusive range of saved lines. Advice separates cited evidence
-from all sources read. Source and Preview show the Markdown and rendered draft.
+from all sources read. **Source** opens the raw Markdown. **Edit source** opens the
+same draft with line numbers and Markdown syntax visible. **Source** returns to
+the writing view. **Preview** shows the rendered draft.
 Focus opens a writing view with fewer controls. A new manuscript remains a draft
 until you save it. Commit shows the exact saved paths, diff, and message. Page to the
 end of the preview before confirming. A workflow warning requires a separate **Ignore

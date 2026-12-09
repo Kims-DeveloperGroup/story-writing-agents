@@ -245,6 +245,7 @@ class WritingEditor:
         self._new_manuscripts: set[str] = set()
         self._dirty_paths: set[str] = set()
         self._focused = False
+        self._editing_source = False
         self._advice_open = True
         self._edit_histories: WeakKeyDictionary[TextInput, _EditHistory] = WeakKeyDictionary()
         self._pending_edit: tuple[TextInput, _EditHistory, _EditSnapshot] | None = None
@@ -340,6 +341,8 @@ class WritingEditor:
     def _receive(self, event: EditorEvent, reply: EditorReply) -> None:
         self._remember_draft()
         self._state.receive(event, reply)
+        if isinstance(event, self._api.ChangeMode) and reply.document is not None:
+            self._editing_source = False
         self._remember_draft()
 
     def _run_themed(self, terminal: EditorTerminal) -> None:
@@ -358,7 +361,7 @@ class WritingEditor:
         self._load_initial(view)
         while True:
             action = view.edit(
-                self._run_themed, state=self._state, focused=self._focused,
+                self._run_themed, state=self._state, focused=self._focused, editing_source=self._editing_source,
                 advice_open=self._advice_open, manuscripts=self._workspace.manuscripts(),
                 observe_edit=self._observe_edit,
             )
@@ -431,8 +434,13 @@ class WritingEditor:
                 self._choose_document(view)
             case EditorAction.FOCUS:
                 self._focused = not self._focused
+                if self._focused:
+                    self._editing_source = False
             case EditorAction.SOURCE:
-                view.page("Markdown source", self._state.text, confirm="Edit source")
+                if self._editing_source:
+                    self._editing_source = False
+                else:
+                    self._editing_source = view.page("Markdown source", self._state.text, confirm="Edit source")
             case EditorAction.PREVIEW:
                 text = "\n".join(line.text for line in project_markdown(self._state.text))
                 view.page(f"Markdown preview · {self._state.document.path}", text)

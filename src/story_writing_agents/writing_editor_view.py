@@ -225,12 +225,14 @@ class _EditorChrome:
         focused: bool, can_commit: bool, advice_open: bool, manuscripts: tuple[str, ...],
         navigation: bool, workspace: str, session: str,
         observe_edit: Callable[[str | None], None] | None = None,
+        editing_source: bool = False,
     ) -> None:
         self._host = host
         self._theme = theme
         self._state = state
         self._advice = state.advice
         self._focused = focused
+        self._editing_source = editing_source
         self._can_commit = can_commit
         self._advice_open = advice_open
         self._manuscripts = manuscripts
@@ -321,7 +323,11 @@ class _EditorChrome:
         saved = "Modified" if state.dirty else "Saved" if state.revision else "Draft"
         name = sanitize_terminal_text(state.document.title or state.document.path).replace("\n", " ")
         original = frame.split("\n")
-        title = f"Story / {self._workspace if layout.wide and self._workspace else name}   {saved}"
+        format_name = "Markdown source" if self._editing_source else "Markdown"
+        title_name = self._workspace if layout.wide and self._workspace else name
+        if self._editing_source and not layout.wide:
+            title_name = format_name
+        title = f"Story / {title_name}   {saved}"
         if layout.wide and self._navigation:
             put(0, 2, _clip(f"Story  /  {self._workspace or name}", max(1, width - 55)))
             toolbar = (EditorAction.HELP, EditorAction.SETTINGS, EditorAction.WORKSPACE)
@@ -401,10 +407,12 @@ class _EditorChrome:
         shifted = None
         if height >= 5:
             for index, line in enumerate(original[1:1 + max(1, layout.last - layout.first)]):
-                prefix = _LINE_GUTTER.match(line)
-                removed = prefix.end() if prefix is not None else 0
-                if line[removed:].startswith("# "):
-                    removed += 2
+                removed = 0
+                if not self._editing_source:
+                    prefix = _LINE_GUTTER.match(line)
+                    removed = prefix.end() if prefix is not None else 0
+                    if line[removed:].startswith("# "):
+                        removed += 2
                 column = center
                 candidate = line[removed:]
                 if cursor is not None and cursor[0] == index + 1 and column < edge:
@@ -416,7 +424,7 @@ class _EditorChrome:
         if height >= 3:
             if layout.wide:
                 put(height - 2, 2, _clip("Shift+Tab Controls · Ctrl+Q Close editor · Ent = Enter", width - 2))
-                status = f"{name}  ·  {saved}  ·  UTF-8  ·  Markdown"
+                status = f"{name}  ·  {saved}  ·  UTF-8  ·  {format_name}"
             else:
                 status = "Ctrl+Q  Close editor"
             put(height - 1, 1, _clip(status, width - 1))
@@ -583,6 +591,7 @@ class WritingEditorView:
         self, run: Callable[[EditorTerminal], None], *, state: EditorSession, focused: bool,
         advice_open: bool = True, manuscripts: tuple[str, ...] = (),
         observe_edit: Callable[[str | None], None] | None = None,
+        editing_source: bool = False,
     ) -> EditorAction | DocumentSelection | None:
         action = None
 
@@ -591,7 +600,8 @@ class WritingEditorView:
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused, can_commit=self._can_commit,
                 advice_open=advice_open, manuscripts=manuscripts, navigation=self._navigation,
-                workspace=self._workspace, session=self._session, observe_edit=observe_edit,
+                workspace=self._workspace, session=self._session,
+                observe_edit=observe_edit, editing_source=editing_source,
             )
             try:
                 run(chrome)
