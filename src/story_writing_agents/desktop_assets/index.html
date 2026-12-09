@@ -7,8 +7,12 @@
   <title>Story</title>
   <link rel="stylesheet" href="story.css">
   <link rel="stylesheet" href="editor.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="archive.css">
   <script src="editor-flows.js" defer></script>
   <script src="editor.js" defer></script>
+  <script src="workspace-flows.js" defer></script>
+  <script src="archive-flows.js" defer></script>
   <script src="story.js" defer></script>
 </head>
 <body>
@@ -26,7 +30,7 @@
       <h2 id="workspace-name"></h2>
       <div class="workspace-details">
         <div class="path" id="workspace-path"></div>
-        <p>Story v3 workspace</p>
+        <p id="workspace-format">Story v3 workspace</p>
         <button id="inspect">Inspect workspace</button>
       </div>
     </aside>
@@ -43,6 +47,15 @@
     </section>
   </main>
   <footer id="lobby-footer"><span>Local workspaces and sessions</span><span>Codex is optional for writing</span></footer>
+  <main id="workspace-closed" hidden>
+    <section aria-labelledby="closed-title">
+      <p class="eyebrow">Workspace closed</p>
+      <h2 id="closed-title">Story is closed</h2>
+      <p>Reopen a workspace to start writing.</p>
+      <button class="primary" id="reopen-workspace">Open workspace</button>
+    </section>
+  </main>
+  <main id="archive-view" hidden></main>
   <main id="writing-editor" hidden>
     <aside class="document-rail" aria-label="Documents">
       <div class="document-nav">
@@ -145,6 +158,13 @@
   </dialog>
   <p id="app-notice" class="app-notice" role="alert" hidden></p>
 
+  <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
+    <h2 id="workspace-dialog-title"></h2>
+    <p id="workspace-dialog-description"></p>
+    <div id="workspace-dialog-fields"></div>
+    <p class="workspace-dialog-error" id="workspace-dialog-error" role="alert" hidden></p>
+    <div class="workspace-dialog-actions" id="workspace-dialog-actions"></div>
+  </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <h2 id="settings-title">Settings</h2>
     <p class="settings-intro">Advice overrides apply until Story closes.</p>

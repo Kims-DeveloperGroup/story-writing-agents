@@ -12,13 +12,13 @@ from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 from .errors import StoryWritingAgentsError
-from .git.session_contracts import GitSessionResourceState
 from .interactive_terminal import MenuTheme
 from .workspace.schema import validate_workspace_identifier
-from .workspace.writing_workspace import require_writing_workspace
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_settings import AdviceSettings, codex_auth_lines
+from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
 from .writing_desktop_editor import EDITOR_ACTION_FIELDS, PREVIEW_ACTION, DesktopEditor
+from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
 from .writing_session import WritingSession
 
 _HOST = Path("/usr/bin/osascript")
@@ -43,6 +43,12 @@ _ACTION_FIELDS = {
     "language": {"value"},
     "progress": {"value"},
     "auth": set(),
+    "workspace-probe": {"path"},
+    "workspace-open": {"path"},
+    "workspace-initialize": {"path"},
+    "workspace-inspect": set(),
+    "workspace-commit-status": {"session"},
+    **ARCHIVE_ACTION_FIELDS,
     **EDITOR_ACTION_FIELDS,
 }
 
@@ -53,14 +59,12 @@ class DesktopUnavailableError(RuntimeError):
 
 class _DesktopLobby:
     def __init__(self, root: Path, codex_model: str | None) -> None:
-        self.root = root
-        self._workspace_error = None
-        try:
-            self.root = require_writing_workspace(root).main_root
-        except (StoryWritingAgentsError, OSError, ValueError) as error:
-            self._workspace_error = str(error)
+        self._locations = DesktopLocations(root)
         self._session: WritingSession | None = None
         self._editor: DesktopEditor | None = None
+        self._archive: DesktopArchive | None = None
+        self._last_sessions: list[dict[str, object]] = []
+        self._startup_notice: str | None = None
         self._advice = AdviceSettings(codex_model)
         self._progress = True
         self._appearance = appearance_path()
@@ -69,26 +73,100 @@ class _DesktopLobby:
         self._appearance_notice = (
             "The saved appearance could not be read. Using Light." if stored is None else None
         )
+        location = self._locations.active
+        if location.kind in ("writing", "archive"):
+            try:
+                self._switch_workspace(location)
+            except (StoryWritingAgentsError, OSError, ValueError) as error:
+                self._startup_notice = str(error)
+
+    @property
+    def root(self) -> Path:
+        location = self._locations.active
+        return location.main_root or location.path
 
     def close(self) -> None:
         editor, self._editor = self._editor, None
         session, self._session = self._session, None
-        _close_attachment(editor, session)
+        try:
+            _close_attachment(editor, session)
+        finally:
+            if self._archive is not None:
+                self._archive.cancel()
 
     def _open(self, name: str, *, create: bool) -> None:
         name = validate_workspace_identifier(name)
-        if create and any(item.identity.session_id == name for item in WritingSession.list(self.root).sessions):
+        root = self._locations.active.writing_root()
+        if create and any(item.identity.session_id == name for item in WritingSession.list(root).sessions):
             raise ValueError(f"Writing session {name} already exists. Open it from the lobby.")
+        replacement = self._make_session(root, name, create=create)
+        new_editor = _prepare_editor(replacement)
+        previous_session, self._session = self._session, replacement
+        previous_editor, self._editor = self._editor, new_editor
+        self._startup_notice = None
+        _close_attachment(previous_editor, previous_session)
+
+    def _make_session(self, root: Path, name: str, *, create: bool = False) -> WritingSession:
         owner = WritingSession.create if create else WritingSession
-        replacement = owner(
-            self.root, name,
+        return owner(
+            root, name,
             profiles=self._advice.profiles(),
             codex_model_override=self._advice.model_override,
             language_by_agent=self._advice.languages(),
         )
-        previous_session, self._session = self._session, replacement
-        previous_editor, self._editor = self._editor, DesktopEditor(replacement)
-        _close_attachment(previous_editor, previous_session)
+
+    def _switch_workspace(self, location: DesktopLocation) -> None:
+        session: WritingSession | None = None
+        editor: DesktopEditor | None = None
+        archive: DesktopArchive | None = None
+        if location.kind == "writing":
+            location.writing_root()
+            if location.session is not None:
+                session = self._make_session(location.path, location.session)
+                editor = _prepare_editor(session)
+        elif location.kind == "archive":
+            archive = DesktopArchive(location, self._make_session)
+        else:
+            raise ValueError(location.error or "Choose an initialized writing workspace or v2 archive.")
+
+        # Publish only after the complete new attachment is available.
+        previous_editor, self._editor = self._editor, editor
+        previous_session, self._session = self._session, session
+        previous_archive, self._archive = self._archive, archive
+        self._locations.activate(location)
+        self._last_sessions = []
+        self._startup_notice = None
+        try:
+            _close_attachment(previous_editor, previous_session)
+        finally:
+            if previous_archive is not None:
+                previous_archive.cancel()
+
+    def _inspect_workspace(self) -> dict[str, object]:
+        location = self._locations.active
+        sessions = manuscripts = 0
+        if location.kind == "writing":
+            sessions = len(session_rows(location))
+            if self._session is not None:
+                manuscripts = len(self._session.manuscripts())
+        elif self._archive is not None:
+            archive = self._archive.dispatch("archive-list", {})["sessions"]
+            sources = self._archive.dispatch("archive-copy-sources", {})["paths"]
+            assert isinstance(archive, list) and isinstance(sources, tuple)
+            sessions, manuscripts = len(archive), len(sources)
+        return {**location.describe(), "sessions": sessions, "manuscripts": manuscripts,
+                "session": location.session if self._session is None else self._session.session_id}
+
+    def _commit_status(self, name: str) -> dict[str, object]:
+        name = validate_workspace_identifier(name)
+        result = WritingSession.inspect_commit(self._locations.active.writing_root(), name)
+        return {
+            "session": name,
+            "state": "no_pending_commit" if result is None else result.state.value,
+            "commit": None if result is None else result.commit_id,
+            "preview_id": None if result is None else result.preview_id,
+            "settlement_required": result is not None and result.settlement_required,
+        }
 
     def _set_advice(self, action: str, value: str) -> None:
         updated = self._advice.update([action, value])
@@ -99,13 +177,32 @@ class _DesktopLobby:
         self._advice = updated
 
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object] | None:
+        if action in ARCHIVE_ACTION_FIELDS:
+            if self._archive is None:
+                raise ValueError("Open a read-only v2 archive first.")
+            return self._archive.dispatch(action, data)
         if action in EDITOR_ACTION_FIELDS:
             if self._editor is None:
                 raise ValueError("Open a writing session before using the editor.")
             return self._editor.dispatch(action, data)
-        if self._workspace_error is not None and action in ("create-session", "open-session", "auth"):
-            raise ValueError(self._workspace_error)
+        location = self._locations.active
+        if location.kind != "writing" and action in ("create-session", "open-session", "auth", "workspace-commit-status"):
+            raise ValueError(location.error or "Open a writing workspace first.")
         match action:
+            case "workspace-probe":
+                return self._locations.probe(data["path"]).describe()
+            case "workspace-open" | "workspace-initialize":
+                if (action == "workspace-initialize" and self._archive is not None
+                        and desktop_path(data["path"]).is_relative_to(self.root)):
+                    raise ValueError("Choose a new workspace outside the read-only archive.")
+                location = (self._locations.probe(data["path"]) if action == "workspace-open"
+                            else self._locations.initialize(data["path"]))
+                self._switch_workspace(location)
+                return location.describe()
+            case "workspace-inspect":
+                return self._inspect_workspace()
+            case "workspace-commit-status":
+                return self._commit_status(_short_text(data["session"]))
             case "create-session" | "open-session":
                 self._open(_short_text(data["name"]), create=action == "create-session")
             case "back":
@@ -129,14 +226,13 @@ class _DesktopLobby:
         sessions, manuscripts = [], []
         model = self._advice.model_override or self._advice.launch_model or "default"
         language = self._advice.language_override or "default"
-        notice = error or self._workspace_error or self._appearance_notice
-        if self._workspace_error is None:
+        location = self._locations.active
+        notice = error or self._startup_notice or location.error or self._appearance_notice
+        if location.kind == "writing":
+            sessions = [{**row, "state": "unavailable", "ready": False} for row in self._last_sessions]
             try:
-                sessions = [
-                    {"name": entry.identity.session_id, "state": entry.state.value,
-                     "ready": entry.state is GitSessionResourceState.READY}
-                    for entry in WritingSession.list(self.root).sessions
-                ]
+                sessions = session_rows(location)
+                self._last_sessions = sessions
                 if self._session is not None:
                     manuscripts = list(self._session.manuscripts())
                 if self._advice.model_override is None or self._advice.language_override is None:
@@ -148,7 +244,7 @@ class _DesktopLobby:
             except (StoryWritingAgentsError, OSError, ValueError) as problem:
                 notice = notice or str(problem)
         return {
-            "workspace": {"name": self.root.name or str(self.root), "path": str(self.root)},
+            "workspace": self._locations.state(),
             "sessions": sessions,
             "session": None if self._session is None else self._session.session_id,
             "manuscripts": manuscripts,
@@ -185,6 +281,14 @@ class _DesktopLobby:
         if error is not None:
             response["error"] = error
         return response
+
+
+def _prepare_editor(session: WritingSession) -> DesktopEditor:
+    try:
+        return DesktopEditor(session)
+    except BaseException:
+        session.close()
+        raise
 
 
 def _close_attachment(editor: DesktopEditor | None, session: WritingSession | None) -> None:

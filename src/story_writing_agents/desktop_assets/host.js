@@ -22,6 +22,7 @@ let responseParts = [];
 let queuedBytes = 0;
 let active = null;
 let closeToken = null;
+let nativePanel = null;
 const queued = [];
 
 function writeJSON(value) {
@@ -40,12 +41,84 @@ function writeNextRequest() {
     output.writeData(active.packet);
 }
 
-function rejectRequest(id, detail) {
-    const message = JSON.stringify(JSON.stringify({id, ok: false, error: detail}));
+function writeNativeReply(reply) {
+    const message = JSON.stringify(JSON.stringify(reply));
     web.evaluateJavaScriptCompletionHandler(
         "window.storyReceive(JSON.parse(" + message + ")); void 0;",
         function (_result, _error) {},
     );
+}
+
+function rejectRequest(id, detail) {
+    writeNativeReply({id, ok: false, error: detail});
+}
+
+function choosePath(id, action, data) {
+    if (!data || Object.keys(data).length !== 1 || (data.path !== null &&
+        (typeof data.path !== "string" || !data.path.startsWith("/") || data.path.length > 4096 || data.path.includes("\0")))) {
+        rejectRequest(id, "Choose an absolute path for the native file picker.");
+        return;
+    }
+    if (nativePanel !== null) {
+        rejectRequest(id, "Complete the open file picker first.");
+        return;
+    }
+    const folder = action === "choose-folder";
+    const newFolder = action === "choose-new-folder";
+    try {
+        const panel = folder ? $.NSOpenPanel.openPanel : $.NSSavePanel.savePanel;
+        panel.canCreateDirectories = false;
+        if (folder) {
+            panel.canChooseDirectories = true;
+            panel.canChooseFiles = false;
+            panel.allowsMultipleSelection = false;
+            panel.resolvesAliases = false;
+        } else {
+            panel.nameFieldStringValue = $(newFolder ? "New Story workspace" : "story-archive.json");
+            panel.extensionHidden = false;
+            if (newFolder) {
+                panel.title = $("Choose a new workspace folder");
+                panel.prompt = $("Choose Folder");
+                panel.nameFieldLabel = $("Folder name:");
+            }
+        }
+        if (data.path !== null) {
+            const directory = Ref();
+            if ($.NSFileManager.defaultManager.fileExistsAtPathIsDirectory($(data.path), directory) && directory[0]) {
+                panel.directoryURL = $.NSURL.fileURLWithPathIsDirectory($(data.path), true);
+            } else if (!folder) {
+                const target = $.NSURL.fileURLWithPath($(data.path));
+                panel.directoryURL = target.URLByDeletingLastPathComponent;
+                panel.nameFieldStringValue = target.lastPathComponent;
+            }
+        }
+        nativePanel = panel;
+        panel.beginSheetModalForWindowCompletionHandler(window, function (response) {
+            nativePanel = null;
+            if (response === $.NSModalResponseCancel) {
+                writeNativeReply({id, ok: true, result: {path: null}});
+                return;
+            }
+            const url = panel.URL;
+            if (response !== $.NSModalResponseOK || !url || url.isNil() || !url.isFileURL) {
+                rejectRequest(id, "The native file picker did not return a local path.");
+                return;
+            }
+            const path = ObjC.unwrap(url.path);
+            if (!folder) {
+                const entry = $.NSFileManager.defaultManager.attributesOfItemAtPathError($(path), null);
+                if (entry && !entry.isNil()) {
+                    rejectRequest(id, newFolder ? "Choose a folder name that does not exist yet." :
+                        "The archive destination already exists. Choose a new file.");
+                    return;
+                }
+            }
+            writeNativeReply({id, ok: true, result: {path}});
+        });
+    } catch (_error) {
+        nativePanel = null;
+        rejectRequest(id, "The native file picker is unavailable.");
+    }
 }
 
 function requestWindowClose() {
@@ -88,8 +161,26 @@ function emitRequest(message) {
     if (!location || location.isNil() || ObjC.unwrap(location.absoluteString) !== sourceURL) return;
     const value = ObjC.deepUnwrap(message.body);
     if (!value || !validRequestID(value.id)) return;
+    if (Object.keys(value).length !== 3 || typeof value.action !== "string" ||
+        !value.data || typeof value.data !== "object" || Array.isArray(value.data)) {
+        rejectRequest(value.id, "Unknown desktop action or invalid fields.");
+        return;
+    }
     if (value.action === "window-close-decision") {
         resolveWindowClose(value.id, value.data);
+        return;
+    }
+    if (value.action === "choose-folder" || value.action === "choose-new-folder" || value.action === "choose-export") {
+        choosePath(value.id, value.action, value.data);
+        return;
+    }
+    if (value.action === "quit-window") {
+        if (Object.keys(value.data).length !== 0) {
+            rejectRequest(value.id, "Quit requires no fields.");
+            return;
+        }
+        writeNativeReply({id: value.id, ok: true, result: {}});
+        window.performClose(null);
         return;
     }
     // Keep the bounded ID first so the backend can report an oversized frame.

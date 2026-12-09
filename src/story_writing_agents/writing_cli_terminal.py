@@ -168,7 +168,7 @@ def _submit(
     for warning in outcome.result.warnings:
         location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
         reason = warning.code.value.replace("_", " ")
-        lines.append(" · ".join(filter(None, (reason, location, warning.related_path or warning.heading))))
+        lines.append(" · ".join(filter(None, (reason, location, warning.related_path, warning.heading))))
     if outcome.advice:
         lines.append(f"Lead · {outcome.advice.response_text}")
     for line in lines:
@@ -176,6 +176,8 @@ def _submit(
     try:
         if theme is None:
             ignore = ui.ask("Type ignore to continue, or Enter to cancel") == "ignore"
+        elif isinstance(command, SaveDocument):
+            ignore = ui.confirm("Warning decision", "\n".join(lines), "Ignore once", "i", theme=theme)
         else:
             choices = tuple(Choice(f"warning-{i}", line, enabled=False) for i, line in enumerate(lines))
             ignore = ui.choose(

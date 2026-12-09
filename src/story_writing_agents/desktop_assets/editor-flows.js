@@ -222,7 +222,7 @@ function createEditorFlows({
   }
 
   function pauseSession() {
-    if (hasDrafts()) return leave("Leave the editor?", pause);
+    close();
     return pause();
   }
 
@@ -1138,7 +1138,7 @@ function createEditorFlows({
             view: "commit-done",
             description: "The selected saved changes were committed to " + getState().session + ".",
             fields: [
-              outcomeCard(outcome?.commit_id ? "Commit " + outcome.commit_id.slice(0, 7) : "Saved changes committed", prepared.message),
+              outcomeCard((outcome?.commit_id || outcome?.commit) ? "Commit " + (outcome.commit_id || outcome.commit).slice(0, 7) : "Saved changes committed", prepared.message),
               node("p", "Check remaining saved changes in your session.", "editor-dialog-description")
             ],
             controls: [["Back to writing", close], ["Commit status", commitStatus, "primary"]]
@@ -1164,8 +1164,8 @@ function createEditorFlows({
 
   async function commitStatus(sessionId = getState().session) {
     const state = getState();
-    const { outcome } = sessionId === state.session ? await request("commit-status") :
-      await request("commit-session-status", { session_id: sessionId });
+    const outcome = sessionId === state.session ? (await request("commit-status")).outcome :
+      await request("workspace-commit-status", { session: sessionId });
     const recovery = Boolean(outcome?.settlement_required);
     const fields = [];
     if (recovery) {
@@ -1187,7 +1187,7 @@ function createEditorFlows({
       selector.addEventListener("change", () => invoke(() => commitStatus(selector.value)));
       const session = state.sessions.find(item => item.name === sessionId);
       fields.push(wrapSelector(selector), outcomeCard(
-        outcome?.commit_id ? "Commit " + outcome.commit_id.slice(0, 7) : "No interrupted commit",
+        (outcome?.commit_id || outcome?.commit) ? "Commit " + (outcome.commit_id || outcome.commit).slice(0, 7) : "No interrupted commit",
         session?.ready ? "The selected session is ready." : "The selected session needs attention."
       ));
     }
@@ -1222,6 +1222,6 @@ function createEditorFlows({
   return {
     reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
     revisionConflict, confirmRevisionReload,
-    specialists, references, ask, review, commits, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
+    specialists, references, ask, review, commits, commitStatus, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }
