@@ -51,6 +51,7 @@ class EditorAction(StrEnum):
     ASK = "ask"
     REVIEW = "review"
     ADVICE = "advice"
+    ADVICE_TOOLS = "advice tools"
     COMMIT = "commit"
     EXIT = "exit"
 
@@ -79,7 +80,7 @@ _COMMAND_KEYS = {
 _RAIL_COLUMNS = 25
 _ADVICE_COLUMNS = 26
 _WIDE_COLUMNS = 96
-_WIDE_ROWS = 23
+_WIDE_ROWS = 24
 _DOCUMENT_HIT = "document:"
 _DRAFT = "draft"
 _STOP = (None, "key\teof", "key\tescape", "key\tinterrupt", "key\tctrl_q")
@@ -242,7 +243,6 @@ class _EditorChrome:
         self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
         self._control: str | None = None
         self._pressed: tuple[str, tuple[int, int] | None] | None = None
-        self.compact = True
         self.action: EditorAction | DocumentSelection | None = None
 
     def _layout(self, size: tuple[int, int]) -> _EditorLayout:
@@ -269,7 +269,7 @@ class _EditorChrome:
             return f"{label} {hint or 'Ent'}"
         action = EditorAction(identity)
         if action is EditorAction.ADVICE:
-            label = label or ("Hide advice" if self._advice_open else "Show advice")
+            label = label or ("Hide advice" if self._advice_open and not self._focused else "Show advice")
         label = label or _action_label(action, self._focused, self._state.revision is not None)
         if action is EditorAction.REVIEW and self._state.revision is None:
             return label
@@ -343,6 +343,9 @@ class _EditorChrome:
         else:
             buttons(2, 1, width, (EditorAction.DOCUMENT, EditorAction.SAVE))
             if height >= 8:
+                advice_end = 1 + button(3, 1, EditorAction.ADVICE, width - 1)
+                if self._advice_open and not self._focused:
+                    button(3, advice_end, EditorAction.ADVICE_TOOLS, width - advice_end, label="Options")
                 place = 1 + button(height - 3, 1, EditorAction.ACTIONS, width - 1)
                 button(height - 3, place, EditorAction.TOOLS, width - place, hint="PgDn")
 
@@ -360,11 +363,15 @@ class _EditorChrome:
             if len(paths) > 2 and state.document.path in paths[2:]:
                 selected = paths.index(state.document.path)
                 paths = paths[selected - 1:selected + 1]
+            new_row = min(22, height - 6)
             for index, path in enumerate(paths[:2]):
+                row = 18 + index * 2
+                if row >= new_row:
+                    break
                 path_label = sanitize_terminal_text(path.rsplit("/", 1)[-1].removesuffix(".md").replace("-", " ").title())
-                button(18 + index * 2, 1, f"{_DOCUMENT_HIT}manuscript:{path}", layout.left - 1,
+                button(row, 1, f"{_DOCUMENT_HIT}manuscript:{path}", layout.left - 1,
                        label=path_label, active=path == state.document.path)
-            button(22, 1, EditorAction.NEW, layout.left - 1)
+            button(new_row, 1, EditorAction.NEW, layout.left - 1)
             button(height - 5, 1, EditorAction.PAUSE, layout.left - 1)
 
         if layout.right:
@@ -378,12 +385,14 @@ class _EditorChrome:
             button(10, advice_column, EditorAction.REVIEW, available)
             button(12, advice_column, EditorAction.REFERENCES, available)
             button(14, advice_column, EditorAction.ADVICE, available)
+            advice_end = height - (8 if self._navigation else 2)
+            advice_start = min(17, advice_end - 1)
             if self._advice is None:
-                put(17, advice_column, "No advice yet")
+                put(advice_start, advice_column, "No advice yet")
             else:
-                button(17, advice_column, EditorAction.HISTORY, available)
+                button(advice_start, advice_column, EditorAction.HISTORY, available)
                 first_lines = _wrap(sanitize_terminal_text(self._advice.text), max(1, available))[:3]
-                for index, line in enumerate(first_lines, 18):
+                for index, line in zip(range(advice_start + 1, advice_end), first_lines):
                     put(index, advice_column, line)
             if self._navigation:
                 put(height - 8, advice_column, "Codex")
@@ -472,7 +481,6 @@ class _EditorChrome:
             if self._host.terminal_size() != physical:
                 return False
         self._size, self._hits = physical, hits
-        self.compact = not layout.wide
         self._frame = frame, size, cursor
         return True
 
@@ -523,7 +531,6 @@ class _EditorChrome:
             self.action = DocumentSelection(mode, path or None)
             return None
         layout = self._layout(physical)
-        self.compact = not layout.wide
         action = EditorAction(selected) if selected else _COMMAND_KEYS.get(event)
         if event == "key\tpage_down" and not layout.wide:
             action = EditorAction.TOOLS
@@ -568,7 +575,6 @@ class WritingEditorView:
         self._navigation = navigation
         self._workspace = sanitize_terminal_text(workspace).replace("\n", " ")
         self._session = session
-        self.compact = True
 
     def set_theme(self, theme: MenuTheme) -> None:
         self._theme = theme
@@ -593,7 +599,6 @@ class WritingEditorView:
                 if observe_edit is not None:
                     observe_edit(None)
             action = chrome.action
-            self.compact = chrome.compact
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return action
@@ -623,7 +628,7 @@ class WritingEditorView:
                 if can_manage_files:
                     actions += (EditorAction.RENAME, EditorAction.DELETE)
                 actions += (EditorAction.COMMIT, EditorAction.EXIT)
-            case EditorAction.ADVICE:
+            case EditorAction.ADVICE_TOOLS:
                 title = "Editor · Advice"
                 actions = (
                     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW,
@@ -638,7 +643,7 @@ class WritingEditorView:
                 )
         options = [
             (action, (
-                "Hide advice" if menu is EditorAction.ADVICE and action is EditorAction.ADVICE
+                "Hide advice" if menu is EditorAction.ADVICE_TOOLS and action is EditorAction.ADVICE
                 else _action_label(action, focused, can_review)
             ), action is not EditorAction.REVIEW or can_review)
             for action in actions

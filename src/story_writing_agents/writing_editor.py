@@ -381,13 +381,16 @@ class WritingEditor:
                 can_manage_files=self._can_manage_files(),
             )
             return selected is not None and self._activate(view, selected, commit, navigate)
-        if action is EditorAction.ADVICE and view.compact:
+        if action is EditorAction.ADVICE_TOOLS:
             while True:
                 selected = view.actions(
                     action, focused=self._focused, can_review=self._state.revision is not None,
                     has_advice=self._state.advice is not None,
                 )
-                if selected in (None, EditorAction.ADVICE):
+                if selected is None:
+                    return False
+                if selected is EditorAction.ADVICE:
+                    self._perform(view, selected)
                     return False
                 if self._activate(view, selected, commit, navigate):
                     return True
