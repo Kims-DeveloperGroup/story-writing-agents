@@ -233,8 +233,13 @@ def _wide_transcript(
     frame.text(3, 27, title, width)
     frame.text(3, width - 16, "Read only", width, tone=_ACCENT)
     frame.text(7, 27, detail, width)
-    frame.button(9, 26, 50, range_label, "Enter", "range")
-    frame.button(9, 50, width, "Back to conversations", "Esc", "back")
+    range_start = 26
+    back_label = "Back to conversations"
+    range_width = _width(f"> [ {range_label} Enter ]")
+    back_width = _width(f"> [ {back_label} Esc ]")
+    range_end = min(width - back_width, max(50, range_start + range_width + 1))
+    frame.button(9, range_start, range_end, range_label, "Enter", "range")
+    frame.button(9, range_end, width, back_label, "Esc", "back")
     for index, line in enumerate(content[offset:offset + page]):
         frame.text(index + 11, 27, line, width)
     if offset > 0:
