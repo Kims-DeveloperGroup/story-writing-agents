@@ -8,6 +8,7 @@ from ._choice_menu import MenuTheme
 from ._core import InteractiveExternalViewer, InteractiveTerminal
 from ._external_view import ExternalViewerHost
 from ._model import SemanticRole, display_character_width, sanitize_terminal_text
+from .action_shortcuts import ActionShortcuts
 
 
 _CANCEL = {None, "key\tescape", "key\tinterrupt", "key\teof"}
@@ -36,11 +37,13 @@ class SelectedCommitView:
             pressed: str | None = None
             while True:
                 width, rows = view.terminal_size()
+                bindings = ActionShortcuts[str]()
+                continue_key = bindings.bind("key\tenter") if show_shortcuts and selected else None
                 actions = (
                     ("Previous ↑" if show_shortcuts else "Previous", "key\tup"),
                     (("Unmark" if focus in selected else "Mark") + (" Space" if show_shortcuts else ""), "text\t "),
                     ("Next ↓" if show_shortcuts else "Next", "key\tdown"),
-                    ("Continue ↵" if show_shortcuts and selected else "Continue", "key\tenter" if selected else None),
+                    (f"Continue {continue_key}" if continue_key else "Continue", "key\tenter" if selected else None),
                     ("Cancel Esc" if show_shortcuts else "Cancel", "key\tescape"),
                 )
                 buttons, hits = _buttons(actions, width - 1)
@@ -50,7 +53,8 @@ class SelectedCommitView:
                          _state_column("  SAVED CHANGES", "STATE")) if wide else ("Select saved files",)
                 available = 12 if wide else rows - len(title) - 2 - len(buttons)
                 visible, path_hits = _file_rows(
-                    groups, states, selected, focus, width, available, wide=wide, show_shortcuts=show_shortcuts,
+                    groups, states, selected, focus, width, available, wide=wide,
+                    bindings=bindings if show_shortcuts else None,
                 )
                 readable = bool(visible) and width >= _MIN_COLUMNS and rows >= _MIN_ROWS
                 if not groups:
@@ -72,11 +76,17 @@ class SelectedCommitView:
                     if readable else (),
                 )
                 event = view.read_event()
-                if event in _CANCEL or not groups:
+                if not groups:
                     return
                 if view.terminal_size() != (width, rows):
                     pressed = None
+                    if event in _CANCEL:
+                        return
                     continue
+                if readable:
+                    event = bindings.resolve(event) or event
+                if event in _CANCEL:
+                    return
                 if readable and event.startswith("pointer\t"):
                     release = show_shortcuts and event.endswith("\tm")
                     clicked = _button_event(event, path_hits, len(title), release=release)
@@ -90,9 +100,9 @@ class SelectedCommitView:
                             pressed = None
                             continue
                     event = clicked
-                    if event is not None and event.startswith("group:"):
-                        focus = int(event.removeprefix("group:"))
-                        event = "text\t "
+                if event is not None and event.startswith("group:"):
+                    focus = int(event.removeprefix("group:"))
+                    event = "text\t "
                 pressed = None
                 if event in _CANCEL:
                     return
@@ -224,17 +234,18 @@ def _state_column(label: str, state: str) -> str:
 
 def _file_rows(
     groups: tuple[tuple[str, ...], ...], states: Mapping[str, str], selected: set[int], focus: int,
-    width: int, available: int, *, wide: bool, show_shortcuts: bool = False,
+    width: int, available: int, *, wide: bool, bindings: ActionShortcuts[str] | None = None,
 ) -> tuple[tuple[str, ...], tuple[tuple[int, int, int, str], ...]]:
     if not groups or width < _MIN_COLUMNS or available < 1:
         return (), ()
     rendered = []
+    badge = bindings.label() if bindings is not None else ""
     for index, group in enumerate(groups):
         marker = ">" if index == focus else " "
         checked = "[x]" if index in selected else "[ ]"
         lines = []
-        for path in group:
-            prefix = f" {marker} {checked} " + ("Space " if show_shortcuts else "")
+        for path_number, path in enumerate(group):
+            prefix = f" {marker} {checked} " + (f"{badge} " if badge and path_number == 0 else "")
             first, *rest = _lines(path, (65 if wide else width - 1) - len(prefix))
             label = prefix + first
             lines.append(_state_column(label, states.get(path, "")) if wide else label)
@@ -244,19 +255,24 @@ def _file_rows(
     if remaining < 0:
         return (), ()
     start = stop = focus
-    while start > 0 and len(rendered[start - 1]) <= remaining:
+    capacity = bindings.remaining if bindings is not None else len(groups)
+    while start > 0 and stop - start + 1 < capacity and len(rendered[start - 1]) <= remaining:
         start -= 1
         remaining -= len(rendered[start])
-    while stop + 1 < len(rendered) and len(rendered[stop + 1]) <= remaining:
+    while stop + 1 < len(rendered) and stop - start + 1 < capacity and len(rendered[stop + 1]) <= remaining:
         stop += 1
         remaining -= len(rendered[stop])
     visible = []
     hits = []
     for index in range(start, stop + 1):
-        for line in rendered[index]:
+        target = f"group:{index}"
+        key = bindings.bind(target) if bindings is not None else ""
+        for number, line in enumerate(rendered[index]):
+            if key and number == 0:
+                line = line.replace(badge, key, 1)
             visible.append(line)
             cells = sum(display_character_width(char) for char in line.rstrip())
-            hits.append((len(visible), 2, cells, f"group:{index}"))
+            hits.append((len(visible), 2, cells, target))
     return tuple(visible), tuple(hits)
 
 

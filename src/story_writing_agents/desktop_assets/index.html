@@ -23,7 +23,7 @@
   <header class="topbar">
     <h1>Story</h1><span class="view-name" id="view-name">Workspace lobby</span>
     <nav aria-label="Story">
-      <button class="quiet" id="help">Help</button>
+      <button class="quiet" id="help" aria-keyshortcuts="F1">Help</button>
       <button class="quiet" id="settings-toggle">Settings</button>
       <button id="workspace-tools">Workspace</button>
     </nav>
@@ -86,8 +86,10 @@
         <button class="quiet" id="editor-focus" aria-pressed="false">Focus</button>
         <button class="quiet" id="editor-edit" aria-haspopup="dialog">Edit</button>
         <button id="editor-advice-show" aria-keyshortcuts="F7" hidden>Show advice</button>
-        <button class="quiet" id="editor-file" aria-keyshortcuts="F10" aria-haspopup="dialog">File menu</button>
-        <button id="editor-save" aria-keyshortcuts="F9">Save</button>
+        <div class="editor-file-actions">
+          <button class="quiet" id="editor-file" aria-keyshortcuts="F10" aria-haspopup="dialog">File menu</button>
+          <button id="editor-save" aria-keyshortcuts="F9">Save</button>
+        </div>
       </nav>
       <div class="writing-scroll">
         <div class="writing-paper" id="writing-paper" hidden>
@@ -109,7 +111,7 @@
         <div class="writer-empty" id="writer-empty">
           <h2>Open a document</h2>
           <p>Select what you want to work on.</p>
-          <button id="writer-choose" aria-keyshortcuts="F2" class="primary">Documents</button>
+          <button id="writer-choose" class="primary">Documents</button>
         </div>
       </div>
     </section>

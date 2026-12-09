@@ -1,6 +1,6 @@
 # Story v3 Interactive CLI design system
 
-The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
+The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
 defines the active Story v3 design. The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135)
 and the [Workflow board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
 use the same editable screen components from the [design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
@@ -24,11 +24,19 @@ Appearance belongs to Story's local preferences. The application uses host color
 when `NO_COLOR` is set. A focus marker, selected or checked state, and action labels
 carry meaning when decoration or mouse reporting is unavailable.
 
+## Button shortcuts
+
+Each enabled button in the active screen or dialog shows one shortcut key. Click
+its button, press the shown key, or focus the button and press Enter. Numbers and
+letters enter text in an editable field. Move focus to the controls to use those
+keys as shortcuts. In the terminal manuscript editor, Shift+Tab moves focus to the
+controls. Existing direct function keys remain available while writing.
+
 ## Terminal controls
 
 | Control | Interaction |
 | --- | --- |
-| Action | Show the key beside its label. Clicking the control, pressing its displayed direct key, or focusing it and pressing Enter runs the same action. |
+| Action | Show the key beside its label. Clicking the control, using its displayed shortcut, or focusing it and pressing Enter runs the same action. |
 | Selector | Move focus with the arrow keys or click a visible option. Show the active value separately from focus. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |
@@ -44,7 +52,7 @@ or a checked toggle.
 The [command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723)
 identifies each v3 action's screen. The editor and Commit boards preserve manual Save,
 saved-revision review, selected-file diff, confirmation and one-time Ignore as distinct
-steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=136-2666)
+steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831)
 shows the sequence using sample data. The
 [historical design record](interactive-cli-design-system.md) covers earlier
 terminal behavior.

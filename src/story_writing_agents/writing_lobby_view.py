@@ -10,7 +10,13 @@ from textwrap import wrap
 
 from terminal_text_input import editor_display_width
 
-from .interactive_terminal import InteractiveExternalViewer, InteractiveTerminal, MenuTheme, sanitize_terminal_text
+from .interactive_terminal import (
+    InteractiveExternalViewer,
+    InteractiveTerminal,
+    MenuTheme,
+    sanitize_terminal_text,
+)
+from .interactive_terminal.action_shortcuts import ActionShortcuts
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +47,6 @@ class _Control:
     row: int
     column: int
     width: int
-    key: str | None = None
 
 
 @dataclass(slots=True)
@@ -59,7 +64,6 @@ _SURFACE = {
     MenuTheme.LIGHT: {"canvas": 231, "side": 255, "paper": 255, "focus": 189},
     MenuTheme.DARK: {"canvas": 233, "side": 234, "paper": 234, "focus": 24},
 }
-_KEY_ACTIONS = {"key\tf1": "F1", "key\tpage_up": "PgUp", "key\tpage_down": "PgDn"}
 _NAVIGATION = {
     "key\ttab": 1, "key\tshift_tab": -1, "key\tup": -1, "key\tdown": 1,
     "key\tleft": -1, "key\tright": 1,
@@ -91,6 +95,7 @@ class _Frame:
         self.width = width
         self.height = height
         self.controls: list[_Control] = []
+        self.shortcuts = ActionShortcuts[LobbySelection]()
         self._rows = [[_Cell() for _ in range(width)] for _ in range(height)]
 
     def fill(self, row: int, first: int, last: int, surface: str) -> None:
@@ -119,33 +124,37 @@ class _Frame:
 
     def control(
         self, row: int, column: int, label: str, action: str, session_id: str | None = None, *,
-        key: str | None = None,
+        key: str | None = None, prefix: str = "", gap: str = " ", suffix: str = "",
     ) -> None:
-        width = _cells(label)
+        badge = self.shortcuts.label(key)
+        face = f"{prefix}{label}{gap}{badge}{suffix}"
+        width = _cells(face)
         if not 0 <= row < self.height or column < 1 or column + width > self.width:
             return
-        self.text(row, column, label)
-        self.controls.append(_Control(LobbySelection(action, session_id), row, column, width, key))
+        target = LobbySelection(action, session_id)
+        self.text(row, column, face)
+        self.controls.append(_Control(target, row, column, width))
+        self.shortcuts.bind(target, key)
 
     def button(
-        self, row: int, column: int, label: str, action: str, key: str, *,
+        self, row: int, column: int, label: str, action: str, key: str | None = None, *,
         edge: int | None = None, gap: str = "  ", session_id: str | None = None,
     ) -> None:
-        suffix = f"{gap}{key} ]"
-        available = (self.width if edge is None else edge) - column - 2 - _cells(suffix)
+        badge = self.shortcuts.label(key)
+        available = (self.width if edge is None else edge) - column - _cells(f"[ {gap}{badge} ]")
         if available < 1:
             return
         text, _ = _display_prefix(label, available)
-        self.control(row, column, "[ " + text + suffix, action, session_id, key=key)
+        self.control(row, column, text, action, session_id, key=key, prefix="[ ", gap=gap, suffix=" ]")
 
     def right_buttons(
-        self, row: int, edge: int, controls: tuple[tuple[str, str, str], ...], *, gap: int = 1,
+        self, row: int, edge: int, controls: tuple[tuple[str, str, str | None], ...], *, gap: int = 1,
     ) -> None:
-        labels = tuple((f"[ {label}  {key} ]", action, key) for label, action, key in controls)
-        column = edge - sum(_cells(label) for label, _, _ in labels) - gap * (len(labels) - 1)
-        for label, action, key in labels:
-            self.control(row, column, label, action, key=key)
-            column += _cells(label) + gap
+        widths = tuple(_cells(f"[ {label}  {self.shortcuts.label(key)} ]") for label, _, key in controls)
+        column = edge - sum(widths) - gap * (len(controls) - 1)
+        for (label, action, key), width in zip(controls, widths):
+            self.button(row, column, label, action, key)
+            column += width + gap
 
     def paint(self, theme: MenuTheme, focus: LobbySelection | None, *, color: bool, fill_focus: bool = True) -> str:
         for control in self.controls:
@@ -177,10 +186,6 @@ class _Frame:
             + "\x1b[0m"
             for row in self._rows
         )
-
-    def shortcut(self, event: str) -> LobbySelection | None:
-        key = _KEY_ACTIONS.get(event)
-        return next((control.selection for control in self.controls if key and control.key == key), None)
 
     def click(self, event: str, pressed: LobbySelection | None) -> tuple[LobbySelection | None, LobbySelection | None]:
         fields = event.split("\t")
@@ -224,9 +229,9 @@ def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, 
     if compact:
         status = f" · {session.state}"
         if session.ready:
-            key = "Enter" if _cells(session.identity + status) + 10 <= edge - left else "Ent"
-            name, _ = _display_prefix(session.identity, edge - left - _cells(status) - len(key) - 5)
-            frame.button(row, left, name + status, "open", key, edge=edge, gap=" ", session_id=session.identity)
+            badge = frame.shortcuts.label()
+            name, _ = _display_prefix(session.identity, edge - left - _cells(status) - _cells(badge) - 5)
+            frame.button(row, left, name + status, "open", edge=edge, gap=" ", session_id=session.identity)
         else:
             name, _ = _display_prefix(session.identity, max(1, edge - left - _cells(status)))
             frame.text(row, left, name + status, "warning", stop=edge)
@@ -238,7 +243,7 @@ def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, 
     frame.text(row + 3, left + 2, session.state, "ready" if session.ready else "warning",
                stop=button_left - 2 if session.ready else edge - 1)
     if session.ready:
-        frame.button(row + 3, button_left, "Open session", "open", "Enter", session_id=session.identity)
+        frame.button(row + 3, button_left, "Open session", "open", session_id=session.identity)
 
 
 def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None) -> None:
@@ -248,9 +253,9 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
     for row in (0, 1, height - 2, height - 1):
         frame.fill(row, 0, width, "paper")
     frame.text(0, 2, "Story  /  Workspace lobby")
-    navigation_row = 0 if width >= 83 else 1
-    frame.right_buttons(navigation_row, width - 1, (("Help", "help", "F1"), ("Settings", "settings", "Enter"),
-                                                     ("Workspace", "workspace", "Enter")))
+    navigation_row = 0 if width >= 86 else 1
+    frame.right_buttons(navigation_row, width - 1, (("Help", "help", "F1"), ("Settings", "settings", None),
+                                                     ("Workspace", "workspace", None)))
     if notice:
         frame.text(navigation_row + 1, 2, notice, "warning")
     for row in range(2, height - 2):
@@ -259,16 +264,16 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
     frame.text(6, 2, root.name or str(root), stop=split - 1)
     frame.text(9, 2, _workspace_path(root, split - 3), "muted", stop=split - 1)
     frame.text(11, 2, "Story v3 workspace", "muted")
-    frame.button(14, 2, "Inspect workspace", "inspect", "Enter", edge=split - 1)
+    frame.button(14, 2, "Inspect workspace", "inspect", edge=split - 1)
     frame.text(4, left, "Writing sessions")
-    frame.right_buttons(4 if edge - left >= 42 else 5, edge + 1, (("+ New session", "new", "Enter"),))
+    frame.right_buttons(4 if edge - left >= 42 else 5, edge + 1, (("+ New session", "new", None),))
     frame.text(6, left, "Open a local session to continue writing.", "muted", stop=edge)
     if not sessions:
         frame.text(10, left + 2, "No writing sessions yet.", "muted", stop=edge)
     for index, session in enumerate(sessions):
         _card(frame, session, 9 + index * 8, left, edge, compact=False)
     _pager(frame, height - 6, left, edge, page, pages, compact=False)
-    frame.button(height - 5, left, "Browse v2 archive", "archive", "Enter", edge=edge)
+    frame.button(height - 5, left, "Browse v2 archive", "archive", edge=edge)
     frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Back", "muted")
     frame.text(height - 1, 2, "Local workspaces and sessions", "muted")
     frame.text(height - 1, max(35, width - 28), "Codex optional", "muted")
@@ -289,8 +294,8 @@ def _compact(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page
     else:
         frame.text(5, 1, "No writing sessions yet.", "muted")
     for row, label, action, key in (
-        (6, "+ New session", "new", "Enter"), (7, "Workspace", "workspace", "Enter"),
-        (8, "Settings", "settings", "Enter"), (9, "Help", "help", "F1"),
+        (6, "+ New session", "new", None), (7, "Workspace", "workspace", None),
+        (8, "Settings", "settings", None), (9, "Help", "help", "F1"),
     ):
         frame.button(row, 1, label, action, key)
     pager_row, pager_column = (8, 22) if width >= 36 else (9, 16)
@@ -365,7 +370,7 @@ def run_lobby(
                 continue
 
             pressed, clicked = frame.click(event, pressed)
-            choice = clicked or frame.shortcut(event)
+            choice = clicked or frame.shortcuts.resolve(event)
             if event == "key\tenter":
                 choice = focus
             if choice is not None:
@@ -400,16 +405,16 @@ def _display_prefix(value: str, limit: int) -> tuple[str, int]:
     return value, used
 
 
-def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme, *, key: str) -> None:
+def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme) -> None:
     for label, column, option in (("Light", light, MenuTheme.LIGHT), ("Dark", dark, MenuTheme.DARK)):
         marker = "x" if theme is option else " "
-        frame.control(row, column, f"[{marker}] {label} {key}", option.value, key=key)
+        frame.control(row, column, f"[{marker}] {label}", option.value)
 
 
 def _settings_progress(frame: _Frame, row: int, column: int, enabled: bool) -> None:
     marker = "x" if enabled else " "
     label = "Keep shell advice progress" if frame.width - column >= 36 else "Shell advice progress"
-    frame.control(row, column, f"[{marker}] {label} Space", "progress", key="Space")
+    frame.control(row, column, f"[{marker}] {label}", "progress", key="Space")
 
 
 def _settings_panel(
@@ -427,16 +432,16 @@ def _settings_panel(
         frame.text(5, 7, notice, "warning", stop=width - 6)
     frame.text(6, 7, "Advice overrides apply until Story closes.", "muted")
     frame.text(7, 7, "CODEX MODEL", "muted")
-    frame.button(8, 7, settings.model, "model", "Enter", edge=width - 6, gap=" ")
+    frame.button(8, 7, settings.model, "model", edge=width - 6, gap=" ")
     frame.text(9, 7, "REPLY LANGUAGE", "muted")
-    frame.button(10, 7, settings.language, "language", "Enter", edge=width - 6, gap=" ")
+    frame.button(10, 7, settings.language, "language", edge=width - 6, gap=" ")
     _settings_progress(frame, 11, 7, settings.progress)
     frame.text(12, 7, "The editor always shows progress while it waits for advice.", "muted")
     frame.text(13, 7, "Appearance")
-    _theme_controls(frame, 13, 19, 36, theme, key="Enter")
-    frame.button(14, 7, "Codex sign-in status", "auth", "Enter", gap=" ")
+    _theme_controls(frame, 13, 19, 36, theme)
+    frame.button(14, 7, "Codex sign-in status", "auth", gap=" ")
     frame.button(14, 39, "Done", "done", "Esc", gap=" ")
-    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter/Ent  Activate   Shortcut shown beside each action", "muted")
+    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
 
 
@@ -448,20 +453,20 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.text(1, 1, "Advice overrides apply until", "muted")
     frame.text(2, 1, "Story closes.", "muted")
     frame.text(3, 1, "CODEX MODEL", "muted")
-    frame.button(3, 16, settings.model, "model", "Ent", edge=frame.width - 1, gap=" ")
+    frame.button(3, 16, settings.model, "model", edge=frame.width - 1, gap=" ")
     frame.text(4, 1, "REPLY LANGUAGE", "muted")
-    frame.button(4, 16, settings.language, "language", "Ent", edge=frame.width - 1, gap=" ")
+    frame.button(4, 16, settings.language, "language", edge=frame.width - 1, gap=" ")
     _settings_progress(frame, 5, 1, settings.progress)
-    frame.text(6, 1, "The editor always shows progress", "muted")
-    frame.text(7, 1, "while it waits for advice.", "muted")
-    frame.text(8, 1, "Appearance" if frame.width >= 36 else "Theme")
-    light, dark = (12, 24) if frame.width >= 36 else (8, 21)
-    _theme_controls(frame, 8, light, dark, theme, key="Ent")
-    frame.button(9, 1, "Codex sign-in", "auth", "Ent", gap=" ")
-    frame.button(9, frame.width - 12, "Done", "done", "Esc", gap=" ")
+    frame.text(6, 1, "Progress stays on in the editor.", "muted")
+    frame.text(7, 1, "Appearance")
+    _theme_controls(frame, 8, 1, min(20, frame.width - 15), theme)
+    done_left = frame.width - 12
+    auth_label = "Codex sign-in" if frame.width >= 37 else "Sign-in"
+    frame.button(9, 1, auth_label, "auth", edge=done_left, gap=" ")
+    frame.button(9, done_left, "Done", "done", "Esc", gap=" ")
     if notice:
         frame.text(10, 1, notice, "warning")
-    frame.text(frame.height - 1, 1, "Tab/Arrows · Ent · Esc", "muted")
+    frame.text(frame.height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
 
 
 def run_lobby_settings(
@@ -499,8 +504,9 @@ def run_lobby_settings(
             if host.terminal_size() != painted_size:
                 redraw = True
                 continue
-            pressed, choice = frame.click(event, pressed)
-            if focused in choices and (event == "key\tenter" or (event == "text\t " and focused.action == "progress")):
+            pressed, clicked = frame.click(event, pressed)
+            choice = clicked or frame.shortcuts.resolve(event)
+            if event == "key\tenter" and focused in choices:
                 choice = focused
             if choice is not None:
                 selected = choice.action
@@ -528,7 +534,7 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
             frame.text(row, 1, line, "muted")
         button_row = max(height - 4, 3 + len(lines))
         frame.button(button_row, 3 if focus.action == "cancel" else 1, "Cancel", "cancel", "Esc", gap=" ")
-        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit", "Enter", gap=" ")
+        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit", gap=" ")
         return frame
 
     panel_width, panel_height = min(90, width - 9), min(24, height - 6)
@@ -543,8 +549,8 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
         frame.text(row, left, line, "muted")
     button_row = panel_top + panel_height - 10
     frame.button(button_row, left + 2, "Cancel", "cancel", "Esc", gap=" ")
-    frame.button(button_row, left + 17, "Quit Story", "quit", "Enter", gap=" ")
-    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter/Ent  Activate   Shortcut shown beside each action", "muted")
+    frame.button(button_row, left + 17, "Quit Story", "quit", gap=" ")
+    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
     return frame
 
@@ -577,11 +583,10 @@ def confirm_story_quit(terminal: InteractiveTerminal, *, theme: MenuTheme) -> bo
                 continue
             if event == "idle":
                 continue
-            if event.startswith("pointer\t"):
-                pressed, choice = frame.click(event, pressed)
-            else:
-                pressed = None
-                choice = focus if event == "key\tenter" and focus in choices else None
+            pressed, clicked = frame.click(event, pressed)
+            choice = clicked or frame.shortcuts.resolve(event)
+            if event == "key\tenter" and focus in choices:
+                choice = focus
             if choice is not None:
                 confirmed = choice.action == "quit"
                 return
