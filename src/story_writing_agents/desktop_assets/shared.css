@@ -13,7 +13,7 @@
   align-items: center;
   gap: 8px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: var(--shared-actions-gap, 8px);
 }
 #shared-actions button {
   display: inline-flex;
@@ -85,12 +85,15 @@
 .shared-field .eyebrow { color: var(--subtle); }
 #shared-dialog[data-view="help"] {
   --dialog-width: 615px;
+  --shared-actions-gap: 7px;
   --shared-fields-gap: 21px;
   height: 352px;
-  padding: 23px 26px 18px;
+  padding: 22px 27px 18px 26px;
 }
+#shared-dialog[data-view="help"] #shared-description { margin-inline-end: 1px; }
+#shared-dialog[data-view="help"] #shared-actions { margin-inline-start: -1px; }
 #shared-dialog[data-view="help"] #shared-actions button { width: 84px; padding-inline: 0; }
-#shared-dialog[data-view="help"] .shared-choices { gap: 6px; margin-inline: 0; }
+#shared-dialog[data-view="help"] .shared-choices { gap: 6px; margin-inline: -1px 1px; }
 
 @media (max-width: 630px) {
   #shared-dialog[open][data-view] { height: auto; min-height: min(260px, calc(100vh - 32px)); }
