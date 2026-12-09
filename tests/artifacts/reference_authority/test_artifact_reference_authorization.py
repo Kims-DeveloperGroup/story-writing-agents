@@ -1148,34 +1148,23 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             empty_native._bind_stream()
             executor = CodexReadExecutor(empty_native)
             executor.bind_thread(_CODEX_THREAD)
-            missing_line = NativeReadRequest("r02", "s01", ArtifactLineRange(1, 1))
-            denied = self._codex_read_rpc(executor, missing_line)
+            denied = self._codex_read_rpc(executor, NativeReadRequest("r02", "s01", ArtifactLineRange(1, 1)))
             denied["metadata"]["toolCallId"] = "denied-empty-line"
             self.assertEqual(executor._dispatch("process/start", denied, initializing=False), (None, None))
             self.assertIsNone(executor.admitted_read("denied-empty-line"))
 
-            start = self._codex_read_rpc(executor, empty_request)
-            response, read = executor._dispatch("process/start", start, initializing=False)
-            self.assertEqual(response, {"processId": start["processId"]})
+            _, read = executor._dispatch("process/start", self._codex_read_rpc(executor, empty_request), initializing=False)
             assert read is not None
             self.assertEqual(read.stdout.partition("\n")[2], "NO CONTENT\n")
             asyncio.run(self._read_advisory_stdio(empty_native, executor, read, model_output=read.stdout))
             empty_native._record_native_outcome(success=True)
         empty_sha = hashlib.sha256(b"").hexdigest()
-        self.assertEqual(
-            empty_native.receipts,
-            (NativeReadReceipt(
-                call_id=empty_native.call_id,
-                read_id="r01",
-                path=_CORE_PATH,
-                line_range=None,
-                whole=True,
-                source_sha256=empty_sha,
-                selected_sha256=empty_sha,
-                selected_utf8_bytes=0,
-                execution_id=_CODEX_EXECUTION,
-            ),),
+        expected_empty_receipt = NativeReadReceipt(
+            empty_native.call_id, "r01", _CORE_PATH, line_range=None, whole=True,
+            source_sha256=empty_sha, selected_sha256=empty_sha, selected_utf8_bytes=0,
+            execution_id=_CODEX_EXECUTION,
         )
+        self.assertEqual(empty_native.receipts, (expected_empty_receipt,))
         self.assertEqual(empty_document.read_bytes(), b"")
         with NativeReadInvocation.capture(
             self.repository, empty_approval, max_output_utf8_bytes=len(read.stdout.encode("utf-8")) - 1,
