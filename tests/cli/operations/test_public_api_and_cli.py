@@ -3268,11 +3268,11 @@ class CliTests(unittest.TestCase):
         saved_sha = sha256(payload).hexdigest()
         with (
             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root.parent / "desktop-config")}),
-            contextlib.closing(desktop._DesktopLobby(root, None)) as lobby,
+            contextlib.closing(desktop._DesktopLobby(root / ".." / root.name, None)) as lobby,
             mock.patch.object(writing_advice, "run_codex_native_advice") as provider,
         ):
             attached, = exchange(frame("attach", "open-session", name="proof"))
-            self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"]), ("attach", True, "proof"))
+            self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"], lobby.root), ("attach", True, "proof", root))
             opened = request("editor-open", mode=path, path=None)
             self.assertEqual(opened["status"], "completed", opened)
             original = opened["document"]

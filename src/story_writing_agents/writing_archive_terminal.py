@@ -273,7 +273,7 @@ class _ArchiveMenu:
         count = start = None
         while True:
             choice = self.ui.choose(
-                f"Transcript · {selected}",
+                selected,
                 (
                     Choice("count", f"Count · {count if count is not None else 'All'}"),
                     Choice("start", f"From · {start if start is not None else 'Beginning'}"),

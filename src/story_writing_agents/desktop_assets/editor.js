@@ -442,7 +442,7 @@ function createDraftEditor(paper, plain, { changed, compositionChanged }) {
   };
 }
 
-function createStoryEditor({ request, button, report, signIn }) {
+function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const title = element("manuscript-title");
@@ -487,13 +487,14 @@ function createStoryEditor({ request, button, report, signIn }) {
   let pending = false;
   const drafts = new Map();
   const blockedRevisions = new Set();
+  const unsavedDrafts = () => [...drafts.values()].filter(item => item.source !== item.document.text || !item.document.sha256);
   const flows = createEditorFlows({
     request, button, element,
     getState: () => ({ ...state, manuscripts: visibleManuscripts() }),
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
-    hasDrafts: () => [...drafts.values()].some(item => item.source !== item.document.text || !item.document.sha256),
-    openDocument, applyDocument, save, pause, returnToSession, formatDocumentName, report
+    hasDrafts: () => unsavedDrafts().length > 0,
+    openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, report
   });
 
   function changeBuffer() {
@@ -760,11 +761,6 @@ function createStoryEditor({ request, button, report, signIn }) {
     flows.documents();
   }
 
-  async function pause() {
-    await request("back");
-    flows.close();
-  }
-
   function setLayout(mode) {
     root.dataset.layout = mode;
     element("editor-focus").textContent = mode === "focus" ? "Exit focus mode" : "Focus";
@@ -774,8 +770,9 @@ function createStoryEditor({ request, button, report, signIn }) {
     renderStatus();
   }
 
-  function update(next) {
+  function update(next, showDocuments = true) {
     const was = state?.session;
+    const sameWorkspace = state?.workspace.path === next.workspace.path;
     state = next;
     const visible = Boolean(next.session);
     root.hidden = !visible || flows.committing();
@@ -791,7 +788,7 @@ function createStoryEditor({ request, button, report, signIn }) {
       }
       return false;
     }
-    if (was === next.session) {
+    if (was === next.session && sameWorkspace) {
       renderRail();
       return true;
     }
@@ -800,7 +797,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     flows.reset();
     setLayout("");
     applyDocument(null);
-    flows.documents();
+    if (showDocuments) flows.documents();
     return true;
   }
 
@@ -933,7 +930,7 @@ function createStoryEditor({ request, button, report, signIn }) {
     };
     if (composing || pending || flows.showingDecision()) return decide(false).catch(error => report(error.message));
     rememberDraft();
-    const unsaved = [...drafts.values()].filter(item => item.source !== item.document.text || !item.document.sha256);
+    const unsaved = unsavedDrafts();
     if (!unsaved.length) return decide(true).catch(error => report(error.message));
     const onlyActive = unsaved.length === 1 && unsaved[0].document.path === active?.path;
     return flows.closeWindow({
@@ -942,5 +939,27 @@ function createStoryEditor({ request, button, report, signIn }) {
       cancel: () => decide(false)
     });
   };
-  return { update, help: flows.help };
+  function guardNavigation(run, dismiss) {
+    if (composing || pending || flows.showingDecision()) {
+      report("Finish the current edit or decision before leaving.");
+      return;
+    }
+    rememberDraft();
+    const unsaved = unsavedDrafts();
+    if (!unsaved.length) return run();
+    const onlyActive = unsaved.length === 1 && unsaved[0].document.path === active?.path;
+    dismiss?.();
+    return flows.closeWindow({
+      save: onlyActive ? abandon => save(run, abandon) : undefined,
+      discard: run,
+      cancel: async () => {}
+    });
+  }
+
+  return {
+    update, guardNavigation, help: flows.help,
+    openCore: path => openDocument(path, path),
+    newDocument: flows.newDocument,
+    commitStatus: flows.commitStatus
+  };
 }
