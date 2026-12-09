@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from os.path import abspath
 from pathlib import Path
 
 from .errors import StoryWritingAgentsError
@@ -112,7 +113,7 @@ class DesktopLocations:
 
     def __init__(self, root: Path) -> None:
         self._locations: dict[Path, DesktopLocation] = {}
-        self.active = self.probe(str(root.absolute()))
+        self.active = self.probe(abspath(root.expanduser()))
         self.return_path = self.active.path if self.active.kind == "writing" else None
 
     def probe(self, value: object) -> DesktopLocation:
