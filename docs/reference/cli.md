@@ -44,95 +44,68 @@ open the terminal interface, including the v2 archive.
 
 ## Interactive terminal
 
-On a screen-capable terminal, Story opens the writing lobby immediately. The lobby
-shows the local workspace, session cards and readiness, and visible controls for opening
-or creating a session, opening Settings or Workspace tools, and browsing the v2 archive.
-Use Tab or the arrow keys to focus controls and Enter to activate them. You can also
-click a visible control when the terminal reports mouse clicks. Press Escape to use the
-command prompt. Line-only terminals start at that prompt.
+Open the terminal interface with `story --terminal`. The lobby shows the current
+workspace, local sessions, readiness, and controls for writing, Settings, Workspace,
+and the v2 archive. The [terminal design](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
+shows the 100×30 and 38×12 layouts used for iTerm2 and macOS Terminal.
 
-The prompt shows the current scope as `story[lobby]>`, `story[SESSION]>`, or `story[archive]>`. Type `/` to see available commands in a capable terminal and press Tab to complete the highlighted suggestion. On a line-only terminal, enter the complete command. `/help [COMMAND]` and `/?` show context-specific help. `/quit` and `/exit` close Story. On supported local macOS and Linux desktop terminals, a leading `/` temporarily selects an available English keyboard input source. Story restores the OS default or the source it captured at startup after submission, cancellation, or removal of the leading slash. See the [command input language reference](interactive-terminal.md#command-input-language) for platform and fallback details.
+Use Tab or the arrow keys to move focus. Enter activates the focused control, and
+the key shown beside an action activates that action directly. Click a visible control
+when the terminal reports mouse events. Escape returns from a selection or cancels its
+pending action. Values such as a session name, manuscript path, or search term have
+their own input fields.
 
-At the v3 lobby or writing prompt, press Enter on an empty line to open **Actions**.
-Use the arrow keys or Tab to move, Enter to select, and Escape to return to the prompt.
-When the terminal reports mouse clicks, the menu also accepts a left click on a visible
-option. Line-only terminals keep the command interface.
+macOS Terminal uses **View → Allow Mouse Reporting**. The iTerm2 profile's
+**Terminal** settings control mouse reporting. The same actions are available through
+the keyboard when mouse reporting is off. [Terminal on Mac](https://support.apple.com/guide/terminal/trmlc69728a5/mac)
+· [iTerm2 Terminal preferences](https://iterm2.com/documentation-preferences-profiles-terminal.html)
 
-Open **Settings** in the workspace lobby to choose **Light** or **Dark**, set the
-advice model and reply language, toggle shell advice progress, or check Codex sign-in.
-**Done** or Escape returns you to the same lobby page. From the command prompt,
-**Actions → Settings → Appearance** also sets the theme. Story remembers the selection
-in its local preferences under the user's
-configuration directory. A missing preference uses Light. Story also uses Light and
-shows a notice if a saved preference is invalid or unreadable. When `NO_COLOR`
-is enabled, the menu uses host colors and retains its focus and selection labels.
-See the [v3 Interactive CLI design system](../design/interactive-cli-v3.md).
+Open **Settings** to select **Light** or **Dark**, choose the Codex model and reply
+language, toggle shell advice progress, or check Codex sign-in. **Done** returns to
+the current view. Story remembers the appearance in its local preferences and uses
+Light when the saved value is missing or invalid. With `NO_COLOR`, focus and
+selection are shown through markers and labels. The editor shows progress while it
+waits for advice.
 
-On macOS, Terminal uses **View → Allow Mouse Reporting**. In iTerm2, the
-active profile's **Terminal** settings must enable mouse reporting and mouse
-clicks. Arrow keys, Tab, Enter, and Escape operate the same actions when the
-host keeps mouse reports off. [Terminal on Mac](https://support.apple.com/guide/terminal/trmlc69728a5/mac) · [iTerm2 Terminal preferences](https://iterm2.com/documentation-preferences-profiles-terminal.html)
+Use **Workspace** to open or inspect a local workspace, initialize a v3 folder,
+open a read-only v2 archive, or inspect a session's Commit status. Initialization
+asks you to confirm the exact location. A writing session opens with a document
+selector and gives access to manuscript, advice, and local Commit actions.
 
-Choose **Actions → Workspace tools** to open a different workspace, inspect
-its local status, initialize a v3 folder, open a read-only v2 archive, or check
-Codex sign-in. **Inspect Commit status** also works for sessions that cannot
-be attached. Initialization
-asks for the exact location before writing. **Actions → Settings → Advice settings**
-opens model and reply-language controls, including the workspace defaults.
-
-| Writing workspace command | Purpose |
+| Editor shortcut | Action |
 | --- | --- |
-| `/session` or `/session list` | List local sessions and readiness |
-| `/session create NAME` | Create and open a session |
-| `/session resume [NAME]` | Open the named session, the last ready session visited in this terminal, or the sole ready session |
-| `/session pause` | Close the current session and return to the lobby |
-| `/auth` | Check the local Codex CLI sign-in and show login guidance |
-| `/settings` | Show the current Codex model and reply language |
-| `/settings model MODEL` or `/settings language LANG` | Set an override for this terminal, or pass `default` to clear it |
-| `/progress [on\|off\|toggle]` or `/toggle` | Control whether shell advice keeps a progress frame |
+| F2 | Documents |
+| F3 | Select a specialist |
+| F4 | Ask for advice |
+| F5 | Review a saved revision |
+| F6 | Choose saved references |
+| F7 | Show or hide Advice |
+| F9 | Save the active document |
+| F10 | Open the file menu |
 
-In an attached session, choose **Actions → Writing tools** to open a document,
-create or manage manuscripts, preview and Commit selected files, or inspect the
-outcome of an interrupted Commit. The editor toolbar opens the document and
-specialist selectors, references, Ask, Review, and advice history. **Preview**
-reads the draft as Markdown and **Focus** folds away the advice panel. **Save**
-writes the active document explicitly. Press F10 to open the same toolbar actions
-with the keyboard.
+Review can target an inclusive range of saved lines. Advice separates cited evidence
+from all sources read. Source and Preview show the Markdown and rendered draft.
+Focus opens a writing view with fewer controls. A new manuscript remains a draft
+until you save it. Commit shows the exact saved paths, diff, and message. Page to the
+end of the preview before confirming. A workflow warning requires a separate **Ignore
+once** decision for that exact operation.
 
-From the lobby, you can also enter an existing session ID or `/new SESSION`. Within a session, use `/edit MODE [PATH]`, `/new PATH`, `/rename PATH NEW_PATH`, `/delete PATH`, or `/commit`. The corresponding bare forms remain available. Core modes are `global_outline`, `part_outlines`, `character_sheets`, and `narrative_rules`. Supply an existing canonical Markdown path for `manuscript`. A newly created manuscript is a draft until you save it. A model override applies to roles configured to use Codex.
-
-After the app presents a workflow warning, a separate Ignore decision continues that exact command once. Deletion requires confirmation of the named manuscript. Commit presents the exact saved paths, diff, and message. Mark complete rename groups and page to the end of the preview to enable Commit. Confirm any warning separately before writing the local session ref.
-
-Press F3 to select a specialist, F4 for Ask, F5 for Review, F6 to pick supporting files, F7 to inspect advice and its evidence, and F9 to Save. A Review applies to the selected saved revision and may target a range of saved lines. The evidence panel distinguishes all read sources from the citations behind the advice. The editor displays its own working indicator during Ask and Review.
-
-In the document, Ask and the Review range field, use Left and Right to move
-by visible character and Backspace or Delete to remove it. Before existing text,
-the cursor leaves two display cells for one composing Hangul syllable. Save
-keeps the document's original Unicode and line endings, and Review validates
-the entered range against the saved revision.
+In editable fields, Left and Right move by display character, and Backspace or Delete
+removes one. While composing Hangul before existing text, the cursor reserves two
+display cells for the syllable. Save preserves the original Unicode and line endings.
 
 ## Read-only archive navigation
 
-At `story[archive]>`, press Enter on an empty line for **Archive actions**.
-Browse or filter conversations, toggle archived results, and select the
-displayed session and conversation. **Read transcript** accepts Count and From
-separately. With Count alone it reads the last events. From starts at the
-specified sequence and applies Count forward. Search and Export use the same
-read-only archive service. Export asks you to confirm the exact new file path.
+Select a saved session and conversation to open its transcript. **Include archived**
+includes archived conversations in the current session. Search finds original records,
+and **Read transcript** takes Count and From separately. Count alone reads the most
+recent events. From starts at the specified sequence and applies Count forward.
 
-**Copy saved manuscript** selects an existing archive document and a ready v3
-session. Choose a new manuscript path or an empty core document, then review
-the exact destination before saving. A Save warning requires a separate
-**Ignore once** decision. The archive and original file bytes remain read-only.
-
-| Archive command | Purpose |
-| --- | --- |
-| `/conversation` or `/conversation list [--all] [QUERY]` | Find a saved conversation |
-| `/conversation resume [ID]` | Select a conversation to read. Use `SESSION/ID` if an ID appears in several sessions |
-| `/search QUERY` | Search historical text |
-| `/transcript [ID [COUNT] [--from SEQUENCE]]` | Read the selected or named conversation. With COUNT alone, read the last COUNT events. With `--from`, start at that sequence and apply COUNT forward |
-
-Use `/list` to list archived sessions and conversations, `/read SESSION CONVERSATION` to read a complete conversation, and `/export FILE` to export the archive to a new path. The plain archive commands `list`, `read SESSION CONVERSATION`, `search QUERY`, `export FILE`, and `exit` remain available.
+**Export** asks you to confirm the exact new destination file. **Copy Markdown**
+selects a saved v2 file, a ready v3 session, and an absent manuscript or empty core
+document. Review the full physical destination and session before selecting
+**Confirm copy to v3** or pressing F9. A Save warning has its own **Ignore once**
+decision. The command table above lists the noninteractive archive operations.
 
 ## History and errors
 

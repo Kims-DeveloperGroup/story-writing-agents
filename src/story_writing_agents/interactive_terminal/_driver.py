@@ -244,6 +244,12 @@ class _TerminalSignalState:
 
 
 _EDITOR_VIEW_CONTROLS = {"\t": "tab", "\x11": "ctrl_q", "\x13": "ctrl_s"}
+_POINTER_VIEW_SHORTCUTS = {
+    "\x1bOP": "f1", "\x1b[11~": "f1",
+    "\x1bOQ": "f2", "\x1b[12~": "f2",
+    "\x1bOR": "f3", "\x1b[13~": "f3",
+    "\x1b[20~": "f9",
+}
 _EDITOR_VIEW_ESCAPES = {
     "\x1bOQ": "f2", "\x1b[12~": "f2",
     "\x1bOR": "f3", "\x1b[13~": "f3",
@@ -4451,6 +4457,8 @@ class RawTerminalDriver:
             if pointer is not None:
                 phase = "M" if pointer.pressed else "m"
                 return f"pointer\t{pointer.button}\t{pointer.column}\t{pointer.row}\t{phase}"
+            if sequence in _POINTER_VIEW_SHORTCUTS:
+                return "key\t" + _POINTER_VIEW_SHORTCUTS[sequence]
             if not editor_keys and sequence == "\x1b[Z":
                 return "key\tshift_tab"
         if editor_keys and pointer_events:

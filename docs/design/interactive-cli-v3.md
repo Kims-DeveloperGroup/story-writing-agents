@@ -4,6 +4,10 @@ The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE
 defines the active Story v3 design. The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135)
 and the [Workflow board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
 use the same editable screen components from the [design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
+The [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
+maps the same actions to iTerm2 and macOS Terminal cells. It includes
+[100×30 Light/Dark](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14196)
+and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597).
 The [CLI reference](../reference/cli.md) lists shipped actions.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
 tracks the move from typed commands to visible controls across the application.
@@ -24,7 +28,7 @@ carry meaning when decoration or mouse reporting is unavailable.
 
 | Control | Interaction |
 | --- | --- |
-| Action | Focus or click its visible target. Activate with Enter. |
+| Action | Show the key beside its label. Clicking the control, pressing its displayed direct key, or focusing it and pressing Enter runs the same action. |
 | Selector | Move focus with the arrow keys or click a visible option. Show the active value separately from focus. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |

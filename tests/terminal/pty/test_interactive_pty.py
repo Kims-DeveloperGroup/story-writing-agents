@@ -1954,122 +1954,128 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         finally:
             probe.close()
 
-    def _exercise_writing_slash_commands_pty(self) -> None:
-        """Exercise v3 completion, Appearance, and selected Commit on a real PTY."""
-
-        from hashlib import sha256
-
-        from story_writing_agents.workspace.session_resources import require_ready_session_resources
+    def _v3_pty_controls(self, process: PtyCliProcess, *, columns: int = 112, height: int = 24):
         from tests._external_view_support import PortableTerminalScreen
 
-        root = self.temporary_root / "v3-writing"
-        config = self.temporary_root / "v3-appearance-config"
-        preference = config / "story-writing-agents" / "appearance"
-        columns = 112
-        lobby = "story[lobby]> "
-        attached = "story[draft]> "
+        def rows() -> list[str]:
+            screen = PortableTerminalScreen(width=columns, height=height)
+            screen.write(process.normalized_text)
+            return ["".join(row) for row in screen.screen]
 
-        def launch(*, decorative_color: bool = False) -> PtyCliProcess:
-            script = Path(sys.executable).with_name("story")
-            return self._spawn_command(
-                (str(script),) if os.access(script, os.X_OK) else (sys.executable, "-m", "story_writing_agents"),
-                cwd=root,
-                environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)},
-                terminal_columns=columns,
-                decorative_color=decorative_color,
+        def wait(expected: str, *, after: int = 0) -> str:
+            return process.wait_for_text(
+                expected, after=after, readiness=lambda: any(expected in row for row in rows()),
             )
 
         def select(event: bytes, expected: str) -> str:
             mark = process.output_mark()
             process.send_bytes(event)
-            return process.wait_for_text(expected, after=mark)
+            return wait(expected, after=mark)
 
-        def click(label: str, expected: str, *, size: tuple[int, int] = (columns, 24)) -> str:
-            screen = PortableTerminalScreen(width=size[0], height=size[1])
-            screen.write(process.normalized_text)
-            rows = ["".join(row) for row in screen.screen]
-            locations = [
-                (row.rindex(label) + 1, number)
-                for number, row in enumerate(rows, 1)
-                if row.strip().removeprefix(">").strip() == label
-                or (label.startswith("[") and label in row)
-            ]
-            self.assertEqual(len(locations), 1, rows)
+        def click(label: str, expected: str | None = None) -> str:
+            wait(label)
+            frame = rows()
+            locations = [(row.index(label) + 1, index) for index, row in enumerate(frame, 1) if label in row]
+            self.assertEqual(len(locations), 1, frame)
             column, row = locations[0]
             report = f"\x1b[<0;{column};{row}"
-            return select((report + "M" + report + "m").encode(), expected)
+            event = (report + "M" + report + "m").encode()
+            if expected is None:
+                process.send_bytes(event)
+                return ""
+            return select(event, expected)
 
-        def quit_and_check_restoration() -> None:
-            process.send_line("/quit")
-            self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
-            assert termios is not None
-            before, after = process.original_terminal_attributes, process.final_terminal_attributes
-            assert after is not None
-            self.assertEqual((after[:3], after[4:]), (before[:3], before[4:]))
-            self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
-            mouse_modes = b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes))
-            self.assertRegex(mouse_modes, rb"\Al*(?:hl+)+\Z")
+        return wait, select, click, rows
+
+    def _assert_v3_pty_restored(self, process: PtyCliProcess) -> None:
+        self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
+        assert termios is not None
+        before, after = process.original_terminal_attributes, process.final_terminal_attributes
+        self.assertEqual((after[:3], after[4:]), (before[:3], before[4:]))
+        self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
+        self.assertRegex(b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes)), rb"\Al*(?:hl+)+\Z")
+
+    def _exercise_writing_controls_pty(self) -> None:
+        """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
+        from hashlib import sha256
+        from story_writing_agents.workspace.session_resources import require_ready_session_resources
+
+        root = self.temporary_root / "v3-writing"
+        config = self.temporary_root / "v3-appearance-config"
+        preference = config / "story-writing-agents" / "appearance"
+        lobby = "Workspace lobby"
+        attached = "Writing session · draft"
+        editor_ready = "Ctrl+Q Close editor"
+
+        def launch(*, decorative_color: bool = False) -> PtyCliProcess:
+            script = Path(sys.executable).with_name("story")
+            command = (str(script),) if os.access(script, os.X_OK) else (sys.executable, "-m", "story_writing_agents")
+            return self._spawn_command(
+                (*command, "--terminal"), cwd=root,
+                environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)},
+                terminal_columns=112, decorative_color=decorative_color,
+            )
 
         preference.parent.mkdir(parents=True)
         preference.write_bytes(b"dark\ninvalid")
         with workspace_git_identity():
             initialize_writing_workspace(root)
             process = launch()
-        first_frame = process.wait_for_text("[Browse v2 archive]")
-        for label in ("Workspace lobby", "LOCAL WORKSPACE", "Writing sessions", "[+ New session]", "[Settings]"):
+        wait, select, click, rows = self._v3_pty_controls(process)
+        first_frame = wait("Local workspaces and sessions")
+        for label in (lobby, "LOCAL WORKSPACE", "Writing sessions", "+ New session", "Settings", "Browse v2 archive"):
             self.assertIn(label, first_frame)
-        self.assertNotIn(lobby, first_frame)
+        self.assertNotIn("story[lobby]>", first_frame)
         self.assertIn("The saved appearance setting is invalid or unreadable. Using Light.", first_frame)
         before = workspace_snapshot(root)
-        click("[Workspace]", "Inspect Commit status")
-        self.assertIn("Back to lobby", click("Inspect workspace", "Schema · Story v3"))
-        select(b"\x1b", "[Browse v2 archive]")
+
+        click("Workspace  Enter", "Inspect Commit status")
+        self.assertIn("Back to lobby", click("Inspect workspace  Enter", "Schema · Story v3"))
+        select(b"\x1b", "Browse v2 archive")
+        select(b"/session create blocked\x1bOP", "Settings and Codex")
+        self.assertNotIn("/session", "\n".join(rows()))
+        click("Writing and editor  Enter", "Writing and editor help")
+        select(b"\x1b", "Settings and Codex")
+        select(b"\x1b", "Browse v2 archive")
         self.assertEqual(workspace_snapshot(root), before)
-        mark = process.output_mark()
+
         process.resize(38, 12)
-        self.assertIn("[Workspace]", select(b"\t", "Tab Focus   Enter Open   Esc Back"))
-        click("[Settings]", "[Done]", size=(38, 12))
-        settings = select(b"\t", ">[ ] Dark")
-        for label in ("CODEX MODEL", "REPLY LANGUAGE", "Keep shell advice progress", "[x] Light", "Codex sign-in status"):
-            self.assertIn(label, settings)
-        select(b"\x1b", "Workspace lobby")
-        process.resize(columns)
-        self.assertIn("Enter: Actions", select(b"\x1b", lobby))
-        select(b"\r", "Workspace tools")
-        click("Workspace tools", "Initialize workspace")
-        click("Initialize workspace", "New workspace folder")
+        _, compact_select, compact_click, _ = self._v3_pty_controls(process, columns=38, height=12)
+        compact_select(b"\t", "Tab/Arrows · Enter")
+        compact_settings = compact_click("Settings  Enter", "Done Esc")
+        for label in ("CODEX MODEL", "REPLY LANGUAGE", "Keep shell advice progress", "Codex sign-in"):
+            self.assertIn(label, compact_settings)
+        compact_select(b"\x1b", lobby)
+        process.resize(112)
+        select(b"\t", "Browse v2 archive")
+        click("Workspace  Enter", "Inspect Commit status")
+        click("Initialize workspace  Enter", "New workspace folder")
         new_root = self.temporary_root / "not-initialized-v3"
-        self.assertIn(str(new_root), select((str(new_root) + "\r").encode(), "[Initialize workspace]"))
-        click("[Cancel]", lobby)
+        initialized = select((str(new_root) + "\r").encode(), "[Initialize workspace I]")
+        self.assertIn(str(new_root), initialized)
+        select(b"\x1b", "Browse v2 archive")
         self.assertFalse(new_root.exists())
-        select(b"\r", "Settings")
-        click("Settings", "Appearance")
-        click("Appearance", "[ ] Dark")
-        select(b"\x1b", "Advice settings")
+
+        click("Settings  Enter", "Done Esc")
         self.assertEqual(preference.read_bytes(), b"dark\ninvalid")
-        click("Appearance", "[ ] Dark")
-        click("[ ] Dark", "Advice settings")
-        select(b"\x1b", lobby)
+        click("[ ] Dark Enter", "Appearance · Dark")
+        click("[x] Keep shell advice progress Space", "[ ] Keep shell advice progress Space")
+        select(b" ", "[x] Keep shell advice progress Space")
+        select(b"\x1b[Z\x1b[Z\r", "Codex model override")
+        click("Custom model  Enter", "Enter a model ID")
+        select(b"gpt-5.2\r", "gpt-5.2 Enter")
+        click("Codex sign-in status Enter", "Codex connected")
+        select(b"\x1b", "Done Esc")
+        select(b"\x1b", "Browse v2 archive")
         self.assertEqual(preference.read_bytes(), b"dark\n")
         self.assertEqual(workspace_snapshot(root), before)
-        self.assertFalse(set(_ANSI_SGR_BYTES.findall(process.normalized_bytes[mark:])) - {b"\x1b[0m"})
-        select(b"/ses", "/session")
-        select(b"\tlist\r", "No writing sessions")
+        self.assertFalse(set(_ANSI_SGR_BYTES.findall(process.normalized_bytes)) - {b"\x1b[0m"})
 
-        help_text = select(b"/help\n", "Manage writing sessions")
-        excluded = {"/agents", "/inspect", "/history", "/status", "/override", "/revise-rules"}
-        self.assertFalse(excluded.intersection(help_text.split()), help_text)
-        rejected = select(b"/sta\t\r", "Unknown command")
-        self.assertNotIn("/status", rejected)
-        select(b"/session resume missing\n", "No writing session named missing")
-        select(b"missing\n", "No writing session named missing")
-        select(b"/session create draft\n", attached)
-        select(b"/ed", "[highlighted] /edit")
-        select(b"\tglobal_outline\r", "F9 Save")
-        select(b"\x11", attached)
-        select(b"/commit\n", "No saved changes.")
-        select(b"\x1b", attached)
-
+        click("+ New session", "Session name")
+        select(b"draft\r", "Writing mode")
+        click("Global outline  Enter", editor_ready)
+        click("Review saved changes Ent", "No saved changes.")
+        select(b"\x1b", editor_ready)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
         selected = "core_documents/global_outline.md"
         document = worktree / selected
@@ -2077,96 +2083,79 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         unselected.parent.mkdir(parents=True, exist_ok=True)
         unselected.write_bytes(b"Unselected bytes\r\n")
         original = document.read_bytes()
-        content = "Selected revision"
+        content = "선택한 개정"
 
         def git(*arguments: str) -> bytes:
             return subprocess.check_output(("git", "-C", str(worktree), *arguments))
 
         head, index = git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")
-        editor = select(b"/edit global_outline\n", "F9 Save")
-        source_header = f"MARKDOWN SOURCE · {selected}"
-        self.assertIn("DOCUMENTS", editor)
-        self.assertIn(source_header, editor)
-        select(b"\x1b[21~", "Editor actions")
-        select(b"\x1b", source_header)
-        click("[References]", "[ ] core_documents/")
+        self.assertIn("DOCUMENTS", "\n".join(rows()))
+        click("Source Ent", "Markdown source")
+        select(b"\x1b", editor_ready)
+        select(b"\x1b[21~", "Manuscript actions")
+        select(b"\x1b", editor_ready)
+        select(b"\x1b[17~", "[ ] core_documents/")
         select(b"\t ", "[x] core_documents/")
-        click("Done", "1 selected sources")
-        select(content.encode("utf-8"), content)
-        editor_preview = click("[Preview]", "[Back]")
-        self.assertIn(f"Preview · {selected}", editor_preview)
-        self.assertIn(content, editor_preview)
-        click("[Back]", "[Focus]")
-        click("[Focus]", "[Leave focus]")
-        click("[Leave focus]", "[Focus]")
+        click("Done  Enter", "1 selected sources")
+        select(content.encode("utf-8"), "Modified")
+        preview = click("Preview Ent", "Back Esc")
+        self.assertIn(f"Markdown preview · {selected}", preview)
+        self.assertIn(content, preview)
+        select(b"\x1b", editor_ready)
+        click("Focus Ent", "Exit focus mode")
+        click("Exit focus mode Ent", editor_ready)
         self.assertEqual(document.read_bytes(), original)
         revision = sha256(content.encode("utf-8")).hexdigest()[:12]
-        click("[Save]", f"Saved · rev {revision}")
+        click("Save F9", f"Saved · rev {revision}")
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
         select(b"\x11", attached)
 
-        select(b"\r", "Writing tools")
-        click("Writing tools", "Selected Commit")
-        click("Selected Commit", selected)
-        click("[Mark]", "[Unmark]")
-        click("[Continue]", "Commit message")
-        preview = select(b"Record the selected revision\n", "[Commit]")
+        click("Review saved changes  Enter", selected)
+        click("[Mark Space]", "[Unmark Space]")
+        click("[Continue ↵]", "Commit message")
+        preview = select(b"Record the selected revision\r", "[Commit C]")
         self.assertIn("Commit preview", preview)
         self.assertIn(selected, preview)
         self.assertIn("+" + content, preview)
         self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
-
-        warnings = click("[Commit]", "[Ignore once]")
+        warnings = click("[Commit C]", "[Ignore once I]")
         self.assertIn("Commit warnings", warnings)
         self.assertIn("Missing evidence", warnings)
         self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
-        self.assertIn("Committed ", click("[Ignore once]", attached))
+        self.assertIn("Committed ", click("[Ignore once I]", attached))
         self.assertEqual(git("rev-parse", "HEAD^"), head)
         self.assertEqual(git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").decode().splitlines(), [selected])
         self.assertEqual(git("show", f"HEAD:{selected}"), document.read_bytes())
         self.assertEqual(git("diff", "--cached", "--binary"), b"")
         self.assertEqual(unselected.read_bytes(), b"Unselected bytes\r\n")
 
-        select(b"/progress off\n", "Progress display · off")
-        select(b"/toggle\n", "Progress display · on")
-        select(b"/settings model gpt-5.2\n", "gpt-5.2")
-        select(b"/settings\n", "gpt-5.2")
-        select(b"/auth\n", "Codex authentication · authenticated")
-        select(b"/session pause\n", lobby)
-        select(b"/session resume draft\n", attached)
-        select(b"/session pause\n", lobby)
-        select(b"draft\n", attached)
-        quit_and_check_restoration()
+        click("Pause session  Enter", "Open session")
+        click("Open session", "Writing mode")
+        select(b"\x1b", attached)
+        click("Quit Story  Enter", "[Quit Story Q]")
+        click("[Quit Story Q]")
+        self._assert_v3_pty_restored(process)
 
         process = launch(decorative_color=True)
-        dark_lobby = process.wait_for_text("[Open session]")
+        wait, select, click, rows = self._v3_pty_controls(process)
+        dark_lobby = wait("Open session")
         self.assertIn("draft", dark_lobby)
         self.assertIn("\x1b[38;5;252;48;5;234m", dark_lobby)
-        click("[Settings]", "[x] Dark")
-        click("[ ] Light", "[x] Light")
-        click("[Done]", "[Open session]")
+        click("Settings  Enter", "[x] Dark Enter")
+        light = click("[ ] Light Enter", "[x] Light Enter")
+        self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
-        click("[Open session]", "Writing mode")
-        select(b"\x1b", attached)
-        select(b"/session pause\n", "[Open session]")
-        select(b"\x1b", lobby)
-        select(b"\r", "Settings")
-        light_settings = select(b"\x1b[B" * 3 + b"\r", "Advice settings")
-        self.assertIn("\x1b[38;5;17;48;5;255m", light_settings)
-        select(b"\r", "> [x] Light")
-        select(b"\x1b[B", "> [ ] Dark")
-        dark_settings = select(b"\r", "Advice settings")
-        self.assertIn("\x1b[38;5;252;48;5;234m", dark_settings)
-        self.assertEqual(preference.read_bytes(), b"dark\n")
-        select(b"\x1b", lobby)
-        quit_and_check_restoration()
+        select(b"\x1b", "Open session")
+        select(b"\x1b", "Quit Story  Enter")
+        click("Quit Story  Enter", "[Quit Story Q]")
+        process.send_bytes(b"q")
+        self._assert_v3_pty_restored(process)
         self.assertFalse(self.provider_log.exists())
 
-    def _exercise_archive_slash_commands_pty(self) -> None:
-        """Use v2 archive navigation without changing source workspace bytes."""
-
+    def _exercise_archive_controls_pty(self) -> None:
+        """Read and copy exact v2 data through visible controls without source mutation."""
+        from hashlib import sha256
         from story_writing_agents.workspace.session_resources import provision_session_resources
-        from tests._external_view_support import PortableTerminalScreen
 
         archive = pristine_initialized_workspace(self)
         archive_contents = representative_archive()
@@ -2181,138 +2170,97 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             initialize_writing_workspace(destination)
             receiver = provision_session_resources(destination, "receiver")
         copied = receiver.identity.worktree_root / manuscript
-        archive_prompt = "story[archive]> "
+        home = "Archived conversations   READ ONLY"
         process = self._spawn_command(
-            (sys.executable, "-m", "story_writing_agents"),
-            cwd=archive.root,
+            (sys.executable, "-m", "story_writing_agents", "--terminal"), cwd=archive.root,
             environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(self.temporary_root)},
             terminal_columns=112,
         )
-        process.wait_for_text(archive_prompt)
+        wait, select, click, rows = self._v3_pty_controls(process)
+        first = wait("Original v2 records are read only")
+        self.assertIn(home, first)
+        self.assertNotIn("story[archive]>", first)
+        process.resize(38, 12)
+        _, compact_select, compact_click, _ = self._v3_pty_controls(process, columns=38, height=12)
+        compact_select(b"\t", "Archive · Conversations")
+        compact_click("More actions PgDn", "Settings Ent")
+        compact_select(b"\x1b[5~", "Archive · Conversations")
+        process.resize(112)
+        select(b"\t", home)
+        select(b"/conversation new blocked\x1bOP", "Archive help")
+        select(b"\x1b", home)
 
-        def select(event: bytes, expected: str) -> str:
-            mark = process.output_mark()
-            process.send_bytes(event)
-            return process.wait_for_text(expected, after=mark)
+        click("Include archived Space", "[x] Include archived")
+        select(b" ", "[ ] Include archived")
+        self.assertNotIn("conversation_unknown", "\n".join(rows()))
+        select(b" ", "[x] Include archived")
+        click("Find a conversation", "Find a conversation · blank clears the filter")
+        select(b"Archived outcome unknown\r", "Open transcript")
+        click("Open transcript", "Original event ID")
+        self.assertIn("session_a/conversation_unknown", "\n".join(rows()))
+        click("All records Enter", "Show last 1 event")
+        click("Count · 1", "Transcript count")
+        select(b"2\r", "Show last 2 events")
+        click("Start at sequence ·", "Start at sequence")
+        select(b"17\r", "Read from sequence 17")
+        select(b"\x1bOQ", "Last 2 events")
+        click("Last 2 events Enter", "Read from sequence 17")
+        self.assertIn("From · 17", select(b"\x1bOR", "#17  "))
+        select(b"\x1b", home)
 
-        def menu_rows(*, raw: bool = False) -> list[str]:
-            screen = PortableTerminalScreen(width=112, height=24)
-            screen.write(process.normalized_text)
-            rows = ["".join(row) for row in screen.screen]
-            return rows if raw else [row.strip().removeprefix(">").strip() for row in rows]
+        click("Search records Enter", "Search saved records")
+        select(b"Consult specialists\r", "Maximum record matches")
+        select(b"1\r", "session_a/conversation_completed")
+        click("session_a/conversation_completed", "Original event ID")
+        select(b"\x1b", "Search records ·")
+        select(b"\x1b", home)
+        self.assertEqual(workspace_snapshot(archive.root), before)
 
-        def click(label: str, expected: str) -> str:
-            rows = menu_rows(raw=True)
-            inline = label.startswith("[") and label.endswith("]")
-            locations = [
-                (row.index(label) + 1, number)
-                for number, row in enumerate(rows, 1)
-                if row.strip().removeprefix(">").strip() == label or (inline and label in row)
-            ]
-            self.assertEqual(len(locations), 1, rows)
-            column, row = locations[0]
-            report = f"\x1b[<0;{column};{row}"
-            return select((report + "M" + report + "m").encode(), expected)
-
-        def submit(line: str, expected: str) -> str:
-            mark = process.output_mark()
-            process.send_line(line)
-            return process.wait_for_text(expected, after=mark)
-
-        def browse() -> None:
-            self.assertIn("Archive actions · Read only", select(b"\r", "Browse conversations"))
-            click("Browse conversations", "[ ] Include archived")
-
-        browse()
-        click("Select conversation", "session_a/conversation_completed")
-        self.assertNotIn("session_a/conversation_unknown", menu_rows())
-        select(b"\x1b", archive_prompt)
-        browse()
-        click("[ ] Include archived", "[x] Include archived")
-        toggle_include = b"\x1b[B\x1b[B "
-        select(toggle_include, "[ ] Include archived")
-        select(toggle_include, "[x] Include archived")
-        click("Select conversation", "session_a/conversation_unknown")
-        select_mark = process.output_mark()
-        click("session_a/conversation_unknown", "Conversation session_a/conversation_unknown · Archived outcome unknown")
-        process.wait_for_text(archive_prompt, after=select_mark)
-        select(b"\r", "Read transcript")
-        self.assertIn("session_a/conversation_unknown", click("Read transcript", "From · Beginning"))
-        click("Count · All", "Transcript count")
-        submit("2", "Count · 2")
-        click("From · Beginning", "From sequence")
-        submit("17", "From · 17")
-        click("Back", archive_prompt)
-
-        def assert_confirmation(*details: str) -> None:
-            rendered = "".join(row.rstrip() for row in menu_rows(raw=True))
-            for detail in (*details, ">[Cancel]"):
-                self.assertIn(detail, rendered)
-
-        def choose_copy(expected: str) -> None:
-            select(b"\r", "Copy saved manuscript")
-            click("Copy saved manuscript", "Choose saved Markdown")
-            process.wait_for_text(manuscript, readiness=lambda: manuscript in menu_rows())
-            click(manuscript, "Destination v3 workspace folder")
-            self.assertIn("Destination writing session", submit(str(destination), "receiver"))
-            self.assertIn("Copy destination", click("receiver", "Use the same relative path"))
+        def prepare_copy(expected: str) -> None:
+            click("Copy Markdown…", manuscript)
+            click(manuscript, "Choose another workspace folder")
+            click("Choose another workspace folder", "Destination v3 workspace folder")
+            select((str(destination) + "\r").encode(), "receiver")
+            click("receiver  Enter", "Copy destination")
             click("Use the same relative path", expected)
 
-        save_label = "[Save copy]"
-        choose_copy(save_label)
-        assert_confirmation(
-            "Copy archived Markdown", f"Source archive · {archive.root}", f"Saved source · {manuscript}",
-            f"Destination workspace · {destination}", "Destination session · receiver",
-            f"Destination path · {manuscript}",
-        )
-        click("[Cancel]", archive_prompt)
+        approval = "[Confirm copy to v3 F9]"
+        prepare_copy(approval)
+        frame = "".join(row.rstrip() for row in rows())
+        for detail in ("Confirm Markdown copy", f"V2 · {manuscript}", f"V3 · {copied}", "Destination session · receiver", ">[Back Esc]"):
+            self.assertIn(detail, frame)
+        select(b"\x1b", home)
         self.assertEqual(copied.read_bytes(), b"")
-        choose_copy(save_label)
-        copy_mark = process.output_mark()
-        click(save_label, f"Saved archive copy · {manuscript}")
-        process.wait_for_text(archive_prompt, after=copy_mark)
+        prepare_copy(approval)
+        self.assertIn(f"Saved archive copy · {manuscript}", click(approval, "Markdown copied to v3"))
         self.assertEqual(copied.read_bytes(), payload)
         self.assertEqual((destination / manuscript).read_bytes(), b"")
-        copy_mark = process.output_mark()
-        choose_copy("Choose a new manuscript or an empty core document in the v3 session.")
-        process.wait_for_text(archive_prompt, after=copy_mark)
+        click("Done", home)
+        prepare_copy("Choose a new manuscript or an empty core document in the v3 session.")
         self.assertEqual(copied.read_bytes(), payload)
 
         exported = (self.temporary_root / "archive.json").resolve()
-        export_label = "[Export archive]"
+        export_label = "[Export archive E]"
 
         def confirm_export() -> None:
-            select(b"\r", "Export archive")
-            click("Export archive", "New archive export path")
-            submit(str(exported), export_label)
-            assert_confirmation("Confirm archive export", f"Source archive · {archive.root}", f"Destination · {exported}")
+            click("Export…", "New archive export path")
+            result = select((str(exported) + "\r").encode(), export_label)
+            self.assertIn("Confirm archive export", result)
+            self.assertIn(f"Source archive · {archive.root}", result)
+            self.assertIn(f"Destination · {exported}", result)
 
         confirm_export()
         self.assertFalse(exported.exists())
-        click("[Cancel]", archive_prompt)
+        select(b"\x1b", home)
         self.assertFalse(exported.exists())
         confirm_export()
-        export_mark = process.output_mark()
-        click(export_label, f"Exported {exported}")
-        process.wait_for_text(archive_prompt, after=export_mark)
-        self.assertEqual(exported.read_bytes(), serialize_conversation_archive(archive_contents))
-
-        submit("/? /transcript", "Read archived conversation records")
-        submit("/list", "conversation_completed")
-        submit("/conversation list --all Unicode", "Unicode 대화")
-        submit(
-            "/conversation resume session_a/conversation_completed",
-            "Conversation session_a/conversation_completed",
-        )
-        excerpt = submit(
-            "/transcript conversation_completed 1 --from 4",
-            "Consult specialists before recommending",
-        )
-        self.assertNotIn("Specialist review is recommended", excerpt)
-        submit("/search Consult specialists", "conversation_completed")
-        submit("/conversation new blocked", "Unknown")
-        process.send_line("/quit")
-        self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
+        expected_export = serialize_conversation_archive(archive_contents)
+        receipt = select(b"e", f"SHA-256 {sha256(expected_export).hexdigest()}")
+        self.assertIn("Archive exported", receipt)
+        self.assertEqual(exported.read_bytes(), expected_export)
+        select(b"\x1b", home)
+        click("Quit Enter")
+        self._assert_v3_pty_restored(process)
         self.assertNotIn("awaiting_confirmation", process.normalized_text)
         self.assertEqual(workspace_snapshot(archive.root), before)
         self.assertFalse(self.provider_log.exists())
@@ -2449,8 +2397,8 @@ print("PROGRESS_FINAL", flush=True)
         self.assertEqual(events, ())
         self.assertFalse(self.provider_log.exists())
         self.assertFalse(self.workspace.path(f"{_SESSION_DIRECTORY}/alpha.access.json").exists())
-        self._exercise_writing_slash_commands_pty()
-        self._exercise_archive_slash_commands_pty()
+        self._exercise_writing_controls_pty()
+        self._exercise_archive_controls_pty()
 
 
 
