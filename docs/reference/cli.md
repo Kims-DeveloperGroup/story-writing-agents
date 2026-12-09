@@ -6,9 +6,9 @@
 
 | Command | Purpose |
 | --- | --- |
-| `story` | Find the current workspace and open the interactive menu |
+| `story` | Find the current workspace and open the graphical workspace on macOS or the terminal workspace on other platforms |
 | `story --terminal` | Open the terminal interface explicitly |
-| `story chat [SESSION] [--workspace PATH] [--codex-model MODEL]` | Choose or open a v3 session, or open a v2 archive |
+| `story chat [SESSION] [--workspace PATH] [--codex-model MODEL]` | Choose or open a v3 session or v2 archive in the terminal |
 | `story gui [--workspace PATH] [--codex-model MODEL]` | Open the graphical Writing workspace on macOS |
 | `story init [WORKSPACE]` | Initialize a v3 workspace and open its menu in an interactive terminal |
 | `story inspect [--workspace PATH]` | Report the workspace version and read-only status as JSON |
@@ -23,9 +23,11 @@
 
 The working directory and its ancestors are searched when an explicit workspace path is omitted. A v2 workspace opens in archive mode. A v2 source remains readable at its original location and is never promoted by `init`. Export needs an existing destination directory outside the source workspace and refuses to replace a file. A copy writes only through the v3 Save contract. Use a terminal when the resulting command requires a warning decision.
 
-## Graphical preview
+## Graphical workspace
 
-From a v3 workspace on macOS, run `story gui` to open the graphical lobby.
+From a terminal in a v3 workspace on macOS, run `story` to open the graphical
+lobby. `story gui` opens the same window and accepts a workspace path. If the
+window cannot start during a default launch, Story opens the terminal interface.
 Open or create a writing session and choose a manuscript or core document.
 The editor offers **Source**, **Preview**, and **Focus**. **Save** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
