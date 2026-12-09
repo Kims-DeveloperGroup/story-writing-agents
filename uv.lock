@@ -190,8 +190,8 @@ requires-dist = [
     { name = "generic-rag", marker = "extra == 'rag'", git = "https://github.com/Kims-DeveloperGroup/generic-rag.git?rev=c77456321c614518e420e45c033e3f71dc5363b8" },
     { name = "jsonl-viewer", git = "https://github.com/Kims-DeveloperGroup/jsonl-viewer.git?rev=09f2ca76b2b5bc15badc39ced256875bc16669b8" },
     { name = "markdown-it-py", specifier = ">=4.2,<5" },
-    { name = "terminal-markdown-editor", git = "https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git?rev=867bfab10b23d5c34d3c69b66cbbe6ac4004925a" },
-    { name = "terminal-text-input", git = "https://github.com/Kims-DeveloperGroup/terminal-text-input.git?rev=3421927c86d129939de66bb1f4d73e03daba48f6" },
+    { name = "terminal-markdown-editor", git = "https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git?rev=5e1c12eedc4375b49a632e7589bc49d4cfae7ddb" },
+    { name = "terminal-text-input", git = "https://github.com/Kims-DeveloperGroup/terminal-text-input.git?rev=d078b88c51aa2ce5fda8f4500c2665b7db07f009" },
     { name = "websockets", specifier = ">=17.4,<18" },
 ]
 provides-extras = ["rag", "viewer"]
@@ -202,7 +202,7 @@ test = [{ name = "setuptools", specifier = ">=84.2.1,<85" }]
 [[package]]
 name = "terminal-markdown-editor"
 version = "0.1.0"
-source = { git = "https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git?rev=867bfab10b23d5c34d3c69b66cbbe6ac4004925a#867bfab10b23d5c34d3c69b66cbbe6ac4004925a" }
+source = { git = "https://github.com/Kims-DeveloperGroup/terminal-markdown-editor.git?rev=5e1c12eedc4375b49a632e7589bc49d4cfae7ddb#5e1c12eedc4375b49a632e7589bc49d4cfae7ddb" }
 dependencies = [
     { name = "regex" },
     { name = "terminal-text-input" },
@@ -211,7 +211,7 @@ dependencies = [
 [[package]]
 name = "terminal-text-input"
 version = "0.1.0"
-source = { git = "https://github.com/Kims-DeveloperGroup/terminal-text-input.git?rev=3421927c86d129939de66bb1f4d73e03daba48f6#3421927c86d129939de66bb1f4d73e03daba48f6" }
+source = { git = "https://github.com/Kims-DeveloperGroup/terminal-text-input.git?rev=d078b88c51aa2ce5fda8f4500c2665b7db07f009#d078b88c51aa2ce5fda8f4500c2665b7db07f009" }
 dependencies = [
     { name = "regex" },
 ]

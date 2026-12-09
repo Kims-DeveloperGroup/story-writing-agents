@@ -1658,16 +1658,16 @@ class CompletionDriverTests(unittest.TestCase):
                             reference_failure_writer=failure_writer,
                         )
 
-                # This ASCII fixture has one display-only wide slot and its filler cell.
-                frames = [frame.text.replace("\u3000 ", "", 1) for frame in _recorded_frames(output)]
+                frames = _recorded_frames(output)
+                displayed_input = original.removesuffix(" suffix") + "  suffix" if original == contextual else original
                 active_frames = tuple(
                     frame for frame in frames
-                    if f"main> {original}" in frame
-                    and "Writing artifact selection [open]" in frame
+                    if f"main> {displayed_input}" in frame.text.splitlines()
+                    and "Writing artifact selection [open]" in frame.text
                 )
                 self.assertTrue(active_frames)
                 active = active_frames[-1]
-                suggestions = active.split(
+                suggestions = active.text.split(
                     "Writing artifact selection [open]",
                     1,
                 )[1]
@@ -1682,10 +1682,10 @@ class CompletionDriverTests(unittest.TestCase):
                     else:
                         self.assertNotIn(token, suggestions)
                 self.assertIn("[highlighted]", suggestions)
-                self.assertIn(
-                    f"main> {expected}".rstrip(),
-                    "\n".join(frames),
+                displayed_completion = (
+                    expected.removesuffix(" suffix") + "  suffix" if original == contextual else expected.rstrip()
                 )
+                self.assertTrue(any(f"main> {displayed_completion}" in frame.text.splitlines() for frame in frames))
                 history_append.assert_not_called()
                 self.assertEqual(driver._history_state, MainInputHistoryState())
                 self.assertEqual(input_stream.reads, [])

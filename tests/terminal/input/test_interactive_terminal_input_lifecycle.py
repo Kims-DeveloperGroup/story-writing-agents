@@ -687,8 +687,7 @@ class InputLatchAndDriverTests(unittest.TestCase):
                     if width != -7 and prefix + f6 + "\x1b[<0;" in scripted:
                         self.assertIn("second", rendered)
                         self.assertIn("third", rendered)
-                        draft_output = "".join(call.args[0].replace("\u3000", "", 1) for call in output.write.call_args_list)
-                        self.assertLess(draft_output.rfind(driver_module._MOUSE_DISABLE), draft_output.rfind(expected))
+                        self.assertLess(rendered.rindex(driver_module._MOUSE_DISABLE), rendered.rindex("main> drafx t"))
                     self.assertGreater(rendered.rfind(driver_module._MOUSE_DISABLE), rendered.rfind(driver_module._MOUSE_ENABLE))
                 self.assertEqual(driver._history_state.entries, (expected,))
                 self.assertIsNone(driver._output_history.focused_id)
@@ -744,8 +743,8 @@ class InputLatchAndDriverTests(unittest.TestCase):
                 if not interleaved:
                     self.assertIn("second", rendered)
                     self.assertEqual(driver._output_history.frames[0].view.start_line, 2)
-                draft_output = "".join(call.args[0].replace("\u3000", "", 1) for call in output.write.call_args_list)
-                self.assertLess(draft_output.rfind(driver_module._MOUSE_DISABLE), draft_output.rfind(expected))
+                restored_input = "drafx t" if not interleaved else expected
+                self.assertLess(rendered.rindex(driver_module._MOUSE_DISABLE), rendered.rindex(f"main> {restored_input}"))
                 self.assertEqual(termios.attributes, original)
                 fallback.assert_not_called()
 
