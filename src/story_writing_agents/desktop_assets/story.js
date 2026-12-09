@@ -212,8 +212,8 @@ byId("inspect").addEventListener("click", () => workspaceFlows.inspect().catch(e
 byId("workspace-tools").addEventListener("click", workspaceFlows.menu);
 byId("archive").addEventListener("click", () => workspaceFlows.chooseWorkspace(true));
 byId("help").addEventListener("click", showHelp);
-byId("model").addEventListener("click", () => shared.preference("model"));
-byId("language").addEventListener("click", () => shared.preference("language"));
+byId("model").addEventListener("click", () => shared.preference("model", current?.modelOverride));
+byId("language").addEventListener("click", () => shared.preference("language", current?.languageOverride));
 byId("progress").addEventListener("click", () => action("progress", { value: !current.progress }));
 byId("auth").addEventListener("click", shared.signIn);
 for (const choice of document.querySelectorAll("[data-theme-value]")) {

@@ -76,14 +76,18 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
     return panel;
   }
 
-  function choices(definitions) {
+  function choices(definitions, selected = -1) {
     const list = document.createElement("div");
     list.className = "shared-choices";
-    list.append(...definitions.map(item => control([...item, "quiet"])));
+    list.append(...definitions.map((item, index) => {
+      const option = control([...item, "quiet"]);
+      if (index === selected) option.setAttribute("aria-current", "true");
+      return option;
+    }));
     return list;
   }
 
-  function preference(field) {
+  function preference(field, current) {
     const model = field === "model";
     const input = document.createElement("input");
     const label = document.createElement("label");
@@ -105,6 +109,7 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
     };
     const options = [["Use configured default", () => apply("default")]];
     if (!model) options.push(["Korean (ko)", () => apply("ko")]);
+    const selected = current == null ? 0 : !model && current.toLowerCase() === "ko" ? 1 : -1;
     const applyInput = () => apply(input.value.trim());
     input.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 &&
@@ -117,7 +122,7 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
       view: field,
       heading: model ? "Codex model override" : "Reply language",
       intro: model ? "Choose the default or supply a model supported by your Codex CLI." : "Choose a default or enter a supported locale.",
-      contents: [choices(options), label],
+      contents: [choices(options, selected), label],
       buttons: [["Cancel", cancel, "", "Escape"], [model ? "Use entered model" : "Use entered locale", applyInput, "primary", "F9"]],
       cancel
     });
