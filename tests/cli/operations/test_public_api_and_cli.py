@@ -3265,12 +3265,14 @@ class CliTests(unittest.TestCase):
         head_before, index_before = git("rev-parse", "HEAD"), index.read_bytes()
         content = "".join(f"장면 {number} 글쓰기\r\n중간\rDraft {number}\n" for number in range(600))
         payload = content.encode("utf-8")
-        saved_sha = sha256(payload).hexdigest()
+        saved_sha, saved_snapshot = sha256(payload).hexdigest(), (head_before, index_before, payload)
         with (
             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root.parent / "desktop-config")}),
+            mock.patch("story_writing_agents.writing_desktop_auth._find_codex", return_value=None) as find_codex,
             contextlib.closing(desktop._DesktopLobby(root / ".." / root.name, None)) as lobby,
             mock.patch.object(writing_advice, "run_codex_native_advice") as provider,
         ):
+            self.assertEqual(request("auth")["status"], "indeterminate")
             attached, = exchange(frame("attach", "open-session", name="proof"))
             self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"], lobby.root), ("attach", True, "proof", root))
             opened = request("editor-open", mode=path, path=None)
@@ -3300,8 +3302,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(rejected, {"id": "oversize", "ok": False,
                                        "error": "The desktop request exceeds the message limit."})
             self.assertEqual((following["id"], following["ok"], following["state"]["session"]), ("follow", True, "proof"))
-            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()),
-                             (head_before, index_before, payload))
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
 
             preview = request("commit-preview", paths=[path], message="Save the outline")
             self.assertEqual([item["path"] for item in preview["paths"]], [path])
@@ -3315,9 +3316,8 @@ class CliTests(unittest.TestCase):
             self.assertTrue(confirmed["warnings"])
             cancelled = request("commit-decide", pending_id=confirmed["pending_id"], choice="cancel")
             self.assertEqual(cancelled["status"], "cancelled", cancelled)
-            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()),
-                             (head_before, index_before, payload))
-            provider.assert_not_called()
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+            self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

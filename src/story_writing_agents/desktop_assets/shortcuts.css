@@ -1,0 +1,70 @@
+:where(button:not(:disabled):not(.advice-citation), button.advice-citation:not(:disabled) strong:first-child)::after {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: 19px;
+  margin-inline-start: 4px;
+  padding-inline: 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 400 11px / 18px "JetBrains Mono", monospace;
+  letter-spacing: normal;
+  text-align: center;
+  vertical-align: .5px;
+  white-space: nowrap;
+  content: "↵" / "";
+}
+button[aria-keyshortcuts]:not(:disabled)::after { content: attr(aria-keyshortcuts) / ""; }
+button[aria-keyshortcuts="Escape"]:not(:disabled)::after { content: "Esc" / ""; }
+button[aria-keyshortcuts="Control+Q"]:not(:disabled)::after { content: "Ctrl+Q" / ""; }
+button:is(.selector, .progress-switch, .archive-inclusion):not(:disabled) {
+  justify-content: flex-start;
+  gap: 0;
+}
+button:is(.selector, .progress-switch, .archive-inclusion):not(:disabled)::after { flex: none; }
+button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switch { margin-inline-start: auto; order: 1; flex: none; }
+.editor-toolbar button, .topbar nav button { white-space: nowrap; }
+.editor-toolbar button { padding-inline: 6px; }
+.topbar nav button:nth-child(3), .settings-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 0;
+  white-space: nowrap;
+}
+#advice-history-results button, #editor-dialog-actions button { text-wrap: balance; }
+#auth { padding-inline: 0; letter-spacing: -.22px; }
+.settings-theme button { min-width: max-content; }
+body:has(dialog[open]) > :is(header, main, footer) button:not(:disabled)::after { content: none; }
+.advice-actions button { padding-inline: 8px; white-space: nowrap; }
+#editor-advice-hide { width: 119px; padding-inline: 0; white-space: nowrap; }
+#editor-auth { width: 126px; padding-inline: 0; white-space: nowrap; }
+
+@media (min-width: 1121px) {
+  #writing-editor:not([data-layout="focus"], [data-layout="wide"]) .editor-toolbar { padding-left: 16px; }
+  :where(#writing-editor:not([data-layout="focus"], [data-layout="wide"])) #editor-documents { min-width: 116px; }
+  :where(#writing-editor:not([data-layout="focus"], [data-layout="wide"])) #editor-source { min-width: 80px; }
+  :where(#writing-editor:not([data-layout="focus"], [data-layout="wide"])) #editor-preview { min-width: 86px; }
+  :where(#writing-editor:not([data-layout="focus"], [data-layout="wide"])) #editor-focus { min-width: 74px; }
+  :where(#writing-editor:not([data-layout="focus"], [data-layout="wide"])) #editor-edit { min-width: 64px; }
+  :where(#writing-editor:not([data-layout="focus"], [data-layout="wide"])) #editor-file { min-width: 106px; }
+  #new-manuscript { width: 70px; padding-inline: 0; white-space: nowrap; }
+}
+
+.archive-utilities { gap: 12px; }
+.archive-export, .archive-copy { padding-inline: 0; }
+.archive-copy { width: 153px; }
+.archive-find { display: flex; align-items: center; }
+.archive-find span { overflow: hidden; text-overflow: ellipsis; }
+.archive-find::after { flex: none; }
+
+@media (min-width: 1121px) {
+  #writing-editor[data-layout="wide"] .editor-toolbar { padding-inline: 16px 27px; }
+  #writing-editor[data-layout="wide"] #editor-documents { min-width: 112px; }
+  #writing-editor[data-layout="wide"] #editor-source { min-width: 86px; }
+  #writing-editor[data-layout="wide"] #editor-preview { min-width: 89px; }
+  #writing-editor[data-layout="wide"] #editor-focus { min-width: 77px; }
+  #writing-editor[data-layout="wide"] #editor-file { width: 102px; margin-left: 4px; }
+  #writing-editor[data-layout="wide"] #editor-save { width: 85px; margin-left: 5px; }
+}

@@ -296,7 +296,7 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   #writing-editor[data-layout="wide"] { grid-template-columns: minmax(0, 1fr); }
   #writing-editor .document-rail { display: none; }
   #writing-editor .advice-rail { display: none; }
-  #writing-editor[data-advice="open"] .advice-rail {
+  #writing-editor[data-advice="open"]:not([data-layout="focus"]) .advice-rail {
     position: absolute;
     z-index: 1;
     top: 62px;
