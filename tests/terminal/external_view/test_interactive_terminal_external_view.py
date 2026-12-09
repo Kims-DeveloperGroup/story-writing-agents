@@ -642,6 +642,22 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             )
         )
 
+        driver, _input, output, _fallback, termios = _raw_driver("", stateful_terminal=True)
+        set_caret = "\x1b]12;#5FD7FF\x07"
+        reset_caret = "\x1b]112\x07"
+        write_failure = OSError("cursor color flush failed")
+
+        def flush():
+            if output.records[-1] == set_caret:
+                raise write_failure
+
+        with mock.patch.object(output, "flush", side_effect=flush), self.assertRaises(OSError) as raised:
+            driver.open_external_view(lambda host: host.set_editor_caret_color("#5FD7FF"), editor_keys=True)
+        self.assertIs(raised.exception, write_failure)
+        rendered = "".join(output.records[output.records.index(set_caret):])
+        self.assertLess(rendered.index(reset_caret), rendered.index(driver_module._VIEWER_SCREEN_EXIT))
+        self.assertEqual(termios.attributes, termios.original)
+
 
 if __name__ == "__main__":
     unittest.main()

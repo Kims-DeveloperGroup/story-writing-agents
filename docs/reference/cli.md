@@ -66,8 +66,11 @@ Open **Settings** to select **Light** or **Dark**, choose the Codex model and re
 language, toggle shell advice progress, or check Codex sign-in. **Done** returns to
 the current view. Story remembers the appearance in its local preferences and uses
 Light when the saved value is missing or invalid. With `NO_COLOR`, focus and
-selection are shown through markers and labels. The editor shows progress while it
-waits for advice.
+selection are shown through markers and labels. In the terminal Markdown editor,
+terminals that support cursor colors display a deep blue caret in Light and a
+bright cyan caret in Dark. The terminal profile supplies the cursor color in
+`NO_COLOR` and after leaving the editor. The editor shows progress while it waits
+for advice.
 
 Use **Workspace** to open or inspect a local workspace, initialize a v3 folder,
 open a read-only v2 archive, or inspect a session's Commit status. Initialization

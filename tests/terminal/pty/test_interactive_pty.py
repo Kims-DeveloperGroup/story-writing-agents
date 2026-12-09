@@ -1959,7 +1959,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         def rows() -> list[str]:
             screen = PortableTerminalScreen(width=columns, height=height)
-            screen.write(process.normalized_text)
+            screen.write(re.sub(r"\x1b\](?:12;#[0-9A-Fa-f]{6}|112)\x07", "", process.normalized_text))
             return ["".join(row) for row in screen.screen]
 
         def wait(expected: str, *, after: int = 0) -> str:
@@ -2160,17 +2160,34 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("Quit Story  Enter", quit_confirmation)
         click(quit_confirmation, hold=0.65)
         self._assert_v3_pty_restored(process)
+        self.assertNotRegex(process.raw_bytes, rb"\x1b\](?:12;|112)")
 
         process = launch(decorative_color=True)
         wait, select, click, rows = self._v3_pty_controls(process)
+        reset_caret = b"\x1b]112\x07"
+
+        def exercise_editor_caret(color: bytes) -> None:
+            click("Open session", "Writing mode")
+            mark = process.output_mark()
+            click("Global outline  Enter", editor_ready)
+            opened = process.normalized_bytes[mark:]
+            self.assertLess(opened.index(b"\x1b[?1049h"), opened.index(b"\x1b]12;" + color + b"\x07"))
+            mark = process.output_mark()
+            select(b"\x11", attached)
+            closed = process.normalized_bytes[mark:]
+            self.assertLess(closed.index(reset_caret), closed.index(b"\x1b[?1049l"))
+            click("Pause session  Enter", "Open session")
+
         dark_lobby = wait("Open session")
         self.assertIn("draft", dark_lobby)
         self.assertIn("\x1b[38;5;255;48;5;234m", dark_lobby)
+        exercise_editor_caret(b"#5FD7FF")
         click("Settings  Enter", "[x] Dark Enter")
         light = click("[ ] Light Enter", "[x] Light Enter")
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
         select(b"\x1b", "Open session")
+        exercise_editor_caret(b"#005FAF")
         select(b"\x1b", "Quit Story  Enter")
         click("Quit Story  Enter", quit_confirmation)
         process.resize(38, 12)
@@ -2180,6 +2197,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         compact_select(b"\t", f"> {quit_after_resize}")
         process.send_bytes(b"\r")
         self._assert_v3_pty_restored(process)
+        self.assertEqual(
+            re.findall(rb"\x1b\](?:12;[^\x07]*|112)\x07", process.raw_bytes),
+            [b"\x1b]12;#5FD7FF\x07", reset_caret, b"\x1b]12;#005FAF\x07", reset_caret],
+        )
         self.assertFalse(self.provider_log.exists())
 
     def _exercise_archive_controls_pty(self) -> None:

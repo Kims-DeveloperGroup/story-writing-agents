@@ -149,6 +149,7 @@ _VIEWER_SCREEN_REDRAW = "\x1b[H\x1b[2J"
 _VIEWER_SCREEN_EXIT = "\x1b[?1049l"
 _EXTERNAL_VIEW_SCREEN_ENTER = "\x1b[?1049h"
 _EXTERNAL_VIEW_SGR = re.compile(r"\x1b\[[0-9;]*m")
+_EDITOR_CARET_COLOR_RESET = "\x1b]112\x07"
 _T = TypeVar("_T")
 _NestedScrollRenderer: TypeAlias = Callable[
     [MultiAgentScrollState, TerminalCapabilities], RenderedFrame
@@ -366,14 +367,34 @@ class _RawExternalViewerHost:
 class _RawEditorViewerHost(_RawExternalViewerHost):
     """Paint cursor-aware editor frames within the borrowed alternate screen."""
 
-    __slots__ = ("_editor_paint",)
+    __slots__ = ("_caret_color_changed", "_editor_paint")
 
     def __init__(
         self, driver: RawTerminalDriver, capabilities: TerminalCapabilities,
         configuration: _TerminalConfiguration, *, pointer_events: bool = False,
     ) -> None:
         super().__init__(driver, capabilities, configuration, editor_keys=True, pointer_events=pointer_events)
+        self._caret_color_changed = False
         self._editor_paint: _PaintSnapshot | None = None
+
+    def set_editor_caret_color(self, color: str) -> None:
+        """Apply a trusted RGB color for this editor borrow."""
+        if self._closed:
+            raise RuntimeError("external viewer host is closed")
+        if type(color) is not str or re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None:
+            raise ValueError("editor caret color must be a six-digit RGB value")
+        if self.color_enabled():
+            # A failed write may already have reached the terminal.
+            self._caret_color_changed = True
+            self._driver._write_live_text(f"\x1b]12;{color}\x07")
+
+    def close_view(self) -> None:
+        try:
+            if self._caret_color_changed:
+                self._caret_color_changed = False
+                self._driver._write_live_text(_EDITOR_CARET_COLOR_RESET)
+        finally:
+            super().close_view()
 
     def terminal_size(self) -> tuple[int, int]:
         if self._closed:

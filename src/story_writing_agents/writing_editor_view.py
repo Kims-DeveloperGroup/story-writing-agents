@@ -83,6 +83,7 @@ _WIDE_COLUMNS = 96
 _WIDE_ROWS = 24
 _DOCUMENT_HIT = "document:"
 _DRAFT = "draft"
+_EDITOR_CARET_COLORS = {MenuTheme.LIGHT: "#005FAF", MenuTheme.DARK: "#5FD7FF"}
 _STOP = (None, "key\teof", "key\tescape", "key\tinterrupt", "key\tctrl_q")
 _LINE_GUTTER = re.compile(r"^ *[0-9]+ [> ]")
 _SHORTCUTS = {
@@ -602,6 +603,9 @@ class WritingEditorView:
 
         def visit(host: EditorTerminal) -> None:
             nonlocal action
+            set_caret_color = getattr(host, "set_editor_caret_color", None)
+            if callable(set_caret_color):
+                set_caret_color(_EDITOR_CARET_COLORS[self._theme])
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused, can_commit=self._can_commit,
                 advice_open=advice_open, manuscripts=manuscripts, navigation=self._navigation,
