@@ -25,7 +25,7 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
     const plain = !event.metaKey && !event.ctrlKey;
     const tab = plain && pressed === "Tab";
     if (!tab && (event.shiftKey || !save && !quit && (!plain || !/^(?:F[2-9]|F10|Escape)$/.test(pressed)))) return;
-    const modal = [...document.querySelectorAll("dialog[open]")].findLast(node => node.matches(":modal"));
+    const modal = document.activeElement?.closest("dialog:modal") || document.querySelector("dialog:modal");
     if (tab) {
       event.preventDefault();
       focusNext(modal || document, event.shiftKey);
@@ -33,10 +33,12 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
     }
     if (save && modal) return;
     const key = save ? "F9" : quit ? "Control+Q" : pressed;
+    const editorShortcut = !modal && /^F[2-7]$/.test(key);
     const control = [...(modal || document).querySelectorAll("button[aria-keyshortcuts]")].find(button =>
       button.getAttribute("aria-keyshortcuts") === key &&
       (!save || button.id === "editor-save") &&
-      !button.matches(":disabled") && button.getClientRects().length
+      !button.matches(":disabled, [hidden]") &&
+      (button.getClientRects().length || editorShortcut && button.closest("#writing-editor:not([hidden])"))
     );
     if (control) {
       event.preventDefault();
