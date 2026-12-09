@@ -115,9 +115,10 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     description.textContent = caption;
     description.hidden = !caption;
     content.replaceChildren(...fields);
-    actions.replaceChildren(...controls.map(({ label, run, style, disabled }) => {
+    actions.replaceChildren(...controls.map(({ label, run, style, disabled, shortcut }) => {
       const choice = control(label, run, style);
       choice.disabled = Boolean(disabled);
+      if (shortcut || run === cancel) choice.setAttribute("aria-keyshortcuts", shortcut || "Escape");
       return choice;
     }));
     cancelDialog = cancel;
@@ -246,7 +247,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
 
   function renderConversations() {
     const filters = element("div", undefined, "archive-filters");
-    const find = control(search?.query || filter || "Find a conversation…", () => showFind(false), "archive-find");
+    const find = control("", () => showFind(false), "archive-find");
+    find.append(element("span", search?.query || filter || "Find a conversation…"));
     const toggle = control("Include archived", () => {
       includeArchived = !includeArchived;
       render();
@@ -418,7 +420,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       restoreFocus(".archive-find");
     }
     keyword.input.addEventListener("keydown", event => {
-      if (event.key !== "Enter" || event.isComposing) return;
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
       event.preventDefault();
       invoke(records ? submitSearch : submitFind);
     });
@@ -674,7 +676,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       fields: [paths, element("p", `Destination session · ${preview.session}`, "archive-guidance")],
       controls: [
         { label: "Back", run: back },
-        { label: "Confirm copy to v3", style: "primary", run: async () => {
+        { label: "Confirm copy to v3", style: "primary", shortcut: "F9", run: async () => {
           const result = await request("archive-copy-confirm", { token: preview.token });
           if (draft === pending) receiveCopy(result, preview);
         } }

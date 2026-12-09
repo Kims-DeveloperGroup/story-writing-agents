@@ -12,11 +12,13 @@ from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 from .errors import StoryWritingAgentsError
+from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX
 from .interactive_terminal import MenuTheme
 from .workspace.schema import validate_workspace_identifier
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
-from .writing_cli_settings import AdviceSettings, codex_auth_lines
+from .writing_cli_settings import AdviceSettings
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
+from .writing_desktop_auth import DesktopCodexAuth
 from .writing_desktop_editor import EDITOR_ACTION_FIELDS, PREVIEW_ACTION, DesktopEditor
 from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
 from .writing_session import WritingSession
@@ -33,6 +35,12 @@ _RESPONSE_LIMIT = 56 * 1024 * 1024
 # Native requests put the ID first, even if WebKit reordered message fields.
 _ID_PREFIX = re.compile(rb'\s*\{\s*"id"\s*:\s*("(?:[^"\\]|\\.)*"|[0-9]+)\s*[,}]')
 _DRAIN_CHUNK = 64 * 1024
+_AUTH_ACTION_FIELDS = {
+    "auth": set(),
+    "auth-refresh": set(),
+    "auth-start": set(),
+    "auth-cancel": {"token"},
+}
 _ACTION_FIELDS = {
     "state": set(),
     "create-session": {"name"},
@@ -42,7 +50,7 @@ _ACTION_FIELDS = {
     "model": {"value"},
     "language": {"value"},
     "progress": {"value"},
-    "auth": set(),
+    **_AUTH_ACTION_FIELDS,
     "workspace-probe": {"path"},
     "workspace-open": {"path"},
     "workspace-initialize": {"path"},
@@ -60,6 +68,7 @@ class DesktopUnavailableError(RuntimeError):
 class _DesktopLobby:
     def __init__(self, root: Path, codex_model: str | None) -> None:
         self._locations = DesktopLocations(root)
+        self._auth = DesktopCodexAuth()
         self._session: WritingSession | None = None
         self._editor: DesktopEditor | None = None
         self._archive: DesktopArchive | None = None
@@ -86,6 +95,12 @@ class _DesktopLobby:
         return location.main_root or location.path
 
     def close(self) -> None:
+        try:
+            self._detach()
+        finally:
+            self._auth.close()
+
+    def _detach(self) -> None:
         editor, self._editor = self._editor, None
         session, self._session = self._session, None
         try:
@@ -93,6 +108,10 @@ class _DesktopLobby:
         finally:
             if self._archive is not None:
                 self._archive.cancel()
+
+    def _bind_auth(self, root: Path | None) -> None:
+        excluded = () if root is None else (root.with_name(f"{root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}"),)
+        self._auth.bind(root, excluded=excluded)
 
     def _open(self, name: str, *, create: bool) -> None:
         name = validate_workspace_identifier(name)
@@ -134,6 +153,7 @@ class _DesktopLobby:
         previous_session, self._session = self._session, session
         previous_archive, self._archive = self._archive, archive
         self._locations.activate(location)
+        self._bind_auth(location.main_root if location.kind == "writing" else None)
         self._last_sessions = []
         self._startup_notice = None
         try:
@@ -177,6 +197,8 @@ class _DesktopLobby:
         self._advice = updated
 
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object] | None:
+        if action in _AUTH_ACTION_FIELDS:
+            return self._auth.dispatch(action, data.get("token"))
         if action in ARCHIVE_ACTION_FIELDS:
             if self._archive is None:
                 raise ValueError("Open a read-only v2 archive first.")
@@ -186,7 +208,7 @@ class _DesktopLobby:
                 raise ValueError("Open a writing session before using the editor.")
             return self._editor.dispatch(action, data)
         location = self._locations.active
-        if location.kind != "writing" and action in ("create-session", "open-session", "auth", "workspace-commit-status"):
+        if location.kind != "writing" and action in ("create-session", "open-session", "workspace-commit-status"):
             raise ValueError(location.error or "Open a writing workspace first.")
         match action:
             case "workspace-probe":
@@ -206,7 +228,8 @@ class _DesktopLobby:
             case "create-session" | "open-session":
                 self._open(_short_text(data["name"]), create=action == "create-session")
             case "back":
-                self.close()
+                self._auth.reset()
+                self._detach()
             case "theme":
                 theme = MenuTheme(_short_text(data["value"]))
                 save_appearance(self._appearance, theme)
@@ -218,8 +241,6 @@ class _DesktopLobby:
                 if type(value) is not bool:
                     raise ValueError("Progress requires a boolean value.")
                 self._progress = value
-            case "auth":
-                return {"lines": list(codex_auth_lines(self.root))}
         return None
 
     def _state(self, error: str | None) -> dict[str, object]:
@@ -251,6 +272,8 @@ class _DesktopLobby:
             "theme": self._theme.value,
             "model": model,
             "language": language,
+            "modelOverride": self._advice.model_override or self._advice.launch_model,
+            "languageOverride": self._advice.language_override,
             "progress": self._progress,
             "notice": notice,
         }

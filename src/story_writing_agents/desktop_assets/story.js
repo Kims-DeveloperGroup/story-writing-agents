@@ -11,7 +11,7 @@ let modalBusy = false;
 let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
-  request, button, report: notice, signIn: showSignIn, pauseSession: () => workspaceFlows.pause()
+  request, button, report: notice, signIn: () => shared.signIn(), pauseSession: () => workspaceFlows.pause()
 });
 const workspaceFlows = createWorkspaceFlows({
   request, button, getState: () => current, editor: writingEditor, report: notice,
@@ -24,6 +24,8 @@ const archive = createStoryArchive({
   request, button, report: notice, showWorkspace: workspaceFlows.menu,
   showHelp, showSettings, chooseWorkspace: workspaceFlows.chooseWorkspace, openWorkspace: workspaceFlows.openWorkspace
 });
+const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help });
+installStoryShortcuts({ canActivate: writingEditor.canActivate, closeEditor: writingEditor.closeEditor });
 
 window.storyReceive = message => {
   const call = calls.get(message.id);
@@ -144,7 +146,8 @@ function render(state) {
   }
   for (const field of ["model", "language"]) {
     const target = byId(field + "-value");
-    target.textContent = state[field];
+    const value = state[field + "Override"] ?? "default";
+    target.textContent = value === "default" ? "Default" : field === "language" && value.toLowerCase() === "ko" ? "Korean (ko)" : value;
     target.title = state[field];
   }
   byId("progress").setAttribute("aria-checked", String(state.progress));
@@ -190,29 +193,11 @@ async function runPrompt(run) {
   }
 }
 
-function editPreference(field, title) {
-  const options = [["Use workspace default", () => request(field, { value: "default" })]];
-  if (field === "language") options.push(["Korean (ko)", () => request(field, { value: "ko" })]);
-  showPrompt({
-    title,
-    description: "Current value · " + current[field],
-    input: "Enter an override",
-    options,
-    submitLabel: "Apply",
-    submit: value => request(field, { value })
-  });
+function showHelp() {
+  if (current) shared.help();
 }
-
 function showSettings() {
   if (current && !settings.open) settings.showModal();
-}
-
-function showHelp() {
-  if (current?.session) return writingEditor.help();
-  showPrompt({
-    title: "Help",
-    description: "Open or create a local session to choose a document. Settings is available from the top bar."
-  });
 }
 
 byId("settings-toggle").addEventListener("click", showSettings);
@@ -227,18 +212,10 @@ byId("inspect").addEventListener("click", () => workspaceFlows.inspect().catch(e
 byId("workspace-tools").addEventListener("click", workspaceFlows.menu);
 byId("archive").addEventListener("click", () => workspaceFlows.chooseWorkspace(true));
 byId("help").addEventListener("click", showHelp);
-byId("model").addEventListener("click", () => editPreference("model", "Codex model"));
-byId("language").addEventListener("click", () => editPreference("language", "Reply language"));
+byId("model").addEventListener("click", () => shared.preference("model", current?.modelOverride));
+byId("language").addEventListener("click", () => shared.preference("language", current?.languageOverride));
 byId("progress").addEventListener("click", () => action("progress", { value: !current.progress }));
-async function showSignIn() {
-  try {
-    const status = await request("auth");
-    showPrompt({ title: "Codex sign-in status", description: status.lines.join("\n") });
-  } catch (error) {
-    showPrompt({ title: "Codex sign-in status", description: error.message });
-  }
-}
-byId("auth").addEventListener("click", showSignIn);
+byId("auth").addEventListener("click", shared.signIn);
 for (const choice of document.querySelectorAll("[data-theme-value]")) {
   choice.addEventListener("click", () => action("theme", { value: choice.dataset.themeValue }));
 }
@@ -251,23 +228,6 @@ prompt.addEventListener("cancel", event => {
   if (modalBusy) event.preventDefault();
 });
 
-window.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.isComposing || !["Tab", "Escape"].includes(event.key)) return;
-  const [dialog, other] = document.querySelectorAll("dialog[open]");
-  if (other || !dialog?.matches("#workspace-dialog, #archive-dialog")) return;
-  event.preventDefault();
-  if (event.key === "Escape") {
-    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-    return;
-  }
-  const controls = [...dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")]
-    .filter(control => control.tabIndex >= 0 && !control.matches(":disabled") && control.getClientRects().length);
-  if (!controls.length) return;
-  const index = controls.indexOf(document.activeElement);
-  const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0) :
-    (index + (event.shiftKey ? controls.length - 1 : 1)) % controls.length;
-  controls[next].focus();
-});
 const submitButton = byId("prompt-submit");
 const submit = () => {
   const value = byId("prompt-input").value.trim();
@@ -275,7 +235,7 @@ const submit = () => {
 };
 submitButton.addEventListener("click", submit);
 byId("prompt-input").addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.isComposing) submit();
+  if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !event.repeat) submit();
 });
 
 action("state");
