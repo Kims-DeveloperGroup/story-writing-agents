@@ -149,6 +149,7 @@ _VIEWER_SCREEN_REDRAW = "\x1b[H\x1b[2J"
 _VIEWER_SCREEN_EXIT = "\x1b[?1049l"
 _EXTERNAL_VIEW_SCREEN_ENTER = "\x1b[?1049h"
 _EXTERNAL_VIEW_SGR = re.compile(r"\x1b\[[0-9;]*m")
+_EDITOR_CARET_RESET = "\x1b[0 q"
 _EDITOR_CARET_COLOR_RESET = "\x1b]112\x07"
 _T = TypeVar("_T")
 _NestedScrollRenderer: TypeAlias = Callable[
@@ -367,32 +368,37 @@ class _RawExternalViewerHost:
 class _RawEditorViewerHost(_RawExternalViewerHost):
     """Paint cursor-aware editor frames within the borrowed alternate screen."""
 
-    __slots__ = ("_caret_color_changed", "_editor_paint")
+    __slots__ = ("_caret_reset", "_editor_paint")
 
     def __init__(
         self, driver: RawTerminalDriver, capabilities: TerminalCapabilities,
         configuration: _TerminalConfiguration, *, pointer_events: bool = False,
     ) -> None:
         super().__init__(driver, capabilities, configuration, editor_keys=True, pointer_events=pointer_events)
-        self._caret_color_changed = False
+        self._caret_reset = ""
         self._editor_paint: _PaintSnapshot | None = None
 
-    def set_editor_caret_color(self, color: str) -> None:
-        """Apply a trusted RGB color for this editor borrow."""
+    def set_editor_caret(self, color: str) -> None:
+        """Request the editor cursor's vertical-bar style and optional theme color."""
         if self._closed:
             raise RuntimeError("external viewer host is closed")
         if type(color) is not str or re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None:
             raise ValueError("editor caret color must be a six-digit RGB value")
+        style = 5 if self._driver._reduced_motion_preference() is False else 6
+        setup = f"\x1b[{style} q"
+        reset = _EDITOR_CARET_RESET
         if self.color_enabled():
-            # A failed write may already have reached the terminal.
-            self._caret_color_changed = True
-            self._driver._write_live_text(f"\x1b]12;{color}\x07")
+            setup += f"\x1b]12;{color}\x07"
+            reset += _EDITOR_CARET_COLOR_RESET
+        # A failed write may already have reached the terminal.
+        self._caret_reset = reset
+        self._driver._write_live_text(setup)
 
     def close_view(self) -> None:
         try:
-            if self._caret_color_changed:
-                self._caret_color_changed = False
-                self._driver._write_live_text(_EDITOR_CARET_COLOR_RESET)
+            if self._caret_reset:
+                reset, self._caret_reset = self._caret_reset, ""
+                self._driver._write_live_text(reset)
         finally:
             super().close_view()
 
@@ -2816,7 +2822,7 @@ class RawTerminalDriver:
             raise TypeError("sleeper must be callable")
         with self._input_latch.input_operation():
             base_capabilities = self._observe_input_capabilities()
-            reduced_motion = self._startup_reduced_motion_preference()
+            reduced_motion = self._reduced_motion_preference()
             configuration = (
                 self._startup_terminal_configuration(base_capabilities)
                 if self._startup_animation_is_safe(
@@ -2918,7 +2924,7 @@ class RawTerminalDriver:
             raise TypeError("result_boundary must be a bool")
         with self._input_latch.input_operation():
             base_capabilities = self._observe_input_capabilities()
-            reduced_motion = self._startup_reduced_motion_preference()
+            reduced_motion = self._reduced_motion_preference()
             configuration = (
                 self._startup_terminal_configuration(base_capabilities)
                 if self._startup_animation_is_safe(
@@ -3092,7 +3098,7 @@ class RawTerminalDriver:
             return False
         return reduced_motion is False
 
-    def _startup_reduced_motion_preference(self) -> bool | None:
+    def _reduced_motion_preference(self) -> bool | None:
         """Observe the presence-based motion opt-out or return uncertainty."""
 
         try:
