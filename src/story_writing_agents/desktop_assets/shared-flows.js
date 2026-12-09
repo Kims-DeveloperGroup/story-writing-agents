@@ -137,7 +137,7 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
     show({
       view: "help",
       heading: "Help and actions",
-      intro: "Choose a topic for available actions and editor shortcuts.",
+      intro: "Click an action or use its shown key. For F12·01, press F12, then 0 and 1. Tab moves focus and Enter activates.",
       contents: [choices([
         ["Writing and editor", () => { close(); writingHelp(help); }],
         ["Workspace and sessions", go("workspace-tools")],

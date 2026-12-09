@@ -24,11 +24,20 @@ Appearance belongs to Story's local preferences. The application uses host color
 when `NO_COLOR` is set. A focus marker, selected or checked state, and action labels
 carry meaning when decoration or mouse reporting is unavailable.
 
+## Button shortcuts
+
+Each enabled button in the active screen or dialog shows its shortcut. Click the
+button, press its displayed direct key, or focus it and press Enter. For a badge
+such as `F12·01`, press F12, then 0, then 1. Codes are assigned to the available
+buttons in the current view. Press Esc to cancel a key sequence. Clicking,
+changing views, or waiting three seconds also cancels the sequence. Ordinary text
+and input method composition retain their normal behavior.
+
 ## Terminal controls
 
 | Control | Interaction |
 | --- | --- |
-| Action | Show the key beside its label. Clicking the control, pressing its displayed direct key, or focusing it and pressing Enter runs the same action. |
+| Action | Show the key beside its label. Clicking the control, using its displayed shortcut, or focusing it and pressing Enter runs the same action. |
 | Selector | Move focus with the arrow keys or click a visible option. Show the active value separately from focus. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |

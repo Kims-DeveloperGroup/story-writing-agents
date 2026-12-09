@@ -22,6 +22,7 @@ from .interactive_terminal import (
     Prompt,
     sanitize_terminal_text,
 )
+from .interactive_terminal.action_shortcuts import ActionShortcutInput, ActionShortcuts
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import EditorSession, EditorTerminal
@@ -93,6 +94,7 @@ _SHORTCUTS = {
     EditorAction.REVIEW: "F5",
     EditorAction.REFERENCES: "F6",
     EditorAction.ADVICE: "F7",
+    EditorAction.TOOLS: "F8",
     EditorAction.SAVE: "F9",
     EditorAction.ACTIONS: "F10",
     EditorAction.EXIT: "Ctrl+Q",
@@ -242,6 +244,8 @@ class _EditorChrome:
         self._observe_edit = observe_edit
         self._size: tuple[int, int] | None = None
         self._hits: _Hits = {}
+        self._bindings = ActionShortcuts[str]()
+        self._shortcut_input = ActionShortcutInput[str]()
         self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
         self._control: str | None = None
         self._pressed: tuple[str, tuple[int, int] | None] | None = None
@@ -269,24 +273,22 @@ class _EditorChrome:
     def present(self, frame: str) -> None:
         self.present_editor_frame(frame, size=self.terminal_size(), cursor=None)
 
-    def _label(self, identity: str, *, label: str | None = None, hint: str | None = None) -> str:
-        if identity == _DRAFT or identity.startswith(_DOCUMENT_HIT):
-            return f"{label} {hint or 'Ent'}"
+    def _label(self, identity: str, *, label: str | None = None) -> str:
+        if label is not None:
+            return label
         action = EditorAction(identity)
         if action is EditorAction.ADVICE:
-            label = label or ("Hide advice" if self._advice_open and not self._focused else "Show advice")
-        label = label or _action_label(action, self._focused, self._state.revision is not None)
-        if action is EditorAction.REVIEW and self._state.revision is None:
-            return label
-        return f"{label} {hint or _SHORTCUTS.get(action, 'Ent')}"
+            return "Hide advice" if self._advice_open and not self._focused else "Show advice"
+        return _action_label(action, self._focused, self._state.revision is not None)
 
     def _paint_layout(
         self, frame: str, layout: _EditorLayout, *, cursor: tuple[int, int] | None,
-    ) -> tuple[str, _Hits, tuple[int, int] | None]:
+    ) -> tuple[str, _Hits, ActionShortcuts[str], tuple[int, int] | None]:
         columns, height = layout.physical
         width = max(1, columns - 1)
         rows: list[list[tuple[int, str, bool]]] = [[] for _ in range(height)]
         hits: _Hits = {}
+        bindings = ActionShortcuts[str]()
 
         def put(row: int, column: int, text: str, *, selected: bool = False) -> None:
             if 0 <= row < height and column < width and text:
@@ -303,23 +305,37 @@ class _EditorChrome:
                 return 0
             enabled = action is not EditorAction.REVIEW or self._state.revision is not None
             focused = self._control == identity or active and self._control is None
-            text = self._label(identity, label=label, hint=hint)
-            if _cells(text) + (6 if focused else 4) > available:
-                text, separator, key = text.rpartition(" ")
-                if not enabled or not separator or _cells(key) + 9 > available:
-                    return 0
-                text = f"{_clip(text, available - _cells(key) - (7 if focused else 5))} {key}"
-            face = f"> [ {text} ]" if focused else f"[ {text} ]"
+            key = hint or _SHORTCUTS.get(action)
+            badge = f" {bindings.label(key)}" if enabled else ""
+            base = self._label(identity, label=label)
+            prefix, suffix = ("> [ ", " ]") if focused else ("[ ", " ]")
+            label_room = available - _cells(prefix + badge + suffix)
+            if identity.startswith(_DOCUMENT_HIT) and label_room < _cells(base):
+                prefix, suffix = prefix.rstrip(), suffix.lstrip()
+                label_room += 2
+            if label_room < 1:
+                return 0
+            face = f"{prefix}{_clip(base, label_room)}{badge}{suffix}"
             length = _cells(face)
             if column + length <= width and 0 <= row < height:
                 put(row, column, face, selected=focused)
                 if enabled:
                     hits.setdefault(row + 1, []).append((column + 1, column + length + 1, identity))
+                    bindings.bind(identity, key)
                 return length + 1
             return 0
 
-        def buttons(row: int, column: int, edge: int, actions: tuple[EditorAction, ...]) -> None:
+        def buttons(
+            row: int, column: int, edge: int, actions: tuple[EditorAction, ...], *, wrap: bool = False,
+        ) -> None:
+            start = column
             for action in actions:
+                badge = bindings.label(_SHORTCUTS.get(action))
+                adornment = 7 if self._control == action else 5
+                needed = _cells(self._label(action) + badge) + adornment
+                if wrap and column != start and needed > edge - column:
+                    row += 1
+                    column = start
                 column += button(row, column, action, edge - column)
 
         state = self._state
@@ -334,7 +350,8 @@ class _EditorChrome:
         if layout.wide and self._navigation:
             put(0, 2, _clip(f"Story  /  {self._workspace or name}", max(1, width - 55)))
             toolbar = (EditorAction.HELP, EditorAction.SETTINGS, EditorAction.WORKSPACE)
-            start = max(28, width - sum(_cells(self._label(item)) + 5 for item in toolbar))
+            start = max(28, width - sum(6 + _cells(self._label(item) + bindings.label(_SHORTCUTS.get(item)))
+                                        for item in toolbar))
             buttons(0, start, width, toolbar)
         else:
             put(0, 1, _clip(title, width - 1))
@@ -342,9 +359,9 @@ class _EditorChrome:
         center = layout.left + (2 if layout.wide else 1)
         edge = width - layout.right
         if layout.wide:
-            buttons(3, center - 1, edge, (EditorAction.DOCUMENT, EditorAction.SOURCE, EditorAction.PREVIEW))
-            buttons(5, center - 1, edge, (EditorAction.FOCUS, EditorAction.EDIT, EditorAction.ACTIONS))
-            save_width = _cells(self._label(EditorAction.SAVE)) + 6
+            buttons(3, center - 1, edge, (EditorAction.DOCUMENT, EditorAction.SOURCE, EditorAction.PREVIEW), wrap=True)
+            buttons(5, center - 1, edge, (EditorAction.FOCUS, EditorAction.EDIT, EditorAction.ACTIONS), wrap=True)
+            save_width = _cells(self._label(EditorAction.SAVE) + " " + bindings.label("F9")) + 6
             button(7, edge - save_width, EditorAction.SAVE, save_width, active=True)
             if not layout.right:
                 button(7, center - 1, EditorAction.ADVICE, max(1, edge - center - save_width))
@@ -354,7 +371,8 @@ class _EditorChrome:
             if height >= 8:
                 advice_end = 1 + button(3, 1, EditorAction.ADVICE, width - 1)
                 if self._advice_open and not self._focused:
-                    button(3, advice_end, EditorAction.ADVICE_TOOLS, width - advice_end, label="Options")
+                    button(3, advice_end, EditorAction.ADVICE_TOOLS, width - advice_end,
+                           label="Menu" if width < 39 else "Options")
                 place = 1 + button(height - 3, 1, EditorAction.ACTIONS, width - 1)
                 button(height - 3, place, EditorAction.TOOLS, width - place, hint="PgDn")
 
@@ -426,7 +444,7 @@ class _EditorChrome:
                     hits.setdefault(row + 1, []).append((column + 1, edge + 1, _DRAFT))
         if height >= 3:
             if layout.wide:
-                put(height - 2, 2, _clip("Shift+Tab Controls · Ctrl+Q Close editor · Ent = Enter", width - 2))
+                put(height - 2, 2, _clip("Shift+Tab Controls · Ctrl+Q Close editor", width - 2))
                 status = f"{name}  ·  {saved}  ·  UTF-8  ·  {format_name}"
             else:
                 status = "Ctrl+Q  Close editor"
@@ -470,7 +488,7 @@ class _EditorChrome:
                 offset = limit
             line = "".join(parts)
             output.append(line if color else line.rstrip())
-        return "\n".join(output), hits, shifted if self._control is None else None
+        return "\n".join(output), hits, bindings, shifted if self._control is None else None
 
     def present_editor_frame(
         self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None,
@@ -482,7 +500,8 @@ class _EditorChrome:
         if physical != self._size:
             self._pressed = None
             self._size, self._hits = None, {}
-        painted, hits, shifted = self._paint_layout(frame, layout, cursor=cursor)
+            self._shortcut_input.cancel()
+        painted, hits, bindings, shifted = self._paint_layout(frame, layout, cursor=cursor)
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
             if not native(painted, size=physical, cursor=shifted):
@@ -491,7 +510,7 @@ class _EditorChrome:
             self._host.present(painted)
             if self._host.terminal_size() != physical:
                 return False
-        self._size, self._hits = physical, hits
+        self._size, self._hits, self._bindings = physical, hits, bindings
         self._frame = frame, size, cursor
         return True
 
@@ -502,13 +521,20 @@ class _EditorChrome:
         stale = physical != self._size
         if stale:
             self._pressed = None
+            self._shortcut_input.cancel()
             if self._frame is not None and (is_pointer or event in _FOCUS_STEPS or event == "idle"):
                 frame, size, cursor = self._frame
                 if self.terminal_size() == size:
                     self.present_editor_frame(frame, size=size, cursor=cursor)
                 return "idle"
-        selected = None
-        if is_pointer:
+        handled, selected = (
+            (False, None) if stale else self._shortcut_input.resolve(event, self._bindings, scope=physical)
+        )
+        if handled:
+            self._pressed = None
+            if selected is None:
+                return "idle"
+        elif is_pointer:
             hit = _pointer(event, self._hits)
             if hit is not None and hit[0] == "M":
                 self._pressed = hit[1], self._size
@@ -703,6 +729,7 @@ def _read_actions(
     focus = offsets[0]
     pressed = None
     previous = None
+    shortcut_input = ActionShortcutInput[str]()
     while True:
         size = host.terminal_size()
         columns, height = size
@@ -711,20 +738,24 @@ def _read_actions(
         start = min((focus // space) * space, max(0, back_index - space))
         stop = min(start + space, back_index)
         hits: _Hits = {}
+        bindings = ActionShortcuts[str]()
         buttons = []
         for number in range(start, stop):
             action, label, active = options[number]
-            key = _SHORTCUTS.get(action, "Enter") if active else ""
+            key = _SHORTCUTS.get(action)
+            badge = f" {bindings.label(key)}" if active else ""
             prefix = "> [" if number == focus else "  ["
-            label = _clip(label, width - len(key) - 7)
-            face = f"{prefix} {label}{' ' + key if key else ''} ]"
+            label = _clip(label, width - _cells(badge) - 6)
+            face = f"{prefix} {label}{badge} ]"
             length = _cells(face)
             buttons.append(face if length <= width else "")
             if active and length <= width and height >= 5:
                 hits[len(buttons) + 2] = [(3, length + 1, str(number))]
+                bindings.bind(str(number), key)
         back = "> [ Back Esc ]" if focus == back_index else "  [ Back Esc ]"
         if _cells(back) <= width and height >= 5:
             hits[len(buttons) + 3] = [(3, _cells(back) + 1, str(back_index))]
+            bindings.bind(str(back_index), "Esc")
         frame = [
             _clip(title, width), "", *buttons, _clip(back, width),
             _clip("Tab/Arrows Focus · Enter Activate", width),
@@ -735,13 +766,22 @@ def _read_actions(
             host.present(_themed_rows(frame[:height], width, theme, host.color_enabled()))
             previous = current
         event = host.read_event()
-        if event in _STOP:
-            return None
         if host.terminal_size() != size:
+            shortcut_input.cancel()
             pressed = None
+            if event in _STOP:
+                return None
             continue
+        handled, bound = shortcut_input.resolve(event, bindings, scope=(size, start, stop))
         target = None
-        if event is not None and event.startswith("pointer\t"):
+        if handled:
+            pressed = None
+            if bound is None:
+                continue
+            target = int(bound)
+        elif event in _STOP:
+            return None
+        elif event is not None and event.startswith("pointer\t"):
             pointer = _pointer(event, hits)
             if pointer is not None and pointer[0] == "M":
                 pressed = pointer[1]
@@ -754,9 +794,9 @@ def _read_actions(
             focus = offsets[(offsets.index(focus) + step) % len(offsets)]
         elif event == "key\tenter" and any(str(focus) == value for row in hits.values() for _, _, value in row):
             target = focus
-        elif (action := _COMMAND_KEYS.get(event)) is not None:
+        elif event == "key\tctrl_s":
             target = next((number for number, (item, _, active) in enumerate(options)
-                           if action is item and active and start <= number < stop
+                           if item is EditorAction.SAVE and active and start <= number < stop
                            and any(str(number) == value for row in hits.values() for _, _, value in row)), None)
         if target is not None:
             return None if target == back_index else options[target][0]
@@ -790,6 +830,7 @@ def _read_page(
     first = 0
     selected_ignore = False
     pressed = None
+    shortcut_input = ActionShortcutInput[str]()
     while True:
         size = host.terminal_size()
         columns, height = size
@@ -803,7 +844,8 @@ def _read_page(
         # Reserve rows for the title, page status, and up to two rows of buttons.
         page_size = max(1, height - 4)
         rest = first + page_size < len(rows)
-        approval_visible = confirm is not None and height >= 5 and width >= _cells(confirm) + 12 and not rest
+        approval_visible = confirm is not None and height >= 5 and width >= _cells(confirm) + 13 and not rest
+        bindings = ActionShortcuts[str]()
         options = [("back", "Cancel Esc" if confirm else "Back Esc")]
         if first:
             options.append(("previous", "Prev PgUp"))
@@ -812,7 +854,7 @@ def _read_page(
         if approval_visible:
             if not selected_ignore:
                 options[0] = ("back", "> Cancel Esc")
-            options.append(("approve", f"{'> ' if selected_ignore else ''}{confirm} Enter"))
+            options.append(("approve", f"{'> ' if selected_ignore else ''}{confirm} {bindings.label()}"))
         buttons, button_hits = _buttons(options, width)
         header = _wrap(title, width)[0]
         count = f"Page {first // page_size + 1}/{(len(rows) + page_size - 1) // page_size}"
@@ -828,6 +870,10 @@ def _read_page(
         else:
             buttons_at = len(body) + 2
             button_hits = {row + buttons_at: hits for row, hits in button_hits.items()}
+            keys = {"back": "Esc", "previous": "PgUp", "next": "PgDn"}
+            for hits in button_hits.values():
+                for _, _, identity in hits:
+                    bindings.bind(identity, keys.get(identity))
             frame = [header, *body, _wrap(count, width)[0], *buttons]
         color = host.color_enabled()
         page = (size, first, selected_ignore, color)
@@ -836,13 +882,19 @@ def _read_page(
             host.present(_themed_rows(frame, width, theme, color))
             painted_page = page
         event = host.read_event()
-        if event in _STOP:
-            return False
         if host.terminal_size() != size:
+            shortcut_input.cancel()
+            pressed = None
+            if event in _STOP:
+                return False
+            continue
+        handled, hit = shortcut_input.resolve(event, bindings, scope=(size, first))
+        if handled and hit is None:
             pressed = None
             continue
-        hit = None
-        if event is not None and event.startswith("pointer\t"):
+        if not handled and event in _STOP:
+            return False
+        if not handled and event is not None and event.startswith("pointer\t"):
             pointer = _pointer(event, button_hits)
             if pointer is not None and pointer[0] == "M":
                 pressed = pointer[1]

@@ -248,7 +248,7 @@ _POINTER_VIEW_SHORTCUTS = {
     "\x1bOP": "f1", "\x1b[11~": "f1",
     "\x1bOQ": "f2", "\x1b[12~": "f2",
     "\x1bOR": "f3", "\x1b[13~": "f3",
-    "\x1b[20~": "f9",
+    "\x1b[20~": "f9", "\x1b[24~": "f12",
 }
 _EDITOR_VIEW_ESCAPES = {
     "\x1bOQ": "f2", "\x1b[12~": "f2",

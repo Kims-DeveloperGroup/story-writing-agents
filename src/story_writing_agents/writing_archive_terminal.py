@@ -21,6 +21,7 @@ from .interactive_terminal import (
     MenuTheme,
     sanitize_terminal_text,
 )
+from .interactive_terminal.action_shortcuts import ActionShortcutInput, ActionShortcuts
 from .writing_archive import archive_record, export_archive, search_archive
 
 
@@ -128,7 +129,7 @@ class _ArchiveFrame:
         self.height = height
         self.focus = focus
         self.hits: dict[tuple[int, int], str] = {}
-        self.keys: dict[str, str] = {}
+        self.shortcuts = ActionShortcuts[str]()
         self.actions: list[str] = []
         self.cells = [[(" ", _CANVAS)] * width for _ in range(height)]
 
@@ -149,18 +150,18 @@ class _ArchiveFrame:
             previous = column
             column += cells
 
-    def button(self, row: int, column: int, stop: int, label: str, shortcut: str, action: str) -> None:
+    def button(self, row: int, column: int, stop: int, label: str, key: str | None, action: str) -> None:
         prefix = "> " if self.focus == action else "  "
-        reserved = _width(f"{prefix}[  {shortcut} ]")
-        if stop - column <= reserved:
+        badge = self.shortcuts.label(key)
+        reserved = _width(f"{prefix}[  {badge} ]")
+        if not 0 <= row < self.height or stop - column <= reserved:
             return
-        text = f"{prefix}[ {_clip(label, stop - column - reserved)} {shortcut} ]"
+        text = f"{prefix}[ {_clip(label, stop - column - reserved)} {badge} ]"
         self.text(row, column, text, stop, tone=_FOCUS if self.focus == action else _SURFACE)
         self.actions.append(action)
         for cell in range(column + 1, column + _width(text) + 1):
             self.hits[row + 1, cell] = action
-        if shortcut in {"F1", "Esc", "Space", "PgUp", "PgDn"}:
-            self.keys[shortcut] = action
+        self.shortcuts.bind(action, key)
 
     def render(self, theme: MenuTheme, *, color: bool) -> str:
         if not color:
@@ -187,19 +188,15 @@ def _pointer_target(event: str, hits: Mapping[tuple[int, int], str]) -> tuple[st
     return "", None
 
 
-_ARCHIVE_KEYS = {
-    "key\tf1": "F1", "key\tescape": "Esc", "text\t ": "Space",
-    "key\tpage_up": "PgUp", "key\tpage_down": "PgDn",
-}
-
 def _buttons(
-    actions: tuple[tuple[str, str, str], ...], width: int, focused: str,
-) -> tuple[list[str], dict[tuple[int, int], str]]:
+    actions: tuple[tuple[str, str | None, str], ...], width: int, focused: str,
+) -> tuple[list[str], dict[tuple[int, int], str], ActionShortcuts[str]]:
     rows: list[str] = []
     hits: dict[tuple[int, int], str] = {}
+    bindings = ActionShortcuts[str]()
     row = ""
-    for label, shortcut, action in actions:
-        button = f"{'>' if action == focused else ' '}[ {label} {shortcut} ]"
+    for label, key, action in actions:
+        button = f"{'>' if action == focused else ' '}[ {label} {bindings.label(key)} ]"
         cells = _width(button)
         if cells > width:
             continue
@@ -210,9 +207,10 @@ def _buttons(
         for cell in range(column + 1, column + cells + 1):
             hits[len(rows) + 1, cell] = action
         row += button
+        bindings.bind(action, key)
     if row:
         rows.append(row)
-    return rows, hits
+    return rows, hits, bindings
 
 
 
@@ -235,10 +233,10 @@ def _wide_transcript(
     frame.text(7, 27, detail, width)
     range_start = 26
     back_label = "Back to conversations"
-    range_width = _width(f"> [ {range_label} Enter ]")
+    range_width = _width(f"> [ {range_label} {frame.shortcuts.label()} ]")
     back_width = _width(f"> [ {back_label} Esc ]")
     range_end = min(width - back_width, max(50, range_start + range_width + 1))
-    frame.button(9, range_start, range_end, range_label, "Enter", "range")
+    frame.button(9, range_start, range_end, range_label, None, "range")
     frame.button(9, range_end, width, back_label, "Esc", "back")
     for index, line in enumerate(content[offset:offset + page]):
         frame.text(index + 11, 27, line, width)
@@ -264,6 +262,7 @@ def _show_archive_view(
         focus = "range" if range_label else "back"
         pressed: str | None = None
         presented: tuple[tuple[int, int], str] | None = None
+        shortcut_input = ActionShortcutInput[str]()
         while True:
             columns, height = host.terminal_size()
             width = max(1, columns - 1)
@@ -278,26 +277,28 @@ def _show_archive_view(
                 offset = min(offset, max(len(content) - 1, 0))
                 surface = _ArchiveFrame(width, height, focus)
                 _wide_transcript(surface, archive_root, title, detail, range_label, session, content, offset, page)
-                visible, hits = tuple(surface.actions), surface.hits
+                visible, hits, bindings = tuple(surface.actions), surface.hits, surface.shortcuts
                 if focus not in visible:
                     focus = "range"
                     continue
                 painted = surface.render(theme, color=host.color_enabled())
             else:
-                primary = (("Range", "Enter", "range"),) if range_label else ()
+                primary = (("Range", None, "range"),) if range_label else ()
                 back_label = "Back to conversations" if range_label and width >= 36 else "Back"
                 navigation = (*primary, (back_label, "Esc", "back"))
                 paging = (("Previous", "PgUp", "previous"), ("Next", "PgDn", "next"))
-                max_buttons, _ = _buttons((*navigation, *paging), width, focus)
+                max_buttons, _, _ = _buttons((*navigation, *paging), width, focus)
                 heading = (
                     *_wrapped(("Story / Archive  [READ ONLY]", title), width),
                     *(_wrapped((range_label,), width) if range_label else ()),
                 )
                 page = height - len(heading) - len(max_buttons) - 1
                 if page < 1:
-                    frame = _wrapped(("Enlarge the window", "[ Back Esc ]"), width)[:height]
-                    hits: dict[tuple[int, int], str] = {}
-                    visible: tuple[str, ...] = ()
+                    rows, relative_hits, bindings = _buttons((("Back", "Esc", "back"),), width, "back")
+                    frame = (_wrapped(("Enlarge the window",), width)[0], *rows)[:height]
+                    hits = {(row + 1, column): action for (row, column), action in relative_hits.items()
+                            if row < height}
+                    visible = ("back",) if hits else ()
                 else:
                     offset = min(offset, max(len(content) - 1, 0))
                     end = min(offset + page, len(content))
@@ -309,7 +310,7 @@ def _show_archive_view(
                     visible = tuple(action for _, _, action in controls)
                     if focus not in visible:
                         focus = "back"
-                    rows, relative_hits = _buttons(controls, width, focus)
+                    rows, relative_hits, bindings = _buttons(controls, width, focus)
                     body = content[offset:end] + ("",) * (page - (end - offset))
                     prefix_height = len(heading) + len(body)
                     hits = {
@@ -329,16 +330,24 @@ def _show_archive_view(
                 host.present(painted)
                 presented = (geometry, painted)
             event = host.read_event()
-            if event in {None, "key\teof", "key\tescape"}:
+            if event in {None, "key\teof"}:
                 return
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if host.terminal_size() != geometry:
+                shortcut_input.cancel()
                 pressed = None
+                if event == "key\tescape":
+                    return
                 continue
 
-            action = None
-            if event.startswith("pointer\t"):
+            handled, action = shortcut_input.resolve(event, bindings, scope=(geometry, offset))
+            if handled and action is None:
+                pressed = None
+                continue
+            if not handled and event == "key\tescape":
+                return
+            if not handled and event.startswith("pointer\t"):
                 kind, hit = _pointer_target(event, hits)
                 if kind == "M":
                     pressed = hit
@@ -347,16 +356,12 @@ def _show_archive_view(
                     continue
                 if kind == "m" and hit == pressed:
                     action = hit
-            elif event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown"} and visible:
+            elif not handled and event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown"} and visible:
                 step = -1 if event in {"key\tshift_tab", "key\tup"} else 1
                 position = visible.index(focus) if focus in visible else -1
                 focus = visible[(position + step) % len(visible)]
             elif event == "key\tenter" and focus in visible:
                 action = focus
-            elif event == "key\tpage_up" and "previous" in visible:
-                action = "previous"
-            elif event == "key\tpage_down" and "next" in visible:
-                action = "next"
             pressed = None
             if action in {"range", "back"}:
                 result = action
@@ -427,36 +432,37 @@ class _ArchiveMenu:
             frame.fill(row, 0, width, _SURFACE)
         for row in range(2, height - 2):
             frame.fill(row, 0, 24, _SIDEBAR)
-        frame.text(0, 2, f"Story / {self.root.name} · Archive", 44, tone=_SURFACE)
-        frame.button(0, 44, 59, "Help", "F1", "help")
+        frame.text(0, 2, f"Story / {self.root.name} · Archive", 42, tone=_SURFACE)
+        frame.button(0, 42, 55, "Help", "F1", "help")
         if can_settings:
-            frame.button(0, 58, 77, "Settings", "Enter", "settings")
+            frame.button(0, 55, 76, "Settings", None, "settings")
         if can_switch:
-            frame.button(0, 77, width, "Workspace", "Enter", "workspace")
+            workspace_left = width - _width(f"  [ Workspace {frame.shortcuts.label()} ]")
+            frame.button(0 if workspace_left >= 76 else 1, workspace_left, width, "Workspace", None, "workspace")
         frame.text(3, 1, "ARCHIVED WORKSPACE", 24, tone=_ACCENT)
         frame.text(6, 1, str(self.root), 24, tone=_SIDEBAR)
         frame.text(10, 2, "Sessions", 24, tone=_SIDEBAR)
-        session_limit = max(1, (height - 16) // 2)
+        session_limit = min(max(1, (height - 16) // 2), ActionShortcuts.capacity // 2)
         active_index = sessions.index(self.session) if self.session in sessions else 0
         session_start = max(0, min(active_index, len(sessions) - session_limit))
         for index, identifier in enumerate(sessions[session_start:session_start + session_limit]):
             marker = "> " if identifier == self.session else ""
-            frame.button(12 + index * 2, 1, 24, marker + identifier, "Enter", f"session:{identifier}")
+            frame.button(12 + index * 2, 1, 24, marker + identifier, None, f"session:{identifier}")
         if len(sessions) > session_limit:
-            frame.button(height - 5, 1, 24, "Other session", "Ent", "session")
+            frame.button(height - 5, 1, 24, "Other session", None, "session")
 
         frame.text(4, 27, "Archived conversations   READ ONLY", width)
-        frame.button(6, 26, 45, "Export…", "Enter", "export")
+        frame.button(6, 26, 46, "Export…", None, "export")
         if can_copy:
-            frame.button(6, 45, 72, "Copy Markdown…", "Enter", "copy")
-        frame.button(8, 26, 58, self.query or "Find a conversation…", "Enter", "find")
+            frame.button(6, 46, 73, "Copy Markdown…", None, "copy")
+        frame.button(8, 26, 60, self.query or "Find a conversation…", None, "find")
         toggle = "[x]" if self.include_archived else "[ ]"
-        frame.button(8, 58, width, f"{toggle} Include archived", "Space", "include")
-        frame.button(10, 26, 54, "Search records", "Enter", "search")
+        frame.button(8, 60, width, f"{toggle} Include archived", "Space", "include")
+        frame.button(10, 26, 54, "Search records", None, "search")
         if self.notice:
             frame.text(12, 27, self.notice, width, tone=_ACCENT)
 
-        per_page = max(1, (height - 18) // 6)
+        per_page = min(max(1, (height - 18) // 6), frame.shortcuts.remaining - 1)
         final = max(0, (len(conversations) - 1) // per_page)
         page = min(page, final)
         for index, item in enumerate(conversations[page * per_page:(page + 1) * per_page]):
@@ -469,7 +475,7 @@ class _ArchiveMenu:
             frame.text(
                 top + 3, 29, f"{item.session_id} / {item.conversation_id}  ·  {status}", width - 4, tone=_SURFACE,
             )
-            frame.button(top + 4, width - 32, width - 3, "Open transcript", "Enter", f"conversation:{_identifier(item)}")
+            frame.button(top + 4, width - 32, width - 3, "Open transcript", None, f"conversation:{_identifier(item)}")
         if not conversations:
             frame.text(14, 29, "No archived conversations match.", width - 4)
         if page > 0:
@@ -478,7 +484,7 @@ class _ArchiveMenu:
             frame.button(height - 6, 48, 69, "Next", "PgDn", "page-down")
         if can_switch:
             frame.button(height - 5, 26, 59, "Back to v3 workspace", "Esc", "workspace")
-        frame.button(height - 5, width - 18, width, "Quit", "Enter", "quit")
+        frame.button(height - 5, width - 20, width, "Quit", None, "quit")
         frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Back", width, tone=_SURFACE)
         frame.text(height - 1, 2, "Original v2 records are read only", width, tone=_SURFACE)
         return page
@@ -490,28 +496,28 @@ class _ArchiveMenu:
         width = frame.width
         frame.text(0, 1, "Archive · Actions" if more else "Archive · Conversations", width)
         if more:
-            frame.button(2, 1, width, "Export…", "Ent", "export")
+            frame.button(2, 1, width, "Export…", None, "export")
             if can_copy:
-                frame.button(3, 1, width, "Copy Markdown…", "Ent", "copy")
-            frame.button(4, 1, width, "Other session", "Ent", "session")
+                frame.button(3, 1, width, "Copy Markdown…", None, "copy")
+            frame.button(4, 1, width, "Other session", None, "session")
             if can_settings:
-                frame.button(5, 1, width, "Settings", "Ent", "settings")
+                frame.button(5, 1, width, "Settings", None, "settings")
             frame.button(6, 1, width, "Help", "F1", "help")
             frame.button(7, 1, width, "Previous", "PgUp", "previous")
             frame.button(8, 1, width, "Back", "Esc", "previous")
-            frame.button(9, 1, width, "Quit", "Ent", "quit")
+            frame.button(9, 1, width, "Quit", None, "quit")
         else:
             if conversations:
                 item = conversations[0]
                 frame.text(2, 1, _identifier(item), width)
                 action = f"conversation:{_identifier(item)}" if len(conversations) == 1 else "conversations"
-                frame.button(4, 1, width, "Open transcript", "Ent", action)
+                frame.button(4, 1, width, "Open transcript", None, action)
             else:
                 frame.text(4, 1, "No matching conversations.", width)
-            frame.button(5, 1, width, self.query or "Find a conversation…", "Ent", "find")
+            frame.button(5, 1, width, self.query or "Find a conversation…", None, "find")
             toggle = "[x]" if self.include_archived else "[ ]"
             frame.button(6, 1, width, f"{toggle} Include archived", "Space", "include")
-            frame.button(7, 1, width, "Search records", "Ent", "search")
+            frame.button(7, 1, width, "Search records", None, "search")
             frame.button(8, 1, width, "More actions", "PgDn", "more")
             if can_switch:
                 frame.button(9, 1, width, "Back to v3 workspace", "Esc", "workspace")
@@ -535,6 +541,7 @@ class _ArchiveMenu:
             focus = self.focus or initial
             pressed: str | None = None
             presented: tuple[tuple[int, int], str] | None = None
+            shortcut_input = ActionShortcutInput[str]()
             while True:
                 current = host.terminal_size()
                 if geometry != current:
@@ -568,11 +575,15 @@ class _ArchiveMenu:
                 if event == "key\tinterrupt":
                     raise KeyboardInterrupt
                 if geometry != host.terminal_size():
+                    shortcut_input.cancel()
                     pressed = None
                     continue
 
-                action = None
-                if event.startswith("pointer\t"):
+                handled, action = shortcut_input.resolve(event, frame.shortcuts, scope=(geometry, page, more))
+                if handled and action is None:
+                    pressed = None
+                    continue
+                if not handled and event.startswith("pointer\t"):
                     kind, hit = _pointer_target(event, frame.hits)
                     if kind == "M":
                         pressed = hit
@@ -581,18 +592,14 @@ class _ArchiveMenu:
                         continue
                     if kind == "m" and hit == pressed:
                         action = hit
-                elif event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
-                               "key\tleft", "key\tright"}:
+                elif not handled and event in {"key\ttab", "key\tshift_tab", "key\tup", "key\tdown",
+                                               "key\tleft", "key\tright"}:
                     step = -1 if event in {"key\tshift_tab", "key\tup", "key\tleft"} else 1
                     focus = frame.actions[(frame.actions.index(focus) + step) % len(frame.actions)]
                 elif event == "key\tenter":
                     action = focus
-                elif event == "text\t ":
-                    action = "include" if focus == "include" else None
-                elif event in _ARCHIVE_KEYS:
-                    action = frame.keys.get(_ARCHIVE_KEYS[event])
-                    if event == "key\tescape" and action is None:
-                        return
+                elif not handled and event == "key\tescape":
+                    return
 
                 pressed = None
                 match action:
