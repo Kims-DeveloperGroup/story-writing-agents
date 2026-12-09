@@ -1138,6 +1138,40 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             (replace(native.receipts[0], call_id=enveloped_native.call_id, execution_id=_CODEX_EXECUTION),),
         )
 
+        empty_document = self.root / _CORE_PATH
+        empty_document.write_bytes(b"")
+        empty_approval = (ArtifactReference(_CORE_PATH),)
+        empty_request = NativeReadRequest("r01", "s01")
+        with NativeReadInvocation.capture(
+            self.repository, empty_approval, max_output_utf8_bytes=1024,
+        ) as empty_native:
+            empty_native._bind_stream()
+            executor = CodexReadExecutor(empty_native)
+            executor.bind_thread(_CODEX_THREAD)
+            denied = self._codex_read_rpc(executor, NativeReadRequest("r02", "s01", ArtifactLineRange(1, 1)))
+            denied["metadata"]["toolCallId"] = "denied-empty-line"
+            self.assertEqual(executor._dispatch("process/start", denied, initializing=False), (None, None))
+            self.assertIsNone(executor.admitted_read("denied-empty-line"))
+
+            _, read = executor._dispatch("process/start", self._codex_read_rpc(executor, empty_request), initializing=False)
+            assert read is not None
+            self.assertEqual(read.stdout.partition("\n")[2], "NO CONTENT\n")
+            asyncio.run(self._read_advisory_stdio(empty_native, executor, read, model_output=read.stdout))
+            empty_native._record_native_outcome(success=True)
+        empty_sha = hashlib.sha256(b"").hexdigest()
+        expected_empty_receipt = NativeReadReceipt(
+            empty_native.call_id, "r01", _CORE_PATH, line_range=None, whole=True,
+            source_sha256=empty_sha, selected_sha256=empty_sha, selected_utf8_bytes=0,
+            execution_id=_CODEX_EXECUTION,
+        )
+        self.assertEqual(empty_native.receipts, (expected_empty_receipt,))
+        self.assertEqual(empty_document.read_bytes(), b"")
+        with NativeReadInvocation.capture(
+            self.repository, empty_approval, max_output_utf8_bytes=len(read.stdout.encode("utf-8")) - 1,
+        ) as limited_native:
+            with self.assertRaisesRegex(ValueError, "native read exceeds its output limit"):
+                limited_native.serve(empty_request)
+
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.writing_advice import (
             AdviceProviderBinding,
