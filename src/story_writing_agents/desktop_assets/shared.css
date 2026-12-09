@@ -88,7 +88,7 @@
   --shared-actions-gap: 7px;
   --shared-fields-gap: 21px;
   height: 352px;
-  padding: 22px 27px 18px 26px;
+  padding: 23px 26px 17px 27px;
 }
 #shared-dialog[data-view="help"] #shared-description { margin-inline-end: 1px; }
 #shared-dialog[data-view="help"] #shared-actions { margin-inline-start: -1px; }
