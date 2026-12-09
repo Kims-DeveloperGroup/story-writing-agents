@@ -8,14 +8,19 @@ let sequence = 0;
 let current;
 let submitPrompt;
 let modalBusy = false;
+const writingEditor = createStoryEditor({ request, button, report: notice, signIn: showSignIn });
 
 window.storyReceive = message => {
   const call = calls.get(message.id);
   if (!call) return;
   calls.delete(message.id);
-  if (message.state) render(message.state);
-  if (message.ok) call.resolve(message.result);
-  else call.reject(new Error(message.error || "Story could not complete the action."));
+  try {
+    if (message.state) render(message.state);
+    if (message.ok) call.resolve(message.result);
+    else call.reject(new Error(message.error || "Story could not complete the action."));
+  } catch (error) {
+    call.reject(error);
+  }
 };
 
 function request(action, data = {}) {
@@ -82,7 +87,8 @@ function render(state) {
   document.documentElement.dataset.theme = state.theme;
   byId("workspace-name").textContent = state.workspace.name;
   byId("workspace-path").textContent = state.workspace.path;
-  byId("view-name").textContent = state.session || "Workspace lobby";
+  const editing = writingEditor.update(state);
+  byId("view-name").textContent = editing ? state.workspace.name : "Workspace lobby";
   byId("screen-title").textContent = state.session ? "Writing session" : "Writing sessions";
   byId("screen-description").textContent = state.session || "Open a local session to continue writing.";
   const newButton = byId("new-session");
@@ -195,21 +201,25 @@ byId("archive").addEventListener("click", () => showPrompt({
   title: "Browse v2 archive",
   description: "Open the legacy archive from Story’s terminal mode with story --terminal."
 }));
-byId("help").addEventListener("click", () => showPrompt({
-  title: "Help",
-  description: "Open a local session or create a new one. View settings from the top bar. For the full writing workflow, run story --terminal."
-}));
+byId("help").addEventListener("click", () => {
+  if (current?.session) return writingEditor.help();
+  showPrompt({
+    title: "Help",
+    description: "Open or create a local session to choose a document. Settings is available from the top bar."
+  });
+});
 byId("model").addEventListener("click", () => editPreference("model", "Codex model"));
 byId("language").addEventListener("click", () => editPreference("language", "Reply language"));
 byId("progress").addEventListener("click", () => action("progress", { value: !current.progress }));
-byId("auth").addEventListener("click", async () => {
+async function showSignIn() {
   try {
     const status = await request("auth");
     showPrompt({ title: "Codex sign-in status", description: status.lines.join("\n") });
   } catch (error) {
     showPrompt({ title: "Codex sign-in status", description: error.message });
   }
-});
+}
+byId("auth").addEventListener("click", showSignIn);
 for (const choice of document.querySelectorAll("[data-theme-value]")) {
   choice.addEventListener("click", () => action("theme", { value: choice.dataset.themeValue }));
 }

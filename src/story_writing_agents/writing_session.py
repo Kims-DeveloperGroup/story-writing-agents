@@ -23,6 +23,7 @@ from .workspace.session_artifact_binding import compose_session_artifact_binding
 from .workspace.session_resources import list_session_resources, provision_session_resources
 from .workspace.writing_workspace import WritingWorkspace, require_writing_workspace, workspace_format
 from .writing_advisory_host import AdvisoryCommandOutcome, RunWritingAdvice, WritingAdvisoryHost
+from .writing_artifacts import ArtifactReference
 from .writing_commands import (
     AuthoringTarget,
     CommandDecision,
@@ -190,6 +191,11 @@ class WritingSession:
         """List currently saved manuscripts in the attached v3 session."""
         self._ensure_binding()
         return self._workspace.manuscripts()
+
+    def available_references(self) -> tuple[ArtifactReference, ...]:
+        """List eligible saved references without starting an advisory request."""
+        self._ensure_binding()
+        return self._workspace.available_references()
 
     def has_unsaved_changes(self, path: str) -> bool:
         """Report whether the retained editor holds changes for this path."""

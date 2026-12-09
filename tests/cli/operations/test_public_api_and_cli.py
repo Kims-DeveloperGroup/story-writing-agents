@@ -3236,6 +3236,89 @@ class CliTests(unittest.TestCase):
             ],
         )
 
+    def _assert_graphical_editor_bridge(self, root: Path) -> None:
+        from story_writing_agents import writing_advice, writing_desktop as desktop
+        from story_writing_agents.workspace.session_resources import require_ready_session_resources
+
+        def frame(identifier: str, action: str, **data: object) -> bytes:
+            return (json.dumps({"id": identifier, "action": action, "data": data}, ensure_ascii=False)
+                    + "\n").encode("utf-8")
+
+        def exchange(*requests: bytes):
+            output = io.BytesIO()
+            desktop._serve(lobby, io.BytesIO(b"".join(requests)), output)
+            return [json.loads(line) for line in output.getvalue().splitlines()]
+
+        def request(action: str, **data: object):
+            reply, = exchange(frame(action, action, **data))
+            self.assertEqual((reply["id"], reply["ok"]), (action, True), reply)
+            return reply["result"]
+
+        worktree = require_ready_session_resources(root, "proof").identity.worktree_root
+
+        def git(*args: str) -> bytes:
+            return subprocess.check_output(("git", "-C", str(worktree), *args))
+
+        path = "core_documents/global_outline.md"
+        document = worktree / path
+        index = worktree / os.fsdecode(git("rev-parse", "--git-path", "index").rstrip(b"\n"))
+        head_before, index_before = git("rev-parse", "HEAD"), index.read_bytes()
+        content = "".join(f"장면 {number} 글쓰기\r\n중간\rDraft {number}\n" for number in range(600))
+        payload = content.encode("utf-8")
+        saved_sha = sha256(payload).hexdigest()
+        with (
+            mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root.parent / "desktop-config")}),
+            contextlib.closing(desktop._DesktopLobby(root, None)) as lobby,
+            mock.patch.object(writing_advice, "run_codex_native_advice") as provider,
+        ):
+            attached, = exchange(frame("attach", "open-session", name="proof"))
+            self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"]), ("attach", True, "proof"))
+            opened = request("editor-open", mode=path, path=None)
+            self.assertEqual(opened["status"], "completed", opened)
+            original = opened["document"]
+            self.assertEqual(original["path"], path)
+            self.assertEqual(document.read_bytes(), original["text"].encode("utf-8"))
+            old_sha = original["sha256"]
+            save = frame("long-save", "editor-save", path=path, expected_sha256=old_sha, buffer=content)
+            self.assertGreater(len(save), 4096)
+            saved, = exchange(save)
+            self.assertEqual((saved["id"], saved["ok"], saved["result"]["status"]), ("long-save", True, "completed"))
+            reopened = request("editor-open", mode=path, path=None)
+            exact_document = {"mode": path, "path": path, "text": content, "sha256": saved_sha}
+            self.assertEqual(saved["result"]["document"], exact_document)
+            self.assertEqual(reopened["document"], exact_document)
+
+            stale = request("editor-save", path=path, expected_sha256=old_sha, buffer="stale replacement")
+            self.assertEqual((stale["status"], stale["document"]), ("stale", exact_document), stale)
+            review = request("editor-review", agent_id=PLOT_ARCHITECT, path=path,
+                             expected_sha256=old_sha, sources=[], line_range={"start": 1, "end": 2})
+            self.assertEqual((review["status"], review["advice"], review["document"]), ("stale", None, None), review)
+            with mock.patch.object(desktop, "_REQUEST_LIMIT", 512):
+                oversized = frame("oversize", "editor-save", path=path, expected_sha256=saved_sha,
+                                  buffer="x" * (desktop._DRAIN_CHUNK + 1024))
+                rejected, following = exchange(oversized, frame("follow", "state"))
+            self.assertEqual(rejected, {"id": "oversize", "ok": False,
+                                       "error": "The desktop request exceeds the message limit."})
+            self.assertEqual((following["id"], following["ok"], following["state"]["session"]), ("follow", True, "proof"))
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()),
+                             (head_before, index_before, payload))
+
+            preview = request("commit-preview", paths=[path], message="Save the outline")
+            self.assertEqual([item["path"] for item in preview["paths"]], [path])
+            self.assertEqual(preview["paths"][0]["after_sha256"], saved_sha)
+            diff = preview["diff"]
+            self.assertTrue(diff.startswith(f"--- a/{path}\n+++ b/{path}\n"))
+            added_text = "".join(line[1:] + "\n" for line in diff.split("\n")[2:] if line.startswith("+"))
+            self.assertEqual(added_text, content)
+            confirmed = request("commit-confirm", preview_id=preview["preview_id"])
+            self.assertEqual(confirmed["status"], "awaiting_decision", confirmed)
+            self.assertTrue(confirmed["warnings"])
+            cancelled = request("commit-decide", pending_id=confirmed["pending_id"], choice="cancel")
+            self.assertEqual(cancelled["status"], "cancelled", cancelled)
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()),
+                             (head_before, index_before, payload))
+            provider.assert_not_called()
+
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -3370,6 +3453,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(listed.stdout)["sessions"], [{"id": "proof", "state": "ready"}])
         recovery = _writing_entry(launch_dir, "session", "commit-status", "proof", *active)
         self.assertEqual(json.loads(recovery.stdout)["state"], "no_pending_commit")
+        self._assert_graphical_editor_bridge(current)
 
         payload = representative_archive()
         adapter = compose_filesystem_conversation_archive(workspace)

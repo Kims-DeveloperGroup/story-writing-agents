@@ -1,0 +1,361 @@
+"""Project one attached writing session onto the private desktop message contract."""
+
+from __future__ import annotations
+
+from asyncio import Runner
+from collections.abc import Iterator, Sequence
+from html import escape
+
+from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
+
+from .advisory_native_read import NativeReadReceipt
+from .agents import AGENT_SPECS, SPECIALIST_IDS
+from .git.selected_story_commits import SelectedCommitError, SelectedCommitPathSummary
+from .git.session_contracts import GitSessionResourceError
+from .workspace.session_artifact_binding import SessionArtifactBindingError
+from .writing_advice import AdviceMessage
+from .writing_advisory_host import AdvisoryCommandOutcome
+from .writing_artifacts import MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference
+from .writing_commands import (
+    AskSpecialist,
+    AuthoringTarget,
+    CommandDecision,
+    CommandResult,
+    CommandStatus,
+    CreateManuscript,
+    DecisionChoice,
+    DeleteManuscript,
+    DocumentRevision,
+    OpenDocument,
+    RenameManuscript,
+    ReviewDocument,
+    SaveDocument,
+    WritingArguments,
+)
+from .writing_session import WritingSession
+
+PREVIEW_ACTION = "editor-render"
+_PREVIEW_HTML_BYTES = 48 * 1024 * 1024
+
+EDITOR_ACTION_FIELDS = {
+    PREVIEW_ACTION: {"text"},
+    "editor-open": {"mode", "path"},
+    "editor-save": {"path", "expected_sha256", "buffer"},
+    "editor-new": {"path"},
+    "editor-rename": {"path", "new_path", "expected_sha256"},
+    "editor-delete": {"path", "expected_sha256", "confirmed"},
+    "editor-references": set(),
+    "editor-ask": {"agent_id", "question", "sources", "mode"},
+    "editor-review": {"agent_id", "path", "expected_sha256", "sources", "line_range"},
+    "editor-decide": {"pending_id", "choice"},
+    "commit-candidates": set(),
+    "commit-preview": {"paths", "message"},
+    "commit-confirm": {"preview_id"},
+    "commit-decide": {"pending_id", "choice"},
+    "commit-status": set(),
+    "commit-session-status": {"session_id"},
+}
+
+
+class DesktopEditor:
+    """Own graphical request projection and remember one exact file warning."""
+
+    def __init__(self, session: WritingSession) -> None:
+        self._session = session
+        self._runner = Runner()
+        self._pending: tuple[str, WritingArguments] | None = None
+
+    def close(self) -> None:
+        self._pending = None
+        self._runner.close()
+
+    def dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
+        try:
+            return self._dispatch(action, data)
+        except (SelectedCommitError, SessionArtifactBindingError) as error:
+            raise ValueError(str(error)) from error
+
+    def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
+        if action == PREVIEW_ACTION:
+            return {"html": _render_preview(_text(data["text"]))}
+        match action:
+            case "editor-open":
+                return self._submit(OpenDocument(_mode(data["mode"]), _optional_text(data["path"])))
+            case "editor-save":
+                path = _text(data["path"])
+                expected = _optional_text(data["expected_sha256"])
+                buffer = _text(data["buffer"])
+                if len(buffer) > MAX_VIEWER_UTF8_BYTES or len(buffer.encode("utf-8")) > MAX_VIEWER_UTF8_BYTES:
+                    raise ValueError("This document exceeds the supported size for Save.")
+                return self._submit(SaveDocument(path, expected, buffer))
+            case "editor-new":
+                return self._submit(CreateManuscript(_text(data["path"])))
+            case "editor-rename":
+                return self._submit(RenameManuscript(
+                    _text(data["path"]), _text(data["new_path"]), _text(data["expected_sha256"]),
+                ))
+            case "editor-delete":
+                return self._submit(DeleteManuscript(
+                    _text(data["path"]), _text(data["expected_sha256"]), data["confirmed"] is True,
+                ))
+            case "editor-references":
+                return {
+                    "paths": [reference.path for reference in self._session.available_references()],
+                    "specialists": [
+                        {"id": agent, "label": AGENT_SPECS[agent].display_name}
+                        for agent in SPECIALIST_IDS
+                    ],
+                }
+            case "editor-ask":
+                mode = data["mode"]
+                return self._submit(AskSpecialist(
+                    _text(data["agent_id"]), _text(data["question"]), self._references(data["sources"]),
+                    None if mode is None else _mode(mode),
+                ))
+            case "editor-review":
+                target = ArtifactReference(_text(data["path"]), _line_range(data["line_range"]))
+                return self._submit(ReviewDocument(
+                    _text(data["agent_id"]), target, _text(data["expected_sha256"]),
+                    self._references(data["sources"]),
+                ))
+            case "editor-decide":
+                return self._decide(_decision(data))
+            case "commit-candidates":
+                return {"paths": [_commit_path(path) for path in self._session.commit_candidates()]}
+            case "commit-preview":
+                preview = self._session.prepare_commit(_paths(data["paths"]), _text(data["message"]))
+                return {
+                    "preview_id": preview.preview_id,
+                    "branch": preview.branch,
+                    "base_head": preview.base_head,
+                    "author": {"name": preview.identity.author.name, "email": preview.identity.author.email},
+                    "index_clean": True,
+                    "paths": [_commit_path(path) for path in preview.paths],
+                    "message": preview.message,
+                    "diff": preview.diff,
+                }
+            case "commit-confirm":
+                return _command(self._session.confirm_commit(_text(data["preview_id"])))
+            case "commit-decide":
+                return _command(self._session.decide_commit(_decision(data)))
+            case "commit-status":
+                return self._commit_status(self._session.session_id)
+            case "commit-session-status":
+                try:
+                    return self._commit_status(_text(data["session_id"]))
+                except GitSessionResourceError as error:
+                    raise ValueError(str(error)) from error
+        raise ValueError("Unknown desktop editor action.")
+
+    def _commit_status(self, session_id: str) -> dict[str, object]:
+        outcome = self._session.inspect_commit(self._session.root, session_id)
+        return {"outcome": None if outcome is None else {
+            "state": outcome.state.value,
+            "preview_id": outcome.preview_id,
+            "commit_id": outcome.commit_id,
+            "settlement_required": outcome.settlement_required,
+        }}
+
+    def _submit(self, arguments: WritingArguments) -> dict[str, object]:
+        outcome = self._runner.run(self._session.submit(arguments))
+        if outcome.result.pending_id is not None:
+            self._pending = outcome.result.pending_id, arguments
+        return self._project(outcome, arguments)
+
+    def _decide(self, decision: CommandDecision) -> dict[str, object]:
+        pending = self._pending
+        outcome = self._runner.run(self._session.decide(decision))
+        arguments = None
+        if pending is not None and pending[0] == decision.pending_id:
+            arguments = pending[1]
+            if outcome.result.pending_id is None:
+                self._pending = None
+            else:
+                self._pending = outcome.result.pending_id, arguments
+        return self._project(outcome, arguments)
+
+    def _project(
+        self, outcome: AdvisoryCommandOutcome, arguments: WritingArguments | None,
+    ) -> dict[str, object]:
+        result = outcome.result
+        document = None
+        if result.status is CommandStatus.COMPLETED:
+            document = self._document(arguments, result.request_id)
+        elif result.status is CommandStatus.STALE and isinstance(arguments, SaveDocument):
+            try:
+                revision = self._session.load_document(arguments.path)
+                document = _revision(_path_mode(arguments.path), revision)
+            except (SessionArtifactBindingError, OSError, ValueError):
+                # A failed read cannot replace the stale Save outcome.
+                pass
+        return _command(result, document=document, advice=outcome.advice)
+
+    def _document(
+        self, arguments: WritingArguments | None, request_id: str | None,
+    ) -> dict[str, object] | None:
+        match arguments:
+            case OpenDocument(mode=mode) if request_id is not None:
+                revision = self._session.opened_document(request_id)
+                return None if revision is None else _revision(mode, revision)
+            case CreateManuscript(path=path):
+                return _revision(AuthoringTarget.MANUSCRIPT, DocumentRevision(path, None))
+            case SaveDocument(path=path, buffer=buffer):
+                return _revision(_path_mode(path), DocumentRevision(path, buffer))
+            case RenameManuscript(new_path=path, expected_sha256=expected):
+                try:
+                    revision = self._session.load_document(path)
+                except (SessionArtifactBindingError, OSError, ValueError):
+                    # The rename succeeded. A later read must not erase that outcome.
+                    return None
+                if revision.sha256 == expected:
+                    return _revision(AuthoringTarget.MANUSCRIPT, revision)
+        return None
+
+    def _references(self, value: object) -> tuple[ArtifactReference, ...]:
+        references = tuple(ArtifactReference(path) for path in _paths(value))
+        if references and not set(references).issubset(self._session.available_references()):
+            raise ValueError("Choose currently saved references in this session.")
+        return references
+
+
+def _render_preview(text: str) -> str:
+    if len(text) > MAX_VIEWER_UTF8_BYTES or len(text.encode("utf-8")) > MAX_VIEWER_UTF8_BYTES:
+        raise ValueError("This manuscript exceeds the size supported by Markdown Preview.")
+    parser = MarkdownIt("commonmark", {"html": False})
+    parser.add_render_rule("link_open", _inert_link)
+    parser.add_render_rule("link_close", _inert_link)
+    parser.add_render_rule("image", _image_label)
+    rendered = parser.render(text)
+    if len(rendered.encode("utf-8")) > _PREVIEW_HTML_BYTES:
+        raise ValueError("The rendered Markdown exceeds the Preview size limit.")
+    return rendered
+
+
+def _inert_link(
+    _renderer: RendererHTML, tokens: Sequence[Token], index: int, _options: OptionsDict, _env: EnvType,
+) -> str:
+    return "<span>" if tokens[index].nesting > 0 else "</span>"
+
+
+def _image_label(
+    _renderer: RendererHTML, tokens: Sequence[Token], index: int, _options: OptionsDict, _env: EnvType,
+) -> str:
+    return escape("".join(_alternate_text(tokens[index].children or ())))
+
+
+def _alternate_text(tokens: Sequence[Token]) -> Iterator[str]:
+    for token in tokens:
+        if token.type in {"text", "text_special", "code_inline"}:
+            yield token.content
+        elif token.type in {"softbreak", "hardbreak"}:
+            yield "\n"
+        elif token.children:
+            yield from _alternate_text(token.children)
+
+
+def _text(value: object) -> str:
+    if type(value) is not str:
+        raise ValueError("This desktop action requires text.")
+    return value
+
+
+def _optional_text(value: object) -> str | None:
+    return None if value is None else _text(value)
+
+
+def _paths(value: object) -> tuple[str, ...]:
+    if type(value) is not list:
+        raise ValueError("Select a list of saved paths.")
+    paths = tuple(_text(path) for path in value)
+    if len(set(paths)) != len(paths):
+        raise ValueError("Choose distinct saved paths.")
+    return paths
+
+
+def _mode(value: object) -> AuthoringTarget:
+    return AuthoringTarget(_text(value))
+
+
+def _path_mode(path: str) -> AuthoringTarget:
+    if path.startswith("manuscript/"):
+        return AuthoringTarget.MANUSCRIPT
+    return AuthoringTarget(path)
+
+
+def _line_range(value: object) -> ArtifactLineRange | None:
+    if value is None:
+        return None
+    if type(value) is not dict or value.keys() != {"start", "end"}:
+        raise ValueError("Choose a whole saved document or one inclusive line range.")
+    start, end = value["start"], value["end"]
+    if type(start) is not int or type(end) is not int:
+        raise ValueError("Choose whole numbers for line bounds.")
+    return ArtifactLineRange(start, end)
+
+
+def _decision(data: dict[str, object]) -> CommandDecision:
+    return CommandDecision(_text(data["pending_id"]), DecisionChoice(_text(data["choice"])))
+
+
+def _revision(mode: AuthoringTarget, revision: DocumentRevision) -> dict[str, object]:
+    return {
+        "mode": mode.value,
+        "path": revision.path,
+        "text": revision.text if revision.text is not None else "",
+        "sha256": revision.sha256,
+    }
+
+
+def _command(
+    result: CommandResult, *, document: dict[str, object] | None = None,
+    advice: AdviceMessage | None = None,
+) -> dict[str, object]:
+    return {
+        "status": result.status.value,
+        "request_id": result.request_id,
+        "pending_id": result.pending_id,
+        "warnings": [{
+            "code": warning.code.value,
+            "path": warning.path,
+            "source_sha256": warning.source_sha256,
+            "heading": warning.heading,
+            "line": warning.line,
+            "related_path": warning.related_path,
+        } for warning in result.warnings],
+        "advisory_text": result.advisory_text,
+        "message": result.message,
+        "document": document,
+        "advice": None if advice is None else {
+            "agent_id": advice.agent_id,
+            "purpose": advice.purpose.value,
+            "response_text": advice.response_text,
+            "read_sources": [_source(item) for item in advice.read_sources],
+            "cited_sources": [_source(item) for item in advice.cited_sources],
+            "previous_revision": advice.previous_revision,
+        },
+    }
+
+
+def _source(receipt: NativeReadReceipt) -> dict[str, object]:
+    selection = receipt.line_range
+    return {
+        "path": receipt.path,
+        "line_range": None if selection is None else {"start": selection.start, "end": selection.end},
+        "whole": receipt.whole,
+        "source_sha256": receipt.source_sha256,
+        "selected_sha256": receipt.selected_sha256,
+        "selected_utf8_bytes": receipt.selected_utf8_bytes,
+    }
+
+
+def _commit_path(path: SelectedCommitPathSummary) -> dict[str, object]:
+    return {
+        "path": path.path,
+        "before_sha256": path.before_sha256,
+        "after_sha256": path.after_sha256,
+        "receipt_id": path.receipt_id,
+        "rename_group": path.rename_group,
+    }
