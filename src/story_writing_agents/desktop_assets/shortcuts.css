@@ -68,11 +68,22 @@ body:has(dialog:modal) > :is(header, main, footer) button[data-story-shortcut]::
 }
 
 /* Keep long lists within the current keyboard viewport. */
-:is(.session-list, .archive-session-list, .document-choices, #advice-history-results):has(> :nth-child(13)) {
+:is(.session-list, .document-choices):has(> :nth-child(13)) {
   max-block-size: min(48vh, 480px);
   overflow-y: auto;
 }
-:is(.shared-choices, .editor-choice-list, .archive-picker-list, .commit-file-list):has(> :nth-child(23)) {
+:is(.shared-choices, .editor-choice-list, .archive-picker-list):has(> :nth-child(23)) {
   max-block-size: min(58vh, 720px);
   overflow-y: auto;
+}
+.archive-session-list:has(> :nth-child(11)), #advice-history-results:has(> :nth-child(6)) {
+  max-block-size: min(40vh, 240px);
+  overflow-y: auto;
+}
+.archive-conversation-list:has(> article:nth-of-type(13)) {
+  max-block-size: min(58vh, 640px);
+  overflow-y: auto;
+}
+@media (max-width: 680px) {
+  .archive-session-list:has(> :nth-child(11)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
