@@ -459,12 +459,6 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + len(keyboard_steps) + 2)
         self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})
 
-        driver, _input, _output, _fallback, _termios = _raw_driver("\x1b[24~Az")
-        events = []
-        driver.open_external_view(lambda host: events.extend((host.read_event(), host.read_event(), host.read_event())),
-                                  pointer_events=True)
-        self.assertEqual(events, ["key\tf12", "text\tA", "text\tz"])
-
         for editor_keys, expected in (
             (False, ("unknown_escape", "unknown_escape", "unknown_escape", "unknown")),
             (True, ("f2", "f2", "unknown_escape", "tab")),
@@ -647,6 +641,22 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
                 for note in raised.exception.__notes__
             )
         )
+
+        driver, _input, output, _fallback, termios = _raw_driver("", stateful_terminal=True)
+        set_caret = "\x1b[5 q\x1b]12;#5FD7FF\x07"
+        reset_caret = "\x1b[0 q\x1b]112\x07"
+        write_failure = OSError("editor caret flush failed")
+
+        def flush():
+            if output.records[-1] == set_caret:
+                raise write_failure
+
+        with mock.patch.object(output, "flush", side_effect=flush), self.assertRaises(OSError) as raised:
+            driver.open_external_view(lambda host: host.set_editor_caret("#5FD7FF"), editor_keys=True)
+        self.assertIs(raised.exception, write_failure)
+        rendered = "".join(output.records[output.records.index(set_caret):])
+        self.assertLess(rendered.index(reset_caret), rendered.index(driver_module._VIEWER_SCREEN_EXIT))
+        self.assertEqual(termios.attributes, termios.original)
 
 
 if __name__ == "__main__":

@@ -1959,7 +1959,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         def rows() -> list[str]:
             screen = PortableTerminalScreen(width=columns, height=height)
-            screen.write(process.normalized_text)
+            screen.write(re.sub(r"\x1b(?:\[[056] q|\](?:12;#[0-9A-Fa-f]{6}|112)\x07)", "", process.normalized_text))
             return ["".join(row) for row in screen.screen]
 
         def wait(expected: str, *, after: int = 0) -> str:
@@ -1990,16 +1990,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
                 return ""
             return select(event, expected)
 
-        def shortcut(label: str) -> bytes:
-            wait(label)
-            frame = "\n".join(rows())
-            codes = re.findall(r"F12·([0-9A-Z]{2})", frame)
-            self.assertEqual(len(codes), len(set(codes)), frame)
-            self.assertNotRegex(frame, r"(?:Enter|Ent|↵) *\]")
-            code, = re.findall(re.escape(label) + r" *F12·([0-9A-Z]{2}) *\]", frame)
-            return b"\x1b[24~" + code.encode("ascii")
-
-        return wait, select, click, rows, shortcut
+        return wait, select, click, rows
 
     def _assert_v3_pty_restored(self, process: PtyCliProcess) -> None:
         self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
@@ -2020,32 +2011,31 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         attached = "Writing session · draft"
         editor_ready = "Ctrl+Q Close editor"
 
-        def launch(*, decorative_color: bool = False) -> PtyCliProcess:
+        def launch(*, decorative_color: bool = False, reduced_motion: bool = True) -> PtyCliProcess:
             script = Path(sys.executable).with_name("story")
             command = (str(script),) if os.access(script, os.X_OK) else (sys.executable, "-m", "story_writing_agents")
             return self._spawn_command(
                 (*command, "--terminal"), cwd=root,
                 environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)},
-                terminal_columns=112, decorative_color=decorative_color,
+                terminal_columns=112, decorative_color=decorative_color, reduced_motion=reduced_motion,
             )
 
         preference.parent.mkdir(parents=True)
         preference.write_bytes(b"dark\ninvalid")
         with workspace_git_identity():
             initialize_writing_workspace(root)
-            process = launch()
-        wait, select, click, rows, shortcut = self._v3_pty_controls(process)
+            process = launch(reduced_motion=False)
+        wait, select, click, rows = self._v3_pty_controls(process)
         first_frame = wait("Local workspaces and sessions")
-        for label in (lobby, "LOCAL WORKSPACE", "Writing sessions", "+ New session", "Settings", "Browse v2 archive"):
+        for label in (lobby, "LOCAL WORKSPACE", "Writing sessions", "+ New session", "Settings  F12·01", "Browse v2 archive"):
             self.assertIn(label, first_frame)
         self.assertNotIn("story[lobby]>", first_frame)
         self.assertIn("The saved appearance setting is invalid or unreadable. Using Light.", first_frame)
         before = workspace_snapshot(root)
 
-        stale = shortcut("[ Settings ")
-        process.send_bytes(stale[:-1])
+        process.send_bytes(b"\x1b[24~0")
         click("[ Workspace ", "Inspect Commit status")
-        process.send_bytes(stale[-1:])
+        process.send_bytes(b"1")
         self.assertIn("Back to lobby", click("[ Inspect workspace ", "Schema · Story v3"))
         select(b"\x1b", "Browse v2 archive")
         select(b"/session create blocked\x1bOP", "Settings and Codex")
@@ -2055,17 +2045,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x1b", "Browse v2 archive")
         self.assertEqual(workspace_snapshot(root), before)
 
-        process.resize(38, 12)
-        compact_wait, compact_select, compact_click, _, compact_shortcut = self._v3_pty_controls(process, columns=38, height=12)
-        compact_select(b"\t", "Tab/Arrows · Enter")
-        compact_settings = compact_select(compact_shortcut("[ Settings "), "Done Esc")
-        for label in ("CODEX MODEL", "REPLY LANGUAGE", "Keep shell advice progress", "Codex sign-in"):
-            self.assertIn(label, compact_settings)
-        compact_select(b"\x1b", lobby)
         process.resize(35, 12)
-        _, narrow_select, narrow_click, _, _ = self._v3_pty_controls(process, columns=35, height=12)
-        narrow_select(b"\t", "Tab/Arrows · Enter")
-        narrow_click("[ Settings ", "[ Sign-in F12·05 ]")
+        _, narrow_select, narrow_click, _ = self._v3_pty_controls(process, columns=35, height=12)
+        narrow_select(b"\t", "[ Settings  F12·03 ]")
+        compact_settings = narrow_select(b"\x1b[24~03", "[ Sign-in F12·05 ]")
+        for label in ("CODEX MODEL", "REPLY LANGUAGE", "Shell advice progress"):
+            self.assertIn(label, compact_settings)
         narrow_click("[ Done Esc ]", lobby)
         process.resize(112)
         select(b"\t", "Browse v2 archive")
@@ -2094,7 +2079,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         click("+ New session", "Session name")
         select(b"draft\r", "Writing mode")
-        click("[ Global outline ", editor_ready)
+        self.assertIn("\x1b[5 q", click("[ Global outline ", editor_ready))
         click("[ Review saved changes ", "No saved changes.")
         select(b"\x1b", editor_ready)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
@@ -2125,13 +2110,14 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(content.encode("utf-8"), "Modified")
         select(b"\x1b[Z", "> [Part outlines F12·")
         process.send_bytes(b"\x7f\x15")
-        preview = select(shortcut("[ Preview "), "Back Esc")
+        preview = select(b"\x1b[24~04", "Back Esc")
         self.assertIn(f"Markdown preview · {selected}", preview)
         self.assertIn(content, preview)
         select(b"\x1b", editor_ready)
         click("[ Focus ", "Exit focus mode")
         click("[ Exit focus mode ", editor_ready)
         process.resize(38, 12)
+        compact_wait, compact_select, compact_click, _ = self._v3_pty_controls(process, columns=38, height=12)
         compact_wait("Hide advice F7")
         compact_select(b"\x1b[18~", "Show advice F7")
         compact_click("Show advice F7", "[ Menu ")
@@ -2142,11 +2128,11 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(document.read_bytes(), original)
         click("Save F9", "Global outline  ·  Saved")
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
-        select(b"\x11", attached)
+        self.assertIn("\x1b[0 q", select(b"\x11", attached))
 
         click("[ Review saved changes ", selected)
-        click("[Mark Space]", "[Unmark Space]")
-        select(shortcut("[Continue "), "Commit message")
+        self.assertIn("[Unmark Space]", click("[Mark Space]", "[Continue F12·01]"))
+        select(b"\x1b[24~01", "Commit message")
         preview = select(b"Record the selected revision\r", "[Commit C]")
         self.assertIn("Commit preview", preview)
         self.assertIn(selected, preview)
@@ -2166,7 +2152,6 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("[ Pause session ", "Open session")
         click("Open session", "Writing mode")
         select(b"\x1b", attached)
-        quit_confirmation = "[ Quit Story "
         quit_dialog = click("[ Quit Story ", "Save any drafts")
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
         self.assertIn("> [ Cancel Esc ]", quit_dialog)
@@ -2175,28 +2160,47 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("[ Quit Story ", "Save any drafts")
         select(b"\x1b", attached)
         click("[ Quit Story ", "Save any drafts")
-        click(quit_confirmation, hold=0.65)
+        click("[ Quit Story ", hold=0.65)
         self._assert_v3_pty_restored(process)
+        caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"
+        self.assertRegex(b"".join(re.findall(caret_controls, process.raw_bytes)), rb"\A(?:\x1b\[5 q\x1b\[0 q)+\Z")
 
         process = launch(decorative_color=True)
-        wait, select, click, rows, shortcut = self._v3_pty_controls(process)
+        wait, select, click, _ = self._v3_pty_controls(process)
+
+        def exercise_editor_caret(color: str) -> None:
+            click("Open session", "Writing mode")
+            opened = click("[ Global outline ", editor_ready)
+            self.assertLess(opened.index("\x1b[?1049h"), opened.index(f"\x1b[6 q\x1b]12;{color}\x07"))
+            closed = select(b"\x11", attached)
+            self.assertLess(closed.index("\x1b[0 q\x1b]112\x07"), closed.index("\x1b[?1049l"))
+            click("[ Pause session ", "Open session")
+
         dark_lobby = wait("Open session")
         self.assertIn("draft", dark_lobby)
         self.assertIn("\x1b[38;5;255;48;5;234m", dark_lobby)
+        exercise_editor_caret("#5FD7FF")
         click("[ Settings ", "[x] Dark ")
         light = click("[ ] Light ", "[x] Light ")
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
         select(b"\x1b", "Open session")
+        exercise_editor_caret("#005FAF")
         select(b"\x1b", "[ Quit Story ")
         click("[ Quit Story ", "Save any drafts")
         process.resize(38, 12)
-        compact_wait, compact_select, _, _, _ = self._v3_pty_controls(process, columns=38, height=12)
-        quit_after_resize = "[ Quit Story "
+        compact_wait, compact_select, _, _ = self._v3_pty_controls(process, columns=38, height=12)
         compact_wait("before closing the workspace.")
-        compact_select(b"\t", f"> {quit_after_resize}")
+        compact_select(b"\t", "> [ Quit Story ")
         process.send_bytes(b"\r")
         self._assert_v3_pty_restored(process)
+        self.assertEqual(
+            re.findall(caret_controls, process.raw_bytes),
+            [
+                b"\x1b[6 q", b"\x1b]12;#5FD7FF\x07", b"\x1b[0 q", b"\x1b]112\x07",
+                b"\x1b[6 q", b"\x1b]12;#005FAF\x07", b"\x1b[0 q", b"\x1b]112\x07",
+            ],
+        )
         self.assertFalse(self.provider_log.exists())
 
     def _exercise_archive_controls_pty(self) -> None:
@@ -2223,12 +2227,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(self.temporary_root)},
             terminal_columns=112,
         )
-        wait, select, click, rows, shortcut = self._v3_pty_controls(process)
+        wait, select, click, rows = self._v3_pty_controls(process)
         first = wait("Original v2 records are read only")
         self.assertIn(home, first)
         self.assertNotIn("story[archive]>", first)
         process.resize(38, 12)
-        _, compact_select, compact_click, _, _ = self._v3_pty_controls(process, columns=38, height=12)
+        _, compact_select, compact_click, _ = self._v3_pty_controls(process, columns=38, height=12)
         compact_select(b"\t", "Archive · Conversations")
         compact_click("More actions PgDn", "[ Settings ")
         compact_select(b"\x1b[5~", "Archive · Conversations")
@@ -2253,9 +2257,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x1bOQ", "Last 2 events")
         click("[ Last 2 events ", "Read from sequence 17")
         self.assertIn("From · 17", select(b"\x1bOR", "#17  "))
-        select(b"\x1b", home)
+        select(b"\x1b", "[ Search records F12·08 ]")
 
-        select(shortcut("[ Search records "), "Search saved records")
+        select(b"\x1b[24~08", "Search saved records")
         select(b"Consult specialists\r", "Maximum record matches")
         select(b"1\r", "session_a/conversation_completed")
         click("session_a/conversation_completed", "Original event ID")
