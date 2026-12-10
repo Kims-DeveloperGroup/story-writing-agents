@@ -1129,9 +1129,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     response, read = executor._dispatch("process/start", start, initializing=False)
                     self.assertEqual(response, {"processId": start["processId"]})
                     self.assertEqual(read.stdout.split("\n", 1)[1].encode("utf-8"), expected_bytes)
-                    wrapped = json.dumps({"status": "ok", "value": {
-                        "execution_time_ms": 0.000007875, "exit_code": 0, "original_token_count": 47,
-                        "output": read.stdout, "truncated": False,
+                    wrapped = json.dumps({"status": "fulfilled", "value": {
+                        "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
+                        "exit_code": 0, "original_token_count": 47, "output": read.stdout,
                     }})
                     await self._read_advisory_stdio(
                         current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
