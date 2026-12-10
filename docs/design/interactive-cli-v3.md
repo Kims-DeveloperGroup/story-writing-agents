@@ -9,7 +9,9 @@ maps the same actions to iTerm2 and macOS Terminal cells. It includes
 and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597),
 with [editor selectors and lobby dialogs](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-16043)
 and [compact Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
-The WebKit page also includes [Advice theme and viewport references](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-20539).
+The approved Advice states are on the [WebKit page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=488-37822)
+and [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=489-35073).
+The [Advice rail and control components](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=492-36699) define their variants.
 The [CLI reference](../reference/cli.md) lists shipped actions. The [Figma workflow](figma-workflow.md#file-names-and-approved-revisions)
 defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
@@ -42,7 +44,8 @@ Both renderers put the specialist selector, Ask, Review saved, and Choose
 references in the Advice area. F7 is shown next to both Hide advice and
 Show advice in their respective states.
 
-Opening a writing session focuses the existing [Global outline editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=92-307).
+Opening a writing session focuses Global outline in [WebKit](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=92-307)
+and in the [native terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=494-45400).
 The [WebKit Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=452-15681)
 and the [native Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=452-16330)
 keep the manuscript visible as writers select references, send questions and review saved passages.
