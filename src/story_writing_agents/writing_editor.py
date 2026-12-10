@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib import import_module
@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from terminal_text_input import TextInput
 
     from .advisory_native_read import NativeReadReceipt
+    from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn, AdvisoryPendingTurn
     from .writing_advisory_host import WritingAdvisoryHost
 
 
@@ -79,6 +80,7 @@ _SPECIALIST_LABELS = (
     (CHARACTER_CUSTODIAN, "Character Custodian"),
     (EXECUTION_SPECIALIST, "Execution Specialist"),
 )
+_CONVERSATION_STATUS = {"reserved": "Preparing", "submitted": "In progress", "unsent": "Unsent"}
 
 
 class WritingEditorWorkspace(Protocol):
@@ -103,6 +105,25 @@ class WritingEditorCommands(Protocol):
     def submit(self, arguments: WritingArguments) -> CommandResult | AdvisoryCommandOutcome: ...
 
     def decide(self, decision: CommandDecision) -> CommandResult | AdvisoryCommandOutcome: ...
+
+
+class WritingEditorConversations(Protocol):
+    """Borrow the attached session's conversation operations."""
+
+    def create_advisory_conversation(self, agent_id: str, title: str) -> AdvisoryConversation: ...
+
+    def list_advisory_conversations(self) -> tuple[AdvisoryConversation, ...]: ...
+
+    def read_advisory_conversation(
+        self, conversation_id: str,
+    ) -> tuple[AdvisoryConversation, tuple[AdvisoryHistoryTurn, ...], AdvisoryPendingTurn | None]: ...
+
+    def load_document(self, path: str) -> DocumentRevision: ...
+
+    def submit_advisory_turn(
+        self, conversation_id: str, arguments: AskSpecialist | ReviewDocument,
+        *, prior_review_id: str | None = None,
+    ) -> AdvisoryCommandOutcome: ...
 
 
 class WritingEditorAdvisoryBridge:
@@ -236,11 +257,14 @@ class WritingEditor:
     """Retain one editor and its unsaved drafts across borrowed terminal views."""
 
     def __init__(
-        self, commands: WritingEditorCommands, workspace: WritingEditorWorkspace, initial: OpenDocument
+        self, commands: WritingEditorCommands, workspace: WritingEditorWorkspace, initial: OpenDocument,
+        *, conversations: WritingEditorConversations | None = None,
     ) -> None:
         self._api = import_module("terminal_markdown_editor")
         self._commands = commands
         self._workspace = workspace
+        self._conversations = conversations
+        self._conversation_id: str | None = None
         self._initial: OpenDocument | None = initial
         self._new_manuscripts: set[str] = set()
         self._dirty_paths: set[str] = set()
@@ -384,6 +408,7 @@ class WritingEditor:
                     action, focused=self._focused, can_review=self._state.revision is not None,
                     has_advice=self._state.advice is not None,
                     advice_open=self._advice_open,
+                    has_conversations=self._conversations is not None,
                 )
                 if selected is None:
                     return False
@@ -451,6 +476,8 @@ class WritingEditor:
                 self._choose_references(view)
             case EditorAction.HISTORY:
                 self._show_advice(view)
+            case EditorAction.CONVERSATIONS:
+                self._show_conversations(view)
             case EditorAction.ADVICE:
                 if self._focused:
                     self._focused = False
@@ -674,6 +701,243 @@ class WritingEditor:
         entries = ([advice] if advice is not None else []) + list(reversed(history))
         text = "\n\n".join(_advice_text(entry) for entry in entries) or "No advice yet"
         view.page("Advice and review history", text)
+
+    def _show_conversations(self, view: WritingEditorView) -> None:
+        host = self._conversations
+        if host is None:
+            return
+        open_history = False
+        while True:
+            try:
+                listing = sorted(host.list_advisory_conversations(), key=lambda item: item.title.casefold())
+                ids = {conversation.conversation_id for conversation in listing}
+                if self._conversation_id not in ids:
+                    self._conversation_id = listing[0].conversation_id if listing else None
+                conversation = None
+                history: tuple[AdvisoryHistoryTurn, ...] = ()
+                pending = None
+                if self._conversation_id is not None:
+                    conversation, history, pending = host.read_advisory_conversation(self._conversation_id)
+                latest_review = next(
+                    (turn for turn in reversed(history) if _review_target(turn.request) is not None),
+                    None,
+                )
+                busy = pending is not None and pending.state in {"reserved", "submitted"}
+                transcript = self._conversation_history(host, history, pending) if conversation else ""
+                actions = _conversation_actions(conversation, pending, latest_review, busy=busy)
+                choice = view.conversation(
+                    tuple(
+                        (item.conversation_id, item.title, dict(_SPECIALIST_LABELS)[item.agent_id])
+                        for item in listing
+                    ),
+                    selected=self._conversation_id,
+                    open_history=open_history,
+                    title=conversation.title if conversation else "",
+                    specialist=dict(_SPECIALIST_LABELS)[conversation.agent_id] if conversation else "",
+                    history=transcript,
+                    actions=actions,
+                )
+                if choice is None:
+                    return
+                if choice == "list":
+                    open_history = False
+                elif choice == "new":
+                    created = self._create_conversation(view, host)
+                    if created is not None:
+                        self._conversation_id = created.conversation_id
+                        open_history = True
+                elif choice in ids:
+                    self._conversation_id = choice
+                    open_history = True
+                elif conversation is not None:
+                    self._run_conversation_action(view, host, conversation, history, pending, latest_review, choice)
+            except ValueError as error:
+                view.page("Advice / Conversations", str(error))
+            except (OSError, RuntimeError):
+                view.page("Advice / Conversations", "The conversation could not be opened. Edits kept.")
+                return
+
+    def _create_conversation(
+        self, view: WritingEditorView, host: WritingEditorConversations,
+    ) -> AdvisoryConversation | None:
+        title = view.prompt("Conversation title")
+        if title is None:
+            return None
+        specialist = view.choose("Specialist", _SPECIALIST_LABELS, selected=self._state.specialist)
+        return host.create_advisory_conversation(specialist, title.strip()) if specialist is not None else None
+
+    def _run_conversation_action(
+        self,
+        view: WritingEditorView,
+        host: WritingEditorConversations,
+        conversation: AdvisoryConversation,
+        history: tuple[AdvisoryHistoryTurn, ...],
+        pending: AdvisoryPendingTurn | None,
+        latest_review: AdvisoryHistoryTurn | None,
+        action: str,
+    ) -> None:
+        arguments: AskSpecialist | ReviewDocument | None
+        prior = latest_review if action == "review" else None
+        if action == "retry" and pending is not None:
+            if pending.state not in {"interrupted", "failed", "unsent"}:
+                return
+            retry = pending.request
+            if _review_target(retry) is not None:
+                prior = next((item for item in history if item.request_id == retry.get("prior_review_id")), None)
+                if retry.get("prior_review_id") is not None and prior is None:
+                    raise ValueError("The earlier review for this retry is unavailable.")
+                arguments = self._conversation_review(view, host, conversation, prior, retry=retry)
+            else:
+                question = retry.get("question")
+                arguments = self._conversation_question(
+                    view, conversation.agent_id, question if isinstance(question, str) else None,
+                )
+        elif action == "review":
+            arguments = self._conversation_review(view, host, conversation, prior)
+        elif action == "ask":
+            arguments = self._conversation_question(view, conversation.agent_id)
+        else:
+            return
+        if arguments is None:
+            return
+        try:
+            result = host.submit_advisory_turn(
+                conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
+            )
+            if result.recorded_advice is not None and result.advice is None:
+                return
+            reply = self._project(arguments, result)
+            self._deliver(view, reply, lambda final: self._show_conversation_outcome(view, final))
+        except KeyboardInterrupt:
+            view.page("Advice / Conversations", "Operation interrupted. Edits kept.")
+
+    def _show_conversation_outcome(self, view: WritingEditorView, reply: EditorReply) -> None:
+        if reply.status not in (self._api.ReplyStatus.COMPLETED, self._api.ReplyStatus.CANCELLED) and reply.message:
+            message = _advice_text(reply.advice) if reply.advice is not None else reply.message
+            view.page("Advice / Conversations", message)
+
+    def _conversation_question(
+        self, view: WritingEditorView, agent_id: str, previous_question: str | None = None,
+    ) -> AskSpecialist | None:
+        question = view.prompt(
+            "Retry follow-up" if previous_question else "Follow-up", default=previous_question,
+        )
+        if question is None:
+            return None
+        if not question.strip():
+            raise ValueError("Enter a question.")
+        return AskSpecialist(
+            agent_id, question, self._references(self._state.selected_sources),
+            AuthoringTarget(self._state.document.mode),
+        )
+
+    def _conversation_review(
+        self, view: WritingEditorView, host: WritingEditorConversations, conversation: AdvisoryConversation,
+        prior: AdvisoryHistoryTurn | None, *, retry: dict[str, object] | None = None,
+    ) -> ReviewDocument | None:
+        saved = _review_target(retry if retry is not None else (prior.request if prior else {}))
+        path = saved.path if saved else self._state.document.path
+        if not path:
+            raise ValueError("Open a writing document first.")
+        revision = host.load_document(path)
+        if revision.sha256 is None:
+            raise ValueError("Save this document before requesting a review.")
+        if saved is not None:
+            approved = saved.line_range
+            if approved is not None:
+                scope = view.choose("Review scope", (
+                    ("same", _review_range(approved)), ("whole", "Whole saved file"),
+                ), selected="same")
+                if scope is None:
+                    return None
+                if scope == "whole":
+                    approved = None
+        else:
+            event = self._review_event(view)
+            if event is None:
+                return None
+            approved = self._artifact_reference(event.scope).line_range
+        sources = self._references(self._state.selected_sources)
+        lines = [path, "", f"Current: {revision.sha256}", _review_range(approved)]
+        comparison = prior.request if prior is not None else retry
+        if comparison is not None:
+            recorded = _review_target(comparison)
+            if recorded is None:
+                raise ValueError("The previous saved review scope is unavailable.")
+            lines += ["", f"Previous: {comparison.get('expected_sha256')}", _review_range(recorded.line_range)]
+        lines += ["", *(("References:", *(source.path for source in sources)) if sources else ())]
+        if not view.page("Review revised passage" if prior else "Review saved revision",
+                         "\n".join(lines), confirm="Review saved"):
+            return None
+        return ReviewDocument(conversation.agent_id, ArtifactReference(path, approved), revision.sha256, sources)
+
+    def _conversation_history(
+        self, host: WritingEditorConversations, history: tuple[AdvisoryHistoryTurn, ...],
+        pending: AdvisoryPendingTurn | None,
+    ) -> str:
+        entries = []
+        by_id = {turn.request_id: turn for turn in history}
+        revisions: dict[str, str | None] = {}
+        for turn in history:
+            request = turn.request
+            target = _review_target(request)
+            if target is None:
+                lines = ["Follow-up", str(request.get("question", ""))]
+            else:
+                if target.path not in revisions:
+                    try:
+                        revisions[target.path] = host.load_document(target.path).sha256
+                    except (OSError, RuntimeError, ValueError):
+                        revisions[target.path] = None
+                previous = request.get("expected_sha256")
+                comparison = request.get("prior_review_id")
+                prior = by_id.get(comparison) if isinstance(comparison, str) else None
+                label = "Current" if revisions[target.path] == previous else "Previous"
+                lines = [
+                    "Review revised passage" if prior else "Review saved revision",
+                    f"{label}: {_short_revision(previous)}  |  {_review_range(target.line_range)}",
+                ]
+                if prior is not None:
+                    old = _review_target(prior.request)
+                    if old is not None:
+                        lines.append(
+                            f"Compared with {_short_revision(prior.request.get('expected_sha256'))}"
+                            f"  |  {_review_range(old.line_range)}"
+                        )
+            lines.append(str(turn.advice.get("text", "")))
+            reads, citations = self._recorded_sources(turn)
+            lines.extend(_advice_evidence_lines(reads, citations))
+            entries.append("\n".join(lines))
+        if pending is not None:
+            target = _review_target(pending.request)
+            title = "Review" if target else "Follow-up"
+            request = target.path if target else str(pending.request.get("question", ""))
+            status = _CONVERSATION_STATUS.get(pending.state, pending.state.title())
+            entries.append(f"[{status}] {title}\n{request}")
+        return "\n\n".join(entries) or "No turns yet."
+
+    def _recorded_sources(
+        self, turn: AdvisoryHistoryTurn
+    ) -> tuple[list[SourceScope], list[SourceScope]]:
+        reads: list[SourceScope] = []
+        citations: list[SourceScope] = []
+        sources = turn.advice.get("read_sources", [])
+        if not isinstance(sources, list):
+            raise ValueError("The advice record has invalid source evidence.")
+        for item in sources:
+            if not isinstance(item, dict):
+                raise ValueError("The advice record has invalid source evidence.")
+            path, revision, bounds = item.get("path"), item.get("sha256"), item.get("line_range")
+            if not isinstance(path, str) or not isinstance(revision, str):
+                raise ValueError("The advice record has invalid source evidence.")
+            if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 2):
+                raise ValueError("The advice record has invalid source evidence.")
+            first, last = bounds if bounds is not None else (None, None)
+            source = self._api.SourceScope(path, first, last, revision=revision)
+            reads.append(source)
+            if item.get("cited") is True:
+                citations.append(source)
+        return reads, citations
 
     def _notice(self, message: str) -> None:
         self._state.status = self._api.ReplyStatus.NEEDS_INPUT
@@ -916,6 +1180,41 @@ class WritingEditor:
         )
 
 
+def _review_target(request: dict[str, object]) -> ArtifactReference | None:
+    if request.get("purpose") != AdvicePurpose.SPECIALIST_REVIEW.value:
+        return None
+    path = request.get("target_path")
+    bounds = request.get("target_range")
+    if not isinstance(path, str):
+        raise ValueError("The recorded review path is unavailable.")
+    lines = None
+    if bounds is not None:
+        if not isinstance(bounds, list) or len(bounds) != 2 or any(type(item) is not int for item in bounds):
+            raise ValueError("The recorded review range is unavailable.")
+        lines = ArtifactLineRange(bounds[0], bounds[1])
+    return ArtifactReference(path, lines)
+
+
+def _review_range(lines: ArtifactLineRange | None) -> str:
+    return "Whole saved file" if lines is None else f"Lines {lines.start}–{lines.end}"
+
+
+def _short_revision(sha256: object) -> str:
+    return sha256[:7] if isinstance(sha256, str) else "Unavailable"
+
+
+def _conversation_actions(
+    conversation: AdvisoryConversation | None, pending: AdvisoryPendingTurn | None,
+    latest_review: AdvisoryHistoryTurn | None, *, busy: bool,
+) -> tuple[tuple[str, str], ...]:
+    if conversation is None or busy:
+        return ()
+    actions = (("review", "Review revised passage" if latest_review else "Review saved revision"), ("ask", "Follow-up"))
+    if pending is not None and pending.state in {"interrupted", "failed", "unsent"}:
+        return (("retry", "Retry"), *actions)
+    return actions
+
+
 def _warning_text(warning: WritingWarning) -> str:
     label = warning.code.value.replace("_", " ").capitalize()
     location = f"{warning.path}:{warning.line}" if warning.line is not None else warning.path
@@ -929,11 +1228,17 @@ def _warning_text(warning: WritingWarning) -> str:
 
 def _advice_text(advice: Advice) -> str:
     title = advice.kind if advice.specialist is None else f"{advice.kind} · {advice.specialist}"
-    lines = [title, advice.text]
-    for label, sources in (("Read sources", advice.reads), ("Cited evidence", advice.citations)):
+    return "\n".join([title, advice.text, *_advice_evidence_lines(advice.reads, advice.citations)])
+
+
+def _advice_evidence_lines(
+    reads: Sequence[SourceScope], citations: Sequence[SourceScope],
+) -> list[str]:
+    lines: list[str] = []
+    for label, sources in (("Read sources", reads), ("Cited evidence", citations)):
         if sources:
             lines.append(label)
             for source in sources:
                 revision = f" · rev {source.revision}" if source.revision is not None else ""
                 lines.append(f"{source.label}{revision}")
-    return "\n".join(lines)
+    return lines

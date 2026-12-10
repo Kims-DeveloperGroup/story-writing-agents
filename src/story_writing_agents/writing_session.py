@@ -267,7 +267,8 @@ class WritingSession:
                 self._new_manuscripts.discard(initial.document_path)
         if self._editor is None:
             self._editor_runner = Runner()
-            self._editor = WritingEditor(_EditorCommands(self, self._editor_runner), self._workspace, initial)
+            commands = _EditorCommands(self, self._editor_runner)
+            self._editor = WritingEditor(commands, self._workspace, initial, conversations=commands)
         self._editor.select_document(initial, draft=draft)
         def open_commit() -> None:
             self.commit(terminal, theme=theme)
@@ -391,6 +392,27 @@ class _EditorCommands:
 
     def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
         return self._runner.run(self._session.decide(decision))
+
+    def create_advisory_conversation(self, agent_id: str, title: str) -> AdvisoryConversation:
+        return self._session.create_advisory_conversation(agent_id, title)
+
+    def list_advisory_conversations(self) -> tuple[AdvisoryConversation, ...]:
+        return self._session.list_advisory_conversations()
+
+    def read_advisory_conversation(
+        self, conversation_id: str,
+    ) -> tuple[AdvisoryConversation, tuple[AdvisoryHistoryTurn, ...], AdvisoryPendingTurn | None]:
+        return self._session.read_advisory_conversation(conversation_id)
+
+    def load_document(self, path: str) -> DocumentRevision:
+        return self._session.load_document(path)
+
+    def submit_advisory_turn(
+        self, conversation_id: str, arguments: AskSpecialist | ReviewDocument, *, prior_review_id: str | None = None,
+    ) -> AdvisoryCommandOutcome:
+        return self._runner.run(
+            self._session.submit_advisory_turn(conversation_id, arguments, prior_review_id=prior_review_id),
+        )
 
 
 def resolve_writing_advice_profiles(
