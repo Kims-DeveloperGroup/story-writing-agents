@@ -7,7 +7,9 @@ The [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=
 maps the same actions to iTerm2 and macOS Terminal cells. It includes
 [100×30 Light/Dark](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14196)
 and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597),
-with a dedicated [Terminal Editor Tools reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
+with [editor selectors and lobby dialogs](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-16043)
+and [compact Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
+The WebKit page also includes [Advice theme and viewport references](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-20539).
 The [CLI reference](../reference/cli.md) lists shipped actions. The [Figma workflow](figma-workflow.md#file-names-and-approved-revisions)
 defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
