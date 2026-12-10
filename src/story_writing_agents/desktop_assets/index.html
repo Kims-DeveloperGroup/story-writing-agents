@@ -77,6 +77,7 @@
       <nav class="editor-toolbar" aria-label="Writing tools">
         <button class="quiet" id="editor-documents" aria-keyshortcuts="Control+G F2" aria-haspopup="dialog">Documents</button>
         <button class="quiet" id="editor-tools" aria-keyshortcuts="Control+R F8" aria-haspopup="dialog">Tools</button>
+        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>Show advice</button>
         <div class="editor-file-actions">
           <button class="quiet" id="editor-file" aria-keyshortcuts="Control+X F10" aria-haspopup="dialog">File menu</button>
           <button id="editor-save" aria-keyshortcuts="Control+S F9">Save</button>
@@ -104,10 +105,20 @@
         </div>
       </div>
     </section>
-    <aside class="advice-rail" aria-label="Advice">
-      <div class="advice-heading"><h2>Advice</h2></div>
-      <h3 class="eyebrow">Specialist</h3>
-      <p id="editor-specialist">Execution Specialist</p>
+    <aside class="advice-rail" id="editor-advice" aria-label="Advice">
+      <div class="advice-heading">
+        <h2>Advice</h2>
+        <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
+      </div>
+      <h3 class="eyebrow advice-specialist-label">Specialist</h3>
+      <button class="selector" id="editor-specialist-picker" aria-haspopup="dialog" aria-keyshortcuts="F3">
+        <span id="editor-specialist">Execution Specialist</span><span class="chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="advice-actions">
+        <button id="editor-ask" aria-haspopup="dialog" aria-keyshortcuts="F4">Ask</button>
+        <button class="primary" id="editor-review" aria-haspopup="dialog" aria-keyshortcuts="F5" disabled>Review saved</button>
+      </div>
+      <button id="editor-reference-picker" aria-describedby="editor-references" aria-haspopup="dialog" aria-keyshortcuts="F6">Choose references</button>
       <p id="editor-references">No references selected</p>
       <div class="advice-history">
         <h3 class="eyebrow">Advice history</h3>

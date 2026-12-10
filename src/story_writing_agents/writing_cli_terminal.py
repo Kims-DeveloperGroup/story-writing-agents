@@ -569,9 +569,8 @@ class _WritingMenu:
             case "help":
                 return self._show_help(sessions, selection.first)
             case "new":
-                name = self.ui.ask("Session name")
-                if name:
-                    return self._open_document(self._attach(name, create=True))
+                if selection.session_id is not None:
+                    return self._open_document(self._attach(selection.session_id, create=True))
             case "open":
                 if selection.session_id is not None:
                     return self._open_document(self._attach(selection.session_id))

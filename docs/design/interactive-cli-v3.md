@@ -7,7 +7,9 @@ The [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=
 maps the same actions to iTerm2 and macOS Terminal cells. It includes
 [100×30 Light/Dark](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14196)
 and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597),
-with a dedicated [Terminal Editor Tools reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
+with [editor selectors and lobby dialogs](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-16043)
+and [compact Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
+The WebKit page also includes [Advice theme and viewport references](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-20539).
 The [CLI reference](../reference/cli.md) lists shipped actions. The [Figma workflow](figma-workflow.md#file-names-and-approved-revisions)
 defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
@@ -36,13 +38,17 @@ the File menu, and Ctrl+S saves. Ctrl+Q runs the editor's close action, includin
 its unsaved-draft decision. These shortcuts work with the cursor in the draft.
 Existing function-key equivalents remain available. Numbers, letters, and Hangul go
 to the active input while writing. Open a menu to use its displayed choice keys.
+Both renderers put the specialist selector, Ask, Review saved, and Choose
+references in the Advice area. F7 is shown next to both Hide advice and
+Show advice in their respective states.
 
 ## Terminal controls
 
 | Control | Interaction |
 | --- | --- |
 | Action | Show the key beside its label. Clicking the control, using its displayed shortcut, or focusing it and pressing Enter runs the same action. |
-| Selector | Move focus with the arrow keys or click a visible option. Show the active value separately from focus. |
+| Selector | Open Documents, File, or Tools over the current editor. Move focus with the arrow keys, use a displayed shortcut, or click an option. Show the active value separately from focus. |
+| Name dialog | New session opens a text field over the lobby. Show Cancel and Create alongside their shortcuts and return focus to the lobby on cancellation. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |
 | Disabled action | Explain what is unavailable, such as Review before the first Save. Keep keyboard and pointer activation inactive. |
