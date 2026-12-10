@@ -1012,7 +1012,9 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   }
 
   function activateShortcut(key) {
-    if (root.hidden || composing || pending || !Object.hasOwn(shortcuts, key)) return false;
+    if (root.hidden || composing || pending) return false;
+    if (key === "Escape" && advice.deciding() && !adviceVisible()) return true;
+    if (!Object.hasOwn(shortcuts, key)) return false;
     if (advice.active() && adviceVisible() && !["F7", "Control+Q"].includes(key)) return true;
     runEditorAction(shortcuts[key]);
     return true;

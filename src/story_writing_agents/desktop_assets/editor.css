@@ -685,6 +685,10 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
 #advice-panel-actions button:first-child { flex: 0 1 103px; }
 #advice-panel-actions button:only-child { flex-basis: 121px; }
 #advice-panel-actions .primary { flex: 1 1 135px; }
+#editor-advice[data-view="advice-warning"] #advice-panel-actions button { padding-inline-end: 9px; }
+#editor-advice[data-view="advice-warning"] #advice-panel-actions button:first-child { flex-basis: 112px; }
+#editor-advice[data-view="advice-warning"] #advice-panel-actions button::after { flex: none; width: 25px; padding-inline: 4px; }
+#editor-advice[data-view="advice-warning"] #advice-panel-actions button:first-child::after { width: 32px; }
 #editor-advice button[data-story-shortcut]::after { font-size: 12px; border-radius: 6px; }
 #editor-advice #advice-history-results .advice-option + .advice-option { margin-top: 7px; }
 @media (max-width: 1120px) and (min-width: 901px) {
