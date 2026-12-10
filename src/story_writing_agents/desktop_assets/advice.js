@@ -43,7 +43,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function control(label, run, key, style = "") {
     const item = button(label, () => {
-      if (item.disabled || !item.isConnected) return;
+      if (item.disabled || !item.isConnected || (decision && !actions.contains(item))) return;
       const owner = attachment;
       const shown = revision;
       Promise.resolve().then(run).catch(problem => {
@@ -301,7 +301,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       if (!saved.sha256) return page({ view: "review", title: "Saved document unavailable", items: [note(path)], back });
       const old = prior?.request || retry;
       const expert = target ? specialistLabel(target.agent_id, target.specialist) : selected.label;
-      const range = retry?.target_range || old?.target_range;
+      const range = retry ? retry.target_range : old?.target_range;
       let selectedRange = range && range.end <= saved.lines ? range : null;
       const controls = rangeFields(saved, selectedRange);
       function send(span) {
@@ -326,7 +326,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (!target) items.push(option("Saved line range", () => scope(linePage), "F8"));
         items.push(...controls.fields, hint);
         const approve = page({ view: "range", title: target ? "Review scope" : "Review saved lines", items,
-          back: target ? display : scope, focus: controls.start, primary: [target ? "Use these lines" : "Review lines", () => {
+          back: scope, focus: controls.start, primary: [target ? "Use these lines" : "Review lines", () => {
             const result = controls.read();
             if (result.error) return;
             selectedRange = result;
@@ -348,7 +348,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (old) items.push(detail("Previous", shortRevision(old.expected_sha256) + " · " + rangeLabel(old.target_range)));
         items.push(detail(target ? "Current" : "Saved revision",
           shortRevision(saved.sha256) + (target ? " · " + rangeLabel(selectedRange) : "")));
-        items.push(option(target ? "Change scope" : "Entire saved document", target && (prior || retry) ? linePage : scope, "F8"));
+        items.push(option(target ? "Change scope" : "Entire saved document", scope, "F8"));
         if (target) items.push(option("Choose references", () => pickReferences(display), "F6"), note(refCount()));
         else items.push(note("Unsaved edits stay in the manuscript."));
         const approve = page({ view: "review", title: prior ? "Review revised passage" : target ? "Review saved revision" : "Review saved",

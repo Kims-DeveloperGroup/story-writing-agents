@@ -583,17 +583,17 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     const shownRevision = comparison?.document.sha256 || active?.sha256;
     badge.dataset.state = dirty && !comparison ? "dirty" : "saved";
     badge.textContent = dirty && !comparison ? "Unsaved edits" : shownRevision ? "Saved · rev " + shownRevision.slice(0, 7) : "";
+    const unavailable = composing || pending;
+    const blocked = unavailable || advice.deciding();
     const saveControl = element("editor-save");
-    saveControl.disabled = !active || composing || pending || Boolean(comparison);
+    saveControl.disabled = !active || blocked || Boolean(comparison);
     saveControl.classList.toggle("primary", dirty);
-    for (const id of ["editor-documents", "editor-tools", "editor-file", "editor-show-advice", "editor-hide-advice",
-      "editor-specialist-picker", "editor-ask", "editor-reference-picker", "editor-advice-more"]) {
-      element(id).disabled = composing || pending;
+    for (const id of ["editor-documents", "editor-tools", "editor-file", "editor-specialist-picker",
+      "editor-ask", "editor-reference-picker", "editor-advice-more"]) {
+      element(id).disabled = blocked;
     }
-    if (advice.deciding()) {
-      for (const id of ["editor-documents", "editor-tools", "editor-file", "editor-save"]) element(id).disabled = true;
-    }
-    reviewSaved.disabled = composing || pending || !active;
+    showAdvice.disabled = hideAdvice.disabled = unavailable;
+    reviewSaved.disabled = blocked || !active;
     reviewSaved.title = active?.sha256 ? "" : "Save this document before requesting a review.";
     const path = active?.path || "";
     revisionBanner.hidden = view !== "write" || !blockedRevisions.has(path);
@@ -1005,16 +1005,21 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     "editor-advice-more": shortcuts["Control+O"]
   };
 
+  function runEditorAction(run) {
+    Promise.resolve().then(() => {
+      if (!advice.deciding() || run === toggleAdvice) return run();
+    }).catch(error => report(error.message));
+  }
+
   function activateShortcut(key) {
     if (root.hidden || composing || pending || !Object.hasOwn(shortcuts, key)) return false;
     if (advice.active() && adviceVisible() && !["F7", "Control+Q"].includes(key)) return true;
-    if (advice.deciding() && key !== "F7") return true;
-    Promise.resolve().then(shortcuts[key]).catch(error => report(error.message));
+    runEditorAction(shortcuts[key]);
     return true;
   }
 
   for (const [id, run] of Object.entries(handlers)) {
-    element(id).addEventListener("click", () => Promise.resolve().then(run).catch(error => report(error.message)));
+    element(id).addEventListener("click", () => runEditorAction(run));
   }
   window.storyWindowCloseRequested = token => {
     let answered = false;
