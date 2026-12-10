@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib import import_module
@@ -817,7 +817,7 @@ class WritingEditor:
 
     def _show_conversation_outcome(self, view: WritingEditorView, reply: EditorReply) -> None:
         if reply.status not in (self._api.ReplyStatus.COMPLETED, self._api.ReplyStatus.CANCELLED) and reply.message:
-            message = reply.advice.text if reply.advice is not None else reply.message
+            message = _advice_text(reply.advice) if reply.advice is not None else reply.message
             view.page("Advice / Conversations", message)
 
     def _conversation_question(
@@ -909,6 +909,8 @@ class WritingEditor:
                             f"  |  {_review_range(old.line_range)}"
                         )
             lines.append(str(turn.advice.get("text", "")))
+            reads, citations = self._recorded_sources(turn)
+            lines.extend(_advice_evidence_lines(reads, citations))
             entries.append("\n".join(lines))
         if pending is not None:
             target = _review_target(pending.request)
@@ -917,6 +919,29 @@ class WritingEditor:
             status = _CONVERSATION_STATUS.get(pending.state, pending.state.title())
             entries.append(f"[{status}] {title}\n{request}")
         return "\n\n".join(entries) or "No turns yet."
+
+    def _recorded_sources(
+        self, turn: AdvisoryHistoryTurn
+    ) -> tuple[list[SourceScope], list[SourceScope]]:
+        reads: list[SourceScope] = []
+        citations: list[SourceScope] = []
+        sources = turn.advice.get("read_sources", [])
+        if not isinstance(sources, list):
+            raise ValueError("The advice record has invalid source evidence.")
+        for item in sources:
+            if not isinstance(item, dict):
+                raise ValueError("The advice record has invalid source evidence.")
+            path, revision, bounds = item.get("path"), item.get("sha256"), item.get("line_range")
+            if not isinstance(path, str) or not isinstance(revision, str):
+                raise ValueError("The advice record has invalid source evidence.")
+            if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 2):
+                raise ValueError("The advice record has invalid source evidence.")
+            first, last = bounds if bounds is not None else (None, None)
+            source = self._api.SourceScope(path, first, last, revision=revision)
+            reads.append(source)
+            if item.get("cited") is True:
+                citations.append(source)
+        return reads, citations
 
     def _notice(self, message: str) -> None:
         self._state.status = self._api.ReplyStatus.NEEDS_INPUT
@@ -1207,11 +1232,17 @@ def _warning_text(warning: WritingWarning) -> str:
 
 def _advice_text(advice: Advice) -> str:
     title = advice.kind if advice.specialist is None else f"{advice.kind} · {advice.specialist}"
-    lines = [title, advice.text]
-    for label, sources in (("Read sources", advice.reads), ("Cited evidence", advice.citations)):
+    return "\n".join([title, advice.text, *_advice_evidence_lines(advice.reads, advice.citations)])
+
+
+def _advice_evidence_lines(
+    reads: Sequence[SourceScope], citations: Sequence[SourceScope],
+) -> list[str]:
+    lines: list[str] = []
+    for label, sources in (("Read sources", reads), ("Cited evidence", citations)):
         if sources:
             lines.append(label)
             for source in sources:
                 revision = f" · rev {source.revision}" if source.revision is not None else ""
                 lines.append(f"{source.label}{revision}")
-    return "\n".join(lines)
+    return lines

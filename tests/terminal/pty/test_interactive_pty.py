@@ -1814,6 +1814,7 @@ import sys
 from terminal_markdown_editor import Advice, SourceScope
 from story_writing_agents.agents import PLOT_ARCHITECT
 from story_writing_agents.interactive_terminal import InteractiveExternalViewer, build_stream_terminal
+from story_writing_agents.writing_advisory_history import AdvisoryHistoryTurn
 from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
 from story_writing_agents.writing_commands import (
     AskSpecialist, AuthoringTarget, CommandInspection, CommandResult, CommandStatus,
@@ -1874,6 +1875,22 @@ terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
 editor = WritingEditor(
     WritingCommandSession("session", "worktree", host), host, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
 )
+revision = host.document.sha256
+turn = AdvisoryHistoryTurn("fixture-turn", {"question": QUESTION}, {
+    "text": "Recorded fixture answer",
+    "read_sources": [
+        {"path": PATH, "line_range": [1, 3], "sha256": revision, "cited": True},
+        {"path": AuthoringTarget.NARRATIVE_RULES.value, "line_range": None, "sha256": revision, "cited": False},
+    ],
+})
+recorded = editor._conversation_history(host, (turn,), None)
+text, citations = recorded.split("\nCited evidence\n")
+outline_receipt = f"{SourceScope(PATH, 1, 3).label} · rev {revision}"
+rules_receipt = f"{SourceScope(AuthoringTarget.NARRATIVE_RULES.value).label} · rev {revision}"
+assert text.splitlines() == [
+    "Follow-up", QUESTION, "Recorded fixture answer", "Read sources", outline_receipt, rules_receipt,
+]
+assert citations == outline_receipt
 editor.open(terminal)
 assert editor.session.text == EDITED and not editor.session.dirty
 assert editor.session.revision == host.document.sha256
