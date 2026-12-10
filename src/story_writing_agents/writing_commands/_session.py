@@ -255,6 +255,12 @@ class WritingCommandSession:
             dispatch.claimed = True
             return AdvisoryClaim.CLAIMED
 
+    def has_claimed_advisory(self, job: AdvisoryJob) -> bool:
+        """Check that the exact executing job still belongs to this attachment."""
+        with self._lock:
+            dispatch = self._advisory
+            return dispatch is not None and dispatch.job is job and dispatch.claimed
+
     def finish_advisory(
         self, job: AdvisoryJob, *, text: str | None = None, stale: bool = False
     ) -> CommandResult:

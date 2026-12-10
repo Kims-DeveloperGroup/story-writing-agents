@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
 from types import TracebackType
 from uuid import uuid4
@@ -28,9 +28,12 @@ from ._snapshot import (
 from ._wire import armor_frame
 
 READ_IDS = tuple(f"r{ordinal:02d}" for ordinal in range(1, MAX_REFERENCE_COUNT + 1))
-_SOURCE_ID = re.compile(r"s(?:0[1-9]|1[0-6])")
+_ORDINAL = r"(?:0[1-9]|1[0-6])"
+_SCOPE = r"(?:_[a-f0-9]{32})?"
+_READ_ID = re.compile(rf"r{_ORDINAL}{_SCOPE}")
+_SOURCE_ID = re.compile(rf"s{_ORDINAL}{_SCOPE}")
 _READ_COMMAND = re.compile(
-    r"\./story-read (r[0-9]{2}) (s[0-9]{2})(?: ([1-9][0-9]{0,7}) ([1-9][0-9]{0,7}))?"
+    rf"\./story-read ({_READ_ID.pattern}) ({_SOURCE_ID.pattern})(?: ([1-9][0-9]{{0,7}}) ([1-9][0-9]{{0,7}}))?"
 )
 
 
@@ -43,7 +46,7 @@ class NativeReadRequest:
     line_range: ArtifactLineRange | None = None
 
     def __post_init__(self) -> None:
-        if type(self.read_id) is not str or self.read_id not in READ_IDS:
+        if type(self.read_id) is not str or _READ_ID.fullmatch(self.read_id) is None:
             raise ValueError("unknown native read ID")
         if type(self.source_id) is not str or _SOURCE_ID.fullmatch(self.source_id) is None:
             raise ValueError("unknown native source ID")
@@ -106,6 +109,7 @@ class NativeReadInvocation:
         *,
         max_output_utf8_bytes: int,
         expected_sha256: Mapping[str, str] | None = None,
+        unique_ids: bool = False,
     ) -> NativeReadInvocation:
         """Use a trusted provider output limit, including the receipt header."""
         if type(max_output_utf8_bytes) is not int or not 1 <= max_output_utf8_bytes <= (
@@ -113,12 +117,22 @@ class NativeReadInvocation:
         ):
             raise ValueError("invalid native read output limit")
         captured = capture_native_sources(repository, approved, expected_sha256=expected_sha256)
-        return cls(captured, max_output_utf8_bytes)
+        return cls(captured, max_output_utf8_bytes, unique_ids=unique_ids)
 
     def __init__(
-        self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int
+        self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int, *, unique_ids: bool = False,
     ) -> None:
+        if type(unique_ids) is not bool:
+            raise TypeError("native read ID scope must be Boolean")
         self._call_id = uuid4().hex
+        self._read_ids = READ_IDS
+        if unique_ids:
+            suffix = f"_{self._call_id}"
+            self._read_ids = tuple(f"{read_id}{suffix}" for read_id in READ_IDS)
+            captured = tuple(
+                replace(item, source=replace(item.source, source_id=f"{item.source.source_id}{suffix}"))
+                for item in captured
+            )
         self._sources = {item.source.source_id: item for item in captured}
         self._source_proofs = tuple(
             NativeReadSourceProof(item.source, item.source_sha256, item.line_range)
@@ -183,7 +197,7 @@ class NativeReadInvocation:
 
     @property
     def read_ids(self) -> tuple[str, ...]:
-        return READ_IDS
+        return self._read_ids
 
     @property
     def receipts(self) -> tuple[NativeReadReceipt, ...]:
@@ -202,6 +216,8 @@ class NativeReadInvocation:
             raise TypeError("native read requires a validated request")
         with self._lock:
             self._require_active()
+            if request.read_id not in self._read_ids:
+                raise ValueError("native read is outside the current invocation")
             if self._native_finished or request.read_id in self._used_ids:
                 raise ValueError("native read already consumed")
             self._used_ids.add(request.read_id)

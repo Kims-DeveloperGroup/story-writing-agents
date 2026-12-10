@@ -255,6 +255,14 @@ class SessionArtifactBinding:
                 [],
             ).append(access)
 
+    def generation_provenance(self) -> str:
+        """Identify the bound physical worktree generation for private state."""
+        self._require_creator()
+        identity = self._generation_identity
+        if identity is None:
+            raise SessionArtifactBindingError("session artifact resources are unavailable")
+        return _provider_execution_generation_provenance(identity)
+
     def acquire_generation_pin(self) -> SessionArtifactGenerationPin:
         """Acquire one opaque pin under a short physical-generation lock."""
 

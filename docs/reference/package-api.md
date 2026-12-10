@@ -1,5 +1,29 @@
 # Package API and exports
 
+## V3 writing advice conversations
+
+`WritingSession` can create and list local specialist conversations without
+starting Codex. Use `create_advisory_conversation(agent_id, title)` and
+`read_advisory_conversation(conversation_id)` to open a conversation and its
+verified turns. A returned pending record includes the original request and
+its delivery status.
+
+Use `await session.submit_advisory_turn(conversation_id, arguments)` with an
+`AskSpecialist` or `ReviewDocument` request. For a comparison, pass the
+previous review's request ID as `prior_review_id` and the current saved
+revision to `ReviewDocument`. Resolve a pending writing warning through the
+usual `decide()` method. When supplying a `request_id`, use a UUID's lowercase
+hex form. An exact completed retry returns the existing record. Start an
+explicit new request after an interrupted submission.
+
+Conversation history is local to the physical Git worktree generation.
+Compatible turns can reuse one ephemeral Codex thread on the same attached
+session and event loop. Reopening a session shows the verified local history.
+The next explicit request can start a new native thread with authorized
+history. Each submitted turn verifies reads of its current saved sources.
+
+## V2 runtime and package exports
+
 The package exposes management, a Python lead-turn/confirmed-consultation and
 reviewed-artifact-proposal workflow, generic backend/model contracts,
 schema-v2 collaboration components, and a direct safe Git boundary. The

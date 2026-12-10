@@ -935,8 +935,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         model_output: str | None,
         model_call_id: str = "model-call",
         response_id: str | None = "followup-response",
+        process=None, connection: _AppServer | None = None, sequence: int = 1,
     ) -> None:
-        correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+        turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
+        correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
         model_call = {"name": "exec", "type": "custom_tool_call", "call_id": "model-call"}
         completion = {
             "type": "commandExecution",
@@ -954,7 +956,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         }
         answer = {"message": "Check the saved outline."}
         events = (
-            {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}},
+            {"id": sequence, "result": {"turn": {"id": turn_id}}},
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_call}},
             {"method": "item/completed", "params": {**correlation, "item": completion}},
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_witness}},
@@ -965,11 +967,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             },
             {
                 "method": "turn/completed",
-                "params": {**correlation, "turn": {"id": _CODEX_TURN, "status": "completed"}},
+                "params": {**correlation, "turn": {"id": turn_id, "status": "completed"}},
             },
         )
-        process = mock.Mock()
-        process.stdin.drain = mock.AsyncMock()
+        if process is None:
+            process = mock.Mock()
+            process.stdin.drain = mock.AsyncMock()
         process.stdout.readline = mock.AsyncMock(
             side_effect=[json.dumps(event).encode("utf-8") + b"\n" for event in events],
         )
@@ -979,10 +982,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             "required": ["message"],
             "additionalProperties": False,
         }
-        result = await _AppServer(process).turn(_CODEX_THREAD, "Review the outline.", schema, invocation, executor)
+        server = connection if connection is not None else _AppServer(process)
+        prompt = "Review outline." if connection is None else read.request.read_id
+        result = await server.turn(
+            _CODEX_THREAD, prompt, schema, invocation, executor, use_current_environment=connection is not None,
+        )
         self.assertEqual(result, answer)
         sent = json.loads(process.stdin.write.call_args.args[0])
         self.assertEqual((sent["method"], sent["params"]["outputSchema"]), ("turn/start", schema))
+        if connection is not None:
+            self.assertEqual(sent["params"]["environments"][0]["cwd"], executor.cwd)
+            self.assertEqual(sent["params"]["input"], [{"type": "text", "text": read.request.read_id}])
 
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
@@ -1092,51 +1102,49 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
 
         (self.root / _CORE_PATH).write_bytes(b"x" * 1100 + b"\n")
-        with NativeReadInvocation.capture(
-            self.repository, (*approved, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024
-        ) as app_native:
-            app_native._bind_stream()
-            executor = CodexReadExecutor(app_native)
-            executor.bind_thread(_CODEX_THREAD)
-            over_limit = NativeReadRequest("r02", "s02", ArtifactLineRange(1, 1))
-            denied = self._codex_read_rpc(executor, over_limit)
-            denied["metadata"]["toolCallId"] = "denied-limit"
-            self.assertEqual(executor._dispatch("process/start", denied, initializing=False), (None, None))
-            self.assertIsNone(executor.admitted_read("denied-limit"))
-
-            start = self._codex_read_rpc(executor, request)
-            response, read = executor._dispatch("process/start", start, initializing=False)
-            self.assertEqual(response, {"processId": start["processId"]})
-            assert read is not None
-            self.assertEqual(read.stdout.split("\n", 1)[1].encode("utf-8"), expected_bytes)
-            asyncio.run(self._read_advisory_stdio(app_native, executor, read, model_output=read.stdout))
-            app_native._record_native_outcome(success=True)
-            with self.assertRaisesRegex(RuntimeError, "still provisional"):
-                app_native.receipts
-        self.assertEqual(
-            app_native.receipts,
-            (replace(native.receipts[0], call_id=app_native.call_id, execution_id=_CODEX_EXECUTION),),
-        )
-
-        with NativeReadInvocation.capture(
-            self.repository, approved, max_output_utf8_bytes=1024
-        ) as enveloped_native:
-            enveloped_native._bind_stream()
-            executor = CodexReadExecutor(enveloped_native)
-            executor.bind_thread(_CODEX_THREAD)
-            start = self._codex_read_rpc(executor, request)
-            _, read = executor._dispatch("process/start", start, initializing=False)
-            assert read is not None
-            wrapped = json.dumps({"status": "fulfilled", "value": {
-                "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
-                "exit_code": 0, "original_token_count": 47, "output": read.stdout,
-            }})
-            asyncio.run(self._read_advisory_stdio(enveloped_native, executor, read, model_output=wrapped))
-            enveloped_native._record_native_outcome(success=True)
-        self.assertEqual(
-            enveloped_native.receipts,
-            (replace(native.receipts[0], call_id=enveloped_native.call_id, execution_id=_CODEX_EXECUTION),),
-        )
+        async def consecutive_turns():
+            process = mock.Mock()
+            process.stdin.drain = mock.AsyncMock()
+            connection = _AppServer(process)
+            for sequence in (1, 2):
+                with NativeReadInvocation.capture(
+                    self.repository, (*approved, ArtifactReference(_CORE_PATH)),
+                    max_output_utf8_bytes=1024, unique_ids=True,
+                ) as current:
+                    current._bind_stream()
+                    executor = CodexReadExecutor(current)
+                    executor.bind_thread(_CODEX_THREAD)
+                    sources = current.approved_sources
+                    denied = NativeReadRequest(current.read_ids[1], sources[1].source_id, ArtifactLineRange(1, 1))
+                    if sequence == 2:
+                        denied = first_request
+                    rpc = self._codex_read_rpc(executor, denied)
+                    rpc["metadata"]["toolCallId"] = "denied-read"
+                    self.assertEqual(executor._dispatch("process/start", rpc, initializing=False), (None, None))
+                    self.assertIsNone(executor.admitted_read("denied-read"))
+                    scoped = NativeReadRequest(current.read_ids[0], sources[0].source_id, request.line_range)
+                    if sequence == 1:
+                        first_request = scoped
+                    start = self._codex_read_rpc(executor, scoped)
+                    response, read = executor._dispatch("process/start", start, initializing=False)
+                    self.assertEqual(response, {"processId": start["processId"]})
+                    self.assertEqual(read.stdout.split("\n", 1)[1].encode("utf-8"), expected_bytes)
+                    wrapped = json.dumps({"status": "fulfilled", "value": {
+                        "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
+                        "exit_code": 0, "original_token_count": 47, "output": read.stdout,
+                    }})
+                    await self._read_advisory_stdio(
+                        current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
+                        process=process, connection=connection, sequence=sequence,
+                    )
+                    current._record_native_outcome(success=True)
+                    with self.assertRaisesRegex(RuntimeError, "still provisional"):
+                        current.receipts
+                self.assertEqual(current.receipts, (replace(
+                    native.receipts[0], call_id=current.call_id, read_id=scoped.read_id,
+                    execution_id=_CODEX_EXECUTION,
+                ),))
+        asyncio.run(consecutive_turns())
 
         empty_document = self.root / _CORE_PATH
         empty_document.write_bytes(b"")

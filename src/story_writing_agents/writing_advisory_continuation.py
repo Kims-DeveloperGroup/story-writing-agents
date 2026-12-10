@@ -1,0 +1,190 @@
+"""Keep one bounded Codex connection for an attached v3 advice conversation."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+from time import monotonic
+
+from .advisory_native_read import (
+    CodexNativeAdviceResult,
+    CodexNativeAdviceThread,
+    NativeReadInvocation,
+)
+from .writing_artifacts.references import ArtifactLineRange
+from .writing_advisory_history import AdvisoryHistoryError, AdvisoryHistoryTurn
+
+
+_IDLE_SECONDS = 300.0
+_MAX_HISTORY_UTF8_BYTES = 16_384
+
+
+@dataclass(frozen=True, slots=True)
+class WritingAdvisoryTurn:
+    connection: WritingAdvisoryContinuation
+    history: tuple[AdvisoryHistoryTurn, ...]
+    previous_review: AdvisoryHistoryTurn | None
+    on_submit: Callable[[], None]
+
+
+class WritingAdvisoryContinuation:
+    """Hold the provider conversation while its exact read scope stays compatible."""
+
+    def __init__(self) -> None:
+        self._thread: CodexNativeAdviceThread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._idle: asyncio.TimerHandle | None = None
+        self._finished_at = 0.0
+        self._scope: tuple[object, ...] | None = None
+        self._published_request_id: str | None = None
+
+    def close(self) -> None:
+        if self._idle is not None:
+            self._idle.cancel()
+            self._idle = None
+        thread = self._thread
+        self._thread = None
+        self._scope = None
+        self._loop = None
+        self._published_request_id = None
+        if thread is not None:
+            thread.abort()
+
+    def published(self, request_id: str) -> None:
+        """Record the Story history cursor corresponding to this connection."""
+        if self._thread is not None:
+            self._published_request_id = request_id
+
+    async def run(
+        self,
+        invocation: NativeReadInvocation,
+        *,
+        executable: Path,
+        model: str | None,
+        timeout_seconds: float,
+        instructions: str,
+        output_schema: Mapping[str, object],
+        request: dict[str, object],
+        history: tuple[AdvisoryHistoryTurn, ...],
+        previous_review: AdvisoryHistoryTurn | None,
+        on_submit: Callable[[], None],
+    ) -> tuple[CodexNativeAdviceResult, str]:
+        loop = asyncio.get_running_loop()
+        sources = [
+            [proof.source.reference.path, _span(proof.source.reference.line_range), proof.source_sha256]
+            for proof in invocation.source_proofs
+        ]
+        source_digest = sha256(_encode(sources).encode("utf-8")).hexdigest()
+        scope = (
+            tuple(proof.source.reference for proof in invocation.source_proofs),
+            source_digest, executable, model, instructions,
+        )
+        if (
+            self._scope != scope
+            or self._loop is not loop
+            or monotonic() - self._finished_at >= _IDLE_SECONDS
+            or self._published_request_id != (history[-1].request_id if history else None)
+            or previous_review is not None
+        ):
+            self.close()
+        if self._idle is not None:
+            self._idle.cancel()
+            self._idle = None
+        if self._thread is None or not self._thread.is_open:
+            self._thread = CodexNativeAdviceThread()
+            self._scope = scope
+            self._loop = loop
+            prior = _comparison_input(previous_review, sources)
+            remaining = _MAX_HISTORY_UTF8_BYTES
+            if prior is not None:
+                remaining -= len(_encode(prior).encode("utf-8"))
+                if remaining < 0:
+                    raise AdvisoryHistoryError("The selected earlier review exceeds the comparison limit.")
+                request = {**request, "reassess_prior_review": prior}
+            context = _recovery_input(history, source_digest, previous_review, remaining)
+            if context:
+                request = {**request, "historical_context": context}
+        try:
+            result = await self._thread.run(
+                invocation,
+                executable=executable,
+                model=model,
+                timeout_seconds=timeout_seconds,
+                instructions=instructions,
+                output_schema=output_schema,
+                user_request=_encode(request),
+                on_submit=on_submit,
+            )
+        except BaseException:
+            self.close()
+            raise
+        self._finished_at = monotonic()
+        self._idle = loop.call_later(_IDLE_SECONDS, self.close)
+        return result, source_digest
+
+
+def _span(span: ArtifactLineRange | None) -> list[int] | None:
+    return [span.start, span.end] if span is not None else None
+
+
+def _recovery_input(
+    history: tuple[AdvisoryHistoryTurn, ...],
+    source_digest: str,
+    previous_review: AdvisoryHistoryTurn | None,
+    remaining: int,
+) -> list[dict[str, object]]:
+    items: list[dict[str, object]] = []
+    for turn in reversed(history):
+        if turn is previous_review or turn.advice.get("source_scope") != source_digest:
+            continue
+        text = turn.advice.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise AdvisoryHistoryError("The saved advice is invalid.")
+        item = {
+            "purpose": turn.request.get("purpose"),
+            "question": turn.request.get("question"),
+            "prior_advice": text,
+        }
+        size = len(_encode(item).encode("utf-8")) + 1
+        if size > remaining:
+            break
+        items.append(item)
+        remaining -= size
+    return list(reversed(items))
+
+
+def _comparison_input(
+    prior: AdvisoryHistoryTurn | None, sources: list[list[object]],
+) -> dict[str, object] | None:
+    if prior is None:
+        return None
+    allowed = {(source[0], _encode(source[1])) for source in sources}
+    prior_sources = prior.advice.get("source_permissions")
+    if not isinstance(prior_sources, list) or not prior_sources or not all(
+        isinstance(source, dict)
+        and isinstance(source.get("path"), str)
+        and (
+            (source["path"], _encode(source.get("line_range"))) in allowed
+            or (source["path"], "null") in allowed
+        )
+        for source in prior_sources
+    ):
+        raise AdvisoryHistoryError("Select the source scope of the earlier review to compare it.")
+    text = prior.advice.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise AdvisoryHistoryError("The selected earlier review is invalid.")
+    return {
+        "request_id": prior.request_id,
+        "target_path": prior.request.get("target_path"),
+        "target_range": prior.request.get("target_range"),
+        "saved_sha256": prior.request.get("expected_sha256"),
+        "prior_advice": text,
+    }
+
+
+def _encode(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
