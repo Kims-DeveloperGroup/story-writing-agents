@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from textwrap import wrap
+from typing import TYPE_CHECKING
 
-from terminal_text_input import editor_display_width
+from terminal_text_input import TextInput, editor_display_width
 
 from .interactive_terminal import (
     InteractiveExternalViewer,
@@ -17,6 +18,9 @@ from .interactive_terminal import (
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
+
+if TYPE_CHECKING:
+    from .interactive_terminal._external_view import ExternalViewerHost
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +105,32 @@ class _Frame:
     def fill(self, row: int, first: int, last: int, surface: str) -> None:
         for cell in self._rows[row][first:last]:
             cell.surface = surface
+
+    def overlay(self, x: int, y: int, width: int, height: int) -> None:
+        edge = x + width
+        for control in self.controls:
+            if y <= control.row < y + height and control.column < edge and x < control.column + control.width:
+                for cell in self._rows[control.row][control.column:control.column + control.width]:
+                    cell.text = " "
+        self.controls.clear()
+        self.shortcuts = ActionShortcuts[LobbySelection]()
+        for row in self._rows[y:y + height]:
+            left = x
+            while left > 0 and row[left].text == "":
+                left -= 1
+            right = edge
+            while right < self.width and row[right].text == "":
+                right += 1
+            row[left:right] = [_Cell(surface="paper") for _ in range(right - left)]
+            if x < 4:
+                for cell in (*row[:x], *row[edge:]):
+                    cell.text = " "
+        border = "+" + "-" * (width - 2) + "+"
+        self.text(y, x, border)
+        for row in range(y + 1, y + height - 1):
+            self.text(row, x, "|")
+            self.text(row, edge - 1, "|")
+        self.text(y + height - 1, x, border)
 
     def text(self, row: int, column: int, value: str, ink: str = "ink", *, stop: int | None = None) -> None:
         if not 0 <= row < self.height or not 0 <= column < self.width:
@@ -334,6 +364,89 @@ def _move_focus(selections: list[LobbySelection], focus: LobbySelection | None, 
     return selections[(index + step) % len(selections)]
 
 
+_NAME_MOVEMENT = frozenset({"left", "right", "home", "end", "ctrl_a", "ctrl_e"})
+_NAME_LIMIT = 8192
+
+
+def _edit_session_name(name: TextInput, event: str) -> bool:
+    kind, _, value = event.partition("\t")
+    if kind == "text" and len(name.text) < _NAME_LIMIT:
+        name.replace_selection(value)
+    elif kind == "key" and value.removeprefix("shift_") in _NAME_MOVEMENT:
+        name.move(value.removeprefix("shift_"), selecting=value.startswith("shift_"))
+    elif kind == "key" and value in {"backspace", "delete"}:
+        name.delete(value == "backspace")
+    elif kind == "key" and value in {"ctrl_u", "ctrl_k", "ctrl_w"}:
+        name.delete_line_part(value)
+    else:
+        return False
+    return True
+
+
+def _read_session_name(
+    host: ExternalViewerHost, theme: MenuTheme, background: Callable[[tuple[int, int]], _Frame],
+) -> str | None:
+    name = TextInput(multiline=False)
+    field, cancel, create = (LobbySelection(action) for action in ("field", "cancel", "create"))
+    focus = field
+    pressed = None
+    drawn_size = None
+    while True:
+        size = host.terminal_size()
+        if drawn_size != size:
+            frame = background(size)
+            width = min(54, max(0, size[0] - 6), frame.width)
+            height = 7
+            left, top = (frame.width - width) // 2, (frame.height - height) // 2
+            supported = width >= 31 and top >= 1
+            field_row = top + 3
+            if supported:
+                frame.overlay(left, top, width, height)
+                frame.text(top + 1, left + 1, "New session")
+                frame.text(top + 2, left + 1, "Session name")
+                value = name.render(width - 4, 1).rows[0] if focus == field else name.text
+                frame.text(field_row, left + 1, "[", "accent")
+                frame.text(field_row, left + 2, value, stop=left + width - 2)
+                frame.text(field_row, left + width - 2, "]", "accent")
+                frame.button(top + 5, left + 1, "Cancel", "cancel", "Esc")
+                if name.text.strip():
+                    frame.button(top + 5, left + 16, "Create", "create", "F9")
+                else:
+                    frame.text(top + 5, left + 16, ActionShortcuts.caption("Create", "F9"), "muted")
+            else:
+                frame.controls.clear()
+                frame.shortcuts = ActionShortcuts[LobbySelection]()
+                frame.text(1, 1, "New session · Resize or Esc", "warning")
+            host.present(frame.paint(theme, focus, color=host.color_enabled()))
+            drawn_size, pressed = size, None
+        event = host.read_event()
+        if event in (None, "key\teof", "key\tescape"):
+            return None
+        if event == "key\tinterrupt":
+            raise KeyboardInterrupt
+        if host.terminal_size() != drawn_size or not supported:
+            continue
+        pressed, clicked = frame.click(event, pressed)
+        pieces = event.split("\t")
+        if len(pieces) == 5 and pieces[:2] == ["pointer", "0"] and pieces[4] == "m":
+            if pieces[3] == str(field_row + 1) and pieces[2].isdigit() and left + 1 < int(pieces[2]) <= left + width - 1:
+                focus, drawn_size = field, None
+                continue
+        choice = clicked or frame.shortcuts.resolve(event, allow_text=False)
+        if event == "key\tenter":
+            choice = create if focus == field and name.text.strip() else focus
+        if choice == cancel:
+            return None
+        if choice == create and name.text.strip():
+            return name.text
+        if event in ("key\ttab", "key\tshift_tab"):
+            controls = (field, cancel, create) if name.text.strip() else (field, cancel)
+            focus = _move_focus(list(controls), focus, event)
+            drawn_size = None
+        elif focus == field and event is not None and _edit_session_name(name, event):
+            drawn_size = None
+
+
 def run_lobby(
     terminal: InteractiveTerminal, *, root: Path, sessions: tuple[LobbySession, ...],
     theme: MenuTheme, notice: str | None = None, first: int = 0,
@@ -374,6 +487,15 @@ def run_lobby(
             if event == "key\tenter":
                 choice = focus
             if choice is not None:
+                if choice.action == "new":
+                    name = _read_session_name(
+                        host, theme, lambda size: _layout(size, root, sessions, first, notice)[0],
+                    )
+                    if name is None:
+                        redraw = True
+                        continue
+                    selected = LobbySelection("new", name, first)
+                    return
                 if choice.action not in ("previous", "next"):
                     selected = LobbySelection(choice.action, choice.session_id, first)
                     return

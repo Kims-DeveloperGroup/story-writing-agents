@@ -29,13 +29,15 @@ From a terminal in a v3 workspace on macOS, run `story` to open the graphical
 lobby. `story gui` opens the same window and accepts a workspace path. If the
 window cannot start during a default launch, Story opens the terminal interface.
 Open or create a writing session and choose a manuscript or core document.
-Open **Tools** for **Source**, **Preview**, **Focus**, **Edit**, and **Advice**. **Save** writes the
+Open **Tools** for **Source**, **Preview**, **Focus**, and **Edit**. **Save** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
 window lets you keep working, save the draft, or discard it. Open **Help** in
 the editor to see the corresponding keyboard shortcuts.
 
-Choose a specialist and saved references in **Advice**. **Ask** uses your
-question and selected references. **Review saved** uses a saved revision and
+The **Advice** pane contains the specialist selector, **Choose references**,
+**Ask**, and **Review saved**, with the shortcut beside each control. Use
+**Show advice** or F7 to reopen it. **Ask** uses your question and selected
+references. **Review saved** uses a saved revision and
 can restrict the review to an inclusive line range. **Review saved changes**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
@@ -50,6 +52,8 @@ Open the terminal interface with `story --terminal`. The lobby shows the current
 workspace, local sessions, readiness, and controls for writing, Settings, Workspace,
 and the v2 archive. The [terminal design](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
 shows the 100×30 and 38×12 layouts used for iTerm2 and macOS Terminal.
+**New session** opens the name field over the lobby. Enter the name, then
+click **Create** or use its shortcut. **Cancel** returns to the lobby.
 
 Use Tab or the arrow keys to move focus. Enter activates the focused control, and
 the single key shown beside a button activates it directly. In the manuscript
@@ -91,8 +95,9 @@ cursor is in the draft. Each button shows its primary key beside its name.
 | Close editor | Ctrl+Q | |
 
 F1 opens Help. F3 selects a specialist, F4 asks for advice, F5 reviews a saved
-revision, F6 chooses saved references, and F7 shows or hides Advice. An open
-menu shows its own keys for choosing items without moving focus back to the draft.
+revision, F6 chooses saved references, and F7 shows or hides Advice. The Advice area shows these keys beside its controls. **Documents**, **File**,
+and **Tools** open a selector over the current editor. Use the keys next to
+the choices or click one. Escape restores focus and the current draft.
 
 Review can target an inclusive range of saved lines. Advice separates cited evidence
 from all sources read. **Source** opens the raw Markdown. **Edit source** opens the

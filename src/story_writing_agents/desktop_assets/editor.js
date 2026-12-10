@@ -445,6 +445,13 @@ function createDraftEditor(paper, plain, { changed, compositionChanged }) {
 function createStoryEditor({ request, button, report, signIn, pauseSession, showSettings, showWorkspace }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
+  const toolbar = root.querySelector(".editor-toolbar");
+  const showAdvice = element("editor-show-advice");
+  const hideAdvice = element("editor-hide-advice");
+  const reviewSaved = element("editor-review");
+  new ResizeObserver(() => {
+    root.style.setProperty("--editor-toolbar-height", toolbar.offsetHeight + "px");
+  }).observe(toolbar);
   const title = element("manuscript-title");
   const writer = createDraftEditor(element("manuscript-body"), element("manuscript-plain-body"), {
     changed: changeBuffer, compositionChanged: setComposing
@@ -573,9 +580,12 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
     const saveControl = element("editor-save");
     saveControl.disabled = !active || composing || pending || Boolean(comparison);
     saveControl.classList.toggle("primary", dirty);
-    for (const id of ["editor-documents", "editor-tools", "editor-file"]) {
+    for (const id of ["editor-documents", "editor-tools", "editor-file", "editor-show-advice", "editor-hide-advice",
+      "editor-specialist-picker", "editor-ask", "editor-reference-picker"]) {
       element(id).disabled = composing || pending;
     }
+    reviewSaved.disabled = composing || pending || !active?.sha256;
+    reviewSaved.title = active?.sha256 ? "" : "Save this document before requesting a review.";
     const path = active?.path || "";
     revisionBanner.hidden = view !== "write" || !blockedRevisions.has(path);
     if (countedSource !== source) {
@@ -768,6 +778,9 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
 
   function setLayout(mode) {
     root.dataset.layout = mode;
+    const showPanel = adviceVisible();
+    showAdvice.hidden = showPanel;
+    hideAdvice.hidden = !showPanel;
     if (mode === "focus" && view !== "write") changeView("write");
     renderStatus();
   }
@@ -843,7 +856,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
   }
 
   document.addEventListener("pointerdown", event => {
-    pointerFocus = event.target.closest?.(".editor-toolbar button") ? currentWritingFocus() : undefined;
+    pointerFocus = event.target.closest?.(".editor-toolbar button, .advice-rail button") ? currentWritingFocus() : undefined;
   }, { capture: true });
 
   function captureFocus() {
@@ -917,7 +930,12 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
   }
 
   function toggleAdvice() {
-    setAdvice(!adviceVisible());
+    const visible = adviceVisible();
+    const toggleHadFocus = document.activeElement === (visible ? hideAdvice : showAdvice);
+    const restore = captureFocus();
+    setAdvice(!visible);
+    if (restore) restore();
+    else if (toggleHadFocus) (visible ? showAdvice : hideAdvice).focus({ preventScroll: true });
   }
 
   function adviceMenu() {
@@ -950,12 +968,6 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
     flows.menu("Editor tools", "tools", options);
   }
 
-  const handlers = {
-    "editor-documents": flows.documentSelector,
-    "editor-tools": toolsMenu,
-    "editor-file": flows.file,
-    "editor-save": () => save()
-  };
   const shortcuts = {
     F1: () => flows.help(),
     F3: flows.specialists,
@@ -964,6 +976,18 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
     F6: () => flows.references(),
     F7: toggleAdvice,
     "Control+Q": flows.closeEditor
+  };
+  const handlers = {
+    "editor-documents": flows.documentSelector,
+    "editor-tools": toolsMenu,
+    "editor-file": flows.file,
+    "editor-save": () => save(),
+    "editor-show-advice": shortcuts.F7,
+    "editor-hide-advice": shortcuts.F7,
+    "editor-specialist-picker": shortcuts.F3,
+    "editor-ask": shortcuts.F4,
+    "editor-review": shortcuts.F5,
+    "editor-reference-picker": shortcuts.F6
   };
 
   function activateShortcut(key) {

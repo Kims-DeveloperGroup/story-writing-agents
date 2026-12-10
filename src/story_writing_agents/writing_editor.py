@@ -46,7 +46,7 @@ from .writing_commands import (
     WritingWarning,
 )
 
-from .writing_editor_view import EditorAction, WritingEditorView
+from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
 
 if TYPE_CHECKING:
     from asyncio import Runner
@@ -362,26 +362,22 @@ class WritingEditor:
         while True:
             action = view.edit(
                 self._run_themed, state=self._state, focused=self._focused, editing_source=self._editing_source,
-                advice_open=self._advice_open, manuscripts=self._workspace.manuscripts(),
-                observe_edit=self._observe_edit,
+                advice_open=self._advice_open,
+                manuscripts=tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts)),
+                can_manage_files=self._can_manage_files(), observe_edit=self._observe_edit,
             )
             if action is None:
                 return
             self._remember_draft()
-            if self._activate(view, action, commit, navigate):
+            if isinstance(action, DocumentSelection):
+                self._dispatch(view, self._api.ChangeMode(action.mode, action.path))
+            elif self._activate(view, action, commit, navigate):
                 return
 
     def _activate(
         self, view: WritingEditorView, action: EditorAction,
         commit: Callable[[], None] | None, navigate: Callable[[str], bool | MenuTheme] | None,
     ) -> bool:
-        if action in (EditorAction.ACTIONS, EditorAction.TOOLS):
-            selected = view.actions(
-                action, focused=self._focused, can_review=self._state.revision is not None,
-                has_advice=self._state.advice is not None,
-                can_manage_files=self._can_manage_files(),
-            )
-            return selected is not None and self._activate(view, selected, commit, navigate)
         if action is EditorAction.ADVICE_TOOLS:
             while True:
                 selected = view.actions(

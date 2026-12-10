@@ -173,10 +173,13 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   padding: 15px 22px 39px 21px;
   overflow: auto;
 }
-.advice-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 27px; }
+.advice-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 27px; }
 .advice-heading h2 { font-size: 23px; line-height: 30px; }
-#editor-specialist { font-weight: 600; }
-#editor-references { margin-top: 8px; color: var(--muted); }
+.advice-heading button { flex: none; padding-inline: 8px; }
+.advice-rail .advice-specialist-label { margin-bottom: 10px; }
+.advice-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 16px 0 10px; }
+.advice-actions button { padding-inline: 8px; }
+#editor-references { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 18px; }
 .advice-history { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--muted); }
 .advice-history h3 { margin-bottom: 22px; }
 .advice-history p + p { margin-top: 14px; }
@@ -273,6 +276,7 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 }
 @media (max-width: 1120px) {
   #writing-editor { --document-width: 208px; --advice-width: 272px; }
+  .advice-actions { grid-template-columns: 1fr; }
   .writing-paper { margin-inline: 28px 0; }
 }
 @media (max-width: 900px) {
@@ -284,7 +288,7 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   #writing-editor[data-advice="open"]:not([data-layout="focus"]) .advice-rail {
     position: absolute;
     z-index: 1;
-    top: 62px;
+    top: var(--editor-toolbar-height, 62px);
     right: 0;
     bottom: 0;
     display: flex;

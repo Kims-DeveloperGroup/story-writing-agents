@@ -1,4 +1,4 @@
-:where(button[data-story-shortcut]:not(.advice-citation), button.advice-citation strong[data-story-shortcut])::after {
+:where(button[data-story-shortcut]:not(.advice-citation), button.advice-citation strong[data-story-shortcut], #editor-review:disabled)::after {
   display: inline-block;
   box-sizing: border-box;
   min-width: 19px;
@@ -15,6 +15,7 @@
   white-space: nowrap;
   content: attr(data-story-shortcut) / "";
 }
+#editor-review:disabled::after { content: attr(aria-keyshortcuts) / ""; }
 button:is(.selector, .progress-switch, .archive-inclusion)[data-story-shortcut] {
   justify-content: flex-start;
   gap: 0;
@@ -40,7 +41,7 @@ button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switc
 #auth { width: auto; letter-spacing: -.22px; }
 .settings-theme button { width: auto; padding-inline: 8px; min-width: max-content; }
 .settings-actions, .dialog-actions { flex-wrap: wrap; }
-body:has(dialog:modal) > :is(header, main, footer) button[data-story-shortcut]::after { content: none; }
+body:has(dialog:modal) > :is(header, main, footer) :is(button[data-story-shortcut], #editor-review:disabled)::after { content: none; }
 
 @media (min-width: 1121px) {
   #writing-editor:not([data-layout="focus"]) .editor-toolbar { padding-inline: 16px 10px; gap: 3px; }

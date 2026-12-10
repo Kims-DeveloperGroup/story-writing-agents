@@ -36,13 +36,17 @@ the File menu, and Ctrl+S saves. Ctrl+Q runs the editor's close action, includin
 its unsaved-draft decision. These shortcuts work with the cursor in the draft.
 Existing function-key equivalents remain available. Numbers, letters, and Hangul go
 to the active input while writing. Open a menu to use its displayed choice keys.
+Both renderers put the specialist selector, Ask, Review saved, and Choose
+references in the Advice area. F7 is shown next to both Hide advice and
+Show advice in their respective states.
 
 ## Terminal controls
 
 | Control | Interaction |
 | --- | --- |
 | Action | Show the key beside its label. Clicking the control, using its displayed shortcut, or focusing it and pressing Enter runs the same action. |
-| Selector | Move focus with the arrow keys or click a visible option. Show the active value separately from focus. |
+| Selector | Open Documents, File, or Tools over the current editor. Move focus with the arrow keys, use a displayed shortcut, or click an option. Show the active value separately from focus. |
+| Name dialog | New session opens a text field over the lobby. Show Cancel and Create alongside their shortcuts and return focus to the lobby on cancellation. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |
 | Disabled action | Explain what is unavailable, such as Review before the first Save. Keep keyboard and pointer activation inactive. |

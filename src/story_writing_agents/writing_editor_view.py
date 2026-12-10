@@ -57,6 +57,12 @@ class EditorAction(StrEnum):
     EXIT = "exit"
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentSelection:
+    mode: str
+    path: str | None = None
+
+
 _COMMAND_KEYS = {
     "key\tf1": EditorAction.HELP,
     "key\tf2": EditorAction.DOCUMENT,
@@ -86,6 +92,11 @@ _EDITOR_SHORTCUTS = {
     EditorAction.ACTIONS: "Ctrl+X",
     EditorAction.SAVE: "Ctrl+S",
     EditorAction.EXIT: "Ctrl+Q",
+    EditorAction.SPECIALIST: "F3",
+    EditorAction.ASK: "F4",
+    EditorAction.REVIEW: "F5",
+    EditorAction.REFERENCES: "F6",
+    EditorAction.ADVICE: "F7",
 }
 _MENU_SHORTCUTS = {
     EditorAction.HELP: "F1",
@@ -149,6 +160,23 @@ def _clip(text: str, width: int) -> str:
         if used > width:
             return text[:index] + "…"
     return text
+
+
+@dataclass(frozen=True, slots=True)
+class _MenuBox:
+    left: int
+    top: int
+    width: int
+    height: int
+
+    @classmethod
+    def centered(cls, columns: int, rows: int) -> _MenuBox:
+        width, height = min(54, max(1, columns - 6)), min(16, max(1, rows - 4))
+        return cls((columns - 1 - width) // 2, (rows - height) // 2, width, height)
+
+    @property
+    def interior(self) -> tuple[int, int]:
+        return max(1, self.width - 2), max(1, self.height - 2)
 
 
 def _buttons(choices: Iterable[tuple[str, str]], width: int) -> tuple[list[str], _Hits]:
@@ -223,6 +251,7 @@ class _EditorChrome:
         self, host: EditorTerminal, theme: MenuTheme, state: EditorSession, *,
         focused: bool, advice_open: bool, manuscripts: tuple[str, ...],
         navigation: bool, workspace: str, session: str,
+        select_menu: Callable[["_EditorChrome", EditorAction], EditorAction | DocumentSelection | None],
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False,
     ) -> None:
@@ -237,6 +266,7 @@ class _EditorChrome:
         self._navigation = navigation
         self._workspace = workspace
         self._session = session
+        self._select_menu = select_menu
         self._observe_edit = observe_edit
         self._size: tuple[int, int] | None = None
         self._hits: _Hits = {}
@@ -244,14 +274,15 @@ class _EditorChrome:
         self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
         self._control: str | None = None
         self._pressed: tuple[str, tuple[int, int] | None] | None = None
-        self.action: EditorAction | None = None
+        self.action: EditorAction | DocumentSelection | None = None
 
     def _layout(self, size: tuple[int, int]) -> _EditorLayout:
         columns, height = size
         wide = columns >= _WIDE_COLUMNS and height >= _WIDE_ROWS
         left = _RAIL_COLUMNS if wide and not self._focused else 0
         right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
-        first = 10 if wide else min(4, max(0, height - 2))
+        compact_advice = columns >= 38 and height >= 12 and self._advice_open and not self._focused
+        first = 10 if wide else min(5 if compact_advice else 4, max(0, height - 2))
         footer_rows = 4 if wide else 3
         last = max(first + 1, height - footer_rows)
         return _EditorLayout(size, left, right, first, last, wide)
@@ -268,6 +299,7 @@ class _EditorChrome:
 
     def _paint_layout(
         self, frame: str, layout: _EditorLayout, *, cursor: tuple[int, int] | None,
+        menu: tuple[_MenuBox, list[str]] | None = None,
     ) -> tuple[str, _Hits, ActionShortcuts[str], tuple[int, int] | None]:
         columns, height = layout.physical
         width = max(1, columns - 1)
@@ -279,18 +311,22 @@ class _EditorChrome:
             if 0 <= row < height and column < width and text:
                 rows[row].append((column, text, selected))
 
-        def button(row: int, column: int, action: EditorAction, label: str, available: int) -> int:
+        def button(
+            row: int, column: int, action: EditorAction, label: str, available: int, *, compact: bool = False,
+        ) -> int:
+            enabled = action is not EditorAction.REVIEW or self._can_review
             focused = self._control == action
-            key = _EDITOR_SHORTCUTS[action]
-            prefix = "> " if focused else ""
+            key = _EDITOR_SHORTCUTS[action] if enabled else None
+            prefix = (">" if compact else "> ") if focused else ""
             label_room = available - _cells(prefix + ActionShortcuts.caption("", key))
             if label_room < 1 or not 0 <= row < height:
                 return 0
             face = prefix + ActionShortcuts.caption(_clip(label, label_room), key)
             length = _cells(face)
             put(row, column, face, selected=focused)
-            hits.setdefault(row + 1, []).append((column + 1, column + length + 1, action.value))
-            bindings.bind(action.value, key)
+            if enabled:
+                hits.setdefault(row + 1, []).append((column + 1, column + length + 1, action.value))
+                bindings.bind(action.value, key)
             return length + 1
 
         def pair(
@@ -319,17 +355,27 @@ class _EditorChrome:
 
         center = layout.left + (2 if layout.wide else 1)
         edge = width - layout.right
+        show_advice = self._advice_open and not self._focused
         if layout.wide:
             pair(3, center - 1, edge, (EditorAction.DOCUMENT, "Documents"), (EditorAction.TOOLS, "Tools"))
             pair(5, center - 1, edge, (EditorAction.ACTIONS, "File menu"), (EditorAction.SAVE, "Save"))
+            if not layout.right:
+                button(7, center - 1, EditorAction.ADVICE, "Show advice", edge - center + 1)
         else:
             left = 1 if columns >= 36 else 0
             pair(2, left, width, (EditorAction.DOCUMENT, "Docs"), (EditorAction.SAVE, "Save"))
             if height >= 8:
                 pair(height - 3, left, width, (EditorAction.ACTIONS, "File"), (EditorAction.TOOLS, "Tools"))
-                if self._advice_open and not self._focused:
-                    summary = "No advice yet" if self._advice is None else sanitize_terminal_text(self._advice.text)
-                    put(3, left, _clip(summary.split("\n", 1)[0], width - left))
+                if show_advice and columns >= 38 and height >= 12:
+                    first = button(3, 0, EditorAction.ADVICE, "Hide advice", width, compact=True)
+                    button(3, first, EditorAction.SPECIALIST, "Specialist", width - first, compact=True)
+                    column = 0
+                    for action, label in ((EditorAction.ASK, "Ask"), (EditorAction.REVIEW, "Review"),
+                                          (EditorAction.REFERENCES, "Refs")):
+                        column += button(4, column, action, label, width - column, compact=True)
+                else:
+                    label = "Hide advice" if show_advice else "Show advice"
+                    button(3, left, EditorAction.ADVICE, label, width - left)
 
         if layout.left:
             sidebar_width = layout.left - 2
@@ -357,14 +403,19 @@ class _EditorChrome:
         if layout.right:
             advice_column = columns - layout.right + 1
             available = width - advice_column
-            put(3, advice_column, "ADVICE")
+            button(3, advice_column, EditorAction.ADVICE, "Hide advice", available)
+            button(5, advice_column, EditorAction.SPECIALIST, "Specialist", available)
             specialist = next((item.label for item in state.specialists if item.value == state.specialist), "")
             put(6, advice_column, _clip(specialist, available))
+            button(8, advice_column, EditorAction.ASK, "Ask", available)
+            review_label = "Review saved" if self._can_review else "Review · Save first"
+            button(9, advice_column, EditorAction.REVIEW, review_label, available)
+            button(10, advice_column, EditorAction.REFERENCES, "Choose references", available)
             if self._advice is None:
-                put(8, advice_column, "No advice yet")
+                put(12, advice_column, "No advice yet")
             else:
                 lines = _wrap(sanitize_terminal_text(self._advice.text), available)[:3]
-                for index, line in enumerate(lines, 8):
+                for index, line in enumerate(lines, 12):
                     put(index, advice_column, line)
             if self._navigation:
                 put(height - 6, advice_column, "Codex")
@@ -401,6 +452,16 @@ class _EditorChrome:
         output = []
         color = self._host.color_enabled()
         for index, row in enumerate(rows):
+            menu_left = None
+            if menu is not None:
+                box, menu_rows = menu
+                relative = index - box.top
+                if 0 <= relative < len(menu_rows):
+                    right = box.left + box.width
+                    row = [(start, text, selected) for start, text, selected in row
+                           if start + _cells(text) <= box.left or start >= right]
+                    menu_left = box.left
+                    row.append((box.left, menu_rows[relative], menu_rows[relative].startswith("|> ")))
             parts: list[str] = []
             offset = 0
             edges = ((layout.left, width - layout.right, width) if 2 <= index < height - 3 else (width,))
@@ -408,6 +469,8 @@ class _EditorChrome:
             def paint(text: str, start: int, selected: bool = False) -> None:
                 if not color:
                     parts.append(text)
+                elif start == menu_left:
+                    parts.append(self._theme.style(text, focused=selected))
                 elif selected:
                     parts.append(self._theme.style(text, focused=True))
                 elif start < layout.left or start >= width - layout.right or index < 2 or index >= height - 3:
@@ -510,7 +573,7 @@ class _EditorChrome:
             if self._observe_edit is not None:
                 self._observe_edit(event)
             return event
-        if action is EditorAction.REVIEW and self._state.revision is None:
+        if action is EditorAction.REVIEW and not self._can_review:
             return "idle"
         if action is EditorAction.SAVE and not any(
             identity == EditorAction.SAVE.value for row in self._hits.values() for _, _, identity in row
@@ -518,8 +581,59 @@ class _EditorChrome:
             return "idle"
         if action in _NAVIGATION_ACTIONS and not self._navigation:
             return "idle"
+        if action in (EditorAction.DOCUMENT, EditorAction.TOOLS, EditorAction.ACTIONS):
+            self._pressed = None
+            action = self._select_menu(self, action)
+            if action is None:
+                self._restore_editor_frame()
+                return "idle"
         self.action = action
         return None
+
+    @property
+    def _can_review(self) -> bool:
+        return self._state.revision is not None
+
+    def read_menu_event(self, size: tuple[int, int]) -> str | None:
+        event = self._host.read_event()
+        if event is None or not event.startswith("pointer\t"):
+            return event
+        parts = event.split("\t")
+        if len(parts) != 5 or not (parts[2].isdigit() and parts[3].isdigit()):
+            return "key\tunknown"
+        box = _MenuBox.centered(*size)
+        column, row = int(parts[2]) - box.left - 1, int(parts[3]) - box.top - 1
+        width, height = box.interior
+        if not (1 <= column <= width and 1 <= row <= height):
+            column, row = 0, 0
+        parts[2:4] = str(column), str(row)
+        return "\t".join(parts)
+
+    def present_menu(self, lines: list[str], physical: tuple[int, int]) -> bool:
+        if self._frame is None or physical != self._host.terminal_size():
+            return False
+        frame, _, _ = self._frame
+        box = _MenuBox.centered(*physical)
+        width, height = box.interior
+        if box.width < 14 or box.height < 7:
+            rows = [_clip("Resize or Esc", box.width)]
+        else:
+            horizontal = "+" + "-" * width + "+"
+            body = [f"|{_pad(_clip(line, width), width)}|" for line in lines[:height]]
+            body.extend("|" + " " * width + "|" for _ in range(height - len(body)))
+            rows = [horizontal, *body, horizontal]
+        painted, _, _, _ = self._paint_layout(frame, self._layout(physical), cursor=None, menu=(box, rows))
+        native = getattr(self._host, "present_editor_frame", None)
+        if callable(native):
+            return native(painted, size=physical, cursor=None)
+        self._host.present(painted)
+        return physical == self._host.terminal_size()
+
+    def _restore_editor_frame(self) -> None:
+        if self._frame is not None:
+            frame, size, cursor = self._frame
+            if size == self.terminal_size():
+                self.present_editor_frame(frame, size=size, cursor=cursor)
 
     def _focus(self, control: str | None) -> None:
         self._control = control
@@ -555,8 +669,8 @@ class WritingEditorView:
         self, run: Callable[[EditorTerminal], None], *, state: EditorSession, focused: bool,
         advice_open: bool = True, manuscripts: tuple[str, ...] = (),
         observe_edit: Callable[[str | None], None] | None = None,
-        editing_source: bool = False,
-    ) -> EditorAction | None:
+        editing_source: bool = False, can_manage_files: bool = False,
+    ) -> EditorAction | DocumentSelection | None:
         action = None
 
         def visit(host: EditorTerminal) -> None:
@@ -564,11 +678,21 @@ class WritingEditorView:
             set_caret = getattr(host, "set_editor_caret", None)
             if callable(set_caret):
                 set_caret(_EDITOR_CARET_COLORS[self._theme])
+            def select_menu(chrome: _EditorChrome, menu: EditorAction) -> EditorAction | DocumentSelection | None:
+                if menu is EditorAction.DOCUMENT:
+                    return self._select_document(host, chrome, state, manuscripts)
+                title, options = self._action_choices(
+                    menu, focused=focused, can_review=state.revision is not None,
+                    has_advice=False, advice_open=advice_open, can_manage_files=can_manage_files and not state.dirty,
+                )
+                selection = _read_actions(host, title, _menu_buttons(options), self._theme, chrome=chrome)
+                return options[selection][0] if selection is not None else None
+
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused,
                 advice_open=advice_open, manuscripts=manuscripts, navigation=self._navigation,
                 workspace=self._workspace, session=self._session,
-                observe_edit=observe_edit, editing_source=editing_source,
+                observe_edit=observe_edit, editing_source=editing_source, select_menu=select_menu,
             )
             try:
                 run(chrome)
@@ -579,6 +703,29 @@ class WritingEditorView:
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return action
+
+    def _select_document(
+        self, host: EditorTerminal, chrome: _EditorChrome, state: EditorSession, manuscripts: tuple[str, ...],
+    ) -> DocumentSelection | None:
+        modes = state.modes
+        if not modes:
+            return None
+        current = next((i for i, mode in enumerate(modes) if mode.value == state.document.mode), 0)
+        selection = _read_actions(
+            host, "Writing mode", [(mode.label, True, None) for mode in modes], self._theme,
+            chrome=chrome, initial=current,
+        )
+        if selection is None:
+            return None
+        mode = modes[selection].value
+        if mode != "manuscript" or not manuscripts:
+            return DocumentSelection(mode)
+        current = next((i for i, path in enumerate(manuscripts) if path == state.document.path), 0)
+        selection = _read_actions(
+            host, "Choose manuscript", [(path, True, None) for path in manuscripts], self._theme,
+            chrome=chrome, initial=current,
+        )
+        return DocumentSelection(mode, manuscripts[selection]) if selection is not None else None
 
     def choose(
         self, title: str, options: Iterable[tuple[str, str]], *,
@@ -594,10 +741,10 @@ class WritingEditorView:
         )
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
 
-    def actions(
+    def _action_choices(
         self, menu: EditorAction, *, focused: bool, can_review: bool, has_advice: bool,
         advice_open: bool = False, can_manage_files: bool = False,
-    ) -> EditorAction | None:
+    ) -> tuple[str, list[tuple[EditorAction, str, bool]]]:
         match menu:
             case EditorAction.ACTIONS:
                 title = "Manuscript actions"
@@ -628,11 +775,23 @@ class WritingEditorView:
             and (action is not EditorAction.HISTORY or has_advice)
             and (action is not EditorAction.COMMIT or self._can_commit)
         ]
+        return title, options
+
+    def actions(
+        self, menu: EditorAction, *, focused: bool, can_review: bool, has_advice: bool,
+        advice_open: bool = False, can_manage_files: bool = False,
+    ) -> EditorAction | None:
+        title, options = self._action_choices(
+            menu, focused=focused, can_review=can_review, has_advice=has_advice,
+            advice_open=advice_open, can_manage_files=can_manage_files,
+        )
         choice = None
 
         def visit(host: EditorTerminal) -> None:
             nonlocal choice
-            choice = _read_actions(host, title, options, self._theme)
+            selection = _read_actions(host, title, _menu_buttons(options), self._theme)
+            if selection is not None:
+                choice = options[selection][0]
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return choice
@@ -655,41 +814,53 @@ class WritingEditorView:
         return approved
 
 
+def _menu_buttons(options: list[tuple[EditorAction, str, bool]]) -> list[tuple[str, bool, str | None]]:
+    return [(label, active, _MENU_SHORTCUTS.get(action)) for action, label, active in options]
+
+
 def _read_actions(
-    host: EditorTerminal, title: str, options: list[tuple[EditorAction, str, bool]], theme: MenuTheme,
-) -> EditorAction | None:
-    enabled = {index for index, (_, _, active) in enumerate(options) if active}
+    host: EditorTerminal, title: str, options: list[tuple[str, bool, str | None]], theme: MenuTheme,
+    *, chrome: _EditorChrome | None = None, initial: int | None = None,
+) -> int | None:
+    enabled = {index for index, (_, active, _) in enumerate(options) if active}
     back_index = len(options)
     enabled.add(back_index)
     offsets = sorted(enabled)
-    focus = offsets[0]
+    focus = initial if initial in enabled else offsets[0]
     pressed = None
     previous = None
     while True:
         size = host.terminal_size()
         columns, height = size
         width = max(1, columns - 1)
-        space = max(1, height - 4)
+        overlay_visible = True
+        if chrome is not None:
+            box = _MenuBox.centered(columns, height)
+            width, height = box.interior
+            overlay_visible = box.width >= 14 and box.height >= 7
+        top = [_clip(title, width)]
+        if chrome is None or height >= 10:
+            top.append("")
+        space = max(1, height - len(top) - 2)
         start = min((focus // space) * space, max(0, back_index - space))
         stop = min(start + space, back_index)
         hits: _Hits = {}
         bindings = ActionShortcuts[str]()
         buttons = []
         for number in range(start, stop):
-            action, label, active = options[number]
-            key = _MENU_SHORTCUTS.get(action)
+            label, active, key = options[number]
             badge = bindings.label(key) if active else None
             prefix = "> " if number == focus else "  "
             label = _clip(label, width - _cells(prefix + ActionShortcuts.caption("", badge)))
             face = prefix + ActionShortcuts.caption(label, badge)
             length = _cells(face)
             buttons.append(face if length <= width else "")
-            if active and length <= width and height >= 5:
-                hits[len(buttons) + 2] = [(3, length + 1, str(number))]
+            if active and length <= width and height >= 5 and overlay_visible:
+                hits[len(top) + len(buttons)] = [(3, length + 1, str(number))]
                 bindings.bind(str(number), key)
         back = ("> " if focus == back_index else "  ") + ActionShortcuts.caption("Back", "Esc")
-        if _cells(back) <= width and height >= 5:
-            hits[len(buttons) + 3] = [(3, _cells(back) + 1, "back")]
+        if _cells(back) <= width and height >= 5 and overlay_visible:
+            hits[len(top) + len(buttons) + 1] = [(3, _cells(back) + 1, "back")]
             bindings.bind("back", "Esc")
         previous_choice = max((index for index in offsets if index < start), default=None)
         next_choice = next((index for index in offsets if stop <= index < back_index), None)
@@ -699,19 +870,22 @@ def _read_actions(
         if next_choice is not None:
             pages.append(("next", ActionShortcuts.caption("Next", "PgDn")))
         page_rows, page_hits = _buttons(pages, width)
-        footer = _clip("Tab/Arrows Focus · Enter Activate", width)
-        if page_rows and height >= 5:
+        footer = _clip("Tab/Arrows · Enter" if chrome else "Tab/Arrows Focus · Enter Activate", width)
+        if page_rows and height >= 5 and overlay_visible:
             footer = page_rows[0]
-            hits[len(buttons) + 4] = page_hits[1]
+            hits[len(top) + len(buttons) + 2] = page_hits[1]
             for _, _, identity in page_hits[1]:
                 bindings.bind(identity, "PgUp" if identity == "prev" else "PgDn")
-        frame = [_clip(title, width), "", *buttons, _clip(back, width), footer]
+        frame = [*top, *buttons, _clip(back, width), footer]
         current = size, focus
         if current != previous:
             pressed = None
-            host.present(_themed_rows(frame[:height], width, theme, host.color_enabled()))
+            if chrome is None:
+                host.present(_themed_rows(frame[:height], width, theme, host.color_enabled()))
+            elif not chrome.present_menu(frame, size):
+                continue
             previous = current
-        event = host.read_event()
+        event = host.read_event() if chrome is None else chrome.read_menu_event(size)
         if host.terminal_size() != size:
             pressed = None
             if event in _STOP:
@@ -744,7 +918,7 @@ def _read_actions(
         elif target == "next" and next_choice is not None:
             focus = next_choice
         elif target is not None:
-            return options[int(target)][0]
+            return int(target)
 
 
 def _wrap(text: str, width: int) -> list[str]:
