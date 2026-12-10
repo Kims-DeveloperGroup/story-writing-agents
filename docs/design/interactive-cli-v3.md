@@ -1,12 +1,13 @@
 # Story v3 Interactive CLI design system
 
 The [WebKit page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
-contains the graphical screen states and the [one-key click demo](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831).
+contains the graphical screen states, including the current [Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=389-18527).
 It uses the editable screen masters from [Design System](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
 The [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
 maps the same actions to iTerm2 and macOS Terminal cells. It includes
 [100×30 Light/Dark](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14196)
-and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597).
+and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597),
+with a dedicated [Terminal Editor Tools reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
 The [CLI reference](../reference/cli.md) lists shipped actions. The [Figma workflow](figma-workflow.md#file-names-and-approved-revisions)
 defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
@@ -56,7 +57,8 @@ or a checked toggle.
 The [command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723)
 identifies each v3 action's screen. The editor and Commit boards preserve manual Save,
 saved-revision review, selected-file diff, confirmation and one-time Ignore as distinct
-steps. The [browser demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831)
-shows the sequence using sample data. The
-[historical design record](interactive-cli-design-system.md) covers earlier
-terminal behavior.
+steps. The [#1282 browser demo](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831)
+records the earlier one-key workflow with sample data. The
+[#1286 verification](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1286#issuecomment-7579210515)
+links the approved Ctrl shortcuts and Tools layouts. The
+[historical design record](interactive-cli-design-system.md) covers earlier terminal behavior.
