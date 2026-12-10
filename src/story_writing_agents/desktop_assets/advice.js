@@ -408,6 +408,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function threadPage(thread) {
     const { conversation, turns, pending } = thread;
+    const busy = pending?.state === "reserved" || pending?.state === "submitted";
     const latest = turns.at(-1);
     const previous = turns.filter(isReview).at(-1);
     const expert = specialistLabel(conversation.agent_id, conversation.specialist);
@@ -418,14 +419,14 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     function earlier() {
       const rows = [...turns].reverse().map(turn => option(turnTitle(turn), () => answer({
         ...turn, review: isReview(turn), expert,
-        compare: isReview(turn) ? () => review(thread, turn) : undefined
+        compare: !busy && isReview(turn) ? () => review(thread, turn) : undefined
       }, earlier)));
       page({ view: "conversation-history", title: "Earlier turns", items: rows, back: () => threadPage(thread) });
     }
     if (latest) items.push(detail(isReview(latest) ? "Latest review" : "Latest follow-up", turnTitle(latest)),
       node("p", latest.response_text, "advice-excerpt"), option("Earlier turns", earlier));
     else items.push(note("No saved turns yet."));
-    items.push(option("Follow-up", () => ask(thread), "F4"),
+    if (!busy) items.push(option("Follow-up", () => ask(thread), "F4"),
       option(previous ? "Review revised passage" : "Review saved", () => review(thread, previous), "F5"));
     if (pending) items.push(option(pendingTitle(pending), () => pendingPage(thread)));
     page({ view: "conversation", title: conversation.title, items, back: conversations });
@@ -576,8 +577,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const { path, source_sha256: sha } = chosen;
       const shown = revision;
       const mode = coreDocuments.some(item => item[1] === path) ? path : "manuscript";
-      return openDocument(mode, path, { citedRevision: sha, onOpened(saved) {
-        if (shown !== revision) return;
+      return openDocument(mode, path, { citedRevision: sha, originCurrent: () => shown === revision, onOpened(saved) {
         page({ view: "cited-file", title: "Cited file opened", items: [
           detail("Manuscript", nameOf(path)), detail("Saved revision", shortRevision(saved.sha256)),
           detail("Cited range", rangeLabel(chosen.line_range))
@@ -592,7 +592,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (item.compare) items.push(option("Review revised passage", item.compare, "F5"));
       } else {
         items.push(eyebrow("Cited evidence"), ...(receipts.length ? receipts.map(receiptView) : [note("No source records.")]),
-          option("Read sources", read, "F8"));
+          option("Cited evidence", cited), option("Read sources", read, "F8"));
       }
       page({ view: item.review ? "advice-evidence" : "advice-answer", title: item.review ? "Advice and evidence" : "Advice response",
         items, back, primary: item.review && chosen ? ["Open cited file", open] : undefined });

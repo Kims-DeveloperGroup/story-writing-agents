@@ -708,10 +708,10 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     }
   }
 
-  async function openDocument(mode, path, { citedRevision, initial = false, onOpened } = {}) {
+  async function openDocument(mode, path, { citedRevision, initial = false, originCurrent, onOpened } = {}) {
     if (composing) return;
     const requested = ++documentRequest;
-    const isCurrent = () => requested === documentRequest;
+    const isCurrent = () => requested === documentRequest && (!originCurrent || originCurrent());
     const local = drafts.get(path);
     if (local && !local.document.sha256 && !blockedRevisions.has(path)) {
       flows.close();

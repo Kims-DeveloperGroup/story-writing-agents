@@ -716,12 +716,16 @@ class WritingEditor:
         if state.revision is None:
             view.page("Review saved revision", "Save this document before requesting a review.")
             return None
-        scope = self._select_review_scope(view, state.document.path, state.revision, state.buffer.saved)
+        path, revision = state.document.path, state.revision
+        scope = self._select_review_scope(view, path, revision, state.buffer.saved)
         if scope is None:
             return None
+        if state.document.path != path or state.revision != revision:
+            view.page("Saved revision changed", "Open Review again to select lines from the new saved revision.")
+            return None
         start, end = scope
-        source = self._api.SourceScope(state.document.path, start, end, revision=state.revision)
-        return self._api.Review(state.specialist, source, state.revision, state.selected_sources)
+        source = self._api.SourceScope(path, start, end, revision=revision)
+        return self._api.Review(state.specialist, source, revision, state.selected_sources)
 
     @staticmethod
     def _select_review_scope(
@@ -989,6 +993,9 @@ class WritingEditor:
                 raise ValueError("The previous saved review scope is unavailable.")
             before = summary("Prior", comparison.get("expected_sha256"), recorded.line_range)
         if not view.review_comparison(path, before, summary("Now", revision.sha256, approved)):
+            return None
+        if host.load_document(path).sha256 != revision.sha256:
+            view.page("Saved revision changed", "Open Review again to compare the new saved revision.")
             return None
         return ReviewDocument(conversation.agent_id, ArtifactReference(path, approved), revision.sha256,
                               self._references(self._state.selected_sources))

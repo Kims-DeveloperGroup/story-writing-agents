@@ -627,6 +627,11 @@ class _EditorChrome:
             if action is None:
                 self._restore_editor_frame()
                 return "idle"
+        if action is EditorAction.SAVE and self._run_advice is not None and self._advice_open and not self._focused:
+            self._run_advice(self, action)
+            self._draft_repaint = True
+            self._restore_editor_frame()
+            return "key\tunknown"
         if action in _ADVICE_ACTIONS and self._run_advice is not None:
             self.run_advice(action)
             if self.deferred_action is not None:
@@ -672,15 +677,16 @@ class _EditorChrome:
             frame, size, cursor = self._frame
             if size == layout.pane_size:
                 return frame, cursor
-        # Project at the current geometry without changing the owner's draft viewport.
-        previous = self._state.buffer.viewport_state()
-        advice = self._state.advice
-        self._state.advice = None
+        # Only the draft rows are needed; the chrome owns the surrounding labels.
+        buffer = self._state.buffer
+        previous = buffer.viewport_state()
         try:
-            return self._state.view(*layout.pane_size, color=False), None
+            width = max(1, layout.pane_size[0] - 1)
+            writing = buffer.render(width, max(1, layout.last - layout.first), native_caret=True, line_numbers=True)
+            cursor = None if writing.cursor is None else (writing.cursor[0] + 1, writing.cursor[1])
+            return "\n" + "\n".join(writing.rows), cursor
         finally:
-            self._state.advice = advice
-            self._state.buffer.restore_viewport(previous)
+            buffer.restore_viewport(previous)
 
     def present_advice(self, panel: AdvicePanel, bounds: AdviceBounds) -> bool:
         if self.advice_bounds() != bounds:
