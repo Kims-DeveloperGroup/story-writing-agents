@@ -316,7 +316,7 @@ class _EditorChrome:
         ) -> int:
             enabled = action is not EditorAction.REVIEW or self._can_review
             focused = self._control == action
-            key = _EDITOR_SHORTCUTS[action] if enabled else None
+            key = _EDITOR_SHORTCUTS[action]
             prefix = (">" if compact else "> ") if focused else ""
             label_room = available - _cells(prefix + ActionShortcuts.caption("", key))
             if label_room < 1 or not 0 <= row < height:
@@ -408,9 +408,10 @@ class _EditorChrome:
             specialist = next((item.label for item in state.specialists if item.value == state.specialist), "")
             put(6, advice_column, _clip(specialist, available))
             button(8, advice_column, EditorAction.ASK, "Ask", available)
-            review_label = "Review saved" if self._can_review else "Review · Save first"
-            button(9, advice_column, EditorAction.REVIEW, review_label, available)
+            button(9, advice_column, EditorAction.REVIEW, "Review saved", available)
             button(10, advice_column, EditorAction.REFERENCES, "Choose references", available)
+            if not self._can_review:
+                put(11, advice_column, "Save first to review")
             if self._advice is None:
                 put(12, advice_column, "No advice yet")
             else:
@@ -849,7 +850,7 @@ def _read_actions(
         buttons = []
         for number in range(start, stop):
             label, active, key = options[number]
-            badge = bindings.label(key) if active else None
+            badge = bindings.label(key) if active else key
             prefix = "> " if number == focus else "  "
             label = _clip(label, width - _cells(prefix + ActionShortcuts.caption("", badge)))
             face = prefix + ActionShortcuts.caption(label, badge)
