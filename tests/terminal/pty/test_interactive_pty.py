@@ -2100,7 +2100,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         new_session_key = re.search(r"\[\+ New session\] <([0-9A-Z])>", "\n".join(rows()))
         assert new_session_key is not None
         assert_inline(select(new_session_key[1].encode(), "[Cancel] <Esc>"), lobby)
-        select(b"draft", "draft")
+        select(b"draft", "[draft")
         select(b"\x1b[20~", "Writing mode")
         self.assertIn("\x1b[5 q", click("[Global outline]", editor_ready))
         assert_inline(click("<Ctrl+G>", "Writing mode"), editor_context)
@@ -2115,7 +2115,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         for label in ("[Specialist] <F3>", "[Ask] <F4>", "[Review saved] <F5>",
                       "[Choose references] <F6>", "[Hide advice] <F7>"):
             self.assertIn(label, "\n".join(rows()))
-        click("<F3>", "Specialist")
+        click("<F3>", "[Execution Specialist]")
         select(b"\x1b", editor_ready)
         select(b"\x1bOS", "Ask specialist")
         select(b"\x1b", editor_ready)
