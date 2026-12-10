@@ -948,8 +948,9 @@ function createEditorFlows({
       }), "quiet conversation-earlier"));
     }
     for (const turn of conversation.turns.slice(-6)) timeline.append(conversationCard(turn));
-    if (conversation.pending) timeline.append(pendingConversationCard(conversation.pending));
     if (!conversation.turns.length && !conversation.pending) timeline.append(node("p", "No saved turns yet."));
+    if (timeline.childElementCount) conversationPanel.append(timeline);
+    if (conversation.pending) conversationPanel.append(pendingConversationCard(conversation.pending));
 
     const input = node("textarea");
     input.rows = 1;
@@ -967,7 +968,7 @@ function createEditorFlows({
     });
     const controls = node("div", undefined, "conversation-actions");
     controls.append(review, send);
-    conversationPanel.append(timeline, field("Follow-up", input), controls);
+    conversationPanel.append(field("Follow-up", input), controls);
     timeline.scrollTop = timeline.scrollHeight;
     return picker;
   }

@@ -213,6 +213,7 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   margin-block: 5px 13px;
 }
 .conversation-timeline > * { flex-shrink: 0; }
+.conversation-timeline:has(+ .conversation-pending) { margin-bottom: 4px; }
 .conversation-card, .conversation-pending { padding: 10px 11px; text-align: left; overflow-wrap: anywhere; }
 .conversation-card {
   display: grid;
@@ -232,7 +233,13 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   line-height: 22px;
 }
 .conversation-pending { background: var(--warning-soft); color: var(--ink); border-radius: 8px; }
-.conversation-pending p { margin-top: 5px; }
+.conversation-pending p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 5px;
+}
 .conversation-pending button { margin-top: 4px; }
 .conversation-panel .editor-field textarea { min-height: 44px; resize: vertical; }
 .conversation-actions { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 8px; }
