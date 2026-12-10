@@ -1138,7 +1138,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         process=process, connection=connection, sequence=sequence,
                     )
                     current._record_native_outcome(success=True)
-                    with self.assertRaisesRegex(RuntimeError, "has not closed"):
+                    with self.assertRaisesRegex(RuntimeError, "still provisional"):
                         current.receipts
                 self.assertEqual(current.receipts, (replace(
                     native.receipts[0], call_id=current.call_id, read_id=scoped.read_id,
