@@ -13,30 +13,72 @@ need accepted requirements and implementation evidence. There is no background s
 
 ## Target and source map
 
-The official file is [story-writing-project · Interactive UI](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE).
-The active design is [Story v3 · Interactive CLI](interactive-cli-v3.md).
-Verify target IDs and affected source before updating the file.
+The [official Story design file](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE)
+uses a stable file key. Its [version index](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)
+links the current design and any verified previous revisions. Verify the target node,
+approved revision, and affected source before editing. See the [Story v3 design reference](interactive-cli-v3.md)
+for the relationship between the two interfaces.
 
 | Contract or design | Active Figma reference |
 | --- | --- |
-| [v3 CLI](../reference/cli.md), writing shell and terminal driver | [Interactive CLI](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135) |
-| Action, selector, toggle, focus, disabled and status semantics | [Story v3 design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129) |
-| Appearance, Light and Dark | [Editor theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=129-2665), [Light Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=96-2400), and [Dark Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=142-2665) |
-| Command replacements and design review | [Command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723) |
-| Canonical visual design and interaction | [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128) |
+| Graphical screens and interaction | [WebKit screens](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128) and [one-key click demo](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831) |
+| [Native terminal CLI](../reference/cli.md), cell layouts and keyboard interaction | [Terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183) |
+| Shared screen masters, controls, and appearance | [Design System](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129), [theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30847), and [WebKit shortcut examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=260-16331) |
+| Appearance settings | [Light Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=96-2400) and [Dark Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=142-2665) |
+| Command replacements | [Command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723) |
 
-Interactive CLI and Workflow demonstration use the same editable screen components
-in the [final design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=205-284).
-The editor theme examples use the same editor component in both modes.
-Check the terminal projection at 100×30 and compact navigation at 38×12.
-Terminal implementations use the host font and project Light/Dark through supported ANSI colors.
-Preserve the same control and decision meaning with host colors, small terminals, and
-keyboard navigation. Cite implemented workflows from the CLI reference. The Figma
-coverage shows accepted design states and can include upcoming runtime work.
+WebKit uses the [editable screen masters](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=205-284)
+from Design System with the click demo on the same page. Terminal maps the same
+controls and decisions to host fonts, supported ANSI colors, and cell layouts.
+Check the terminal projection at 100×30 and compact navigation at 38×12, including
+host colors and keyboard navigation. The [CLI reference](../reference/cli.md) lists
+implemented behavior. Figma can also carry approved states for upcoming runtime work.
 
-The file contains the final v3 boards, design system, theme examples and approval
-references. The [historical CLI design record](interactive-cli-design-system.md)
-describes earlier terminal fixtures and behavior.
+## File names and approved revisions
+
+- Name each approved file `Story · Interactive UI · v3-rNN`. Start at `r01` for a
+  new product version and increment the revision number for each approved change to
+  screens, interactions, or the design system integrated into the official Figma file.
+  File housekeeping, link updates, and draft edits use the existing revision.
+- Use `Story v3 · WebKit`, `Story v3 · Terminal`, and `Story v3 · Design System`
+  for the permanent pages. Use one approved reference per screen, state, theme, and
+  viewport within a surface. Name reference frames with the applicable parts of
+  `Lobby · Ready · Light · 100×30`. Reuse master instances in comparison samples.
+- Keep the latest approved revision on the official file key and up to two previous
+  revisions in separate team files. Verify previous files are view-only for reviewers.
+  The version index records the file, approval date, and Issue or PR evidence for
+  each registered revision. During initial registration use existing approval evidence
+  and matching Figma checkpoints. Fill any missing slots as later revisions are approved.
+
+Root serializes promotion against the current approved revision. Before changing the
+canonical pages, verify that the current approved checkpoint can be recovered. Duplicate
+that checkpoint into a previous-version file, remove working pages from the copy, and
+verify its links, prototype, and sharing. Keep the current key for the new revision.
+Save its named checkpoint, update the file name and version index, and verify the new
+retained set before moving the oldest file outside that set to recoverable Trash.
+Use the saved checkpoint and existing file IDs to resume an interrupted promotion.
+Preserve the recoverable files if validation or access fails. See [Figma version history](https://help.figma.com/hc/en-us/articles/360038006754-View-a-file-s-version-history)
+and [file recovery](https://help.figma.com/hc/en-us/articles/360047512294-Delete-and-restore-files).
+
+When retiring a reference, map its active links to the approved counterparts before
+removal. Preserve the checkpoint and link its approval evidence from the owning Issue.
+The [historical CLI design record](interactive-cli-design-system.md) describes earlier
+terminal fixtures and behavior.
+
+## Issue work pages
+
+- Use one page named `WIP · #<issue> · <work name>` in the latest file for each
+  issue with design awaiting approval. Record its ID, base revision, and affected
+  nodes on the Issue. Reuse that page on resume and keep alternatives scoped to it.
+- Root promotes the approved changes after independent design QA. Compare overlapping
+  work with the current revision before promotion and obtain a focused recheck if an
+  intervening change affects the reviewed criteria. Use approved node links as durable
+  Issue and PR evidence and check for dependencies on the work page.
+- After approval and Figma integration, remove the work page once the final implementation
+  PR has merged if one is required. Root verifies removal and records it before Issue
+  completion. Keep the page while delivery is partial or on hold. For cancellation,
+  record the decision and retain needed evidence before removing the cancelled page.
+  Work pages for other issues keep their original IDs and contents.
 
 ## Ownership and task context
 
@@ -162,9 +204,9 @@ Use these criterion IDs and the designer's evidence link in the
 | Stage | Additional handoff only when design is required |
 | --- | --- |
 | Plan | Design impact and reason, delivery unit and dependencies, target and baseline, and visual criteria in the owning Issue. Design discovery is read-only. |
-| Implement | Assigned Figma and UI changes, criterion-to-implementation mapping, runtime evidence, and affected states or gaps. |
-| PR/review | Independent read-only design QA on the candidate, any targeted fixes and rechecks, and the Root-owned checklist with applicable evidence. |
-| Complete | Recheck the completed checklist against the final affected inputs and record the reviewed head and merged SHA correspondence. Return open criteria to PR/review. |
+| Implement | Assigned Figma and UI changes, the issue's work page and baseline, criterion-to-implementation mapping, and affected evidence or gaps. |
+| PR/review | Independent read-only design QA, targeted rechecks, approved node links, and the Root-owned checklist. |
+| Complete | Recheck the checklist against the final affected inputs and record the reviewed head and merged SHA. Verify any approved revision publication and required work page removal before closing the Issue. Return open review criteria to PR/review. |
 
 Each standalone Project stage retains its existing authority and stop point.
 Design review supplements current PR validation; it does not replace required
