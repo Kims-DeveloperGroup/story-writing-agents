@@ -16,7 +16,8 @@ from .agents import AGENT_SPECS, SPECIALIST_IDS
 from .git.selected_story_commits import SelectedCommitError, SelectedCommitPathSummary
 from .git.session_contracts import GitSessionResourceError
 from .workspace.session_artifact_binding import SessionArtifactBindingError
-from .writing_advice import AdviceMessage
+from .writing_advice import AdviceMessage, AdvicePurpose
+from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn
 from .writing_advisory_host import AdvisoryCommandOutcome
 from .writing_artifacts import MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference
 from .writing_commands import (
@@ -39,6 +40,8 @@ from .writing_session import WritingSession
 
 PREVIEW_ACTION = "editor-render"
 _PREVIEW_HTML_BYTES = 48 * 1024 * 1024
+_ASK_FIELDS = {"agent_id", "question", "sources", "mode"}
+_REVIEW_FIELDS = {"agent_id", "path", "expected_sha256", "sources", "line_range"}
 
 EDITOR_ACTION_FIELDS = {
     PREVIEW_ACTION: {"text"},
@@ -48,8 +51,14 @@ EDITOR_ACTION_FIELDS = {
     "editor-rename": {"path", "new_path", "expected_sha256"},
     "editor-delete": {"path", "expected_sha256", "confirmed"},
     "editor-references": set(),
-    "editor-ask": {"agent_id", "question", "sources", "mode"},
-    "editor-review": {"agent_id", "path", "expected_sha256", "sources", "line_range"},
+    "editor-ask": _ASK_FIELDS,
+    "editor-review": _REVIEW_FIELDS,
+    "editor-conversations": set(),
+    "editor-conversation-new": {"agent_id", "title"},
+    "editor-conversation-read": {"conversation_id"},
+    "editor-conversation-revision": {"path"},
+    "editor-conversation-ask": _ASK_FIELDS | {"conversation_id"},
+    "editor-conversation-review": _REVIEW_FIELDS | {"conversation_id", "prior_review_id"},
     "editor-decide": {"pending_id", "choice"},
     "commit-candidates": set(),
     "commit-preview": {"paths", "message"},
@@ -109,18 +118,45 @@ class DesktopEditor:
                         for agent in SPECIALIST_IDS
                     ],
                 }
-            case "editor-ask":
+            case "editor-conversations":
+                return {"conversations": [_conversation(item) for item in self._session.list_advisory_conversations()]}
+            case "editor-conversation-new":
+                return {"conversation": _conversation(self._session.create_advisory_conversation(
+                    _text(data["agent_id"]), _text(data["title"]),
+                ))}
+            case "editor-conversation-read":
+                conversation, turns, pending = self._session.read_advisory_conversation(_text(data["conversation_id"]))
+                return {
+                    "conversation": _conversation(conversation),
+                    "turns": [_recorded_advice(turn) for turn in turns],
+                    "pending": None if pending is None else {
+                        "state": pending.state, "request": _conversation_request(pending.request),
+                    },
+                }
+            case "editor-conversation-revision":
+                revision = self._session.load_document(_text(data["path"]))
+                return {"sha256": revision.sha256, "lines": _saved_line_count(revision.text)}
+            case "editor-ask" | "editor-conversation-ask":
                 mode = data["mode"]
-                return self._submit(AskSpecialist(
+                arguments = AskSpecialist(
                     _text(data["agent_id"]), _text(data["question"]), self._references(data["sources"]),
                     None if mode is None else _mode(mode),
-                ))
-            case "editor-review":
+                )
+                if action == "editor-ask":
+                    return self._submit(arguments)
+                return self._submit(arguments, conversation_id=_text(data["conversation_id"]))
+            case "editor-review" | "editor-conversation-review":
                 target = ArtifactReference(_text(data["path"]), _line_range(data["line_range"]))
-                return self._submit(ReviewDocument(
+                arguments = ReviewDocument(
                     _text(data["agent_id"]), target, _text(data["expected_sha256"]),
                     self._references(data["sources"]),
-                ))
+                )
+                if action == "editor-review":
+                    return self._submit(arguments)
+                return self._submit(
+                    arguments, conversation_id=_text(data["conversation_id"]),
+                    prior_review_id=_optional_text(data["prior_review_id"]),
+                )
             case "editor-decide":
                 return self._decide(_decision(data))
             case "commit-candidates":
@@ -159,8 +195,17 @@ class DesktopEditor:
             "settlement_required": outcome.settlement_required,
         }}
 
-    def _submit(self, arguments: WritingArguments) -> dict[str, object]:
-        outcome = self._runner.run(self._session.submit(arguments))
+    def _submit(
+        self, arguments: WritingArguments, *, conversation_id: str | None = None,
+        prior_review_id: str | None = None,
+    ) -> dict[str, object]:
+        if conversation_id is None:
+            outcome = self._runner.run(self._session.submit(arguments))
+        else:
+            assert isinstance(arguments, (AskSpecialist, ReviewDocument))
+            outcome = self._runner.run(self._session.submit_advisory_turn(
+                conversation_id, arguments, prior_review_id=prior_review_id,
+            ))
         if outcome.result.pending_id is not None:
             self._pending = outcome.result.pending_id, arguments
         return self._project(outcome, arguments)
@@ -191,7 +236,10 @@ class DesktopEditor:
             except (SessionArtifactBindingError, OSError, ValueError):
                 # A failed read cannot replace the stale Save outcome.
                 pass
-        return _command(result, document=document, advice=outcome.advice)
+        projected = _command(result, document=document, advice=outcome.advice)
+        if outcome.recorded_advice is not None:
+            projected["recorded_advice"] = _recorded_advice(outcome.recorded_advice)
+        return projected
 
     def _document(
         self, arguments: WritingArguments | None, request_id: str | None,
@@ -294,6 +342,70 @@ def _line_range(value: object) -> ArtifactLineRange | None:
     if type(start) is not int or type(end) is not int:
         raise ValueError("Choose whole numbers for line bounds.")
     return ArtifactLineRange(start, end)
+
+
+def _saved_line_count(value: str | None) -> int:
+    if not value:
+        return 0
+    return value.count("\n") + value.count("\r") - value.count("\r\n") + int(value[-1] not in "\r\n")
+
+
+def _conversation(item: AdvisoryConversation) -> dict[str, str]:
+    return {
+        "id": item.conversation_id, "title": item.title, "agent_id": item.agent_id,
+        "specialist": AGENT_SPECS[item.agent_id].display_name,
+    }
+
+
+def _recorded_range(value: object) -> dict[str, int] | None:
+    if value is None:
+        return None
+    if type(value) is not list or len(value) != 2 or any(type(part) is not int for part in value):
+        raise ValueError("The advice record has an invalid saved range.")
+    span = ArtifactLineRange(*value)
+    return {"start": span.start, "end": span.end}
+
+
+def _conversation_request(request: dict[str, object]) -> dict[str, object]:
+    purpose = AdvicePurpose(_text(request.get("purpose")))
+    if purpose not in (AdvicePurpose.SPECIALIST_ANSWER, AdvicePurpose.SPECIALIST_REVIEW):
+        raise ValueError("The advice record has an invalid request type.")
+    return {
+        "purpose": purpose.value,
+        "question": _text(request.get("question")) if purpose is AdvicePurpose.SPECIALIST_ANSWER else None,
+        "mode": _optional_text(request.get("mode")),
+        "target_path": _text(request.get("target_path")) if purpose is AdvicePurpose.SPECIALIST_REVIEW else None,
+        "target_range": _recorded_range(request.get("target_range")),
+        "expected_sha256": _text(request.get("expected_sha256")) if purpose is AdvicePurpose.SPECIALIST_REVIEW else None,
+        "prior_review_id": _optional_text(request.get("prior_review_id")),
+    }
+
+
+def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
+    sources = turn.advice.get("read_sources")
+    if type(sources) is not list:
+        raise ValueError("The advice record has invalid source evidence.")
+    read_sources = []
+    cited_sources = []
+    for item in sources:
+        if type(item) is not dict:
+            raise ValueError("The advice record has invalid source evidence.")
+        receipt = {
+            "path": _text(item.get("path")),
+            "line_range": _recorded_range(item.get("line_range")),
+            "source_sha256": _text(item.get("sha256")),
+        }
+        read_sources.append(receipt)
+        if item.get("cited") is True:
+            cited_sources.append(receipt)
+    return {
+        "request_id": turn.request_id,
+        "request": _conversation_request(turn.request),
+        "response_text": _text(turn.advice.get("text")),
+        "previous_revision": turn.advice.get("previous_revision") is True,
+        "read_sources": read_sources,
+        "cited_sources": cited_sources,
+    }
 
 
 def _decision(data: dict[str, object]) -> CommandDecision:

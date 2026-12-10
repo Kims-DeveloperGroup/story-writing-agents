@@ -2,7 +2,7 @@
 
 function createEditorFlows({
   request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToSession,
-  formatDocumentName, captureFocus, report
+  formatDocumentName, captureFocus, report, revealAdvice
 }) {
   const dialog = element("editor-dialog");
   const content = element("editor-dialog-content");
@@ -13,6 +13,17 @@ function createEditorFlows({
   let sources;
   let advice;
   let adviceSession;
+  const adviceRail = element("advice-history-results").closest(".advice-rail");
+  const conversationPanel = node("div", undefined, "conversation-panel");
+  adviceRail.append(conversationPanel);
+  let conversations = [];
+  let conversation;
+  let selection = 0;
+  let attachment = 0;
+  let followup = "";
+  let followupMode;
+  let conversationBusy = false;
+  let loadingConversation;
   let version = 0;
   let commitView = false;
   let previewVersion = 0;
@@ -47,8 +58,8 @@ function createEditorFlows({
     restore?.();
   }
 
-  function show({ title, view, description = "", fields = [], controls, cancel, focus }) {
-    if (!dialog.open) restoreFocus = captureFocus();
+  function show({ title, view, description = "", fields = [], controls, cancel, focus, restore }) {
+    if (!dialog.open) restoreFocus = restore || captureFocus();
     version++;
     dialog.dataset.view = view || "";
     element("editor-dialog-title").textContent = title;
@@ -115,6 +126,16 @@ function createEditorFlows({
     sources = new Set();
     advice = [];
     adviceSession = getState().session;
+    attachment++;
+    selection++;
+    conversations = [];
+    conversation = undefined;
+    conversationBusy = false;
+    loadingConversation = undefined;
+    followup = "";
+    followupMode = undefined;
+    delete adviceRail.dataset.conversations;
+    conversationPanel.replaceChildren();
     element("editor-specialist").textContent = specialist.label;
     element("editor-references").textContent = "No references selected";
     renderAdvice();
@@ -372,6 +393,7 @@ function createEditorFlows({
       if (remove) fields.push(node("p", "Continuing removes the manuscript and leaves that link for you to resolve.", "editor-dialog-description"));
       controls.push([commit ? "Ignore once & commit" : "Ignore once", () => decide("ignore"), remove ? "danger" : "primary"]);
       show({ title, view, description, fields, controls, cancel: back });
+      context?.onWarningShown?.(version);
     }
     display();
   }
@@ -622,8 +644,9 @@ function createEditorFlows({
     });
   }
 
-  async function references(returnTo = close) {
+  async function references(returnTo = close, stillCurrent = () => true) {
     const inventory = await request("editor-references");
+    if (!stillCurrent()) return;
     const list = node("div", undefined, "reference-options");
     const checkboxes = inventory.paths.map(path => {
       const line = node("label", undefined, "editor-check");
@@ -775,9 +798,333 @@ function createEditorFlows({
       advice.unshift(item);
       renderAdvice();
       if (!showingProgress) return;
-      if (review) close();
-      else showAdvice(item);
+      if (review) {
+        delete adviceRail.dataset.conversations;
+        close();
+      } else showAdvice(item);
     });
+  }
+
+  function reviewTurn(turn) {
+    return turn.request.purpose === "specialist_review";
+  }
+
+  function reviewLabel(span) {
+    return span ? "Lines " + span.start + "–" + span.end : "Whole document";
+  }
+
+  function focusConversationControl(selector) {
+    return () => {
+      if (adviceRail.dataset.conversations === "open") conversationPanel.querySelector(selector)?.focus();
+    };
+  }
+
+  async function openConversations() {
+    const owner = attachment;
+    const { conversations: inventory } = await request("editor-conversations");
+    if (owner !== attachment) return;
+    conversations = inventory;
+    adviceRail.dataset.conversations = "open";
+    revealAdvice();
+    if (conversation) await openConversation(conversation.conversation.id);
+    else renderConversation().focus();
+  }
+
+  async function openConversation(id, { focus = false } = {}) {
+    const requested = ++selection;
+    loadingConversation = id;
+    renderConversation();
+    try {
+      const result = await request("editor-conversation-read", { conversation_id: id });
+      if (requested !== selection) return;
+      const latest = result.turns.filter(reviewTurn).at(-1);
+      let saved;
+      if (latest) {
+        const path = latest.request.target_path;
+        try {
+          const { sha256 } = await request("editor-conversation-revision", { path });
+          saved = { path, sha256 };
+        } catch {
+          // Saved revision inspection is optional when browsing verified history.
+        }
+      }
+      if (requested !== selection) return;
+      if (conversation?.conversation.id !== id) {
+        followup = "";
+        followupMode = undefined;
+      }
+      conversation = { ...result, latest, saved };
+    } finally {
+      if (requested === selection) {
+        loadingConversation = undefined;
+        const picker = renderConversation();
+        if (focus) picker.focus();
+      }
+    }
+  }
+
+  async function createConversation() {
+    const owner = attachment;
+    const { specialists } = await request("editor-references");
+    if (owner !== attachment) return;
+    const title = node("input");
+    title.maxLength = 120;
+    const agent = node("select");
+    for (const expert of specialists) {
+      const option = node("option", expert.label);
+      option.value = expert.id;
+      agent.append(option);
+    }
+    agent.value = specialist.id;
+    let saving = false;
+    const [, create] = show({
+      title: "New conversation", view: "conversation-new",
+      fields: [field("Title", title), field("Specialist", agent)], focus: title,
+      restore: focusConversationControl(".conversation-new"),
+      controls: [["Cancel", close], ["Create conversation", async () => {
+        if (saving) return;
+        if (!title.value.trim()) return showError("Enter a conversation title.");
+        saving = true;
+        create.disabled = true;
+        try {
+          const { conversation: created } = await request("editor-conversation-new", {
+            title: title.value.trim(), agent_id: agent.value
+          });
+          if (owner !== attachment) return;
+          conversations.push(created);
+          close();
+          await openConversation(created.id, { focus: true });
+        } finally {
+          saving = false;
+          create.disabled = false;
+        }
+      }, "primary"]]
+    });
+  }
+
+  function conversationCard(turn, all = conversation.turns) {
+    const selected = conversation;
+    const stored = turn.request;
+    const review = reviewTurn(turn);
+    const label = review ? (stored.prior_review_id ? "Review revised passage" : "Review saved revision") : "Follow-up";
+    const card = button("", () => showAdvice({
+      ...turn, expert: selected.conversation.specialist, revision: stored.expected_sha256,
+      review, compare: review ? () => reviewConversation(turn) : undefined,
+      restore: () => {
+        if (card.isConnected) card.focus();
+        else focusConversationControl("select")();
+      }
+    }), "conversation-card");
+    card.append(node("strong", label));
+    if (review) {
+      const saved = selected.saved?.path === stored.target_path ? selected.saved : null;
+      const state = saved?.sha256 ? (saved.sha256 === stored.expected_sha256 ? "Current" : "Previous") : "Saved";
+      card.append(node("small", [state, stored.expected_sha256.slice(0, 7), reviewLabel(stored.target_range)].join(" · ")));
+      const prior = all.find(item => item.request_id === stored.prior_review_id)?.request;
+      if (prior) card.append(node("small", "Compared with " + prior.expected_sha256.slice(0, 7) + " · " + reviewLabel(prior.target_range)));
+    } else card.append(node("small", stored.question));
+    card.append(node("span", turn.response_text, "conversation-excerpt"));
+    return card;
+  }
+
+  function renderConversation() {
+    const unavailable = conversationBusy || Boolean(loadingConversation);
+    const picker = node("select");
+    picker.setAttribute("aria-label", "Conversation");
+    const placeholder = node("option", "Choose a conversation");
+    placeholder.value = "";
+    placeholder.disabled = true;
+    picker.append(placeholder);
+    for (const item of conversations) {
+      const option = node("option", item.title + " · " + item.specialist);
+      option.value = item.id;
+      picker.append(option);
+    }
+    picker.value = loadingConversation || conversation?.conversation.id || "";
+    picker.disabled = conversationBusy;
+    picker.addEventListener("change", () => {
+      if (picker.value) invoke(() => openConversation(picker.value, { focus: true }));
+    });
+    const create = button("New conversation", () => invoke(createConversation), "conversation-new");
+    create.disabled = unavailable;
+    conversationPanel.replaceChildren(wrapSelector(picker), create);
+    if (!conversation || loadingConversation) return picker;
+
+    conversationPanel.append(node("strong", conversation.conversation.specialist, "conversation-specialist"));
+    const timeline = node("div", undefined, "conversation-timeline");
+    if (conversation.turns.length > 6) {
+      timeline.append(button("Earlier turns", () => show({
+        title: conversation.conversation.title, view: "conversation-history",
+        fields: conversation.turns.slice(0, -6).map(turn => conversationCard(turn)),
+        restore: focusConversationControl(".conversation-earlier")
+      }), "quiet conversation-earlier"));
+    }
+    for (const turn of conversation.turns.slice(-6)) timeline.append(conversationCard(turn));
+    if (!conversation.turns.length && !conversation.pending) timeline.append(node("p", "No saved turns yet."));
+    if (timeline.childElementCount) conversationPanel.append(timeline);
+    if (conversation.pending) conversationPanel.append(pendingConversationCard(conversation.pending));
+
+    const input = node("textarea");
+    input.rows = 1;
+    input.placeholder = "Ask a follow-up…";
+    input.value = followup;
+    input.disabled = conversationBusy;
+    const review = button(conversation.latest ? "Review revised passage" : "Review saved",
+      () => invoke(() => reviewConversation(conversation.latest)), "conversation-review");
+    review.disabled = conversationBusy;
+    const send = button("Send", () => invoke(() => askConversation()), "primary");
+    send.disabled = conversationBusy || !followup.trim();
+    input.addEventListener("input", () => {
+      followup = input.value;
+      send.disabled = conversationBusy || !followup.trim();
+    });
+    const controls = node("div", undefined, "conversation-actions");
+    controls.append(review, send);
+    conversationPanel.append(field("Follow-up", input), controls);
+    timeline.scrollTop = timeline.scrollHeight;
+    return picker;
+  }
+
+  function pendingConversationCard(pending) {
+    const statuses = {
+      reserved: "Preparing", submitted: "In progress", unsent: "Unsent", interrupted: "Interrupted", failed: "Failed"
+    };
+    const review = pending.request.purpose === "specialist_review";
+    const card = node("aside", undefined, "conversation-pending");
+    card.append(node("strong", statuses[pending.state] + " · " + (review ? "Review" : "Follow-up")),
+      node("p", review ? pending.request.target_path : pending.request.question));
+    if (["unsent", "interrupted", "failed"].includes(pending.state)) {
+      const retry = button("Retry", () => invoke(() => {
+        if (review) {
+          const prior = conversation.turns.find(item => item.request_id === pending.request.prior_review_id);
+          return reviewConversation(prior, pending.request);
+        }
+        followup = pending.request.question;
+        followupMode = pending.request.mode;
+        renderConversation();
+        conversationPanel.querySelector("textarea").focus();
+      }), "quiet");
+      retry.disabled = conversationBusy;
+      card.append(retry);
+    }
+    return card;
+  }
+
+  function askConversation() {
+    if (!conversation || conversationBusy || loadingConversation) return;
+    const current = conversationSelection();
+    const question = followup;
+    const mode = followupMode === undefined ? getDocument()?.mode ?? null : followupMode;
+    if (!question.trim()) return;
+    const display = () => {
+      if (!current.isCurrent()) return close();
+      show({
+        title: "Send follow-up", view: "conversation-ask", description: current.chosen.specialist,
+        fields: [node("p", question, "conversation-question"), node("p", referenceSummary())],
+        restore: focusConversationControl("textarea"),
+        controls: [["Cancel", close], ["Choose references", () => references(display, current.isCurrent)],
+          ["Send", () => submitConversation(current, "editor-conversation-ask", { question, mode }, "Follow-up in progress"), "primary"]]
+      });
+    };
+    display();
+  }
+
+  function referenceSummary() {
+    return sources.size ? "Saved references · " + [...sources].join(", ") : "No additional saved references selected.";
+  }
+
+  async function reviewConversation(prior, pending) {
+    if (!conversation || conversationBusy || loadingConversation) return;
+    const current = conversationSelection();
+    if (pending?.prior_review_id && !prior) return showError("The earlier review is unavailable.");
+    const path = prior?.request.target_path || pending?.target_path || getDocument()?.path;
+    if (!path) return show({ title: "Open a saved document to review" });
+    const saved = await request("editor-conversation-revision", { path });
+    if (!current.isCurrent()) return;
+    if (!saved.sha256) return show({ title: "The saved document is unavailable", description: path });
+    const earlier = prior?.request || pending;
+    const previousRange = pending?.target_range || prior?.request.target_range;
+    const start = node("input");
+    const end = node("input");
+    for (const input of [start, end]) {
+      input.type = "number";
+      input.min = "1";
+      input.max = String(saved.lines);
+      input.step = "1";
+    }
+    const hasRange = previousRange && previousRange.end <= saved.lines;
+    start.value = String(hasRange ? previousRange.start : 1);
+    end.value = String(hasRange ? previousRange.end : saved.lines);
+    let bounded = Boolean(hasRange);
+    const row = node("div", undefined, "editor-range-inputs");
+    row.append(field("From line", start), field("To line", end));
+    const scope = reviewScope(bounded ? "range" : "whole", value => {
+      bounded = value === "range";
+      row.hidden = !bounded;
+    });
+    scope.querySelector('option[value="range"]').disabled = !saved.lines;
+    row.hidden = !bounded;
+    const referencesText = node("p", referenceSummary(), "conversation-question");
+    const details = [node("p", path, "path")];
+    if (earlier) details.push(node("p", "Previous · " + earlier.expected_sha256.slice(0, 7) + " · " + reviewLabel(earlier.target_range)));
+    details.push(node("p", "Current · " + saved.sha256.slice(0, 7)), scope, row, referencesText);
+    const display = () => {
+      if (!current.isCurrent()) return close();
+      referencesText.textContent = referenceSummary();
+      show({
+        title: prior ? "Review revised passage" : "Review saved revision", view: "conversation-review",
+        restore: focusConversationControl(".conversation-review"), fields: details,
+        controls: [["Cancel", close], ["Choose references", () => references(display, current.isCurrent)],
+          ["Request review", () => {
+            const first = start.valueAsNumber;
+            const last = end.valueAsNumber;
+            if (bounded && (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || first > last || last > saved.lines)) {
+              return showError("Choose a range within the saved document.");
+            }
+            return submitConversation(current, "editor-conversation-review", {
+              path, expected_sha256: saved.sha256, prior_review_id: prior?.request_id ?? null,
+              line_range: bounded ? { start: first, end: last } : null
+            }, "Review in progress");
+          }, "primary"]]
+      });
+    };
+    display();
+  }
+
+  function conversationSelection() {
+    const requested = selection;
+    const owner = attachment;
+    const chosen = conversation.conversation;
+    return { owner, chosen, isCurrent: () => selection === requested && !loadingConversation };
+  }
+
+  async function submitConversation(current, action, data, title) {
+    if (conversationBusy) return;
+    if (!current.isCurrent()) return close();
+    const { owner, chosen } = current;
+    const sameSelection = () => owner === attachment && chosen.id === conversation?.conversation.id;
+    const refresh = () => sameSelection() ? openConversation(chosen.id) : undefined;
+    conversationBusy = true;
+    renderConversation();
+    show({ title, view: "progress", fields: [node("p", "Story is waiting for advice from " + chosen.specialist + ".")],
+      controls: [["Back to editor", close]] });
+    let requestView = version;
+    try {
+      await perform(action, { ...data, agent_id: chosen.agent_id, conversation_id: chosen.id, sources: [...sources] }, async () => {
+        if (!sameSelection()) return;
+        if (dialog.open && version === requestView) close();
+        if (action === "editor-conversation-ask") {
+          followup = "";
+          followupMode = undefined;
+        }
+        await refresh();
+      }, "editor-decide", close, { action, data, onFailure: refresh, onWarningShown: value => { requestView = value; } });
+    } finally {
+      if (sameSelection()) {
+        conversationBusy = false;
+        renderConversation();
+      }
+    }
   }
 
   function adviceSummary(item) {
@@ -870,12 +1217,13 @@ function createEditorFlows({
     }
     const controls = [["Close", close]];
     if (!item.review && !sourceTab) controls.push(["Read sources", () => showAdvice(item, "read")]);
+    if (item.compare && !sourceTab) controls.push(["Review revised passage", item.compare]);
     if (item.review && !sourceTab && selected) controls.push(["Open cited file", () => openReceipt(selected), "primary"]);
     show({
       title: sourceTab ? "Sources read by the specialist" : item.review ? "Advice and evidence" : "Advice response",
       description: sourceTab ? "Sources from the saved revisions used for this request." : adviceSummary(item),
       view: sourceTab ? "advice-read" : item.review ? "advice-evidence" : "advice-answer",
-      fields, controls
+      fields, controls, restore: item.restore
     });
   }
 
@@ -1245,7 +1593,7 @@ function createEditorFlows({
 
   return {
     reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
-    revisionConflict, confirmRevisionReload, menu, adviceHistory, hasAdvice: () => advice.length > 0,
+    revisionConflict, confirmRevisionReload, menu, adviceHistory, conversations: openConversations, hasAdvice: () => advice.length > 0,
     specialists, references, ask, review, commits, commitStatus, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }

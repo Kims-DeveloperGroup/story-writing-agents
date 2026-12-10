@@ -316,11 +316,11 @@ def _prepare_editor(session: WritingSession) -> DesktopEditor:
 
 def _close_attachment(editor: DesktopEditor | None, session: WritingSession | None) -> None:
     try:
-        if editor is not None:
-            editor.close()
-    finally:
         if session is not None:
             session.close()
+    finally:
+        if editor is not None:
+            editor.close()
 
 
 def _request_id(value: object) -> str | int:

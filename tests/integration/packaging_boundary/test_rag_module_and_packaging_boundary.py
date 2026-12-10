@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 504)
-        self.assertEqual(len(edges), 3191)
+        self.assertEqual(len(edges), 3192)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2572,7 +2572,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'writing_advisory_history': (
                 ('agents', 'git.repository_lock', 'git.session_contracts'),
                 (
-                    'writing_advice', 'writing_advisory_continuation', 'writing_advisory_host', 'writing_session',
+                    'writing_advice', 'writing_advisory_continuation', 'writing_advisory_host',
+                    'writing_desktop_editor', 'writing_session',
                 ),
             ),
             'writing_advisory_continuation': (

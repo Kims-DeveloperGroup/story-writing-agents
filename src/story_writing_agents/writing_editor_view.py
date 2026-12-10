@@ -38,6 +38,7 @@ class EditorAction(StrEnum):
     RENAME = "rename"
     DELETE = "delete"
     HISTORY = "history"
+    CONVERSATIONS = "conversations"
     HELP = "help"
     SETTINGS = "settings"
     WORKSPACE = "workspace"
@@ -596,7 +597,7 @@ class WritingEditorView:
 
     def actions(
         self, menu: EditorAction, *, focused: bool, can_review: bool, has_advice: bool,
-        advice_open: bool = False, can_manage_files: bool = False,
+        advice_open: bool = False, can_manage_files: bool = False, has_conversations: bool = False,
     ) -> EditorAction | None:
         match menu:
             case EditorAction.ACTIONS:
@@ -611,6 +612,8 @@ class WritingEditorView:
                     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW,
                     EditorAction.REFERENCES, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.ADVICE,
                 )
+                if has_conversations:
+                    actions += (EditorAction.CONVERSATIONS,)
             case _:
                 title = "Editor · Tools"
                 actions = (
@@ -637,9 +640,30 @@ class WritingEditorView:
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return choice
 
-    def prompt(self, label: str) -> str | None:
-        outcome = self._prompt.read_prompt(Prompt(label))
+    def prompt(self, label: str, *, default: str | None = None) -> str | None:
+        outcome = self._prompt.read_prompt(Prompt(label, default=default))
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
+
+    def conversation(
+        self,
+        listing: tuple[tuple[str, str, str], ...],
+        *,
+        selected: str | None,
+        open_history: bool,
+        title: str,
+        specialist: str,
+        history: str,
+        actions: tuple[tuple[str, str], ...],
+    ) -> str | None:
+        choice = None
+
+        def visit(host: EditorTerminal) -> None:
+            nonlocal choice
+            choice = _read_conversations(host, self._theme, listing, selected, open_history, title,
+                                         specialist, history, actions)
+
+        self._terminal.open(visit, editor_keys=True, pointer_events=True)
+        return choice
 
     def page(self, title: str, text: str, *, confirm: str | None = None) -> bool:
         approved = False
@@ -653,6 +677,181 @@ class WritingEditorView:
         except ExternalViewUnavailableError:
             return False
         return approved
+
+
+def _read_conversations(
+    host: EditorTerminal,
+    theme: MenuTheme,
+    listing: tuple[tuple[str, str, str], ...],
+    selected: str | None,
+    open_history: bool,
+    title: str,
+    specialist: str,
+    history: str,
+    actions: tuple[tuple[str, str], ...],
+) -> str | None:
+    ids = tuple(item[0] for item in listing)
+    labels = {identity: (sanitize_terminal_text(name).replace("\n", " "), agent) for identity, name, agent in listing}
+    title = sanitize_terminal_text(title).replace("\n", " ")
+    history = sanitize_terminal_text(history)
+    focus = ""
+    pressed = None
+    first: int | None = None
+    old_size = None
+    transcript: list[str] = []
+    while True:
+        size = host.terminal_size()
+        columns, height = size
+        width = max(1, columns - 1)
+        wide = columns >= _WIDE_COLUMNS and height >= _WIDE_ROWS
+        show_history = selected is not None and (wide or open_history)
+        show_listing = wide or not show_history
+        controls = (*ids, "new") if show_listing else ()
+        if show_history:
+            controls += tuple(action for action, _ in actions)
+        controls += ("back",)
+        if focus not in controls:
+            focus = actions[0][0] if show_history and actions else selected if show_listing and selected else controls[0]
+        left_width = 31 if wide else width
+        right_start = left_width + 2 if wide else 0
+        right_width = width - right_start
+        if size != old_size:
+            first, pressed = None, None
+            transcript = _wrap(history, max(1, right_width))
+            old_size = size
+        body_height = max(1, height - 3)
+        hits: _Hits = {}
+        left_rows = [("", False)] * body_height
+        right_rows = [("", False)] * body_height
+
+        def put(
+            row: int, column: int, text: str, span: int, target: str | None = None,
+            *, focused: bool = False,
+        ) -> None:
+            if not 0 <= row < body_height or span <= 0:
+                return
+            text = _clip(text, span)
+            count = _cells(text)
+            panel = right_rows if column or not show_listing else left_rows
+            panel[row] = text, focused
+            if target is not None and text:
+                hits.setdefault(row + 2, []).append((column + 1, column + count + 1, target))
+
+        def button(
+            row: int, column: int, label: str, span: int, target: str, *, show_focus: bool = True,
+        ) -> None:
+            focused = target == focus and show_focus
+            key = " <Enter>" if focused else ""
+            prefix = "> " if focused else "  "
+            put(row, column, f"{prefix}[{label}]{key}", span, target, focused=focused)
+
+        if show_listing:
+            put(0, 0, "CONVERSATIONS", left_width)
+            show_open = not wide and bool(ids) and body_height >= 6
+            limit = max(1, (body_height - (3 if show_open else 2)) // 2)
+            visible_from = 0 if focus not in ids else max(0, ids.index(focus) - limit + 1)
+            if focus == "new":
+                visible_from = max(0, len(ids) - limit)
+            for index, identity in enumerate(ids[visible_from:visible_from + limit]):
+                name, agent = labels[identity]
+                focused = focus == identity and not (show_open and selected == identity)
+                marker = "> " if focused else "* " if selected == identity else "  "
+                row = index * 2 + 1
+                put(row, 0, marker + name, left_width, identity, focused=focused)
+                put(row + 1, 0, "  " + agent, left_width, identity)
+            new_row = min(len(ids[visible_from:visible_from + limit]) * 2 + 1, body_height - 1)
+            if show_open:
+                target = focus if focus in ids else ids[visible_from]
+                button(new_row, 0, "Open conversation", left_width, target, show_focus=target == selected)
+                new_row += 1
+            button(new_row, 0, "New conversation", left_width, "new")
+        if show_history:
+            put(0, right_start, title, right_width)
+            put(1, right_start, specialist, right_width)
+            action_row = max(2, body_height - len(actions))
+            span = max(1, action_row - 3)
+            last = max(0, len(transcript) - span)
+            first = last if first is None else min(first, last)
+            for row, line in enumerate(transcript[first:first + span], 3):
+                put(row, right_start, line, right_width)
+            for row, (identity, label) in enumerate(actions, action_row):
+                button(row, right_start, label, right_width, identity)
+        else:
+            span = last = 0
+        header = "Advice / Conversations" if show_listing else title
+        color = host.color_enabled()
+        if wide:
+            rows = [
+                _conversation_panel(left, right_start, theme, color, sidebar=True)
+                + _conversation_panel(right, right_width, theme, color, sidebar=False)
+                for left, right in zip(left_rows, right_rows)
+            ]
+        elif show_listing:
+            rows = [_conversation_panel(row, width, theme, color, sidebar=False) for row in left_rows]
+        else:
+            rows = [_conversation_panel(row, width, theme, color, sidebar=False) for row in right_rows]
+        if show_history and not show_listing:
+            rows = rows[1:] + [""]
+            hits = {row - 1: targets for row, targets in hits.items()}
+        footer_options = [("back", ("> " if focus == "back" else "") + "[Back] <Esc>")]
+        if first:
+            footer_options.append(("previous", "[Previous] <PgUp>"))
+        if first is not None and first < last:
+            footer_options.append(("next", "[Next] <PgDn>"))
+        if show_listing:
+            navigation = "[Move] <Up/Down>   [Select] <Enter>" if wide else "[Move] <Up/Down>"
+            footer_options.insert(0, ("move", navigation))
+        buttons, button_hits = _buttons(footer_options, width)
+        footer_start = max(2, height - len(buttons) + 1)
+        for row, targets in button_hits.items():
+            hits[footer_start + row - 1] = targets
+        frame = [
+            _themed_rows([_clip(header, width)], width, theme, color),
+            *rows[:footer_start - 2],
+            _themed_rows(buttons, width, theme, color),
+        ]
+        host.present("\n".join(frame))
+        event = host.read_event()
+        if event in _STOP:
+            return "list" if event == "key\tescape" and show_history and not show_listing else None
+        if size != host.terminal_size():
+            pressed = None
+            continue
+        hit = focus if event == "key\tenter" else None
+        if event is not None and event.startswith("pointer\t"):
+            pointer = _pointer(event, hits)
+            if pointer is not None and pointer[0] == "M":
+                pressed = pointer[1]
+                continue
+            if pointer is not None and pointer[1] == pressed:
+                hit = pointer[1]
+            pressed = None
+        if hit == "back":
+            return "list" if show_history and not show_listing else None
+        if hit == "previous" or event == "key\tpage_up":
+            first = max(0, (first or 0) - span)
+        elif hit == "next" or event == "key\tpage_down":
+            first = min(last, (first or 0) + span)
+        elif hit is not None and hit != "move":
+            return hit
+        elif event in _FOCUS_STEPS:
+            focus = controls[(controls.index(focus) + _FOCUS_STEPS[event]) % len(controls)]
+
+
+def _conversation_panel(
+    row: tuple[str, bool], width: int, theme: MenuTheme, color: bool, *, sidebar: bool,
+) -> str:
+    text, focused = row
+    if not color:
+        return _pad(text, width)
+    ink, surface = (252, 234 if sidebar else 233) if theme is MenuTheme.DARK else (17, 255 if sidebar else 231)
+
+    def background(value: str) -> str:
+        return f"\x1b[38;5;{ink};48;5;{surface}m{value}\x1b[0m"
+
+    if focused:
+        return theme.style(text, focused=True) + background(" " * max(0, width - _cells(text)))
+    return background(_pad(text, width))
 
 
 def _read_actions(

@@ -1814,6 +1814,7 @@ import sys
 from terminal_markdown_editor import Advice, SourceScope
 from story_writing_agents.agents import PLOT_ARCHITECT
 from story_writing_agents.interactive_terminal import InteractiveExternalViewer, build_stream_terminal
+from story_writing_agents.writing_advisory_history import AdvisoryHistoryTurn
 from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
 from story_writing_agents.writing_commands import (
     AskSpecialist, AuthoringTarget, CommandInspection, CommandResult, CommandStatus,
@@ -1874,6 +1875,20 @@ terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
 editor = WritingEditor(
     WritingCommandSession("session", "worktree", host), host, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
 )
+revision = host.document.sha256
+turn = AdvisoryHistoryTurn("fixture-turn", {"question": QUESTION}, {
+    "text": "Recorded fixture answer",
+    "read_sources": [
+        {"path": PATH, "line_range": [1, 3], "sha256": revision, "cited": True},
+        {"path": AuthoringTarget.NARRATIVE_RULES.value, "line_range": None, "sha256": revision, "cited": False},
+    ],
+})
+outline_receipt = f"{SourceScope(PATH, 1, 3).label} · rev {revision}"
+rules_receipt = f"{SourceScope(AuthoringTarget.NARRATIVE_RULES.value).label} · rev {revision}"
+assert editor._conversation_history(host, (turn,), None).splitlines() == [
+    "Follow-up", QUESTION, "Recorded fixture answer", "Read sources", outline_receipt, rules_receipt,
+    "Cited evidence", outline_receipt,
+]
 editor.open(terminal)
 assert editor.session.text == EDITED and not editor.session.dirty
 assert editor.session.revision == host.document.sha256
@@ -1890,6 +1905,12 @@ InteractiveExternalViewer(terminal).open(legacy)
 print("EDITOR_LEGACY_RESTORED", flush=True)
 """
         probe = self._spawn_python(source, environment_overrides={"TERM": "xterm-256color"}, terminal_columns=38)
+
+        def send_expect(keys: bytes, expected: str, *, fresh: bool = False) -> None:
+            after = probe.output_mark() if fresh else 0
+            probe.send_bytes(keys)
+            probe.wait_for_text(expected, after=after)
+
         try:
             probe.resize(38, 22)
             probe.wait_for_text("Saved · rev " + sha256(outline.encode("utf-8")).hexdigest()[:12])
@@ -1905,45 +1926,27 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             probe.resize(40, 18)
             probe.wait_for_text("가나마 다라 A sequence.", after=mark,
                                 readiness=lambda: "\x1b[3;11H" in probe.text_after(mark))
-            probe.send_bytes(b"\x1b[17~")
-            probe.wait_for_text("Reference sources")
-            probe.send_bytes(b" \r\x1bOS")
-            probe.wait_for_text("Ask specialist")
+            send_expect(b"\x1b[17~", "Reference sources")
+            send_expect(b" \r\x1bOS", "Ask specialist")
             mark = probe.output_mark()
             probe.send_text("가나다라?")
             probe.send_bytes(b"\x01\x1b[C\x1b[C")
             probe.wait_for_text("> 가나 다라?", after=mark)
             probe.send_text("마")
-            probe.send_bytes(b"\r\x1b[18~")
-            probe.wait_for_text("Fixture answer")
-            mark = probe.output_mark()
-            probe.send_bytes(b"\x1b")
-            probe.wait_for_text("A sequence.", after=mark)
-            mark = probe.output_mark()
-            probe.send_bytes(b"\x1b[15~")
-            probe.wait_for_text("Review saved document", after=mark)
-            probe.send_bytes(b"\r\x1b[18~")
-            probe.wait_for_text("Fixture review")
-            mark = probe.output_mark()
-            probe.send_bytes(b"\x1b")
-            probe.wait_for_text("A sequence.", after=mark)
-            mark = probe.output_mark()
-            probe.send_bytes(b"\x1b[15~")
-            probe.wait_for_text("Review saved document", after=mark)
-            probe.send_bytes(b"\x1b[B\r1-999\r")
-            probe.wait_for_text("Enter a range within")
-            probe.send_bytes(b"\x01\x1b[C\x1b[C\x0b3\r\x1b[18~")
-            probe.wait_for_text("Fixture range review")
-            mark = probe.output_mark()
-            probe.send_bytes(b"\x1b")
-            probe.wait_for_text("A sequence.", after=mark)
-            probe.send_bytes(b"\x1b[20~")
-            probe.wait_for_text("Saved · rev " + sha256(edited.encode("utf-8")).hexdigest()[:12])
+            send_expect(b"\r\x1b[18~", "Fixture answer")
+            send_expect(b"\x1b", "A sequence.", fresh=True)
+            send_expect(b"\x1b[15~", "Review saved document", fresh=True)
+            send_expect(b"\r\x1b[18~", "Fixture review")
+            send_expect(b"\x1b", "A sequence.", fresh=True)
+            send_expect(b"\x1b[15~", "Review saved document", fresh=True)
+            send_expect(b"\x1b[B\r1-999\r", "Enter a range within")
+            send_expect(b"\x01\x1b[C\x1b[C\x0b3\r\x1b[18~", "Fixture range review")
+            send_expect(b"\x1b", "A sequence.", fresh=True)
+            send_expect(b"\x1b[20~", "Saved · rev " + sha256(edited.encode("utf-8")).hexdigest()[:12])
             probe.send_interrupt()
             probe.wait_for_text("EDITOR_PTY_RESTORED")
             probe.wait_for_text("EDITOR_LEGACY_VIEW")
-            probe.send_bytes(b"\x1bOQq")
-            probe.wait_for_text("EDITOR_LEGACY_RESTORED")
+            send_expect(b"\x1bOQq", "EDITOR_LEGACY_RESTORED")
             self.assertEqual(probe.wait_for_exit(), 0)
             before, after = probe.original_terminal_attributes, probe.final_terminal_attributes
             self.assertEqual((after[:3], after[4:]), (before[:3], before[4:]))
@@ -2083,6 +2086,15 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x18", "Manuscript actions")
         click("Review saved changes]", "No saved changes.")
         select(b"\x1b", editor_ready)
+
+        click("[Tools]", "Editor · Tools")
+        click("[Advice]", "Editor · Advice")
+        click("[Conversations]", "Advice / Conversations")
+        select(b"\r", "Conversation title")
+        select(b"Pacing\r", "Specialist")
+        self.assertIn("Pacing", select(b"\r", "No turns yet."))
+        select(b"\x1b", "Editor · Advice")
+        select(b"\x1b", editor_ready)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
         selected = "core_documents/global_outline.md"
         document = worktree / selected
@@ -2119,8 +2131,8 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x1b", editor_ready)
         select(b"\x12", "Editor · Tools")
         preview_key = re.search(r"\[Preview\] <([0-9A-Z])>", "\n".join(rows()))
-        self.assertIsNotNone(preview_key)
-        assert preview_key is not None
+        if preview_key is None:
+            self.fail("Preview keyboard shortcut is missing")
         preview = select(preview_key[1].encode(), "<Esc>")
         self.assertIn(f"Markdown preview · {selected}", preview)
         self.assertIn(content, preview)
@@ -2172,10 +2184,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
         self.assertIn("> [Cancel] <Esc>", quit_dialog)
         self.assertNotIn("[Previous] <PgUp>", quit_dialog)
-        select(b"\r", attached)
-        click("[Quit Story]", "Save any drafts")
-        select(b"\x1b", attached)
-        click("[Quit Story]", "Save any drafts")
+        for cancel in (b"\r", b"\x1b"):
+            select(cancel, attached)
+            click("[Quit Story]", "Save any drafts")
         click("[Quit Story]", hold=0.65)
         self._assert_v3_pty_restored(process)
         caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"
