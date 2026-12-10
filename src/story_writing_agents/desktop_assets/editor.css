@@ -691,6 +691,7 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
   #writing-editor { --advice-width: 310px; }
 }
 @media (max-width: 900px) {
+  #editor-advice[data-view] { padding-bottom: 14px; }
   #writing-editor { --compact-advice-width: min(343px, 63vw); }
   #writing-editor[data-advice="open"]:not([data-layout="focus"]) .advice-rail { width: var(--compact-advice-width); }
   #writing-editor[data-advice="open"]:not([data-layout="focus"]) .writing-scroll { margin-inline-end: var(--compact-advice-width); }
