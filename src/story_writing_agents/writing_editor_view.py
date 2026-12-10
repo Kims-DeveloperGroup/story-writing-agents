@@ -711,7 +711,8 @@ class _EditorChrome:
         event = self._host.read_event()
         if self.advice_bounds() != bounds:
             self._advice_press = None
-            return "idle"
+            if event is not None and event.startswith("pointer\t"):
+                return "idle"
         if event == "key\tf7":
             return self._suspend_advice()
         if event is None or not event.startswith("pointer\t"):
@@ -758,7 +759,8 @@ class _EditorChrome:
                 return event
             if self._host.terminal_size() != size:
                 self._pressed = None
-                continue
+                if event.startswith("pointer\t"):
+                    continue
             selected = self._bindings.resolve(event, allow_text=False)
             if event.startswith("pointer\t"):
                 selected = self._click(event)

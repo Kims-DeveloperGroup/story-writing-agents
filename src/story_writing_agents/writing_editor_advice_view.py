@@ -154,12 +154,12 @@ class InlineAdvice:
             event = self._host.read_advice_event(panel.bounds)
             if event in _CANCEL:
                 return event, None
-            if self._host.advice_bounds() != panel.bounds:
-                return "idle", None
             if event == "idle":
                 return event, None
             target = panel.target(event, typing=typing)
             if event is not None and event.startswith("pointer\t"):
+                if self._host.advice_bounds() != panel.bounds:
+                    return "idle", None
                 parts = event.split("\t")
                 if len(parts) != 5 or parts[1] != "0" or not (parts[2].isdigit() and parts[3].isdigit()):
                     pressed = None
