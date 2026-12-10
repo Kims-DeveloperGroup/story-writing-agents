@@ -29,7 +29,7 @@ From a terminal in a v3 workspace on macOS, run `story` to open the graphical
 lobby. `story gui` opens the same window and accepts a workspace path. If the
 window cannot start during a default launch, Story opens the terminal interface.
 Open or create a writing session and choose a manuscript or core document.
-The editor offers **Source**, **Preview**, and **Focus**. **Save** writes the
+Open **Tools** for **Source**, **Preview**, **Focus**, **Edit**, and **Advice**. **Save** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
 window lets you keep working, save the draft, or discard it. Open **Help** in
 the editor to see the corresponding keyboard shortcuts.
@@ -79,16 +79,20 @@ open a read-only v2 archive, or inspect a session's Commit status. Initializatio
 asks you to confirm the exact location. A writing session opens with a document
 selector and gives access to manuscript, advice, and local Commit actions.
 
-| Editor shortcut | Action |
-| --- | --- |
-| F2 | Documents |
-| F3 | Select a specialist |
-| F4 | Ask for advice |
-| F5 | Review a saved revision |
-| F6 | Choose saved references |
-| F7 | Show or hide Advice |
-| F9 | Save the active document |
-| F10 | Open the file menu |
+The same editor shortcuts work in the graphical window and the terminal while the
+cursor is in the draft. Each button shows its primary key beside its name.
+
+| Action | Primary shortcut | Function-key equivalent |
+| --- | --- | --- |
+| Open Documents | Ctrl+G | F2 |
+| Open Tools | Ctrl+R | F8 |
+| Open File menu | Ctrl+X | F10 |
+| Save the active document | Ctrl+S | F9 |
+| Close editor | Ctrl+Q | |
+
+F1 opens Help. F3 selects a specialist, F4 asks for advice, F5 reviews a saved
+revision, F6 chooses saved references, and F7 shows or hides Advice. An open
+menu shows its own keys for choosing items without moving focus back to the draft.
 
 Review can target an inclusive range of saved lines. Advice separates cited evidence
 from all sources read. **Source** opens the raw Markdown. **Edit source** opens the

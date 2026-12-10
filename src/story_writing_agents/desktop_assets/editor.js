@@ -442,7 +442,7 @@ function createDraftEditor(paper, plain, { changed, compositionChanged }) {
   };
 }
 
-function createStoryEditor({ request, button, report, signIn, pauseSession }) {
+function createStoryEditor({ request, button, report, signIn, pauseSession, showSettings, showWorkspace }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const title = element("manuscript-title");
@@ -455,7 +455,6 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   const sourceBuffer = createDraftEditor(null, sourceText, {
     changed: updateSource, compositionChanged: setComposing
   });
-  const sourceEdit = element("editor-source-edit");
   const revisionBanner = document.createElement("div");
   revisionBanner.className = "editor-revision-conflict writing-revision-conflict";
   revisionBanner.setAttribute("role", "status");
@@ -485,6 +484,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   let composing = false;
   let deferredDocument;
   let pending = false;
+  let pointerFocus;
   const drafts = new Map();
   const blockedRevisions = new Set();
   const unsavedDrafts = () => [...drafts.values()].filter(item => item.source !== item.document.text || !item.document.sha256);
@@ -494,7 +494,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
     hasDrafts: () => unsavedDrafts().length > 0,
-    openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, report
+    openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, captureFocus, report
   });
 
   function changeBuffer() {
@@ -532,17 +532,18 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     return [...paths].sort();
   }
 
-  const selectedRow = path => active?.path === path ? "page" : "false";
-  function row(label, mode, path) {
-    const control = button(label, () => openDocument(mode, path), "quiet rail-row");
-    control.setAttribute("aria-current", selectedRow(path));
-    if (path) control.title = path;
-    return control;
+  function row(label, path) {
+    const item = document.createElement("p");
+    item.className = "rail-row";
+    item.setAttribute("aria-current", active?.path === path ? "page" : "false");
+    item.textContent = label;
+    item.title = path;
+    return item;
   }
 
   function renderRail() {
-    element("writing-session").firstElementChild.textContent = state.session;
-    element("core-choices").replaceChildren(...coreDocuments.map(([label, path]) => row(label, path, path)));
+    element("writing-session").textContent = state.session;
+    element("core-choices").replaceChildren(...coreDocuments.map(([label, path]) => row(label, path)));
     const list = element("manuscript-choices");
     const groups = new Map();
     for (const path of visibleManuscripts()) {
@@ -558,7 +559,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
         heading.textContent = formatDocumentName(part);
         rows.push(heading);
       }
-      rows.push(...paths.map(path => row(formatDocumentName(path), "manuscript", path)));
+      rows.push(...paths.map(path => row(formatDocumentName(path), path)));
     }
     list.replaceChildren(...rows);
   }
@@ -572,10 +573,8 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     const saveControl = element("editor-save");
     saveControl.disabled = !active || composing || pending || Boolean(comparison);
     saveControl.classList.toggle("primary", dirty);
-    element("editor-review").disabled = !active?.sha256;
-    element("editor-review").title = active?.sha256 ? "" : "Save this document before requesting a review.";
-    for (const id of ["editor-source", "editor-preview", "editor-edit", "editor-file"]) {
-      element(id).disabled = !active;
+    for (const id of ["editor-documents", "editor-tools", "editor-file"]) {
+      element(id).disabled = composing || pending;
     }
     const path = active?.path || "";
     revisionBanner.hidden = view !== "write" || !blockedRevisions.has(path);
@@ -645,14 +644,10 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     writer.setVisibility(next === "write");
     sourceBuffer.setVisibility(next === "source" && !comparison);
     title.hidden = next !== "write" || !titlePrefix;
-    element("editor-preview").setAttribute("aria-pressed", String(next === "preview"));
-    element("editor-source").setAttribute("aria-pressed", String(next === "source"));
     if (next === "preview") flows.preview(preview, source).catch(error => report(error.message));
     if (next === "source") {
       sourceText.readOnly = true;
-      sourceEdit.setAttribute("aria-pressed", "false");
       sourceText.setAttribute("aria-label", comparison ? "Saved Markdown source, read only" : "Markdown source");
-      sourceEdit.textContent = comparison ? "Reload saved revision" : "Edit source";
       if (comparison) {
         sourceText.hidden = false;
         sourceText.value = comparison.document.text;
@@ -761,11 +756,9 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     flows.documents();
   }
 
-  function syncAdviceControls() {
+  function adviceVisible() {
     const { layout, advice } = root.dataset;
-    const visible = layout !== "focus" && (compact.matches ? advice === "open" : layout !== "wide");
-    element("editor-advice-show").hidden = visible;
-    element("editor-advice-hide").hidden = !visible;
+    return layout !== "focus" && (compact.matches ? advice === "open" : layout !== "wide");
   }
 
   function setAdvice(visible) {
@@ -775,10 +768,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
 
   function setLayout(mode) {
     root.dataset.layout = mode;
-    element("editor-focus").textContent = mode === "focus" ? "Exit focus mode" : "Focus";
     if (mode === "focus" && view !== "write") changeView("write");
-    element("editor-focus").setAttribute("aria-pressed", String(mode === "focus"));
-    syncAdviceControls();
     renderStatus();
   }
 
@@ -817,7 +807,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   title.addEventListener("input", changeBuffer);
   title.addEventListener("compositionstart", () => setComposing(true));
   title.addEventListener("compositionend", () => { changeBuffer(); setComposing(false); });
-  sourceEdit.addEventListener("click", () => {
+  function editSource() {
     if (composing) return;
     if (comparison) {
       const reviewed = comparison;
@@ -830,10 +820,37 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
       return;
     }
     sourceText.readOnly = !sourceText.readOnly;
-    sourceEdit.setAttribute("aria-pressed", String(!sourceText.readOnly));
-    sourceEdit.textContent = sourceText.readOnly ? "Edit source" : "Done editing";
     if (!sourceText.readOnly) sourceBuffer.focus();
-  });
+  }
+
+  function currentWritingFocus() {
+    const field = document.activeElement;
+    const paper = element("manuscript-body");
+    if (!active || (field !== title && field !== paper && field !== sourceText &&
+        field !== element("manuscript-plain-body"))) return;
+    const session = state.session;
+    const path = active.path;
+    const raw = source;
+    const mode = view;
+    const selection = field === paper ? writer : field;
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = selection;
+    return () => {
+      if (root.hidden || field.hidden || !field.getClientRects().length ||
+          state.session !== session || active?.path !== path || view !== mode) return;
+      field.focus({ preventScroll: true });
+      if (source === raw && !composing) selection.setSelectionRange(start, end, direction);
+    };
+  }
+
+  document.addEventListener("pointerdown", event => {
+    pointerFocus = event.target.closest?.(".editor-toolbar button") ? currentWritingFocus() : undefined;
+  }, { capture: true });
+
+  function captureFocus() {
+    const restore = currentWritingFocus() || pointerFocus;
+    pointerFocus = undefined;
+    return restore;
+  }
   function updateSourceLines() {
     sourceLineCount = 1;
     const value = comparison ? sourceText.value : sourceBuffer.value;
@@ -892,27 +909,69 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
     }
   }
 
+  function changeFromMenu(run) {
+    return () => {
+      flows.close();
+      return run();
+    };
+  }
+
+  function toggleAdvice() {
+    setAdvice(!adviceVisible());
+  }
+
+  function adviceMenu() {
+    flows.menu("Advice", "advice-tools", [
+      [adviceVisible() ? "Hide advice" : "Show advice", changeFromMenu(toggleAdvice)],
+      ["Select a specialist", flows.specialists],
+      ["Ask", () => flows.ask()],
+      ["Review saved", flows.review, null, !active?.sha256],
+      ["Choose references", () => flows.references()],
+      ["Advice history", flows.adviceHistory, null, !flows.hasAdvice()],
+      ["Sign-in status", changeFromMenu(signIn)]
+    ]);
+  }
+
+  function toolsMenu() {
+    const options = [
+      [view === "source" ? "Close source" : "Source", changeFromMenu(() => changeView(view === "source" ? "write" : "source")), null, !active],
+      [view === "preview" ? "Close preview" : "Preview", changeFromMenu(() => changeView(view === "preview" ? "write" : "preview")), null, !active],
+      [root.dataset.layout === "focus" ? "Exit focus mode" : "Focus", changeFromMenu(() => setLayout(root.dataset.layout === "focus" ? "" : "focus"))],
+      ["Edit", changeFromMenu(beginEdit), null, !active],
+      ["Advice", adviceMenu],
+      ["Settings", changeFromMenu(showSettings)],
+      ["Workspace", changeFromMenu(showWorkspace)],
+      ["Help", () => flows.help()]
+    ];
+    if (view === "source") {
+      const label = comparison ? "Reload saved revision" : sourceText.readOnly ? "Edit source" : "Done editing";
+      options.push([label, changeFromMenu(editSource)]);
+    }
+    flows.menu("Editor tools", "tools", options);
+  }
+
   const handlers = {
-    "writing-session": flows.sessions,
     "editor-documents": flows.documentSelector,
-    "writer-choose": flows.documents,
-    "new-manuscript": flows.newDocument,
-    "editor-source": () => changeView(view === "source" ? "write" : "source"),
-    "editor-preview": () => changeView(view === "preview" ? "write" : "preview"),
-    "editor-focus": () => setLayout(root.dataset.layout === "focus" ? "" : "focus"),
-    "editor-advice-hide": () => setAdvice(false),
-    "editor-advice-show": () => setAdvice(true),
-    "editor-edit": beginEdit,
+    "editor-tools": toolsMenu,
     "editor-file": flows.file,
-    "editor-save": () => save(),
-    "review-changes": flows.commits,
-    "pause-session": () => flows.pause(),
-    "editor-specialist": flows.specialists,
-    "editor-ask": flows.ask,
-    "editor-review": flows.review,
-    "editor-references": flows.references,
-    "editor-auth": signIn
+    "editor-save": () => save()
   };
+  const shortcuts = {
+    F1: () => flows.help(),
+    F3: flows.specialists,
+    F4: () => flows.ask(),
+    F5: flows.review,
+    F6: () => flows.references(),
+    F7: toggleAdvice,
+    "Control+Q": flows.closeEditor
+  };
+
+  function activateShortcut(key) {
+    if (root.hidden || composing || pending || !Object.hasOwn(shortcuts, key)) return false;
+    Promise.resolve().then(shortcuts[key]).catch(error => report(error.message));
+    return true;
+  }
+
   for (const [id, run] of Object.entries(handlers)) {
     element(id).addEventListener("click", () => Promise.resolve().then(run).catch(error => report(error.message)));
   }
@@ -934,12 +993,6 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
       cancel: () => decide(false)
     });
   };
-  function closeEditor() {
-    if (root.hidden) return false;
-    Promise.resolve().then(flows.closeEditor).catch(error => report(error.message));
-    return true;
-  }
-
   function guardNavigation(run, dismiss) {
     if (composing || pending || flows.showingDecision()) {
       report("Finish the current edit or decision before leaving.");
@@ -958,7 +1011,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession }) {
   }
 
   return {
-    update, guardNavigation, help: flows.help, closeEditor, canActivate: () => !composing,
+    update, guardNavigation, help: flows.help, activateShortcut, canActivate: () => !composing,
     openCore: path => openDocument(path, path),
     newDocument: flows.newDocument,
     commitStatus: flows.commitStatus

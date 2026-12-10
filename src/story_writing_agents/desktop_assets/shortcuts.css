@@ -2,12 +2,12 @@
   display: inline-block;
   box-sizing: border-box;
   min-width: 19px;
-  margin-inline-start: 4px;
+  margin-inline-start: clamp(4px, 1.6vw, 8px);
   padding-inline: 5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted);
   border-radius: 5px;
   background: var(--surface);
-  color: var(--muted);
+  color: var(--ink);
   font: 400 11px / 18px "JetBrains Mono", monospace;
   letter-spacing: normal;
   text-align: center;
@@ -41,16 +41,9 @@ button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switc
 .settings-theme button { width: auto; padding-inline: 8px; min-width: max-content; }
 .settings-actions, .dialog-actions { flex-wrap: wrap; }
 body:has(dialog:modal) > :is(header, main, footer) button[data-story-shortcut]::after { content: none; }
-.advice-actions button { padding-inline: 8px; }
-.manuscript-heading { flex-wrap: wrap; gap: 4px; }
-#new-manuscript { padding-inline: 6px; white-space: nowrap; }
-#review-changes { font-size: 12px; }
-#editor-advice-hide { width: 119px; padding-inline: 0; white-space: nowrap; }
-#editor-auth { width: auto; padding-inline: 8px; white-space: nowrap; }
 
 @media (min-width: 1121px) {
   #writing-editor:not([data-layout="focus"]) .editor-toolbar { padding-inline: 16px 10px; gap: 3px; }
-  #editor-documents, #editor-source, #editor-preview, #editor-focus, #editor-edit, #editor-file { min-width: auto; }
 }
 
 .archive-utilities { gap: 12px; }

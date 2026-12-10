@@ -40,13 +40,18 @@ class SelectedCommitView:
                 bindings = ActionShortcuts[str]()
                 continue_key = bindings.bind("key\tenter") if show_shortcuts and selected else None
                 actions = (
-                    ("Previous ↑" if show_shortcuts else "Previous", "key\tup"),
-                    (("Unmark" if focus in selected else "Mark") + (" Space" if show_shortcuts else ""), "text\t "),
-                    ("Next ↓" if show_shortcuts else "Next", "key\tdown"),
-                    (f"Continue {continue_key}" if continue_key else "Continue", "key\tenter" if selected else None),
-                    ("Cancel Esc" if show_shortcuts else "Cancel", "key\tescape"),
+                    ("Previous", "key\tup"),
+                    ("Unmark" if focus in selected else "Mark", "text\t "),
+                    ("Next", "key\tdown"),
+                    ("Continue", "key\tenter" if selected else None),
+                    ("Cancel", "key\tescape"),
                 )
-                buttons, hits = _buttons(actions, width - 1)
+                shortcuts = None
+                if show_shortcuts:
+                    shortcuts = {"key\tup": "↑", "text\t ": "Space", "key\tdown": "↓", "key\tescape": "Esc"}
+                    if continue_key:
+                        shortcuts["key\tenter"] = continue_key
+                buttons, hits = _buttons(actions, width - 1, shortcuts=shortcuts)
                 wide = width >= 80 and rows >= 24
                 title = ("Select saved files", "", "─" * (width - 1),
                          "Commit message · entered after file selection", "",
@@ -126,13 +131,10 @@ class SelectedCommitView:
         show_shortcuts: bool = False, back_label: str = "Cancel",
     ) -> bool:
         accepted = False
-        controls = (
-            ("Previous PgUp" if show_shortcuts else "Previous", "key\tpage_up"),
-            ("Next PgDn" if show_shortcuts else "Next", "key\tpage_down"),
-            (f"{back_label} Esc" if show_shortcuts else back_label, "key\tescape"),
-        )
+        controls = (("Previous", "key\tpage_up"), ("Next", "key\tpage_down"), (back_label, "key\tescape"))
         key = "key\tf9" if shortcut == "F9" else f"text\t{shortcut}"
-        confirm_action = (f"{choice} {shortcut.upper()}" if show_shortcuts else choice, key)
+        confirm_action = choice, key
+        shortcuts = {"key\tpage_up": "PgUp", "key\tpage_down": "PgDn", "key\tescape": "Esc", key: shortcut.upper()}
 
         def open_reader(view: ExternalViewerHost) -> None:
             nonlocal accepted
@@ -150,14 +152,20 @@ class SelectedCommitView:
                     geometry, offset, focus = (width, rows), 0, None
                     pressed = None
                     content, roles = _reader_content(text, diff, width - 1) if supported else ((), ())
-                    all_buttons, _ = _buttons((*controls, confirm_action), width - 1, focus="key\tescape")
+                    all_buttons, _ = _buttons(
+                        (*controls, confirm_action), width - 1, focus="key\tescape",
+                        shortcuts=shortcuts if show_shortcuts else None,
+                    )
                     window = max(1, rows - 4 - len(all_buttons))
                 end = min(len(content), offset + window)
                 complete = supported and end == len(content)
                 visible_actions = (*controls, confirm_action) if complete else controls
                 if focus not in {event for _, event in visible_actions}:
                     focus = None
-                buttons, hits = _buttons(visible_actions, width - 1, focus=focus or "key\tescape")
+                buttons, hits = _buttons(
+                    visible_actions, width - 1, focus=focus or "key\tescape",
+                    shortcuts=shortcuts if show_shortcuts else None,
+                )
                 frame = (
                     title,
                     *content[offset:end],
@@ -245,7 +253,7 @@ def _file_rows(
         checked = "[x]" if index in selected else "[ ]"
         lines = []
         for path_number, path in enumerate(group):
-            prefix = f" {marker} {checked} " + (f"{badge} " if badge and path_number == 0 else "")
+            prefix = f" {marker} {checked} " + (f"<{badge}> " if badge and path_number == 0 else "")
             first, *rest = _lines(path, (65 if wide else width - 1) - len(prefix))
             label = prefix + first
             lines.append(_state_column(label, states.get(path, "")) if wide else label)
@@ -269,7 +277,7 @@ def _file_rows(
         key = bindings.bind(target) if bindings is not None else ""
         for number, line in enumerate(rendered[index]):
             if key and number == 0:
-                line = line.replace(badge, key, 1)
+                line = line.replace(f"<{badge}>", f"<{key}>", 1)
             visible.append(line)
             cells = sum(display_character_width(char) for char in line.rstrip())
             hits.append((len(visible), 2, cells, target))
@@ -294,12 +302,14 @@ def _reader_content(text: str, diff: str | None, width: int) -> tuple[tuple[str,
 
 def _buttons(
     actions: tuple[tuple[str, str | None], ...], width: int, *, focus: str | None = None,
+    shortcuts: Mapping[str, str] | None = None,
 ) -> tuple[tuple[str, ...], tuple[tuple[int, int, int, str], ...]]:
     lines = [""]
     hits = []
     for label, event in actions:
         marker = "" if focus is None else ">" if focus == event else " "
-        button = f"{marker}[{label}]"
+        key = shortcuts.get(event) if shortcuts is not None and event is not None else None
+        button = marker + ActionShortcuts.caption(label, key)
         if len(button) > width:
             continue
         if lines[-1] and len(lines[-1]) + len(button) + 1 > width:
