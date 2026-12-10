@@ -124,10 +124,10 @@ class _Frame:
 
     def control(
         self, row: int, column: int, label: str, action: str, session_id: str | None = None, *,
-        key: str | None = None, prefix: str = "", gap: str = " ", suffix: str = "",
+        key: str | None = None, toggle: bool = False,
     ) -> None:
         badge = self.shortcuts.label(key)
-        face = f"{prefix}{label}{gap}{badge}{suffix}"
+        face = f"{label} <{badge}>" if toggle else ActionShortcuts.caption(label, badge)
         width = _cells(face)
         if not 0 <= row < self.height or column < 1 or column + width > self.width:
             return
@@ -138,19 +138,19 @@ class _Frame:
 
     def button(
         self, row: int, column: int, label: str, action: str, key: str | None = None, *,
-        edge: int | None = None, gap: str = "  ", session_id: str | None = None,
+        edge: int | None = None, session_id: str | None = None,
     ) -> None:
         badge = self.shortcuts.label(key)
-        available = (self.width if edge is None else edge) - column - _cells(f"[ {gap}{badge} ]")
+        available = (self.width if edge is None else edge) - column - _cells(ActionShortcuts.caption("", badge))
         if available < 1:
             return
         text, _ = _display_prefix(label, available)
-        self.control(row, column, text, action, session_id, key=key, prefix="[ ", gap=gap, suffix=" ]")
+        self.control(row, column, text, action, session_id, key=key)
 
     def right_buttons(
         self, row: int, edge: int, controls: tuple[tuple[str, str, str | None], ...], *, gap: int = 1,
     ) -> None:
-        widths = tuple(_cells(f"[ {label}  {self.shortcuts.label(key)} ]") for label, _, key in controls)
+        widths = tuple(_cells(ActionShortcuts.caption(label, self.shortcuts.label(key))) for label, _, key in controls)
         column = edge - sum(widths) - gap * (len(controls) - 1)
         for (label, action, key), width in zip(controls, widths):
             self.button(row, column, label, action, key)
@@ -212,9 +212,9 @@ def _pager(
         return
     if compact:
         if page:
-            frame.button(row + 1, left, "Prev", "previous", "PgUp", edge=edge, gap=" ")
+            frame.button(row + 1, left, "Prev", "previous", "PgUp", edge=edge)
         if page + 1 < pages:
-            frame.button(row, left, "Next", "next", "PgDn", edge=edge, gap=" ")
+            frame.button(row, left, "Next", "next", "PgDn", edge=edge)
         return
     frame.text(row, left, f"{page + 1} of {pages}", "muted")
     buttons = []
@@ -230,8 +230,8 @@ def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, 
         status = f" · {session.state}"
         if session.ready:
             badge = frame.shortcuts.label()
-            name, _ = _display_prefix(session.identity, edge - left - _cells(status) - _cells(badge) - 5)
-            frame.button(row, left, name + status, "open", edge=edge, gap=" ", session_id=session.identity)
+            name, _ = _display_prefix(session.identity, edge - left - _cells(status) - _cells(ActionShortcuts.caption("", badge)))
+            frame.button(row, left, name + status, "open", edge=edge, session_id=session.identity)
         else:
             name, _ = _display_prefix(session.identity, max(1, edge - left - _cells(status)))
             frame.text(row, left, name + status, "warning", stop=edge)
@@ -408,13 +408,13 @@ def _display_prefix(value: str, limit: int) -> tuple[str, int]:
 def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme) -> None:
     for label, column, option in (("Light", light, MenuTheme.LIGHT), ("Dark", dark, MenuTheme.DARK)):
         marker = "x" if theme is option else " "
-        frame.control(row, column, f"[{marker}] {label}", option.value)
+        frame.control(row, column, f"[{marker}] {label}", option.value, toggle=True)
 
 
 def _settings_progress(frame: _Frame, row: int, column: int, enabled: bool) -> None:
     marker = "x" if enabled else " "
     label = "Keep shell advice progress" if frame.width - column >= 36 else "Shell advice progress"
-    frame.control(row, column, f"[{marker}] {label}", "progress", key="Space")
+    frame.control(row, column, f"[{marker}] {label}", "progress", key="Space", toggle=True)
 
 
 def _settings_panel(
@@ -432,15 +432,15 @@ def _settings_panel(
         frame.text(5, 7, notice, "warning", stop=width - 6)
     frame.text(6, 7, "Advice overrides apply until Story closes.", "muted")
     frame.text(7, 7, "CODEX MODEL", "muted")
-    frame.button(8, 7, settings.model, "model", edge=width - 6, gap=" ")
+    frame.button(8, 7, settings.model, "model", edge=width - 6)
     frame.text(9, 7, "REPLY LANGUAGE", "muted")
-    frame.button(10, 7, settings.language, "language", edge=width - 6, gap=" ")
+    frame.button(10, 7, settings.language, "language", edge=width - 6)
     _settings_progress(frame, 11, 7, settings.progress)
     frame.text(12, 7, "The editor always shows progress while it waits for advice.", "muted")
     frame.text(13, 7, "Appearance")
     _theme_controls(frame, 13, 19, 36, theme)
-    frame.button(14, 7, "Codex sign-in status", "auth", gap=" ")
-    frame.button(14, 39, "Done", "done", "Esc", gap=" ")
+    frame.button(14, 7, "Codex sign-in status", "auth")
+    frame.button(14, 39, "Done", "done", "Esc")
     frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
 
@@ -453,17 +453,17 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.text(1, 1, "Advice overrides apply until", "muted")
     frame.text(2, 1, "Story closes.", "muted")
     frame.text(3, 1, "CODEX MODEL", "muted")
-    frame.button(3, 16, settings.model, "model", edge=frame.width - 1, gap=" ")
+    frame.button(3, 16, settings.model, "model", edge=frame.width - 1)
     frame.text(4, 1, "REPLY LANGUAGE", "muted")
-    frame.button(4, 16, settings.language, "language", edge=frame.width - 1, gap=" ")
+    frame.button(4, 16, settings.language, "language", edge=frame.width - 1)
     _settings_progress(frame, 5, 1, settings.progress)
     frame.text(6, 1, "Progress stays on in the editor.", "muted")
     frame.text(7, 1, "Appearance")
     _theme_controls(frame, 8, 1, min(20, frame.width - 15), theme)
     done_left = frame.width - 12
     auth_label = "Codex sign-in" if frame.width >= 37 else "Sign-in"
-    frame.button(9, 1, auth_label, "auth", edge=done_left, gap=" ")
-    frame.button(9, done_left, "Done", "done", "Esc", gap=" ")
+    frame.button(9, 1, auth_label, "auth", edge=done_left)
+    frame.button(9, done_left, "Done", "done", "Esc")
     if notice:
         frame.text(10, 1, notice, "warning")
     frame.text(frame.height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
@@ -533,8 +533,8 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
         for row, line in enumerate(lines, 2):
             frame.text(row, 1, line, "muted")
         button_row = max(height - 4, 3 + len(lines))
-        frame.button(button_row, 3 if focus.action == "cancel" else 1, "Cancel", "cancel", "Esc", gap=" ")
-        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit", gap=" ")
+        frame.button(button_row, 3 if focus.action == "cancel" else 1, "Cancel", "cancel", "Esc")
+        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit")
         return frame
 
     panel_width, panel_height = min(90, width - 9), min(24, height - 6)
@@ -548,8 +548,8 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
     for row, line in enumerate(wrap(message, width=panel_width - 4), panel_top + 4):
         frame.text(row, left, line, "muted")
     button_row = panel_top + panel_height - 10
-    frame.button(button_row, left + 2, "Cancel", "cancel", "Esc", gap=" ")
-    frame.button(button_row, left + 17, "Quit Story", "quit", gap=" ")
+    frame.button(button_row, left + 2, "Cancel", "cancel", "Esc")
+    frame.button(button_row, left + 17, "Quit Story", "quit")
     frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
     return frame

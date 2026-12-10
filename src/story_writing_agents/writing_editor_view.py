@@ -57,12 +57,6 @@ class EditorAction(StrEnum):
     EXIT = "exit"
 
 
-@dataclass(frozen=True, slots=True)
-class DocumentSelection:
-    mode: str
-    path: str | None = None
-
-
 _COMMAND_KEYS = {
     "key\tf1": EditorAction.HELP,
     "key\tf2": EditorAction.DOCUMENT,
@@ -82,26 +76,30 @@ _RAIL_COLUMNS = 25
 _ADVICE_COLUMNS = 26
 _WIDE_COLUMNS = 96
 _WIDE_ROWS = 24
-_DOCUMENT_HIT = "document:"
 _DRAFT = "draft"
 _EDITOR_CARET_COLORS = {MenuTheme.LIGHT: "#005FAF", MenuTheme.DARK: "#5FD7FF"}
 _STOP = (None, "key\teof", "key\tescape", "key\tinterrupt", "key\tctrl_q")
 _LINE_GUTTER = re.compile(r"^ *[0-9]+ [> ]")
-_SHORTCUTS = {
+_EDITOR_SHORTCUTS = {
+    EditorAction.DOCUMENT: "Ctrl+G",
+    EditorAction.TOOLS: "Ctrl+R",
+    EditorAction.ACTIONS: "Ctrl+X",
+    EditorAction.SAVE: "Ctrl+S",
+    EditorAction.EXIT: "Ctrl+Q",
+}
+_MENU_SHORTCUTS = {
     EditorAction.HELP: "F1",
-    EditorAction.DOCUMENT: "F2",
     EditorAction.SPECIALIST: "F3",
     EditorAction.ASK: "F4",
     EditorAction.REVIEW: "F5",
     EditorAction.REFERENCES: "F6",
     EditorAction.ADVICE: "F7",
-    EditorAction.TOOLS: "F8",
-    EditorAction.SAVE: "F9",
-    EditorAction.ACTIONS: "F10",
+    EditorAction.EXIT: "Ctrl+Q",
 }
 _LABELS = {
     EditorAction.ACTIONS: "File menu",
-    EditorAction.DOCUMENT: "Documents",
+    EditorAction.ADVICE_TOOLS: "Advice",
+    EditorAction.SESSIONS: "Writing session",
     EditorAction.NEW: "+ New",
     EditorAction.RENAME: "Rename manuscript",
     EditorAction.DELETE: "Delete manuscript",
@@ -157,8 +155,7 @@ def _buttons(choices: Iterable[tuple[str, str]], width: int) -> tuple[list[str],
     rows: list[str] = []
     hits: _Hits = {}
     row = ""
-    for identity, label in choices:
-        button = f"[ {label} ]"
+    for identity, button in choices:
         length = _cells(button)
         if length > width:
             continue
@@ -224,7 +221,7 @@ class _EditorChrome:
 
     def __init__(
         self, host: EditorTerminal, theme: MenuTheme, state: EditorSession, *,
-        focused: bool, can_commit: bool, advice_open: bool, manuscripts: tuple[str, ...],
+        focused: bool, advice_open: bool, manuscripts: tuple[str, ...],
         navigation: bool, workspace: str, session: str,
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False,
@@ -235,7 +232,6 @@ class _EditorChrome:
         self._advice = state.advice
         self._focused = focused
         self._editing_source = editing_source
-        self._can_commit = can_commit
         self._advice_open = advice_open
         self._manuscripts = manuscripts
         self._navigation = navigation
@@ -248,7 +244,7 @@ class _EditorChrome:
         self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
         self._control: str | None = None
         self._pressed: tuple[str, tuple[int, int] | None] | None = None
-        self.action: EditorAction | DocumentSelection | None = None
+        self.action: EditorAction | None = None
 
     def _layout(self, size: tuple[int, int]) -> _EditorLayout:
         columns, height = size
@@ -257,8 +253,6 @@ class _EditorChrome:
         right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
         first = 10 if wide else min(4, max(0, height - 2))
         footer_rows = 4 if wide else 3
-        if wide and self._can_commit:
-            footer_rows += 1
         last = max(first + 1, height - footer_rows)
         return _EditorLayout(size, left, right, first, last, wide)
 
@@ -271,14 +265,6 @@ class _EditorChrome:
 
     def present(self, frame: str) -> None:
         self.present_editor_frame(frame, size=self.terminal_size(), cursor=None)
-
-    def _label(self, identity: str, *, label: str | None = None) -> str:
-        if label is not None:
-            return label
-        action = EditorAction(identity)
-        if action is EditorAction.ADVICE:
-            return "Hide advice" if self._advice_open and not self._focused else "Show advice"
-        return _action_label(action, self._focused, self._state.revision is not None)
 
     def _paint_layout(
         self, frame: str, layout: _EditorLayout, *, cursor: tuple[int, int] | None,
@@ -293,49 +279,33 @@ class _EditorChrome:
             if 0 <= row < height and column < width and text:
                 rows[row].append((column, text, selected))
 
-        def button(
-            row: int, column: int, action: EditorAction | str, available: int,
-            *, label: str | None = None, hint: str | None = None, active: bool = False,
-        ) -> int:
-            identity = str(action)
-            if action in _NAVIGATION_ACTIONS and not self._navigation:
+        def button(row: int, column: int, action: EditorAction, label: str, available: int) -> int:
+            focused = self._control == action
+            key = _EDITOR_SHORTCUTS[action]
+            prefix = "> " if focused else ""
+            label_room = available - _cells(prefix + ActionShortcuts.caption("", key))
+            if label_room < 1 or not 0 <= row < height:
                 return 0
-            if action is EditorAction.COMMIT and not self._can_commit:
-                return 0
-            enabled = action is not EditorAction.REVIEW or self._state.revision is not None
-            focused = self._control == identity or active and self._control is None
-            key = hint or _SHORTCUTS.get(action)
-            badge = f" {bindings.label(key)}" if enabled else ""
-            base = self._label(identity, label=label)
-            prefix, suffix = ("> [ ", " ]") if focused else ("[ ", " ]")
-            label_room = available - _cells(prefix + badge + suffix)
-            if identity.startswith(_DOCUMENT_HIT) and label_room < _cells(base):
-                prefix, suffix = prefix.rstrip(), suffix.lstrip()
-                label_room += 2
-            if label_room < 1:
-                return 0
-            face = f"{prefix}{_clip(base, label_room)}{badge}{suffix}"
+            face = prefix + ActionShortcuts.caption(_clip(label, label_room), key)
             length = _cells(face)
-            if column + length <= width and 0 <= row < height:
-                put(row, column, face, selected=focused)
-                if enabled:
-                    hits.setdefault(row + 1, []).append((column + 1, column + length + 1, identity))
-                    bindings.bind(identity, key)
-                return length + 1
-            return 0
+            put(row, column, face, selected=focused)
+            hits.setdefault(row + 1, []).append((column + 1, column + length + 1, action.value))
+            bindings.bind(action.value, key)
+            return length + 1
 
-        def buttons(
-            row: int, column: int, edge: int, actions: tuple[EditorAction, ...], *, wrap: bool = False,
+        def pair(
+            row: int, column: int, edge: int,
+            first: tuple[EditorAction, str], second: tuple[EditorAction, str],
         ) -> None:
-            start = column
-            for action in actions:
-                badge = bindings.label(_SHORTCUTS.get(action))
-                adornment = 7 if self._control == action else 5
-                needed = _cells(self._label(action) + badge) + adornment
-                if wrap and column != start and needed > edge - column:
-                    row += 1
-                    column = start
-                column += button(row, column, action, edge - column)
+            second_width = _cells(ActionShortcuts.caption(second[1], _EDITOR_SHORTCUTS[second[0]]))
+            if self._control == second[0]:
+                second_width += 2
+            first_minimum = 2 + _cells(ActionShortcuts.caption("", _EDITOR_SHORTCUTS[first[0]]))
+            if self._control == first[0]:
+                first_minimum += 2
+            if edge - column >= first_minimum + second_width:
+                column += button(row, column, *first, edge - column - second_width - 1)
+            button(row, column, *second, edge - column)
 
         state = self._state
         saved = "Modified" if state.dirty else "Saved" if state.revision else "Draft"
@@ -345,84 +315,59 @@ class _EditorChrome:
         title_name = self._workspace if layout.wide and self._workspace else name
         if self._editing_source and not layout.wide:
             title_name = format_name
-        title = f"Story / {title_name}   {saved}"
-        if layout.wide and self._navigation:
-            put(0, 2, _clip(f"Story  /  {self._workspace or name}", max(1, width - 55)))
-            toolbar = (EditorAction.HELP, EditorAction.SETTINGS, EditorAction.WORKSPACE)
-            start = max(28, width - sum(6 + _cells(self._label(item) + bindings.label(_SHORTCUTS.get(item)))
-                                        for item in toolbar))
-            buttons(0, start, width, toolbar)
-        else:
-            put(0, 1, _clip(title, width - 1))
+        put(0, 1, _clip(f"Story / {title_name}   {saved}", width - 1))
 
         center = layout.left + (2 if layout.wide else 1)
         edge = width - layout.right
         if layout.wide:
-            buttons(3, center - 1, edge, (EditorAction.DOCUMENT, EditorAction.SOURCE, EditorAction.PREVIEW), wrap=True)
-            buttons(5, center - 1, edge, (EditorAction.FOCUS, EditorAction.EDIT, EditorAction.ACTIONS), wrap=True)
-            save_width = _cells(self._label(EditorAction.SAVE) + " " + bindings.label("F9")) + 6
-            button(7, edge - save_width, EditorAction.SAVE, save_width, active=True)
-            if not layout.right:
-                button(7, center - 1, EditorAction.ADVICE, max(1, edge - center - save_width))
-            button(height - 5, center - 1, EditorAction.COMMIT, edge - center)
+            pair(3, center - 1, edge, (EditorAction.DOCUMENT, "Documents"), (EditorAction.TOOLS, "Tools"))
+            pair(5, center - 1, edge, (EditorAction.ACTIONS, "File menu"), (EditorAction.SAVE, "Save"))
         else:
-            buttons(2, 1, width, (EditorAction.DOCUMENT, EditorAction.SAVE))
+            left = 1 if columns >= 36 else 0
+            pair(2, left, width, (EditorAction.DOCUMENT, "Docs"), (EditorAction.SAVE, "Save"))
             if height >= 8:
-                advice_end = 1 + button(3, 1, EditorAction.ADVICE, width - 1)
+                pair(height - 3, left, width, (EditorAction.ACTIONS, "File"), (EditorAction.TOOLS, "Tools"))
                 if self._advice_open and not self._focused:
-                    button(3, advice_end, EditorAction.ADVICE_TOOLS, width - advice_end,
-                           label="Menu" if width < 39 else "Options")
-                place = 1 + button(height - 3, 1, EditorAction.ACTIONS, width - 1)
-                button(height - 3, place, EditorAction.TOOLS, width - place, hint="PgDn")
+                    summary = "No advice yet" if self._advice is None else sanitize_terminal_text(self._advice.text)
+                    put(3, left, _clip(summary.split("\n", 1)[0], width - left))
 
         if layout.left:
+            sidebar_width = layout.left - 2
             put(3, 1, "DOCUMENTS")
             session = sanitize_terminal_text(self._session).replace("\n", " ") or "Writing session"
-            button(5, 1, EditorAction.SESSIONS, layout.left - 1, label=session)
+            put(5, 1, _clip(session, sidebar_width))
             core = (mode for mode in state.modes if mode.value != "manuscript")
             for index, mode in enumerate(core):
-                button(8 + index * 2, 1, _DOCUMENT_HIT + mode.value, layout.left - 1,
-                       label=mode.label, active=mode.value == state.document.mode)
+                marker = "> " if mode.value == state.document.mode else "  "
+                put(8 + index * 2, 1, _clip(marker + mode.label, sidebar_width))
             paths = self._manuscripts
             if state.document.mode == "manuscript" and state.document.path not in paths:
                 paths = (*paths, state.document.path)
             if len(paths) > 2 and state.document.path in paths[2:]:
                 selected = paths.index(state.document.path)
                 paths = paths[selected - 1:selected + 1]
-            new_row = min(22, height - 6)
             for index, path in enumerate(paths[:2]):
                 row = 18 + index * 2
-                if row >= new_row:
+                if row >= height - 4:
                     break
                 path_label = sanitize_terminal_text(path.rsplit("/", 1)[-1].removesuffix(".md").replace("-", " ").title())
-                button(row, 1, f"{_DOCUMENT_HIT}manuscript:{path}", layout.left - 1,
-                       label=path_label, active=path == state.document.path)
-            button(new_row, 1, EditorAction.NEW, layout.left - 1)
-            button(height - 5, 1, EditorAction.PAUSE, layout.left - 1)
+                marker = "> " if path == state.document.path else "  "
+                put(row, 1, _clip(marker + path_label, sidebar_width))
 
         if layout.right:
             advice_column = columns - layout.right + 1
             available = width - advice_column
             put(3, advice_column, "ADVICE")
-            button(5, advice_column, EditorAction.SPECIALIST, available)
             specialist = next((item.label for item in state.specialists if item.value == state.specialist), "")
             put(6, advice_column, _clip(specialist, available))
-            button(8, advice_column, EditorAction.ASK, available)
-            button(10, advice_column, EditorAction.REVIEW, available)
-            button(12, advice_column, EditorAction.REFERENCES, available)
-            button(14, advice_column, EditorAction.ADVICE, available)
-            advice_end = height - (8 if self._navigation else 2)
-            advice_start = min(17, advice_end - 1)
             if self._advice is None:
-                put(advice_start, advice_column, "No advice yet")
+                put(8, advice_column, "No advice yet")
             else:
-                button(advice_start, advice_column, EditorAction.HISTORY, available)
-                first_lines = _wrap(sanitize_terminal_text(self._advice.text), max(1, available))[:3]
-                for index, line in zip(range(advice_start + 1, advice_end), first_lines):
+                lines = _wrap(sanitize_terminal_text(self._advice.text), available)[:3]
+                for index, line in enumerate(lines, 8):
                     put(index, advice_column, line)
             if self._navigation:
-                put(height - 8, advice_column, "Codex")
-                button(height - 6, advice_column, EditorAction.AUTH, available)
+                put(height - 6, advice_column, "Codex")
 
         shifted = None
         if height >= 5:
@@ -442,12 +387,11 @@ class _EditorChrome:
                 if row < height and column < edge:
                     hits.setdefault(row + 1, []).append((column + 1, edge + 1, _DRAFT))
         if height >= 3:
+            close_row = height - 2 if layout.wide else height - 1
+            button(close_row, 1, EditorAction.EXIT, "Close editor", width - 1)
             if layout.wide:
-                put(height - 2, 2, _clip("Shift+Tab Controls · Ctrl+Q Close editor", width - 2))
                 status = f"{name}  ·  {saved}  ·  UTF-8  ·  {format_name}"
-            else:
-                status = "Shift+Tab Controls · Ctrl+Q Close"
-            put(height - 1, 1, _clip(status, width - 1))
+                put(height - 1, 1, _clip(status, width - 1))
         # The source footer includes exact revision information and any host result.
         # Display it when actionable, without putting it in the manuscript buffer.
         if state.message:
@@ -524,8 +468,7 @@ class _EditorChrome:
                 if self.terminal_size() == size:
                     self.present_editor_frame(frame, size=size, cursor=cursor)
                 return "idle"
-        controls_focused = self._control not in (None, _DRAFT)
-        selected = None if stale else self._bindings.resolve(event, allow_text=controls_focused)
+        selected = None if stale else self._bindings.resolve(event, allow_text=False)
         if selected is not None:
             self._pressed = None
         elif is_pointer:
@@ -557,10 +500,6 @@ class _EditorChrome:
         if selected == _DRAFT:
             self._focus(None)
             return "idle"
-        if selected is not None and selected.startswith(_DOCUMENT_HIT):
-            mode, _, path = selected.removeprefix(_DOCUMENT_HIT).partition(":")
-            self.action = DocumentSelection(mode, path or None)
-            return None
         layout = self._layout(physical)
         action = EditorAction(selected) if selected else _COMMAND_KEYS.get(event)
         if event == "key\tpage_down" and not layout.wide:
@@ -617,7 +556,7 @@ class WritingEditorView:
         advice_open: bool = True, manuscripts: tuple[str, ...] = (),
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False,
-    ) -> EditorAction | DocumentSelection | None:
+    ) -> EditorAction | None:
         action = None
 
         def visit(host: EditorTerminal) -> None:
@@ -626,7 +565,7 @@ class WritingEditorView:
             if callable(set_caret):
                 set_caret(_EDITOR_CARET_COLORS[self._theme])
             chrome = _EditorChrome(
-                host, self._theme, state, focused=focused, can_commit=self._can_commit,
+                host, self._theme, state, focused=focused,
                 advice_open=advice_open, manuscripts=manuscripts, navigation=self._navigation,
                 workspace=self._workspace, session=self._session,
                 observe_edit=observe_edit, editing_source=editing_source,
@@ -657,7 +596,7 @@ class WritingEditorView:
 
     def actions(
         self, menu: EditorAction, *, focused: bool, can_review: bool, has_advice: bool,
-        can_manage_files: bool = False,
+        advice_open: bool = False, can_manage_files: bool = False,
     ) -> EditorAction | None:
         match menu:
             case EditorAction.ACTIONS:
@@ -665,7 +604,7 @@ class WritingEditorView:
                 actions = (EditorAction.NEW,)
                 if can_manage_files:
                     actions += (EditorAction.RENAME, EditorAction.DELETE)
-                actions += (EditorAction.COMMIT, EditorAction.EXIT)
+                actions += (EditorAction.COMMIT, EditorAction.PAUSE, EditorAction.EXIT)
             case EditorAction.ADVICE_TOOLS:
                 title = "Editor · Advice"
                 actions = (
@@ -675,14 +614,14 @@ class WritingEditorView:
             case _:
                 title = "Editor · Tools"
                 actions = (
-                    EditorAction.DOCUMENT, EditorAction.SOURCE, EditorAction.PREVIEW, EditorAction.FOCUS,
-                    EditorAction.EDIT, EditorAction.ACTIONS, EditorAction.ADVICE, EditorAction.HELP,
-                    EditorAction.SETTINGS, EditorAction.WORKSPACE, EditorAction.SESSIONS, EditorAction.PAUSE,
+                    EditorAction.SOURCE, EditorAction.PREVIEW, EditorAction.FOCUS, EditorAction.EDIT,
+                    EditorAction.ADVICE_TOOLS, EditorAction.HELP, EditorAction.SETTINGS,
+                    EditorAction.WORKSPACE, EditorAction.SESSIONS,
                 )
         options = [
             (action, (
-                "Hide advice" if menu is EditorAction.ADVICE_TOOLS and action is EditorAction.ADVICE
-                else _action_label(action, focused, can_review)
+                ("Hide advice" if advice_open and not focused else "Show advice")
+                if action is EditorAction.ADVICE else _action_label(action, focused, can_review)
             ), action is not EditorAction.REVIEW or can_review)
             for action in actions
             if (action not in _NAVIGATION_ACTIONS or self._navigation)
@@ -738,24 +677,35 @@ def _read_actions(
         buttons = []
         for number in range(start, stop):
             action, label, active = options[number]
-            key = _SHORTCUTS.get(action)
-            badge = f" {bindings.label(key)}" if active else ""
-            prefix = "> [" if number == focus else "  ["
-            label = _clip(label, width - _cells(badge) - 6)
-            face = f"{prefix} {label}{badge} ]"
+            key = _MENU_SHORTCUTS.get(action)
+            badge = bindings.label(key) if active else None
+            prefix = "> " if number == focus else "  "
+            label = _clip(label, width - _cells(prefix + ActionShortcuts.caption("", badge)))
+            face = prefix + ActionShortcuts.caption(label, badge)
             length = _cells(face)
             buttons.append(face if length <= width else "")
             if active and length <= width and height >= 5:
                 hits[len(buttons) + 2] = [(3, length + 1, str(number))]
                 bindings.bind(str(number), key)
-        back = "> [ Back Esc ]" if focus == back_index else "  [ Back Esc ]"
+        back = ("> " if focus == back_index else "  ") + ActionShortcuts.caption("Back", "Esc")
         if _cells(back) <= width and height >= 5:
-            hits[len(buttons) + 3] = [(3, _cells(back) + 1, str(back_index))]
-            bindings.bind(str(back_index), "Esc")
-        frame = [
-            _clip(title, width), "", *buttons, _clip(back, width),
-            _clip("Tab/Arrows Focus · Enter Activate", width),
-        ]
+            hits[len(buttons) + 3] = [(3, _cells(back) + 1, "back")]
+            bindings.bind("back", "Esc")
+        previous_choice = max((index for index in offsets if index < start), default=None)
+        next_choice = next((index for index in offsets if stop <= index < back_index), None)
+        pages = []
+        if previous_choice is not None:
+            pages.append(("prev", ActionShortcuts.caption("Prev", "PgUp")))
+        if next_choice is not None:
+            pages.append(("next", ActionShortcuts.caption("Next", "PgDn")))
+        page_rows, page_hits = _buttons(pages, width)
+        footer = _clip("Tab/Arrows Focus · Enter Activate", width)
+        if page_rows and height >= 5:
+            footer = page_rows[0]
+            hits[len(buttons) + 4] = page_hits[1]
+            for _, _, identity in page_hits[1]:
+                bindings.bind(identity, "PgUp" if identity == "prev" else "PgDn")
+        frame = [_clip(title, width), "", *buttons, _clip(back, width), footer]
         current = size, focus
         if current != previous:
             pressed = None
@@ -767,12 +717,10 @@ def _read_actions(
             if event in _STOP:
                 return None
             continue
-        bound = bindings.resolve(event)
-        target = None
-        if bound is not None:
+        target = bindings.resolve(event)
+        if target is not None:
             pressed = None
-            target = int(bound)
-        elif event in _STOP and event != "key\tctrl_q":
+        elif event in _STOP:
             return None
         elif event is not None and event.startswith("pointer\t"):
             pointer = _pointer(event, hits)
@@ -780,22 +728,23 @@ def _read_actions(
                 pressed = pointer[1]
                 continue
             if pointer is not None and pointer[1] == pressed:
-                target = int(pointer[1])
+                target = pointer[1]
             pressed = None
         elif event in _FOCUS_STEPS:
             step = _FOCUS_STEPS[event]
             focus = offsets[(offsets.index(focus) + step) % len(offsets)]
-        elif event == "key\tenter" and any(str(focus) == value for row in hits.values() for _, _, value in row):
-            target = focus
-        elif event in {"key\tctrl_s", "key\tctrl_q"}:
-            action = _COMMAND_KEYS[event]
-            target = next((number for number, (item, _, active) in enumerate(options)
-                           if item is action and active and start <= number < stop
-                           and any(str(number) == value for row in hits.values() for _, _, value in row)), None)
-            if target is None and event == "key\tctrl_q":
-                return None
-        if target is not None:
-            return None if target == back_index else options[target][0]
+        elif event == "key\tenter":
+            active = "back" if focus == back_index else str(focus)
+            if any(active == value for row in hits.values() for _, _, value in row):
+                target = active
+        if target == "back":
+            return None
+        if target == "prev" and previous_choice is not None:
+            focus = previous_choice
+        elif target == "next" and next_choice is not None:
+            focus = next_choice
+        elif target is not None:
+            return options[int(target)][0]
 
 
 def _wrap(text: str, width: int) -> list[str]:
@@ -839,17 +788,23 @@ def _read_page(
         # Reserve rows for the title, page status, and up to two rows of buttons.
         page_size = max(1, height - 4)
         rest = first + page_size < len(rows)
-        approval_visible = confirm is not None and height >= 5 and width >= _cells(confirm) + 8 and not rest
         bindings = ActionShortcuts[str]()
-        options = [("back", "Cancel Esc" if confirm else "Back Esc")]
+        approve_key = bindings.label()
+        approval_visible = (
+            confirm is not None and height >= 5 and not rest
+            and width >= 2 + _cells(ActionShortcuts.caption(confirm, approve_key))
+        )
+        back = ActionShortcuts.caption("Cancel" if confirm else "Back", "Esc")
+        if approval_visible and not selected_ignore:
+            back = "> " + back
+        options = [("back", back)]
         if first:
-            options.append(("previous", "Prev PgUp"))
+            options.append(("previous", ActionShortcuts.caption("Prev", "PgUp")))
         if rest:
-            options.append(("next", "Next PgDn"))
+            options.append(("next", ActionShortcuts.caption("Next", "PgDn")))
         if approval_visible:
-            if not selected_ignore:
-                options[0] = ("back", "> Cancel Esc")
-            options.append(("approve", f"{'> ' if selected_ignore else ''}{confirm} {bindings.label()}"))
+            face = ActionShortcuts.caption(confirm, approve_key)
+            options.append(("approve", ("> " if selected_ignore else "") + face))
         buttons, button_hits = _buttons(options, width)
         header = _wrap(title, width)[0]
         count = f"Page {first // page_size + 1}/{(len(rows) + page_size - 1) // page_size}"

@@ -46,7 +46,7 @@ from .writing_commands import (
     WritingWarning,
 )
 
-from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
+from .writing_editor_view import EditorAction, WritingEditorView
 
 if TYPE_CHECKING:
     from asyncio import Runner
@@ -368,9 +368,7 @@ class WritingEditor:
             if action is None:
                 return
             self._remember_draft()
-            if isinstance(action, DocumentSelection):
-                self._choose_document(view, mode=action.mode, path=action.path)
-            elif self._activate(view, action, commit, navigate):
+            if self._activate(view, action, commit, navigate):
                 return
 
     def _activate(
@@ -389,6 +387,7 @@ class WritingEditor:
                 selected = view.actions(
                     action, focused=self._focused, can_review=self._state.revision is not None,
                     has_advice=self._state.advice is not None,
+                    advice_open=self._advice_open,
                 )
                 if selected is None:
                     return False
@@ -574,15 +573,13 @@ class WritingEditor:
             return
         self._deliver(view, reply, receive)
 
-    def _choose_document(
-        self, view: WritingEditorView, *, mode: str | None = None, path: str | None = None,
-    ) -> None:
-        if mode is None:
-            mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
-                               selected=self._state.document.mode)
+    def _choose_document(self, view: WritingEditorView) -> None:
+        mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
+                           selected=self._state.document.mode)
         if mode is None:
             return
-        if mode == AuthoringTarget.MANUSCRIPT.value and path is None:
+        path = None
+        if mode == AuthoringTarget.MANUSCRIPT.value:
             event = self._api.ChangeMode(mode)
             options = self.handle(event)
             if not options.document_options:

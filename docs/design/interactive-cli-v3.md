@@ -26,11 +26,15 @@ carry meaning when decoration or mouse reporting is unavailable.
 
 ## Button shortcuts
 
-Each enabled button in the active screen or dialog shows one shortcut key. Click
-its button, press the shown key, or focus the button and press Enter. Numbers and
-letters enter text in an editable field. Move focus to the controls to use those
-keys as shortcuts. In the terminal manuscript editor, Shift+Tab moves focus to the
-controls. Existing direct function keys remain available while writing.
+Buttons show the active shortcut beside the label. WebKit uses a bordered keycap.
+Terminal controls use separate delimiters, such as `[Save] <Ctrl+S>`. The label and
+keycap share one click target. Enter also activates a focused button.
+
+In the manuscript editor, Ctrl+G opens Documents, Ctrl+R opens Tools, Ctrl+X opens
+the File menu, and Ctrl+S saves. Ctrl+Q runs the editor's close action, including
+its unsaved-draft decision. These shortcuts work with the cursor in the draft.
+Existing function-key equivalents remain available. Numbers, letters, and Hangul go
+to the active input while writing. Open a menu to use its displayed choice keys.
 
 ## Terminal controls
 
