@@ -1,14 +1,14 @@
 # Story v3 Interactive CLI design system
 
-The [Workflow demonstration](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
-defines the active Story v3 design. The [Interactive CLI board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=134-135)
-and the [Workflow board](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
-use the same editable screen components from the [design system](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
+The [WebKit page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
+contains the graphical screen states and the [one-key click demo](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831).
+It uses the editable screen masters from [Design System](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
 The [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
 maps the same actions to iTerm2 and macOS Terminal cells. It includes
 [100×30 Light/Dark](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14196)
 and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597).
-The [CLI reference](../reference/cli.md) lists shipped actions.
+The [CLI reference](../reference/cli.md) lists shipped actions. The [Figma workflow](figma-workflow.md#file-names-and-approved-revisions)
+defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
 tracks the move from typed commands to visible controls across the application.
 
@@ -17,7 +17,7 @@ tracks the move from typed commands to visible controls across the application.
 **Light** uses Cool Blue surfaces, navy text and a blue action color.
 **Dark** uses charcoal surfaces and cyan actions. Both themes distinguish saved
 state, warning and destructive decisions through a label and a color role. The
-[theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=129-2665)
+[theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30847)
 show the reference palettes. The CLI uses supported terminal colors for those roles.
 
 Appearance belongs to Story's local preferences. The application uses host colors
