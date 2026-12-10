@@ -40,6 +40,14 @@ can restrict the review to an inclusive line range. **Review saved changes**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
 
+Open **Tools**, **Advice**, then **Conversations** to start or reopen a
+specialist conversation in the current writing session. You can read saved
+history with Codex offline. A follow-up uses the conversation's specialist
+and your current references. Re-review shows the earlier revision and the
+current saved revision before sending the request. **Retry** lets you review
+an interrupted request and submit it again.
+
+
 **Settings** changes the theme and advice preferences and checks Codex sign-in.
 Light and Dark share the terminal preference file. Use `story --terminal` to
 open the terminal interface, including the v2 archive.

@@ -2083,6 +2083,15 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x18", "Manuscript actions")
         click("Review saved changes]", "No saved changes.")
         select(b"\x1b", editor_ready)
+
+        click("[Tools]", "Editor · Tools")
+        click("[Advice]", "Editor · Advice")
+        click("[Conversations]", "Advice / Conversations")
+        select(b"\r", "Conversation title")
+        select(b"Pacing\r", "Specialist")
+        self.assertIn("Pacing", select(b"\r", "No turns yet."))
+        select(b"\x1b", "Editor · Advice")
+        select(b"\x1b", editor_ready)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
         selected = "core_documents/global_outline.md"
         document = worktree / selected
@@ -2172,10 +2181,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
         self.assertIn("> [Cancel] <Esc>", quit_dialog)
         self.assertNotIn("[Previous] <PgUp>", quit_dialog)
-        select(b"\r", attached)
-        click("[Quit Story]", "Save any drafts")
-        select(b"\x1b", attached)
-        click("[Quit Story]", "Save any drafts")
+        for cancel in (b"\r", b"\x1b"):
+            select(cancel, attached)
+            click("[Quit Story]", "Save any drafts")
         click("[Quit Story]", hold=0.65)
         self._assert_v3_pty_restored(process)
         caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"

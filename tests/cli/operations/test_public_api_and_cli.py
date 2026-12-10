@@ -3289,14 +3289,24 @@ class CliTests(unittest.TestCase):
             self.assertEqual((saved["id"], saved["ok"], saved["result"]["status"]), ("long-save", True, "completed"))
             reopened = request("editor-open", mode=path, path=None)
             exact_document = {"mode": path, "path": path, "text": content, "sha256": saved_sha}
-            self.assertEqual(saved["result"]["document"], exact_document)
-            self.assertEqual(reopened["document"], exact_document)
+            self.assertEqual((saved["result"]["document"], reopened["document"]), (exact_document,) * 2)
+            self.assertEqual(request("editor-conversations"), {"conversations": []})
+            conversation = request("editor-conversation-new", agent_id=PLOT_ARCHITECT, title="Pacing")["conversation"]
+            self.assertEqual((conversation["agent_id"], conversation["title"]), (PLOT_ARCHITECT, "Pacing"))
+            self.assertEqual(request("editor-conversations"), {"conversations": [conversation]})
+            self.assertEqual(request("editor-conversation-read", conversation_id=conversation["id"]),
+                             {"conversation": conversation, "turns": [], "pending": None})
+            self.assertEqual(request("editor-conversation-revision", path=path), {"sha256": saved_sha, "lines": 1800})
 
             stale = request("editor-save", path=path, expected_sha256=old_sha, buffer="stale replacement")
             self.assertEqual((stale["status"], stale["document"]), ("stale", exact_document), stale)
-            review = request("editor-review", agent_id=PLOT_ARCHITECT, path=path,
-                             expected_sha256=old_sha, sources=[], line_range={"start": 1, "end": 2})
-            self.assertEqual((review["status"], review["advice"], review["document"]), ("stale", None, None), review)
+            for action, context in (
+                ("editor-review", {}),
+                ("editor-conversation-review", {"conversation_id": conversation["id"], "prior_review_id": "a" * 32}),
+            ):
+                review = request(action, agent_id=PLOT_ARCHITECT, path=path, expected_sha256=old_sha,
+                                 sources=[], line_range={"start": 1, "end": 2}, **context)
+                self.assertEqual((review["status"], review["advice"], review["document"]), ("stale", None, None), review)
             with mock.patch.object(desktop, "_REQUEST_LIMIT", 512):
                 oversized = frame("oversize", "editor-save", path=path, expected_sha256=saved_sha,
                                   buffer="x" * (desktop._DRAIN_CHUNK + 1024))
@@ -3436,25 +3446,23 @@ class CliTests(unittest.TestCase):
             self.assertNotIn(prohibited, raw_debug_log)
 
         launch_dir = Path(temporary.name).resolve()
+
+        def successful_entry(*arguments, module=False):
+            result = _writing_entry(launch_dir, *arguments, module=module)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
         current = launch_dir / "new v3"
-        init = _writing_entry(launch_dir, "init", str(current), module=True)
-        self.assertEqual(init.returncode, 0, init.stderr)
-        self.assertEqual(json.loads(init.stdout), {"schema_version": 3, "workspace": str(current)})
+        self.assertEqual(successful_entry("init", str(current), module=True),
+                         {"schema_version": 3, "workspace": str(current)})
         before_current = workspace_snapshot(current)
-        check = _writing_entry(launch_dir, "inspect", "--workspace", str(current))
-        self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual(
-            json.loads(check.stdout),
-            {"schema_version": 3, "workspace": str(current), "read_only": False},
-        )
+        self.assertEqual(successful_entry("inspect", "--workspace", str(current)),
+                         {"schema_version": 3, "workspace": str(current), "read_only": False})
         self.assertEqual(workspace_snapshot(current), before_current)
         active = ("--workspace", str(current))
-        created = _writing_entry(launch_dir, "session", "create", "proof", *active)
-        self.assertEqual((created.returncode, json.loads(created.stdout)), (0, {"session": "proof", "state": "ready"}))
-        listed = _writing_entry(launch_dir, "session", "list", *active)
-        self.assertEqual(json.loads(listed.stdout)["sessions"], [{"id": "proof", "state": "ready"}])
-        recovery = _writing_entry(launch_dir, "session", "commit-status", "proof", *active)
-        self.assertEqual(json.loads(recovery.stdout)["state"], "no_pending_commit")
+        self.assertEqual(successful_entry("session", "create", "proof", *active), {"session": "proof", "state": "ready"})
+        self.assertEqual(successful_entry("session", "list", *active)["sessions"], [{"id": "proof", "state": "ready"}])
+        self.assertEqual(successful_entry("session", "commit-status", "proof", *active)["state"], "no_pending_commit")
         self._assert_graphical_editor_bridge(current)
 
         payload = representative_archive()
@@ -3466,15 +3474,9 @@ class CliTests(unittest.TestCase):
         rejected = _writing_entry(launch_dir, "init", str(workspace.root))
         self.assertEqual((rejected.returncode, rejected.stdout), (2, ""), rejected.stderr)
         self.assertIn("schema v3", rejected.stderr)
-        check = _writing_entry(launch_dir, "inspect", *v2, module=True)
-        self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual(
-            json.loads(check.stdout),
-            {"schema_version": 2, "workspace": str(workspace.root), "read_only": True},
-        )
-        listing = _writing_entry(launch_dir, "archive", "list", *v2)
-        self.assertEqual(listing.returncode, 0, listing.stderr)
-        archive = json.loads(listing.stdout)
+        self.assertEqual(successful_entry("inspect", *v2, module=True),
+                         {"schema_version": 2, "workspace": str(workspace.root), "read_only": True})
+        archive = successful_entry("archive", "list", *v2)
         self.assertEqual((archive["schema_version"], archive["read_only"]), (2, True))
         first = payload.sessions[0].conversations[0]
         self.assertEqual(
@@ -3482,26 +3484,20 @@ class CliTests(unittest.TestCase):
             {"id": first.conversation_id, "subject": first.subject, "status": first.status.value,
              "event_count": len(first.events)},
         )
-        history = _writing_entry(
-            launch_dir, "archive", "read", first.session_id, first.conversation_id, *v2
-        )
-        self.assertEqual(history.returncode, 0, history.stderr)
+        history = successful_entry("archive", "read", first.session_id, first.conversation_id, *v2)
         records = project_collaboration_readable_history(first.events)
         self.assertEqual(
-            [(item["event_id"], item["kind"], item["batch_digest"]) for item in json.loads(history.stdout)["events"]],
+            [(item["event_id"], item["kind"], item["batch_digest"]) for item in history["events"]],
             [(record.event_id, record.kind.value, record.batch_digest) for record in records],
         )
         text = next(field.text for record in records for field in record.fields if field.text.strip())
-        search = _writing_entry(launch_dir, "archive", "search", text, *v2)
-        self.assertEqual(search.returncode, 0, search.stderr)
-        self.assertTrue(json.loads(search.stdout)["matches"])
+        self.assertTrue(successful_entry("archive", "search", text, *v2)["matches"])
         destination = launch_dir / "legacy export.json"
-        export = _writing_entry(launch_dir, "archive", "export", str(destination), *v2)
-        self.assertEqual(export.returncode, 0, export.stderr)
+        export = successful_entry("archive", "export", str(destination), *v2)
         encoded = serialize_conversation_archive(payload)
         self.assertEqual(destination.read_bytes(), encoded)
         self.assertEqual(
-            json.loads(export.stdout),
+            export,
             {"path": str(destination), "sha256": sha256(encoded).hexdigest(), "bytes": len(encoded)},
         )
         repeat = _writing_entry(launch_dir, "archive", "export", str(destination), *v2)

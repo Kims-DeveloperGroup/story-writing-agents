@@ -191,6 +191,54 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 .advice-provider div { display: grid; gap: 3px; }
 .advice-provider small { color: var(--muted); font-size: 12px; }
 .advice-provider strong { font-weight: 600; }
+.conversation-panel { display: none; }
+.advice-rail[data-conversations="open"] {
+  background: var(--side);
+  padding-block: 22px 16px;
+}
+.advice-rail[data-conversations="open"] > :not(.advice-heading, .conversation-panel) { display: none; }
+.advice-rail[data-conversations="open"] .advice-heading { margin-bottom: 15px; }
+.advice-rail[data-conversations="open"] .conversation-panel { display: flex; }
+.conversation-panel { flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+.conversation-panel > :not(.conversation-timeline) { flex-shrink: 0; }
+.conversation-panel > button { text-align: left; }
+.conversation-specialist { padding-block: 5px 12px; border-bottom: 1px solid var(--line); }
+.conversation-timeline {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100px;
+  overflow: auto;
+  margin-block: 5px 13px;
+}
+.conversation-timeline > * { flex-shrink: 0; }
+.conversation-card, .conversation-pending { padding: 10px 11px; text-align: left; overflow-wrap: anywhere; }
+.conversation-card {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  width: 100%;
+  white-space: normal;
+  font-weight: 400;
+}
+.conversation-card small { color: var(--muted); }
+.conversation-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: pre-wrap;
+  line-height: 22px;
+}
+.conversation-pending { background: var(--warning-soft); color: var(--ink); border-radius: 8px; }
+.conversation-pending p { margin-top: 5px; }
+.conversation-pending button { margin-top: 4px; }
+.conversation-panel .editor-field textarea { min-height: 44px; resize: vertical; }
+.conversation-actions { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 8px; }
+.conversation-actions button { white-space: normal; }
+.conversation-question { white-space: pre-wrap; overflow-wrap: anywhere; }
+#editor-dialog[data-view="conversation-review"] { --dialog-width: 618px; }
 #editor-footer { padding-right: 21px; }
 #editor-summary { width: min(284px, 45%); }
 #editor-dialog {

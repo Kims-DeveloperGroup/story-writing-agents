@@ -494,7 +494,8 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
     hasDrafts: () => unsavedDrafts().length > 0,
-    openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, captureFocus, report
+    openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, captureFocus, report,
+    revealAdvice: () => setAdvice(true)
   });
 
   function changeBuffer() {
@@ -927,6 +928,7 @@ function createStoryEditor({ request, button, report, signIn, pauseSession, show
       ["Ask", () => flows.ask()],
       ["Review saved", flows.review, null, !active?.sha256],
       ["Choose references", () => flows.references()],
+      ["Conversations", changeFromMenu(flows.conversations)],
       ["Advice history", flows.adviceHistory, null, !flows.hasAdvice()],
       ["Sign-in status", changeFromMenu(signIn)]
     ]);
