@@ -21,15 +21,15 @@ for the relationship between the two interfaces.
 
 | Contract or design | Active Figma reference |
 | --- | --- |
-| Graphical screens and interaction | [WebKit screens](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128) and [one-key click demo](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=348-29831) |
-| [Native terminal CLI](../reference/cli.md), cell layouts and keyboard interaction | [Terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183) |
+| Graphical screens and interaction | [WebKit screens](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128) and [WebKit Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=389-18527) |
+| [Native terminal CLI](../reference/cli.md), cell layouts and keyboard interaction | [Terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183) and [Terminal Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137) |
 | Shared screen masters, controls, and appearance | [Design System](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129), [theme examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30847), and [WebKit shortcut examples](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=260-16331) |
 | Appearance settings | [Light Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=96-2400) and [Dark Settings](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=142-2665) |
 | Command replacements | [Command map](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=107-2723) |
 
 WebKit uses the [editable screen masters](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=205-284)
-from Design System with the click demo on the same page. Terminal maps the same
-controls and decisions to host fonts, supported ANSI colors, and cell layouts.
+from Design System. Terminal maps the same controls and decisions to host fonts,
+supported ANSI colors, and cell layouts.
 Check the terminal projection at 100×30 and compact navigation at 38×12, including
 host colors and keyboard navigation. The [CLI reference](../reference/cli.md) lists
 implemented behavior. Figma can also carry approved states for upcoming runtime work.
