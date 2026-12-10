@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 504)
-        self.assertEqual(len(edges), 3192)
+        self.assertEqual(len(modules), 505)
+        self.assertEqual(len(edges), 3196)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -3785,10 +3785,11 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             )
             desktop_prefix = "story_writing_agents/desktop_assets/"
             group_package_paths = (
-                *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js", "editor.css", "editor.js", "editor-flows.js",
+                *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js", "editor.css", "editor.js", "editor-flows.js", "advice.js",
                    "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
                 *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono", "literata")
                   for suffix in (".ttf", "-OFL.txt")),
+            "story_writing_agents/writing_editor_advice_view.py",
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",
             "story_writing_agents/provider_schema_patterns.py",

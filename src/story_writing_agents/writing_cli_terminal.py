@@ -7,7 +7,7 @@ from asyncio import Runner
 from collections.abc import Awaitable, Mapping
 from pathlib import Path
 from time import sleep
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from .errors import StoryWritingAgentsError, WorkspaceFormatError
 from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX, GitSessionResourceState
@@ -54,10 +54,13 @@ from .writing_lobby_view import (
 )
 from .writing_session import WritingSession
 
+if TYPE_CHECKING:
+    from .writing_editor_view import WritingEditorView
+
 _EDITOR_HELP = (
     "F2 Documents · F3 Specialist · F4 Ask",
     "F5 Review saved · F6 References · F7 Advice",
-    "F9 Save · F10 File menu",
+    "Ctrl+O More advice · F9 Save · F10 File menu",
     "Tab or arrow keys select an action. Enter or click activates it.",
 )
 
@@ -450,13 +453,24 @@ class _WritingMenu:
         )
         self.ui.choose(title, choices, theme=self._theme)
 
-    def _show_auth(self) -> bool:
+    def _show_auth(self, view: WritingEditorView | None = None) -> bool:
         auth = DesktopCodexAuth()
         sibling = self.root.with_name(f"{self.root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}")
         auth.bind(self.root, excluded=(sibling,))
 
+        def choose(title: str, choices: tuple[Choice, ...], *, selected: str) -> str | None:
+            if view is None:
+                return self.ui.choose(title, choices, theme=self._theme, selected_id=selected)
+            return view.choose(
+                title, ((item.identity, item.label) for item in choices if item.enabled),
+                selected=selected, note="\n".join(item.label for item in choices if not item.enabled),
+                shortcuts={"refresh": "F8", "login": "F9"},
+            )
+
         def status(action: str, token: object = None) -> dict[str, object]:
             result = auth.dispatch(action, token)
+            if view is not None and result["status"] == "checking":
+                view.progress("Codex sign-in status", "Checking status…")
             while result["status"] == "checking":
                 sleep(.05)
                 result = auth.dispatch("auth")
@@ -468,18 +482,22 @@ class _WritingMenu:
             while True:
                 match result["status"]:
                     case "authenticated":
-                        return self.ui.choose(
-                            "Codex connected",
-                            (Choice("ready", "Signed in · Codex is available for advice", enabled=False),
-                             Choice("settings", "Settings"), Choice("back", "Back to writing")),
-                            theme=self._theme, selected_id="back",
-                        ) == "settings"
+                        options = (Choice("ready", "Signed in · Codex is available for advice", enabled=False),)
+                        if view is None:
+                            options += (Choice("settings", "Settings"), Choice("back", "Back to writing"))
+                        else:
+                            options += (Choice("refresh", "Refresh"),)
+                        action = choose("Codex connected", options, selected="back")
+                        if action == "refresh":
+                            result = status("auth-refresh")
+                            continue
+                        return action == "settings"
                     case "signing_in":
-                        action = self.ui.choose(
+                        action = choose(
                             "Continue in Codex",
                             (Choice("wait", "Return to Story and refresh after sign-in.", enabled=False),
                              Choice("cancel", "Cancel"), Choice("refresh", "Refresh status")),
-                            theme=self._theme, selected_id="cancel",
+                            selected="cancel",
                         )
                         if action != "refresh":
                             try:
@@ -491,11 +509,11 @@ class _WritingMenu:
                         continue
                 missing = result["status"] == "unavailable"
                 if missing and not show_unavailable:
-                    action = self.ui.choose(
+                    action = choose(
                         "Codex is unavailable",
                         (Choice("details", "Install Codex CLI to use Ask or Review", enabled=False),
                          Choice("back", "Back"), Choice("close", "Continue writing")),
-                        theme=self._theme, selected_id="back",
+                        selected="back",
                     )
                     if action != "back":
                         return False
@@ -505,10 +523,10 @@ class _WritingMenu:
                 choices = (Choice("status", label, enabled=False),)
                 if signed_out:
                     choices += (Choice("login", "Sign in to Codex"),)
-                action = self.ui.choose(
+                action = choose(
                     "Codex sign-in status",
                     (*choices, Choice("refresh", "Refresh status"), Choice("close", "Close")),
-                    theme=self._theme, selected_id="close",
+                    selected="close",
                 )
                 if action not in ("refresh", "login"):
                     return False
@@ -570,10 +588,10 @@ class _WritingMenu:
                 return self._show_help(sessions, selection.first)
             case "new":
                 if selection.session_id is not None:
-                    return self._open_document(self._attach(selection.session_id, create=True))
+                    return self._edit_document(self._attach(selection.session_id, create=True))
             case "open":
                 if selection.session_id is not None:
-                    return self._open_document(self._attach(selection.session_id))
+                    return self._edit_document(self._attach(selection.session_id))
         return False
 
     def _run_lobby(self) -> bool | Path:
@@ -626,7 +644,9 @@ class _WritingMenu:
                 return False
         return self._edit_document(session, OpenDocument(mode, path))
 
-    def _edit_document(self, session: WritingSession, document: OpenDocument) -> bool | Path:
+    def _edit_document(
+        self, session: WritingSession, document: OpenDocument = OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
+    ) -> bool | Path:
         transition: tuple[str, bool | Path | str] | None = None
 
         def navigate(action: str) -> bool | MenuTheme:
@@ -661,15 +681,21 @@ class _WritingMenu:
                     return True
             return self._theme
 
-        session.editor(self.ui.terminal, document, theme=self._theme, navigate=navigate)
-        match transition:
-            case ("workspace", bool() | Path() as destination):
-                return destination
-            case ("session", str(name)):
-                self._attach(name)
-            case ("pause", _):
-                self._replace_session(None)
-        return False
+        while True:
+            session.editor(
+                self.ui.terminal, document, theme=self._theme, navigate=navigate, advice_auth=self._show_auth,
+            )
+            match transition:
+                case ("session", str(name)):
+                    session = self._attach(name)
+                    document = OpenDocument(AuthoringTarget.GLOBAL_OUTLINE)
+                    transition = None
+                case ("workspace", bool() | Path() as destination):
+                    return destination
+                case _:
+                    if transition is not None and transition[0] == "pause":
+                        self._replace_session(None)
+                    return False
 
     def _choose_commit_status_session(self, *, lobby: bool = False) -> None:
         sessions = WritingSession.list(self.root).sessions
@@ -775,7 +801,7 @@ class _WritingMenu:
     def run(self, selected: str | None) -> int | Path:
         try:
             if selected is not None:
-                entered = self._open_document(self._attach(selected))
+                entered = self._edit_document(self._attach(selected))
                 if isinstance(entered, Path):
                     return entered
                 if entered:

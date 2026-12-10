@@ -9,7 +9,6 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
   let pending = false;
   let revision = 0;
   let escape = close;
-  let openingSession = false;
   let recentWorkspace;
   let recentSession;
 
@@ -255,7 +254,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     const inventory = sessionChoices(state);
     const entries = inventory.map(item => [
       item.name + " · " + (item.ready ? "Ready" : "Needs attention"),
-      () => openSession(item, inventory.find(choice => choice.ready)?.name !== item.name),
+      () => openSession(item),
       item.name === (state.session || (recentWorkspace === state.workspace.path && recentSession))
     ]);
     show({
@@ -270,20 +269,16 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     });
   }
 
-  async function openSession(item, earlier = false) {
+  async function openSession(item) {
     if (!item.ready) return unavailable(item);
     const state = getState();
     if (item.name === state.session) return close();
     return navigate(async () => {
-      openingSession = earlier;
       try {
         await request("open-session", { name: item.name });
-        if (earlier) sessionReady(item.name, true);
-        else close();
+        close();
       } catch (problem) {
         unavailable(item, problem.message);
-      } finally {
-        openingSession = false;
       }
     });
   }
@@ -302,13 +297,8 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
         throw new Error("Enter a session name.");
       }
       return navigate(async () => {
-        openingSession = true;
-        try {
-          await request("create-session", { name });
-          sessionReady(name, false);
-        } finally {
-          openingSession = false;
-        }
+        await request("create-session", { name });
+        close();
       });
     };
     input.addEventListener("keydown", event => {
@@ -319,22 +309,6 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       description: "Add a local session to the selected v3 workspace.",
       content: [label, input, node("p", "This creates a session branch and isolated worktree.")],
       controls: [["Cancel", sessions, "", 84], ["Create and open", create, "primary", 177]], cancel: sessions
-    });
-  }
-
-  function sessionReady(name, earlier) {
-    const choices = coreDocuments.map(([label, path]) => [label, () => {
-      close();
-      return editor.openCore(path);
-    }]);
-    choices.push(["New manuscript", () => {
-      close();
-      return editor.newDocument();
-    }]);
-    show({
-      view: "ready", title: earlier ? "Earlier writing session" : "Writing session ready",
-      description: name + " · Choose a document mode to " + (earlier ? "continue." : "begin."),
-      content: [rows(choices)], controls: [["Back to lobby", () => pause(), "", 99]]
     });
   }
 
@@ -397,7 +371,6 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
         recentWorkspace = state.workspace.path;
         recentSession = state.session;
       }
-    },
-    showDocumentPicker: () => !openingSession
+    }
   };
 }

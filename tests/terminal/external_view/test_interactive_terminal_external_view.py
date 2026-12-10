@@ -460,11 +460,11 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})
 
         for editor_keys, pointer_events, expected in (
-            (False, False, ("unknown_escape", "unknown_escape", *("unknown",) * 6)),
-            (True, False, ("f2", "f2", "tab", *("unknown",) * 3, "ctrl_s", "ctrl_q")),
-            (True, True, ("f2", "f2", "tab", "ctrl_g", "ctrl_r", "ctrl_x", "ctrl_s", "ctrl_q")),
+            (False, False, ("unknown_escape", "unknown_escape", *("unknown",) * 7)),
+            (True, False, ("f2", "f2", "tab", *("unknown",) * 4, "ctrl_s", "ctrl_q")),
+            (True, True, ("f2", "f2", "tab", "ctrl_g", "ctrl_o", "ctrl_r", "ctrl_x", "ctrl_s", "ctrl_q")),
         ):
-            driver, _input, output, fallback, _termios = _raw_driver("\x1bOQ\x1b[12~\t\x07\x12\x18\x13\x11q")
+            driver, _input, output, fallback, _termios = _raw_driver("\x1bOQ\x1b[12~\t\x07\x0f\x12\x18\x13\x11q")
             joined = "👩\u200d💻"
             events = []
 

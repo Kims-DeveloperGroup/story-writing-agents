@@ -246,7 +246,7 @@ class _TerminalSignalState:
 
 
 _EDITOR_VIEW_CONTROLS = {"\t": "tab", "\x11": "ctrl_q", "\x13": "ctrl_s"}
-_STORY_EDITOR_CONTROLS = {"\x07": "ctrl_g", "\x12": "ctrl_r", "\x18": "ctrl_x"}
+_STORY_EDITOR_CONTROLS = {"\x07": "ctrl_g", "\x0f": "ctrl_o", "\x12": "ctrl_r", "\x18": "ctrl_x"}
 _POINTER_VIEW_SHORTCUTS = {
     "\x1bOP": "f1", "\x1b[11~": "f1",
     "\x1bOQ": "f2", "\x1b[12~": "f2",
@@ -4301,6 +4301,9 @@ class RawTerminalDriver:
             # Preserve both the driver baseline and exact restoration snapshot.
             editor_attributes = list(configuration.editor_attributes)
             editor_attributes[0] &= ~getattr(configuration.termios_module, "IXON", 0)
+            if pointer_events:
+                # Preserve Ctrl+O for Story instead of the tty's discard-output toggle.
+                editor_attributes[3] &= ~getattr(configuration.termios_module, "IEXTEN", 0)
             configuration = replace(configuration, editor_attributes=editor_attributes)
         active_failure: BaseException | None = None
         screen_failure: BaseException | None = None

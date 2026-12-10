@@ -11,7 +11,7 @@ let modalBusy = false;
 let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
-  request, button, report: notice, signIn: () => shared.signIn(), pauseSession: () => workspaceFlows.pause(),
+  request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
   showSettings, showWorkspace: () => workspaceFlows.menu()
 });
 const workspaceFlows = createWorkspaceFlows({
@@ -105,7 +105,7 @@ function render(state) {
   document.documentElement.dataset.theme = state.theme;
   byId("workspace-name").textContent = state.workspace.name;
   byId("workspace-path").textContent = state.workspace.path;
-  const editing = writingEditor.update(state, workspaceFlows.showDocumentPicker());
+  const editing = writingEditor.update(state);
   const archived = !closedView && state.workspace.kind === "archive";
   const initialized = state.workspace.kind === "writing";
   document.body.classList.toggle("workspace-is-closed", closedView);

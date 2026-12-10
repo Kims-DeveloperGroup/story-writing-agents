@@ -42,6 +42,14 @@ Both renderers put the specialist selector, Ask, Review saved, and Choose
 references in the Advice area. F7 is shown next to both Hide advice and
 Show advice in their respective states.
 
+Opening a writing session focuses the existing [Global outline editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=92-307).
+The [WebKit Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=452-15681)
+and the [native Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=452-16330)
+keep the manuscript visible as writers select references, send questions and review saved passages.
+Ctrl+O opens More. F9 activates the primary form action and Esc returns one level.
+In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=453-16303),
+Advice shares the terminal with the document title and a line of manuscript text.
+
 ## Terminal controls
 
 | Control | Interaction |

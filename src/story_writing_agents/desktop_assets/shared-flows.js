@@ -1,5 +1,15 @@
 "use strict";
 
+async function readCodexStatus(request, operation, data, current) {
+  let status = await request(operation, data);
+  while (status.status === "checking" && current()) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (!current()) return;
+    status = await request("auth");
+  }
+  return current() ? status : undefined;
+}
+
 function createSharedFlows({ byId, button, request, writingHelp }) {
   const dialog = byId("shared-dialog");
   const title = byId("shared-title");
@@ -156,13 +166,8 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
 
   async function readStatus(operation, data) {
     const shown = screen;
-    let status = await request(operation, data);
-    while (status.status === "checking") {
-      if (screen !== shown || !dialog.open) return;
-      await new Promise(resolve => setTimeout(resolve, 100));
-      status = await request("auth");
-    }
-    if (screen === shown && dialog.open) renderSignIn(status);
+    const status = await readCodexStatus(request, operation, data, () => screen === shown && dialog.open);
+    if (status) renderSignIn(status);
   }
 
   function renderSignIn(status, showSummary = false) {

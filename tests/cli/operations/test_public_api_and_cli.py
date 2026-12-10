@@ -3329,6 +3329,12 @@ class CliTests(unittest.TestCase):
             cancelled = request("commit-decide", pending_id=confirmed["pending_id"], choice="cancel")
             self.assertEqual(cancelled["status"], "cancelled", cancelled)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+            detached, = exchange(frame("detach", "back"))
+            self.assertEqual((detached["ok"], detached["state"]["session"]), (True, None))
+            with contextlib.closing(desktop._DesktopLobby(worktree, None)) as lobby:
+                attached, = exchange(frame("linked-start", "state"))
+                self.assertEqual((attached["ok"], attached["state"]["session"]), (True, "proof"))
+                self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:

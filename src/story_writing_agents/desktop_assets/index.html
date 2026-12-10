@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="shared.css">
   <script src="shortcuts.js" defer></script>
   <script src="shared-flows.js" defer></script>
+  <script src="advice.js" defer></script>
   <script src="editor-flows.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="workspace-flows.js" defer></script>
@@ -111,15 +112,16 @@
         <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
       </div>
       <h3 class="eyebrow advice-specialist-label">Specialist</h3>
-      <button class="selector" id="editor-specialist-picker" aria-haspopup="dialog" aria-keyshortcuts="F3">
+      <button class="selector" id="editor-specialist-picker" aria-controls="advice-panel" aria-keyshortcuts="F3">
         <span id="editor-specialist">Execution Specialist</span><span class="chevron" aria-hidden="true">⌄</span>
       </button>
       <div class="advice-actions">
-        <button id="editor-ask" aria-haspopup="dialog" aria-keyshortcuts="F4">Ask</button>
-        <button class="primary" id="editor-review" aria-haspopup="dialog" aria-keyshortcuts="F5" disabled>Review saved</button>
+        <button id="editor-ask" aria-controls="advice-panel" aria-keyshortcuts="F4">Ask</button>
+        <button class="primary" id="editor-review" aria-controls="advice-panel" aria-keyshortcuts="F5" disabled>Review saved</button>
       </div>
-      <button id="editor-reference-picker" aria-describedby="editor-references" aria-haspopup="dialog" aria-keyshortcuts="F6">Choose references</button>
+      <button id="editor-reference-picker" aria-describedby="editor-references" aria-controls="advice-panel" aria-keyshortcuts="F6">Choose references</button>
       <p id="editor-references">No references selected</p>
+      <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">More</button>
       <div class="advice-history">
         <h3 class="eyebrow">Advice history</h3>
         <div id="advice-history-results" aria-live="polite">
@@ -130,6 +132,14 @@
       <div class="advice-provider">
         <div><small>Provider</small><strong>Codex</strong></div>
       </div>
+      <section id="advice-panel" aria-labelledby="advice-panel-title" hidden>
+        <div class="advice-panel-scroll">
+          <h3 id="advice-panel-title"></h3>
+          <div id="advice-panel-fields"></div>
+          <p class="error" id="advice-panel-error" role="alert" hidden></p>
+        </div>
+        <div id="advice-panel-actions"></div>
+      </section>
     </aside>
   </main>
   <main id="commit-workspace" hidden>
