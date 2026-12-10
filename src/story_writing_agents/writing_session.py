@@ -8,6 +8,7 @@ from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
 from shutil import which
+from typing import TYPE_CHECKING
 
 from .agents import ROSTER
 from .config import ConfigManager
@@ -53,6 +54,9 @@ from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
+
+if TYPE_CHECKING:
+    from .writing_editor_view import WritingEditorView
 
 __all__ = ["WritingSession"]
 
@@ -255,6 +259,7 @@ class WritingSession:
     def editor(
         self, terminal: InteractiveTerminal, initial: OpenDocument, *, theme: MenuTheme | None = None,
         navigate: Callable[[str], bool | MenuTheme] | None = None,
+        advice_auth: Callable[[WritingEditorView], bool] | None = None,
     ) -> WritingEditor:
         """Borrow the terminal and retain this session's editor across exits."""
         self._ensure_binding()
@@ -283,7 +288,7 @@ class WritingSession:
 
         self._editor.open(
             terminal, theme=theme, commit=open_commit, navigate=navigate_editor if navigate else None,
-            workspace_name=self.root.name, session_name=self.session_id,
+            workspace_name=self.root.name, session_name=self.session_id, advice_auth=advice_auth,
         )
         return self._editor
 

@@ -1810,10 +1810,10 @@ print(f"SHELL_VALUE={input('shell> ')}")
         edited = outline.replace("가나다라", "가나마다라")
         question = "가나마다라?"
         source = f"OUTLINE = {outline!r}\nEDITED = {edited!r}\nQUESTION = {question!r}\n" + r"""
-import sys
+import os, sys
 from terminal_markdown_editor import Advice, SourceScope
 from story_writing_agents.agents import PLOT_ARCHITECT
-from story_writing_agents.interactive_terminal import InteractiveExternalViewer, build_stream_terminal
+from story_writing_agents.interactive_terminal import InteractiveExternalViewer, MenuTheme, build_stream_terminal
 from story_writing_agents.writing_advisory_history import AdvisoryHistoryTurn
 from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
 from story_writing_agents.writing_commands import (
@@ -1889,12 +1889,15 @@ assert editor._conversation_history(host, (turn,), None).splitlines() == [
     "Follow-up", QUESTION, "Recorded fixture answer", "Read sources", outline_receipt, rules_receipt,
     "Cited evidence", outline_receipt,
 ]
-editor.open(terminal)
+theme = MenuTheme.LIGHT if os.environ.get("STORY_TEST_INLINE_ADVICE") else None
+editor.open(terminal, theme=theme)
 assert editor.session.text == EDITED and not editor.session.dirty
 assert editor.session.revision == host.document.sha256
 assert editor.session.advice.text == "Fixture range review"
 assert host.actions == ["OpenDocument", "AskSpecialist", "ReviewDocument", "ReviewDocument", "SaveDocument"]
 print("EDITOR_PTY_RESTORED", flush=True)
+if theme is not None:
+    sys.exit(0)
 
 def legacy(view):
     view.present("EDITOR_LEGACY_VIEW")
@@ -1957,6 +1960,46 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         finally:
             probe.close()
 
+        probe = self._spawn_python(source, environment_overrides={
+            "TERM": "xterm-256color", "STORY_TEST_INLINE_ADVICE": "1",
+        }, terminal_columns=112)
+
+        def inline(keys: bytes, expected: str) -> None:
+            mark = probe.output_mark()
+            probe.send_bytes(keys)
+            self.assertNotRegex(probe.wait_for_text(expected, after=mark), r"\x1b\[\?1049[hl]")
+
+        try:
+            probe.wait_for_text("A sequence.")
+            probe.send_bytes(b"\x1b[B\x1b[C\x1b[C")
+            inline("마".encode(), "가나마 다라 A sequence.")
+            inline(b"\x1bOS", "Ask a specialist")
+            probe.send_text("가나다라?")
+            probe.send_bytes(b"\x01\x1b[C\x1b[C")
+            inline("마".encode(), "가나마 다라?")
+            inline(b"\x1b[17~", "Choose references · 0")
+            inline(b"1", "Choose references · 1")
+            inline(b"\x1b[20~", "가나마 다라?")
+            inline(b"\x1b[20~", "Fixture answer")
+            inline(b"\x1b", "[Ask] <F4>")
+            inline(b"\x1b[15~", "Review saved document")
+            inline(b"\x1b[20~", "Fixture review")
+            inline(b"\x1b", "[Ask] <F4>")
+            inline(b"\x1b[15~", "Review saved document")
+            inline(b"2", "Lines:")
+            inline(b"1-999", "Select a valid, bounded")
+            probe.send_bytes(b"\x1b[20~")
+            inline(b"\x151-3\x1b[20~", "Fixture range review")
+            inline(b"\x1b", "[Ask] <F4>")
+            inline(b"\x1b[20~", "Global outline   Saved")
+            probe.send_bytes(b"\x11")
+            probe.wait_for_text("EDITOR_PTY_RESTORED")
+            self._assert_v3_pty_restored(probe)
+            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049h"), 1)
+            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049l"), 1)
+        finally:
+            probe.close()
+
     def _v3_pty_controls(self, process: PtyCliProcess, *, columns: int = 112, height: int = 24):
         from tests._external_view_support import PortableTerminalScreen
 
@@ -2014,11 +2057,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         attached = "Writing session · draft"
         editor_ready = "[Save] <Ctrl+S>"
 
-        def launch(*, decorative_color: bool = False, reduced_motion: bool = True) -> PtyCliProcess:
+        def launch(*, decorative_color: bool = False, reduced_motion: bool = True, session: str | None = None) -> PtyCliProcess:
             script = Path(sys.executable).with_name("story")
             command = (str(script),) if os.access(script, os.X_OK) else (sys.executable, "-m", "story_writing_agents")
+            arguments = ("chat", session) if session is not None else ("--terminal",)
             return self._spawn_command(
-                (*command, "--terminal"), cwd=root,
+                (*command, *arguments), cwd=root,
                 environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)},
                 terminal_columns=112, decorative_color=decorative_color, reduced_motion=reduced_motion,
             )
@@ -2033,6 +2077,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         def assert_inline(output, context, screen=rows) -> None:
             self.assertNotRegex(output, r"\x1b\[\?1049[hl]")
             self.assertIn(context, screen()[0])
+
+        def assert_direct_outline(output: str) -> None:
+            self.assertNotIn("Writing mode", output)
+            self.assertIn("> Global outline", "\n".join(rows()))
 
         def dismiss_inline(title, context, screen=rows) -> None:
             mark = process.output_mark()
@@ -2107,8 +2155,11 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         assert new_session_key is not None
         assert_inline(select(new_session_key[1].encode(), "[Cancel] <Esc>"), lobby)
         select(b"draft", "[draft")
-        select(b"\x1b[20~", "Writing mode")
-        self.assertIn("\x1b[5 q", click("[Global outline]", editor_ready))
+        opened = select(b"\x1b[20~", editor_ready)
+        assert_direct_outline(opened)
+        self.assertIn("\x1b[5 q", opened)
+        select(b"123ABC", "123ABC")
+        select(b"\x7f" * 6, "Saved")
         assert_inline(click("<Ctrl+G>", "Writing mode"), editor_context)
         dismiss_inline("Writing mode", editor_context)
         assert_inline(select(b"\x07", "Writing mode"), editor_context)
@@ -2119,21 +2170,33 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         click("Review saved changes]", "No saved changes.")
         select(b"\x1b", editor_ready)
         for label in ("[Specialist] <F3>", "[Ask] <F4>", "[Review saved] <F5>",
-                      "[Choose references] <F6>", "[Hide advice] <F7>"):
+                      "[Choose references] <F6>", "[Hide advice] <F7>", "[More] <Ctrl+O>"):
             self.assertIn(label, "\n".join(rows()))
-        click("<F3>", "[Execution Specialist]")
-        select(b"\x1b", editor_ready)
-        select(b"\x1bOS", "Ask specialist")
-        select(b"\x1b", editor_ready)
+        assert_inline(click("<F3>", "[Execution"), editor_context)
+        dismiss_inline("[Execution", editor_context)
+        assert_inline(select(b"\x1bOS", "Ask a specialist"), editor_context)
+        dismiss_inline("Ask a specialist", editor_context)
 
-        click("[Tools]", "Editor · Tools")
-        click("[Advice]", "Editor · Advice")
-        click("[Conversations]", "Advice / Conversations")
-        select(b"\r", "Conversation title")
-        select(b"Pacing\r", "Specialist")
-        self.assertIn("Pacing", select(b"\r", "No turns yet."))
-        select(b"\x1b", "Editor · Advice")
-        select(b"\x1b", editor_ready)
+        assert_inline(select(b"\x0f", "More Advice"), editor_context)
+        assert_inline(click("[Advice history]", "No advice yet"), editor_context)
+        select(b"\x1b", "More Advice")
+        assert_inline(click("[Conversations]", "[New conversation]"), editor_context)
+        click("[New conversation]", "[Create] <F9>")
+        select(b"Pacing", "Pacing")
+        select(b"\x1b[13~", "[Execution")
+        click("[Execution", "Pacing")
+        select(b"\x1b[20~", "[Saved turns]")
+        self.assertIn("Pacing", "\n".join(rows()))
+        assert_inline(click("[Saved turns]", "No turns yet."), editor_context)
+        select(b"\x1b", "[Saved turns]")
+        assert_inline(click("[Follow-up]", "[Continue] <F9>"), editor_context)
+        assert_inline(select(b"How does the pacing read?\x1b[20~", "[Send] <F9>"), editor_context)
+        select(b"\x1b", "[Continue] <F9>")
+        select(b"\x1b", "[Saved turns]")
+        select(b"\x1b", "More Advice")
+        dismiss_inline("More Advice", editor_context)
+        assert_inline(click("[More]", "More Advice"), editor_context)
+        dismiss_inline("More Advice", editor_context)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
         selected = "core_documents/global_outline.md"
         document = worktree / selected
@@ -2160,26 +2223,26 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertNotIn("Markdown source", "\n".join(rows()))
         assert_inline(select(b"\x1b[21~", "Manuscript actions"), editor_context)
         dismiss_inline("Manuscript actions", editor_context)
-        select(b"\x1b[17~", "[ ] core_documents/")
-        select(b"\t ", "[x] core_documents/")
-        click("[Done]", "1 selected sources")
+        assert_inline(select(b"\x1b[17~", "Choose references · 0"), editor_context)
+        select(b"1", "Choose references · 1")
+        assert_inline(click("[Use references]", "[Choose references] <F6>"), editor_context)
         select(("X" + content[1:]).encode("utf-8"), "Modified")
         assert_inline(select(b"\x01\x1b[1;2C\x12", "Editor · Tools"), editor_context)
         process.send_bytes(b"\x07\x13")
         dismiss_inline("Editor · Tools", editor_context)
         process.send_bytes(b"1")
-        select(b"\x1b[15~", "Review saved document")
+        assert_inline(select(b"\x1b[15~", "Review saved document"), editor_context)
         self.assertEqual(document.read_bytes(), original)
-        select(b"\x1b", editor_ready)
+        dismiss_inline("Review saved document", editor_context)
         select(b"\x11", "Leave the editor with unsaved changes?")
         select(b"\x1b", editor_ready)
         select(b"\x12", "Editor · Tools")
         preview_key = re.search(r"\[Preview\] <([0-9A-Z])>", "\n".join(rows()))
         if preview_key is None:
             self.fail("Preview keyboard shortcut is missing")
-        preview = select(preview_key[1].encode(), "<Esc>")
-        self.assertIn(f"Markdown preview · {selected}", preview)
-        self.assertIn(content, preview)
+        preview_mark = process.output_mark()
+        select(preview_key[1].encode(), f"Markdown preview · {selected}")
+        process.wait_for_text(content, after=preview_mark)
         select(b"\x1b", editor_ready)
         select(b"\x12", "Editor · Tools")
         click("[Focus]", editor_ready)
@@ -2195,13 +2258,22 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         dismiss_inline("Editor · Tools", "Story / Global outline", compact_rows)
         compact_select(b"\x1b[18~", "[Show advice] <F7>")
         compact_click("[Show advice]", "[Hide advice] <F7>")
+        assert_inline(compact_click("[Ask]", "Ask a specialist"), "Story / Global outline", compact_rows)
+        compact_select(b"nested?", "nested?")
+        compact_select(b"\x1b[17~", "Choose references · 1")
+        compact_select(b"\x1b", "nested?")
+        dismiss_inline("Ask a specialist", "Story / Global outline", compact_rows)
         self.assertEqual(document.read_bytes(), original)
+        compact_select(b"\x1b[15~", "Review saved document")
+        compact_select(b"\x1b[18~", "[Show advice] <F7>")
         compact_select(b"\x13", "Global outline   Saved")
+        compact_select(b"\x1b[18~", "Review saved document")
+        assert_inline(compact_select(b"\x1b[20~", "Saved revision changed"), "Story / Global outline", compact_rows)
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
         for label in ("[Specialist] <F3>", "[Ask] <F4>", "[Review] <F5>", "[Refs] <F6>", "[Hide advice] <F7>"):
             self.assertIn(label, "\n".join(compact_rows()))
         process.resize(112)
-        wait(editor_context)
+        dismiss_inline("Saved revision changed", editor_context)
         self.assertIn("\x1b[0 q", select(b"\x11", attached))
 
         click("[Review saved changes]", selected)
@@ -2224,8 +2296,8 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(unselected.read_bytes(), b"Unselected bytes\r\n")
 
         click("[Pause session]", "Open session")
-        click("Open session", "Writing mode")
-        select(b"\x1b", attached)
+        assert_direct_outline(click("Open session", editor_ready))
+        select(b"\x11", attached)
         quit_dialog = click("[Quit Story]", "Save any drafts")
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
         self.assertIn("> [Cancel] <Esc>", quit_dialog)
@@ -2238,27 +2310,27 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"
         self.assertRegex(b"".join(re.findall(caret_controls, process.raw_bytes)), rb"\A(?:\x1b\[5 q\x1b\[0 q)+\Z")
 
-        process = launch(decorative_color=True)
-        wait, select, click, _ = self._v3_pty_controls(process)
+        process = launch(decorative_color=True, session="draft")
+        wait, select, click, rows = self._v3_pty_controls(process)
 
-        def exercise_editor_caret(color: str) -> None:
-            click("Open session", "Writing mode")
-            opened = click("[Global outline]", editor_ready)
+        def exercise_editor_caret(opened: str, color: str) -> None:
+            assert_direct_outline(opened)
             self.assertLess(opened.index("\x1b[?1049h"), opened.index(f"\x1b[6 q\x1b]12;{color}\x07"))
             closed = select(b"\x11", attached)
             self.assertLess(closed.index("\x1b[0 q\x1b]112\x07"), closed.index("\x1b[?1049l"))
-            click("[Pause session]", "Open session")
 
+        exercise_editor_caret(wait(editor_ready), "#5FD7FF")
+        click("[Pause session]", "Open session")
         dark_lobby = wait("Open session")
         self.assertIn("draft", dark_lobby)
         self.assertIn("\x1b[38;5;255;48;5;234m", dark_lobby)
-        exercise_editor_caret("#5FD7FF")
         click("[Settings]", "[x] Dark ")
         light = click("[ ] Light ", "[x] Light ")
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
         select(b"\x1b", "Open session")
-        exercise_editor_caret("#005FAF")
+        exercise_editor_caret(click("Open session", editor_ready), "#005FAF")
+        click("[Pause session]", "Open session")
         select(b"\x1b", "[Quit Story]")
         click("[Quit Story]", "Save any drafts")
         process.resize(38, 12)

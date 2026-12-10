@@ -18,7 +18,6 @@
 #workspace-dialog[data-view="initialized"] { --dialog-width: 598px; --dialog-height: 291px; --fields-gap: 26px; }
 #workspace-dialog[data-view="sessions"] { --dialog-width: 611px; --dialog-height: 405px; --fields-gap: 21px; --bottom-padding: 21px; }
 #workspace-dialog[data-view="new"] { --dialog-width: 604px; --dialog-height: 326px; --fields-gap: 27px; --bottom-padding: 22px; }
-#workspace-dialog[data-view="ready"] { --dialog-width: 578px; --dialog-height: 424px; --fields-gap: 20px; --bottom-padding: 21px; }
 #workspace-dialog[data-view="unavailable"] { --dialog-width: 604px; --dialog-height: 302px; --fields-gap: 32px; }
 #workspace-dialog[data-view="pause"] { --dialog-width: 617px; --dialog-height: 322px; --fields-gap: 34px; --bottom-padding: 22px; }
 #workspace-dialog[data-view="quit"] { --dialog-width: 540px; --dialog-height: 257px; --bottom-padding: 23px; }
@@ -47,7 +46,6 @@
 }
 #workspace-dialog[data-view="menu"] .workspace-dialog-actions,
 #workspace-dialog[data-view="choose"] .workspace-dialog-actions,
-#workspace-dialog[data-view="ready"] .workspace-dialog-actions { margin-left: -1px; }
 .workspace-dialog-actions button { max-width: 100%; padding-inline: 8px; white-space: nowrap; }
 .workspace-dialog-error { color: var(--danger); margin-top: 12px; overflow-wrap: anywhere; }
 
@@ -81,8 +79,6 @@
 .workspace-location-rows button:focus-visible, .workspace-session-rows button:focus-visible { outline-offset: -2px; }
 .workspace-session-rows { gap: 3px; margin-left: -6px; }
 #workspace-dialog[data-view="sessions"] #workspace-dialog-fields > button { margin-top: 39px; }
-#workspace-dialog[data-view="ready"] .workspace-rows { gap: 2px; margin-left: -4px; }
-#workspace-dialog[data-view="ready"] .workspace-rows button:last-child { margin-top: 2px; }
 
 #workspace-dialog .selector { padding-block: 8px; }
 #workspace-dialog .selector span:first-child {

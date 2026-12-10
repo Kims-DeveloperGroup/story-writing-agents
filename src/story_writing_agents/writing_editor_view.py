@@ -23,9 +23,10 @@ from .interactive_terminal import (
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
+from .writing_editor_advice_view import AdviceBounds, AdvicePanel, InlineAdvice
 
 if TYPE_CHECKING:
-    from terminal_markdown_editor import EditorSession, EditorTerminal
+    from terminal_markdown_editor import Advice, EditorSession, EditorTerminal
 
 
 class EditorAction(StrEnum):
@@ -56,6 +57,7 @@ class EditorAction(StrEnum):
     ADVICE_TOOLS = "advice tools"
     COMMIT = "commit"
     EXIT = "exit"
+    EXIT_CONFIRMED = "exit confirmed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +77,7 @@ _COMMAND_KEYS = {
     "key\tf8": EditorAction.TOOLS,
     "key\tf9": EditorAction.SAVE,
     "key\tf10": EditorAction.ACTIONS,
+    "key\tctrl_o": EditorAction.ADVICE_TOOLS,
     "key\tctrl_s": EditorAction.SAVE,
     "key\tctrl_q": EditorAction.EXIT,
     "key\tinterrupt": EditorAction.EXIT,
@@ -98,7 +101,17 @@ _EDITOR_SHORTCUTS = {
     EditorAction.REVIEW: "F5",
     EditorAction.REFERENCES: "F6",
     EditorAction.ADVICE: "F7",
+    EditorAction.ADVICE_TOOLS: "Ctrl+O",
 }
+_ADVICE_ACTIONS = frozenset({
+    EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW, EditorAction.REFERENCES,
+    EditorAction.ADVICE_TOOLS, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.CONVERSATIONS,
+})
+_SUSPENDED_EDITS = frozenset({
+    "left", "right", "up", "down", "home", "end", "page_up", "page_down", "backspace", "delete",
+    "ctrl_a", "ctrl_e", "ctrl_u", "ctrl_k", "ctrl_w", "enter", "tab",
+})
+_EDITOR_MENUS = (EditorAction.DOCUMENT, EditorAction.TOOLS, EditorAction.ACTIONS)
 _MENU_SHORTCUTS = {
     EditorAction.HELP: "F1",
     EditorAction.SPECIALIST: "F3",
@@ -255,6 +268,9 @@ class _EditorChrome:
         select_menu: Callable[["_EditorChrome", EditorAction], EditorAction | DocumentSelection | None],
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False,
+        run_advice: Callable[["_EditorChrome", EditorAction], None] | None = None,
+        on_advice_visibility: Callable[[bool], None] | None = None,
+        authorize_suspended_close: Callable[[], bool] | None = None,
     ) -> None:
         self._host = host
         self._theme = theme
@@ -269,12 +285,19 @@ class _EditorChrome:
         self._session = session
         self._select_menu = select_menu
         self._observe_edit = observe_edit
+        self._run_advice = run_advice
+        self._on_advice_visibility = on_advice_visibility
+        self._authorize_suspended_close = authorize_suspended_close
+        self._advice_hits: _Hits = {}
+        self._advice_press = None
+        self._draft_repaint = False
         self._size: tuple[int, int] | None = None
         self._hits: _Hits = {}
         self._bindings = ActionShortcuts[str]()
         self._frame: tuple[str, tuple[int, int], tuple[int, int] | None] | None = None
         self._control: str | None = None
         self._pressed: tuple[str, tuple[int, int] | None] | None = None
+        self.deferred_action: EditorAction | DocumentSelection | None = None
         self.action: EditorAction | DocumentSelection | None = None
 
     def _layout(self, size: tuple[int, int]) -> _EditorLayout:
@@ -284,7 +307,7 @@ class _EditorChrome:
         right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
         compact_advice = columns >= 38 and height >= 12 and self._advice_open and not self._focused
         first = 10 if wide else min(5 if compact_advice else 4, max(0, height - 2))
-        footer_rows = 4 if wide else 3
+        footer_rows = 4 if wide or compact_advice and self._run_advice is not None else 3
         last = max(first + 1, height - footer_rows)
         return _EditorLayout(size, left, right, first, last, wide)
 
@@ -301,6 +324,7 @@ class _EditorChrome:
     def _paint_layout(
         self, frame: str, layout: _EditorLayout, *, cursor: tuple[int, int] | None,
         menu: tuple[_MenuBox, list[str]] | None = None,
+        inline_advice: bool = False,
     ) -> tuple[str, _Hits, ActionShortcuts[str], tuple[int, int] | None]:
         columns, height = layout.physical
         width = max(1, columns - 1)
@@ -353,6 +377,8 @@ class _EditorChrome:
         if self._editing_source and not layout.wide:
             title_name = format_name
         put(0, 1, _clip(f"Story / {title_name}   {saved}", width - 1))
+        if inline_advice and not layout.wide:
+            put(1, 1, _clip(sanitize_terminal_text(state.document.path).replace("\n", " "), width - 1))
 
         center = layout.left + (2 if layout.wide else 1)
         edge = width - layout.right
@@ -377,6 +403,8 @@ class _EditorChrome:
                 else:
                     label = "Hide advice" if show_advice else "Show advice"
                     button(3, left, EditorAction.ADVICE, label, width - left)
+                if show_advice and not inline_advice and self._run_advice is not None and height >= 12:
+                    button(height - 4, left, EditorAction.ADVICE_TOOLS, "More", width - left)
 
         if layout.left:
             sidebar_width = layout.left - 2
@@ -404,23 +432,35 @@ class _EditorChrome:
         if layout.right:
             advice_column = columns - layout.right + 1
             available = width - advice_column
-            button(3, advice_column, EditorAction.ADVICE, "Hide advice", available)
-            button(5, advice_column, EditorAction.SPECIALIST, "Specialist", available)
-            specialist = next((item.label for item in state.specialists if item.value == state.specialist), "")
-            put(6, advice_column, _clip(specialist, available))
-            button(8, advice_column, EditorAction.ASK, "Ask", available)
-            button(9, advice_column, EditorAction.REVIEW, "Review saved", available)
-            button(10, advice_column, EditorAction.REFERENCES, "Choose references", available)
-            if not self._can_review:
-                put(11, advice_column, "Save first to review")
-            if self._advice is None:
-                put(12, advice_column, "No advice yet")
+            if self._run_advice is not None:
+                put(2, advice_column, "ADVICE")
+            if inline_advice:
+                size = _cells(ActionShortcuts.caption("Hide", "F7"))
+                button(2, width - size, EditorAction.ADVICE, "Hide", size)
             else:
-                lines = _wrap(sanitize_terminal_text(self._advice.text), available)[:3]
-                for index, line in enumerate(lines, 12):
-                    put(index, advice_column, line)
-            if self._navigation:
-                put(height - 6, advice_column, "Codex")
+                button(3, advice_column, EditorAction.ADVICE, "Hide advice", available)
+                button(5, advice_column, EditorAction.SPECIALIST, "Specialist", available)
+                specialist = next((item.label for item in state.specialists if item.value == state.specialist), "")
+                put(6, advice_column, _clip(specialist, available))
+                button(8, advice_column, EditorAction.ASK, "Ask", available)
+                button(9, advice_column, EditorAction.REVIEW, "Review saved", available)
+                button(10, advice_column, EditorAction.REFERENCES, "Choose references", available)
+                if not self._can_review:
+                    put(11, advice_column, "Save first to review")
+                if self._run_advice is not None:
+                    button(12, advice_column, EditorAction.ADVICE_TOOLS, "More", available)
+                if self._advice is None:
+                    put(15, advice_column, "No advice yet")
+                else:
+                    lines = _wrap(sanitize_terminal_text(self._advice.text), available)[:3]
+                    for index, line in enumerate(lines, 15):
+                        put(index, advice_column, line)
+                if self._navigation and self._run_advice is None:
+                    put(height - 6, advice_column, "Codex")
+            if self._run_advice is not None:
+                lines = _wrap(sanitize_terminal_text(state.document.path), max(1, available))[:2]
+                for row, line in enumerate(lines, height - 6):
+                    put(row, advice_column, line)
 
         shifted = None
         if height >= 5:
@@ -447,7 +487,7 @@ class _EditorChrome:
                 put(height - 1, 1, _clip(status, width - 1))
         # The source footer includes exact revision information and any host result.
         # Display it when actionable, without putting it in the manuscript buffer.
-        if state.message:
+        if state.message and not inline_advice:
             message_row = height - (3 if layout.wide else 2)
             put(message_row, 2, _clip(sanitize_terminal_text(state.message).replace("\n", " "), width - 2))
 
@@ -463,7 +503,9 @@ class _EditorChrome:
                     row = [(start, text, selected) for start, text, selected in row
                            if start + _cells(text) <= box.left or start >= right]
                     menu_left = box.left
-                    row.append((box.left, menu_rows[relative], menu_rows[relative].startswith("|> ")))
+                    value = menu_rows[relative]
+                    focused = value.startswith(">" if inline_advice else "|> ")
+                    row.append((box.left, value, focused))
             parts: list[str] = []
             offset = 0
             edges = ((layout.left, width - layout.right, width) if 2 <= index < height - 3 else (width,))
@@ -499,7 +541,7 @@ class _EditorChrome:
         return "\n".join(output), hits, bindings, shifted if self._control is None else None
 
     def present_editor_frame(
-        self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None,
+        self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None, cache: bool = True,
     ) -> bool:
         physical = self._host.terminal_size()
         layout = self._layout(physical)
@@ -518,7 +560,9 @@ class _EditorChrome:
             if self._host.terminal_size() != physical:
                 return False
         self._size, self._hits, self._bindings = physical, hits, bindings
-        self._frame = frame, size, cursor
+        if cache:
+            self._frame = frame, size, cursor
+            self._draft_repaint = False
         return True
 
     def read_event(self) -> str | None:
@@ -537,24 +581,11 @@ class _EditorChrome:
         if selected is not None:
             self._pressed = None
         elif is_pointer:
-            hit = _pointer(event, self._hits)
-            if hit is not None and hit[0] == "M":
-                self._pressed = hit[1], self._size
-                return "idle"
-            if hit is not None and self._pressed == (hit[1], self._size):
-                selected = hit[1]
-            self._pressed = None
+            selected = self._click(event)
             if selected is None:
                 return "idle"
         elif event == "key\tshift_tab" or self._control is not None and event in _FOCUS_STEPS:
-            controls = tuple(dict.fromkeys(
-                identity for row in sorted(self._hits) for _, _, identity in sorted(self._hits[row])
-            ))
-            if controls:
-                # Shift+Tab leaves the draft; regular Tab remains indentation in it.
-                current = self._control or _DRAFT
-                index = controls.index(current) if current in controls else 0
-                self._focus(controls[(index + _FOCUS_STEPS[event]) % len(controls)])
+            self._move_focus(event)
             return "idle"
         elif self._control is not None and event == "key\tenter":
             selected = self._control
@@ -577,20 +608,221 @@ class _EditorChrome:
             return event
         if action is EditorAction.REVIEW and not self._can_review:
             return "idle"
+        if action is EditorAction.ADVICE and self._run_advice is not None:
+            self._set_advice_visible(not (self._advice_open and not self._focused))
+            self._restore_editor_frame()
+            return "key\tunknown"
         if action is EditorAction.SAVE and not any(
             identity == EditorAction.SAVE.value for row in self._hits.values() for _, _, identity in row
         ):
             return "idle"
         if action in _NAVIGATION_ACTIONS and not self._navigation:
             return "idle"
-        if action in (EditorAction.DOCUMENT, EditorAction.TOOLS, EditorAction.ACTIONS):
+        if action in _EDITOR_MENUS:
             self._pressed = None
             action = self._select_menu(self, action)
+            if self.deferred_action is not None:
+                self.action = self.deferred_action
+                return None
             if action is None:
                 self._restore_editor_frame()
                 return "idle"
+        if action is EditorAction.SAVE and self._run_advice is not None and self._advice_open and not self._focused:
+            self._run_advice(self, action)
+            self._draft_repaint = True
+            self._restore_editor_frame()
+            return "key\tunknown"
+        if action in _ADVICE_ACTIONS and self._run_advice is not None:
+            self.run_advice(action)
+            if self.deferred_action is not None:
+                self.action = self.deferred_action
+                return None
+            return "key\tunknown"
         self.action = action
         return None
+
+    def run_advice(self, action: EditorAction) -> None:
+        if self._run_advice is None:
+            return
+        self._set_advice_visible(True)
+        self._pressed = None
+        self._run_advice(self, action)
+        self._advice_hits = {}
+        self._advice_press = None
+        if self.deferred_action is None:
+            self._restore_editor_frame()
+
+    def _set_advice_visible(self, visible: bool) -> None:
+        if self._advice_open == visible and (not visible or not self._focused):
+            return
+        self._advice_open = visible
+        if visible:
+            self._focused = False
+        if self._on_advice_visibility is not None:
+            self._on_advice_visibility(visible)
+
+    def cache_advice(self, advice: Advice | None) -> None:
+        self._advice = advice
+
+    def advice_bounds(self) -> AdviceBounds:
+        layout = self._layout(self._host.terminal_size())
+        columns, height = layout.physical
+        if layout.right:
+            return AdviceBounds(columns - layout.right + 1, 4, layout.right - 2, height - 12)
+        top = min(6, max(4, height - 5))
+        return AdviceBounds(1, top, max(1, columns - 2), max(1, height - top - 1))
+
+    def _advice_base(self, layout: _EditorLayout) -> tuple[str, tuple[int, int] | None]:
+        if self._frame is not None and not self._draft_repaint:
+            frame, size, cursor = self._frame
+            if size == layout.pane_size:
+                return frame, cursor
+        # Only the draft rows are needed; the chrome owns the surrounding labels.
+        buffer = self._state.buffer
+        previous = buffer.viewport_state()
+        try:
+            width = max(1, layout.pane_size[0] - 1)
+            writing = buffer.render(width, max(1, layout.last - layout.first), native_caret=True, line_numbers=True)
+            cursor = None if writing.cursor is None else (writing.cursor[0] + 1, writing.cursor[1])
+            return "\n" + "\n".join(writing.rows), cursor
+        finally:
+            buffer.restore_viewport(previous)
+
+    def present_advice(self, panel: AdvicePanel, bounds: AdviceBounds) -> bool:
+        if self.advice_bounds() != bounds:
+            return False
+        physical = self._host.terminal_size()
+        layout = self._layout(physical)
+        frame, _ = self._advice_base(layout)
+        box = _MenuBox(bounds.left, bounds.top, bounds.width, bounds.height)
+        rows = [_pad(line, bounds.width) for line in panel.rows]
+        painted, hits, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows), inline_advice=True)
+        self._advice_hits = hits
+        cursor = None if panel.cursor is None else (bounds.top + panel.cursor[0], bounds.left + panel.cursor[1])
+        native = getattr(self._host, "present_editor_frame", None)
+        if callable(native):
+            return native(painted, size=physical, cursor=cursor)
+        self._host.present(painted)
+        return physical == self._host.terminal_size()
+
+    def read_advice_event(self, bounds: AdviceBounds) -> str | None:
+        if self.deferred_action is not None:
+            return "key\teof"
+        event = self._host.read_event()
+        if self.advice_bounds() != bounds:
+            self._advice_press = None
+            if event is not None and event.startswith("pointer\t"):
+                return "idle"
+        if event == "key\tf7":
+            return self._suspend_advice()
+        if event is None or not event.startswith("pointer\t"):
+            return event
+        hit = _pointer(event, self._advice_hits)
+        if hit is not None and hit[1] in {EditorAction.ADVICE, EditorAction.SPECIALIST, EditorAction.REFERENCES}:
+            phase, identity = hit
+            if phase == "M":
+                self._advice_press = bounds, identity
+                return "idle"
+            if self._advice_press == (bounds, identity):
+                self._advice_press = None
+                if identity == EditorAction.ADVICE:
+                    return self._suspend_advice()
+                return "key\t" + _EDITOR_SHORTCUTS[EditorAction(identity)].lower()
+        self._advice_press = None
+        parts = event.split("\t")
+        if len(parts) != 5 or not (parts[2].isdigit() and parts[3].isdigit()):
+            return "key\tunknown"
+        parts[2:4] = str(int(parts[2]) - bounds.left), str(int(parts[3]) - bounds.top)
+        if int(parts[2]) < 1 or int(parts[3]) < 1:
+            parts[2:4] = "0", "0"
+        return "\t".join(parts)
+
+    def _suspend_advice(self) -> str | None:
+        self._set_advice_visible(False)
+        control, self._control = self._control, None
+        self._pressed = None
+        try:
+            return self._read_suspended_advice()
+        finally:
+            self._control = control
+            self._pressed = None
+
+    def _read_suspended_advice(self) -> str | None:
+        while self.deferred_action is None:
+            size = self._host.terminal_size()
+            layout = self._layout(size)
+            frame, cursor = self._advice_base(layout)
+            if not self.present_editor_frame(frame, size=layout.pane_size, cursor=cursor, cache=False):
+                continue
+            event = self._host.read_event()
+            if event in (None, "key\teof", "key\tinterrupt"):
+                return event
+            if self._host.terminal_size() != size:
+                self._pressed = None
+                if event.startswith("pointer\t"):
+                    continue
+            selected = self._bindings.resolve(event, allow_text=False)
+            if event.startswith("pointer\t"):
+                selected = self._click(event)
+                if selected is None:
+                    continue
+            elif event == "key\tshift_tab" or self._control is not None and event in _FOCUS_STEPS:
+                self._move_focus(event)
+                continue
+            elif self._control is not None and event == "key\tenter":
+                selected = self._control
+            self._pressed = None
+            if selected == _DRAFT or event == "key\tescape":
+                self._control = None
+                continue
+            action = EditorAction(selected) if selected else _COMMAND_KEYS.get(event)
+            if action is EditorAction.ADVICE:
+                self._set_advice_visible(True)
+                return "idle"
+            if action in _EDITOR_MENUS:
+                try:
+                    action = self._select_menu(self, action)
+                finally:
+                    self._set_advice_visible(False)
+                if isinstance(action, DocumentSelection) and action.mode == self._state.document.mode and (
+                    action.path is None or action.path == self._state.document.path
+                ):
+                    continue
+                self._apply_suspended_action(action)
+                continue
+            if action in (EditorAction.SAVE, EditorAction.EXIT):
+                self._apply_suspended_action(action)
+                continue
+            kind, _, key = event.partition("\t")
+            if kind == "text" or (kind == "key" and key.removeprefix("shift_") in _SUSPENDED_EDITS):
+                self._control = None
+                if self._observe_edit is not None:
+                    self._observe_edit(event)
+                self._state.handle_event(event)
+                self._draft_repaint = True
+        return "key\teof"
+
+    def _apply_suspended_action(self, action: EditorAction | DocumentSelection | None) -> None:
+        if action is None:
+            return
+        if action is EditorAction.EXIT and self._authorize_suspended_close is not None:
+            self._set_advice_visible(True)
+            try:
+                if self._authorize_suspended_close():
+                    self.deferred_action = EditorAction.EXIT_CONFIRMED
+            finally:
+                self._set_advice_visible(False)
+            return
+        if action in (EditorAction.SAVE, EditorAction.PREVIEW, EditorAction.EDIT) and self._run_advice is not None:
+            self._set_advice_visible(True)
+            try:
+                self._run_advice(self, action)
+            finally:
+                self._set_advice_visible(False)
+                self._draft_repaint = True
+            return
+        # Context changes must unwind the retained form before the editor dispatches them.
+        self.deferred_action = action
 
     @property
     def _can_review(self) -> bool:
@@ -614,7 +846,8 @@ class _EditorChrome:
     def present_menu(self, lines: list[str], physical: tuple[int, int]) -> bool:
         if self._frame is None or physical != self._host.terminal_size():
             return False
-        frame, _, _ = self._frame
+        layout = self._layout(physical)
+        frame, _ = self._advice_base(layout)
         box = _MenuBox.centered(*physical)
         width, height = box.interior
         if box.width < 14 or box.height < 7:
@@ -624,7 +857,7 @@ class _EditorChrome:
             body = [f"|{_pad(_clip(line, width), width)}|" for line in lines[:height]]
             body.extend("|" + " " * width + "|" for _ in range(height - len(body)))
             rows = [horizontal, *body, horizontal]
-        painted, _, _, _ = self._paint_layout(frame, self._layout(physical), cursor=None, menu=(box, rows))
+        painted, _, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows))
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
             return native(painted, size=physical, cursor=None)
@@ -632,17 +865,35 @@ class _EditorChrome:
         return physical == self._host.terminal_size()
 
     def _restore_editor_frame(self) -> None:
-        if self._frame is not None:
-            frame, size, cursor = self._frame
-            if size == self.terminal_size():
-                self.present_editor_frame(frame, size=size, cursor=cursor)
+        layout = self._layout(self._host.terminal_size())
+        frame, cursor = self._advice_base(layout)
+        self.present_editor_frame(frame, size=layout.pane_size, cursor=cursor, cache=False)
 
     def _focus(self, control: str | None) -> None:
         self._control = control
         self._pressed = None
         if self._frame is not None:
-            frame, size, cursor = self._frame
-            self.present_editor_frame(frame, size=size, cursor=cursor)
+            self._restore_editor_frame()
+
+    def _move_focus(self, event: str) -> None:
+        controls = tuple(dict.fromkeys(
+            identity for row in sorted(self._hits) for _, _, identity in sorted(self._hits[row])
+        ))
+        if controls:
+            # Shift+Tab leaves the draft; regular Tab remains indentation in it.
+            current = self._control or _DRAFT
+            index = controls.index(current) if current in controls else 0
+            control = controls[(index + _FOCUS_STEPS[event]) % len(controls)]
+            self._focus(None if control == _DRAFT else control)
+
+    def _click(self, event: str) -> str | None:
+        hit = _pointer(event, self._hits)
+        if hit is not None and hit[0] == "M":
+            self._pressed = hit[1], self._size
+            return None
+        selected = hit[1] if hit is not None and self._pressed == (hit[1], self._size) else None
+        self._pressed = None
+        return selected
 
     def close_view(self) -> None:
         self._host.close_view()
@@ -663,6 +914,7 @@ class WritingEditorView:
         self._navigation = navigation
         self._workspace = sanitize_terminal_text(workspace).replace("\n", " ")
         self._session = session
+        self._inline: InlineAdvice | None = None
 
     def set_theme(self, theme: MenuTheme) -> None:
         self._theme = theme
@@ -672,6 +924,11 @@ class WritingEditorView:
         advice_open: bool = True, manuscripts: tuple[str, ...] = (),
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False, can_manage_files: bool = False,
+        run_advice: Callable[[EditorAction], Advice | None] | None = None,
+        reference_summary: Callable[[], str] | None = None,
+        on_advice_visibility: Callable[[bool], None] | None = None,
+        has_conversations: bool = False,
+        authorize_suspended_close: Callable[[], bool] | None = None,
     ) -> EditorAction | DocumentSelection | None:
         action = None
 
@@ -687,14 +944,54 @@ class WritingEditorView:
                     menu, focused=focused, can_review=state.revision is not None,
                     has_advice=False, advice_open=advice_open, can_manage_files=can_manage_files and not state.dirty,
                 )
-                selection = _read_actions(host, title, _menu_buttons(options), self._theme, chrome=chrome)
-                return options[selection][0] if selection is not None else None
+                initial = None
+                while True:
+                    selection = _read_actions(host, title, _menu_buttons(options), self._theme, chrome=chrome, initial=initial)
+                    if selection is None:
+                        return None
+                    selected = options[selection][0]
+                    if selected is not EditorAction.ADVICE_TOOLS or run_advice is None:
+                        return selected
+                    chrome.run_advice(selected)
+                    if chrome.deferred_action is not None:
+                        return None
+                    initial = selection
+
+            def run_inline(chrome: _EditorChrome, action: EditorAction) -> None:
+                if run_advice is None:
+                    return
+                def invoke(target: EditorAction) -> None:
+                    chrome.cache_advice(run_advice(target))
+
+                inline = InlineAdvice(
+                    chrome, lambda: invoke(EditorAction.REFERENCES),
+                    reference_summary or (lambda: "No references selected"),
+                )
+                previous, self._inline = self._inline, inline
+                try:
+                    if action is not EditorAction.ADVICE_TOOLS:
+                        invoke(action)
+                        return
+                    _, options = self._action_choices(
+                        action, focused=False, can_review=state.revision is not None,
+                        has_advice=True, advice_open=True, has_conversations=has_conversations,
+                    )
+                    more = tuple((option.value, label) for option, label, _ in options
+                                 if option in (EditorAction.HISTORY, EditorAction.CONVERSATIONS, EditorAction.AUTH))
+                    selected = None
+                    while choice := inline.choose("More Advice", more, initial=selected):
+                        invoke(EditorAction(choice))
+                        selected = choice
+                finally:
+                    self._inline = previous
 
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused,
                 advice_open=advice_open, manuscripts=manuscripts, navigation=self._navigation,
                 workspace=self._workspace, session=self._session,
                 observe_edit=observe_edit, editing_source=editing_source, select_menu=select_menu,
+                run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
+                authorize_suspended_close=authorize_suspended_close,
             )
             try:
                 run(chrome)
@@ -732,8 +1029,13 @@ class WritingEditorView:
     def choose(
         self, title: str, options: Iterable[tuple[str, str]], *,
         selected: str | None = None, highlighted: str | None = None, toggle: bool = False,
-        disabled: frozenset[str] = frozenset(), pointer_pages: bool = False,
+        disabled: frozenset[str] = frozenset(), pointer_pages: bool = False, note: str = "",
+        shortcuts: dict[str, str] | None = None,
     ) -> str | None:
+        if self._inline is not None:
+            return self._inline.choose(
+                title, tuple(options), initial=highlighted or selected, disabled=disabled, note=note, keys=shortcuts,
+            )
         choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in options)
         if not choices:
             return None
@@ -800,9 +1102,68 @@ class WritingEditorView:
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return choice
 
-    def prompt(self, label: str, *, default: str | None = None) -> str | None:
+    def prompt(
+        self, label: str, *, default: str | None = None, field: str | None = None,
+        submit: str = "Continue", references: bool = False,
+    ) -> str | None:
+        if self._inline is not None:
+            return self._inline.prompt(label, default=default, field=field, submit=submit, references=references)
         outcome = self._prompt.read_prompt(Prompt(label, default=default))
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
+
+    def references(
+        self, options: tuple[tuple[str, str], ...], *, selected: frozenset[str], limit: int,
+    ) -> frozenset[str] | None:
+        if self._inline is not None:
+            return self._inline.references(options, selected, limit)
+        marked = set(selected)
+        focus = None
+        while True:
+            choices = (("done", "Done"), *((identity, ("[x] " if identity in marked else "[ ] ") + label)
+                                            for identity, label in options))
+            focus = self.choose("Reference sources", choices, highlighted=focus, toggle=True)
+            if focus is None:
+                return None
+            if focus == "done":
+                return frozenset(marked)
+            if focus in marked:
+                marked.remove(focus)
+            elif len(marked) < limit:
+                marked.add(focus)
+
+    def review_scope(
+        self, path: str, revision: str, *, references: bool = True,
+        validate_range: Callable[[int, int], bool] = lambda start, end: True,
+        line_count: int | None = None,
+    ) -> tuple[int | None, int | None] | None:
+        if self._inline is None:
+            return None
+        return self._inline.review_scope(
+            path, revision, references=references, validate_range=validate_range, line_count=line_count,
+        )
+
+    def review_comparison(self, path: str, prior: str | None, current: str, confirm: str = "Review saved") -> bool:
+        if self._inline is not None:
+            return self._inline.review_comparison(path, prior, current, confirm)
+        lines = "\n".join(line for line in (path, prior, current) if line is not None)
+        return self.page("Review saved revision", lines, confirm=confirm)
+
+    def progress(self, title: str, detail: str = "") -> bool:
+        if self._inline is None:
+            return False
+        self._inline.progress(title, detail)
+        return True
+
+    def new_conversation(
+        self, specialists: tuple[tuple[str, str], ...], selected: str | None,
+    ) -> tuple[str, str] | None:
+        if self._inline is not None:
+            return self._inline.new_conversation(specialists, selected)
+        title = self.prompt("Conversation title")
+        if title is None:
+            return None
+        specialist = self.choose("Specialist", specialists, selected=selected)
+        return (title, specialist) if specialist is not None else None
 
     def conversation(
         self,
@@ -815,6 +1176,16 @@ class WritingEditorView:
         history: str,
         actions: tuple[tuple[str, str], ...],
     ) -> str | None:
+        if self._inline is not None:
+            if selected is None or not open_history:
+                options = (*((identity, name) for identity, name, _ in listing), ("new", "New conversation"))
+                return self._inline.choose("Conversations", options, initial=selected)
+            options = (*actions, ("history", "Saved turns"), ("list", "Conversations"))
+            while choice := self._inline.choose(title, options, note=specialist):
+                if choice != "history":
+                    return choice
+                self._inline.page("Saved turns", history)
+            return None
         choice = None
 
         def visit(host: EditorTerminal) -> None:
@@ -825,7 +1196,9 @@ class WritingEditorView:
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return choice
 
-    def page(self, title: str, text: str, *, confirm: str | None = None) -> bool:
+    def page(self, title: str, text: str, *, confirm: str | None = None, references: bool = False) -> bool:
+        if self._inline is not None:
+            return self._inline.page(title, text, confirm, references=references)
         approved = False
 
         def visit(host: EditorTerminal) -> None:

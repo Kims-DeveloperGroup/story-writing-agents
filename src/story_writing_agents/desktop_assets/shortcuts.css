@@ -1,4 +1,4 @@
-:where(button[data-story-shortcut]:not(.advice-citation), button.advice-citation strong[data-story-shortcut], #editor-review:disabled)::after {
+:where(button[data-story-shortcut], #editor-review:disabled)::after {
   display: inline-block;
   box-sizing: border-box;
   min-width: 19px;

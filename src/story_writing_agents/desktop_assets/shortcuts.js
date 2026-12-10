@@ -2,15 +2,15 @@
 
 function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   const focusable = "button, input, textarea, select, a[href], [contenteditable], [tabindex]";
-  const directKeys = /^(?:F[1-9]|F10|Escape|Control\+[GQRSX])$/;
+  const directKeys = /^(?:F[1-9]|F10|Escape|Control\+[GOQRSX])$/;
   const buttonKeys = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const blocked = ":disabled, [aria-disabled=true], [hidden], [inert]";
   let bindings = new Map();
   let dense = false;
   let composing = false;
 
-  function visible(node) {
-    return !node.closest(blocked) && node.getClientRects().length > 0 &&
+  function visible(node, includeDisabled = false) {
+    return !node.closest(includeDisabled ? "[hidden], [inert]" : blocked) && node.getClientRects().length > 0 &&
       getComputedStyle(node).visibility === "visible";
   }
 
@@ -32,14 +32,11 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   }
 
   function setBadge(button, key) {
-    const face = button.matches(".advice-citation") ? button.querySelector("strong") : button;
     if (key) {
       const label = key === "Escape" ? "Esc" : key.replace(/^Control\+/, "Ctrl+");
       button.dataset.storyShortcut = label;
-      if (face) face.dataset.storyShortcut = label;
     } else {
       delete button.dataset.storyShortcut;
-      if (face) delete face.dataset.storyShortcut;
     }
     if (key?.length === 1) {
       button.setAttribute("aria-description", `Button shortcut: ${key}.`);
@@ -49,13 +46,16 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   }
 
   function refreshBindings() {
-    const buttons = [...(modalScope() || document).querySelectorAll("button")].filter(visible);
+    const scope = modalScope() || document;
+    const buttons = [...scope.querySelectorAll("button")].filter(button => visible(button, Boolean(button.closest("#editor-advice"))));
+    const advice = document.querySelector("#editor-advice[data-view]");
+    if (scope === document && advice) buttons.sort((a, b) => Number(advice.contains(b)) - Number(advice.contains(a)));
     const next = new Map();
     const claimed = new Set();
     const fallback = [];
     for (const button of buttons) {
       const keys = button.getAttribute("aria-keyshortcuts")?.split(/\s+/)
-        .filter(key => directKeys.test(key) && !claimed.has(key)) || [];
+        .filter(key => (directKeys.test(key) || /^[0-9A-Z]$/.test(key)) && !claimed.has(key)) || [];
       if (keys.length) {
         next.set(button, keys);
         for (const key of keys) claimed.add(key);
@@ -63,9 +63,10 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
         fallback.push(button);
       }
     }
-    dense = fallback.length > buttonKeys.length;
+    const remaining = [...buttonKeys].filter(key => !claimed.has(key));
+    dense = fallback.length > remaining.length;
     const available = dense ? fallback.filter(onScreen) : fallback;
-    available.slice(0, buttonKeys.length).forEach((button, index) => next.set(button, [buttonKeys[index]]));
+    available.slice(0, remaining.length).forEach((button, index) => next.set(button, [remaining[index]]));
     for (const button of bindings.keys()) {
       if (!next.has(button)) setBadge(button);
     }
@@ -79,7 +80,7 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
     if (records.some(record => !record.target.parentElement?.closest("[contenteditable], textarea, input"))) refreshBindings();
   }).observe(document.body, {
     childList: true, subtree: true, attributes: true,
-    attributeFilter: ["hidden", "disabled", "aria-disabled", "inert", "open", "class", "style", "data-layout", "data-view", "aria-keyshortcuts"]
+    attributeFilter: ["hidden", "disabled", "aria-disabled", "inert", "open", "class", "style", "data-layout", "data-view", "data-advice", "aria-keyshortcuts"]
   });
   document.addEventListener("scroll", () => { if (dense) refreshBindings(); }, { capture: true, passive: true });
   window.addEventListener("resize", refreshBindings);
@@ -105,7 +106,7 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
     const modal = modalScope();
     if (tab) {
       event.preventDefault();
-      focusNext(modal || document, event.shiftKey);
+      focusNext(modal || document.activeElement?.closest("#editor-advice[data-view]") || document, event.shiftKey);
       return;
     }
     if (event.shiftKey) return;

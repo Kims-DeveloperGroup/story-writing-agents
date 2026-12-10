@@ -9,7 +9,7 @@ _Target = TypeVar("_Target")
 _SINGLE_KEYS = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _DIRECT_EVENTS = {
     **{f"F{number}": f"key\tf{number}" for number in range(1, 11)},
-    **{f"Ctrl+{letter}": f"key\tctrl_{letter.lower()}" for letter in "GQRSX"},
+    **{f"Ctrl+{letter}": f"key\tctrl_{letter.lower()}" for letter in "GOQRSX"},
     "Esc": "key\tescape",
     "PgUp": "key\tpage_up",
     "PgDn": "key\tpage_down",

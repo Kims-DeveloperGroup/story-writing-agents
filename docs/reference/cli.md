@@ -28,7 +28,7 @@ The working directory and its ancestors are searched when an explicit workspace 
 From a terminal in a v3 workspace on macOS, run `story` to open the graphical
 lobby. `story gui` opens the same window and accepts a workspace path. If the
 window cannot start during a default launch, Story opens the terminal interface.
-Open or create a writing session and choose a manuscript or core document.
+Open or create a writing session to edit its Global outline immediately. Use **Documents** to switch to a manuscript or another core document.
 Open **Tools** for **Source**, **Preview**, **Focus**, and **Edit**. **Save** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
 window lets you keep working, save the draft, or discard it. Open **Help** in
@@ -42,7 +42,7 @@ can restrict the review to an inclusive line range. **Review saved changes**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
 
-Open **Tools**, **Advice**, then **Conversations** to start or reopen a
+Open **More** (Ctrl+O) in Advice and choose **Conversations** to start or reopen a
 specialist conversation in the current writing session. You can read saved
 history with Codex offline. A follow-up uses the conversation's specialist
 and your current references. Re-review shows the earlier revision and the
@@ -88,8 +88,8 @@ rendered. The editor shows progress while it waits for advice.
 
 Use **Workspace** to open or inspect a local workspace, initialize a v3 folder,
 open a read-only v2 archive, or inspect a session's Commit status. Initialization
-asks you to confirm the exact location. A writing session opens with a document
-selector and gives access to manuscript, advice, and local Commit actions.
+asks you to confirm the exact location. Creating, reopening, or switching a writing session puts the cursor in its **Global outline**
+(`core_documents/global_outline.md`). Open **Documents** to edit a different file.
 
 The same editor shortcuts work in the graphical window and the terminal while the
 cursor is in the draft. Each button shows its primary key beside its name.
@@ -100,10 +100,16 @@ cursor is in the draft. Each button shows its primary key beside its name.
 | Open Tools | Ctrl+R | F8 |
 | Open File menu | Ctrl+X | F10 |
 | Save the active document | Ctrl+S | F9 |
+| Open More in Advice | Ctrl+O | |
 | Close editor | Ctrl+Q | |
 
 F1 opens Help. F3 selects a specialist, F4 asks for advice, F5 reviews a saved
-revision, F6 chooses saved references, and F7 shows or hides Advice. The Advice area shows these keys beside its controls. **Documents**, **File**,
+revision, F6 chooses saved references, and F7 shows or hides Advice.
+The Advice area holds these selectors, questions, reviews, conversations, and Codex sign-in.
+Use F6 from a question to select references, F9 to apply them, or Esc to return with
+the previous selection. In Advice forms, F9 activates the labeled action. Follow-ups and
+retries show the question before you confirm sending. Collapsing and reopening Advice
+restores the form; Esc goes back one step. **Documents**, **File**,
 and **Tools** open a selector over the current editor. Use the keys next to
 the choices or click one. Escape restores focus and the current draft.
 

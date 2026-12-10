@@ -28,6 +28,7 @@ from .writing_artifacts import (
     ArtifactLineRange,
     ArtifactReference,
 )
+from .writing_artifacts.authorization import ReferenceAuthorizationError, select_reference_bytes
 from .writing_commands import (
     AskSpecialist,
     AuthoringTarget,
@@ -58,8 +59,6 @@ if TYPE_CHECKING:
     from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn, AdvisoryPendingTurn
     from .writing_advisory_host import WritingAdvisoryHost
 
-
-_SAVED_RANGE = re.compile(r"([1-9][0-9]{0,8})(?:\s*[-–:]\s*([1-9][0-9]{0,8}))?")
 
 _MODE_LABELS = {
     AuthoringTarget.GLOBAL_OUTLINE: "Global outline",
@@ -265,6 +264,7 @@ class WritingEditor:
         self._workspace = workspace
         self._conversations = conversations
         self._conversation_id: str | None = None
+        self._advice_history: deque[tuple[str, Advice]] = deque(maxlen=64)
         self._initial: OpenDocument | None = initial
         self._new_manuscripts: set[str] = set()
         self._dirty_paths: set[str] = set()
@@ -329,6 +329,7 @@ class WritingEditor:
         theme: MenuTheme | None = None, commit: Callable[[], None] | None = None,
         navigate: Callable[[str], bool | MenuTheme] | None = None,
         workspace_name: str = "", session_name: str = "",
+        advice_auth: Callable[[WritingEditorView], bool] | None = None,
     ) -> None:
         """Borrow the current terminal and continue the same editor session."""
         try:
@@ -339,7 +340,7 @@ class WritingEditor:
                     terminal, theme, can_commit=commit is not None, navigation=navigate is not None,
                     workspace=workspace_name, session=session_name,
                 )
-                self._open_themed(view, commit, navigate)
+                self._open_themed(view, commit, navigate, advice_auth)
         finally:
             self._remember_draft()
 
@@ -365,32 +366,77 @@ class WritingEditor:
     def _receive(self, event: EditorEvent, reply: EditorReply) -> None:
         self._remember_draft()
         self._state.receive(event, reply)
+        if reply.advice is not None and reply.status is self._api.ReplyStatus.COMPLETED:
+            if isinstance(event, self._api.Ask):
+                self._advice_history.appendleft((event.question, reply.advice))
+            elif isinstance(event, self._api.Review):
+                self._advice_history.appendleft((event.scope.label, reply.advice))
         if isinstance(event, self._api.ChangeMode) and reply.document is not None:
             self._editing_source = False
         self._remember_draft()
 
-    def _run_themed(self, terminal: EditorTerminal) -> None:
-        # The application's Advice rail now displays the result independently.
-        advice = self._state.advice
-        self._state.advice = None
-        try:
-            self._api.run_editor(terminal, self._state, self)
-        finally:
-            self._state.advice = advice
-
     def _open_themed(
         self, view: WritingEditorView, commit: Callable[[], None] | None,
         navigate: Callable[[str], bool | MenuTheme] | None,
+        advice_auth: Callable[[WritingEditorView], bool] | None,
     ) -> None:
         self._load_initial(view)
+        rail_advice = self._state.advice
+        inside_advice = False
+
+        def run_canvas(terminal: EditorTerminal) -> None:
+            # The native editor draws its own extra pane when its advice slot is populated.
+            self._state.advice = None
+            try:
+                self._api.run_editor(terminal, self._state, self)
+            finally:
+                self._state.advice = rail_advice
+
+        def run_advice(action: EditorAction) -> Advice | None:
+            nonlocal rail_advice, inside_advice
+            if inside_advice:
+                self._perform(view, action)
+                return self._state.advice
+            inside_advice = True
+            self._state.advice = rail_advice
+            try:
+                if action is EditorAction.AUTH:
+                    if advice_auth is not None:
+                        advice_auth(view)
+                else:
+                    self._perform(view, action)
+                return self._state.advice
+            finally:
+                rail_advice = self._state.advice
+                self._state.advice = None
+                inside_advice = False
+
+        def visibility(visible: bool) -> None:
+            self._advice_open = visible
+            if visible:
+                self._focused = False
+
+        def reference_summary() -> str:
+            sources = self._state.selected_sources
+            if not sources:
+                return "No references selected"
+            return f"{len(sources)} reference{'s' if len(sources) != 1 else ''} selected"
+
+        def may_close() -> bool:
+            self._remember_draft()
+            return self._may_leave(view)
+
         while True:
+            rail_advice = self._state.advice
             action = view.edit(
-                self._run_themed, state=self._state, focused=self._focused, editing_source=self._editing_source,
-                advice_open=self._advice_open,
+                run_canvas, state=self._state, focused=self._focused, editing_source=self._editing_source,
+                advice_open=self._advice_open, run_advice=run_advice, reference_summary=reference_summary,
+                has_conversations=self._conversations is not None, on_advice_visibility=visibility,
+                authorize_suspended_close=may_close,
                 manuscripts=tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts)),
                 can_manage_files=self._can_manage_files(), observe_edit=self._observe_edit,
             )
-            if action is None:
+            if action is None or action is EditorAction.EXIT_CONFIRMED:
                 return
             self._remember_draft()
             if isinstance(action, DocumentSelection):
@@ -624,29 +670,13 @@ class WritingEditor:
     def _choose_references(self, view: WritingEditorView) -> None:
         sources = tuple(self._source_scope(ref) for ref in dict.fromkeys(self._workspace.available_references()))
         self._state.available_sources = sources
-        selected = set(self._state.selected_sources) & set(sources)
-        focus = None
-        while True:
-            options = [("done", "Done")]
-            for index, source in enumerate(sources):
-                marker = "[x]" if source in selected else "[ ]"
-                options.append((str(index), f"{marker} {source.label}"))
-            selection = view.choose("Reference sources", options, highlighted=focus, toggle=True)
-            if selection is None:
-                return
-            if selection == "done":
-                self._state.selected_sources = tuple(source for source in sources if source in selected)
-                self._state.status = self._api.ReplyStatus.COMPLETED
-                self._state.message = f"{len(selected)} selected sources"
-                return
-            focus = selection
-            source = sources[int(selection)]
-            if source in selected:
-                selected.remove(source)
-            elif len(selected) < MAX_REFERENCE_COUNT:
-                selected.add(source)
-            else:
-                view.page("Reference sources", f"Choose at most {MAX_REFERENCE_COUNT} sources.")
+        choices = tuple((str(index), _reference_label(source)) for index, source in enumerate(sources))
+        selected = frozenset(str(index) for index, source in enumerate(sources) if source in self._state.selected_sources)
+        applied = view.references(choices, selected=selected, limit=MAX_REFERENCE_COUNT)
+        if applied is not None:
+            self._state.selected_sources = tuple(source for index, source in enumerate(sources) if str(index) in applied)
+            self._state.status = self._api.ReplyStatus.COMPLETED
+            self._state.message = f"{len(applied)} selected sources"
 
     def _run_command(self, view: WritingEditorView, action: EditorAction) -> None:
         state = self._state
@@ -659,48 +689,108 @@ class WritingEditor:
             self._notice("Choose a specialist first (F3).")
             return
         elif action is EditorAction.ASK:
-            question = view.prompt("Ask specialist")
+            question = view.prompt("Ask a specialist", field="Question", submit="Send", references=True)
             if question is None:
                 return
             if not question.strip():
-                self._notice("Enter a question.")
+                view.page("Ask a specialist", "Enter a question.")
                 return
             event = self._api.Ask(state.specialist, question, state.selected_sources, state.document.mode)
         else:
             event = self._review_event(view)
             if event is None:
                 return
-        self._dispatch(view, event)
+        if action in (EditorAction.ASK, EditorAction.REVIEW):
+            view.progress("Waiting for advice", dict(_SPECIALIST_LABELS).get(state.specialist, ""))
+            before = state.advice
+            self._dispatch(view, event)
+            if state.advice is not None and state.advice is not before:
+                self._read_advice(view, state.advice)
+            elif state.status is not self._api.ReplyStatus.COMPLETED and state.message:
+                view.page("Advice", state.message)
+        else:
+            self._dispatch(view, event)
 
     def _review_event(self, view: WritingEditorView) -> EditorEvent | None:
         state = self._state
         if state.revision is None:
-            self._notice("Save this document before requesting a review.")
+            view.page("Review saved revision", "Save this document before requesting a review.")
             return None
-        scope = view.choose("Review saved document", (("whole", "Whole saved file"), ("range", "Saved line range")))
+        path, revision = state.document.path, state.revision
+        scope = self._select_review_scope(view, path, revision, state.buffer.saved)
         if scope is None:
             return None
-        start = end = None
-        if scope == "range":
-            value = view.prompt("Saved lines (for example, 3–8)")
-            if value is None:
-                return None
-            match = _SAVED_RANGE.fullmatch(value.strip())
-            if match is None or (match[2] is not None and int(match[1]) > int(match[2])):
-                self._notice("Enter an inclusive saved line range.")
-                return None
-            start, end = int(match[1]), int(match[2] or match[1])
-        source = self._api.SourceScope(state.document.path, start, end, revision=state.revision)
-        return self._api.Review(state.specialist, source, state.revision, state.selected_sources)
+        if state.document.path != path or state.revision != revision:
+            view.page("Saved revision changed", "Open Review again to select lines from the new saved revision.")
+            return None
+        start, end = scope
+        source = self._api.SourceScope(path, start, end, revision=revision)
+        return self._api.Review(state.specialist, source, revision, state.selected_sources)
+
+    @staticmethod
+    def _select_review_scope(
+        view: WritingEditorView, path: str, revision: str, saved_text: str,
+    ) -> tuple[int | None, int | None] | None:
+        saved = saved_text.encode("utf-8")
+        _, line_count = select_reference_bytes(saved, None, max_selected_bytes=MAX_VIEWER_UTF8_BYTES)
+
+        def valid_range(start: int, end: int) -> bool:
+            try:
+                select_reference_bytes(saved, ArtifactLineRange(start, end))
+            except (ReferenceAuthorizationError, ValueError):
+                return False
+            return True
+
+        return view.review_scope(path, revision, line_count=line_count, validate_range=valid_range)
 
     def _show_advice(self, view: WritingEditorView) -> None:
-        advice = self._state.advice
-        history = self._state.previous_reviews
-        if advice is not None and history and history[-1] is advice:
-            history = history[:-1]
-        entries = ([advice] if advice is not None else []) + list(reversed(history))
-        text = "\n\n".join(_advice_text(entry) for entry in entries) or "No advice yet"
-        view.page("Advice and review history", text)
+        entries = list(self._advice_history)
+        seen = {id(entry) for _, entry in entries}
+        prior = (self._state.advice, *reversed(self._state.previous_reviews))
+        for entry in prior:
+            if entry is not None and id(entry) not in seen:
+                entries.append((entry.kind, entry))
+                seen.add(id(entry))
+        if not entries:
+            view.page("Advice history", "No advice yet")
+            return
+        options = tuple((str(i), title) for i, (title, _) in enumerate(entries))
+        while True:
+            selected = view.choose("Advice history", options)
+            if selected is None:
+                return
+            if self._read_advice(view, entries[int(selected)][1]):
+                return
+
+    def _read_advice(self, view: WritingEditorView, advice: Advice) -> bool:
+        while True:
+            group = view.choose(
+                "Advice response" if advice.kind == "Advice" else advice.kind,
+                (("cited", f"Cited evidence ({len(advice.citations)})"),
+                 ("read", f"Read sources ({len(advice.reads)})")),
+                note="\n".join(filter(None, (advice.specialist, advice.text))),
+            )
+            if group is None:
+                return False
+            sources = advice.citations if group == "cited" else advice.reads
+            title = "Cited evidence" if group == "cited" else "Read sources"
+            if not sources:
+                view.page(title, "No sources recorded.")
+                continue
+            selected = view.choose(title, ((str(i), source.label) for i, source in enumerate(sources)))
+            if selected is None:
+                continue
+            source = sources[int(selected)]
+            detail = f"{source.label}\nSaved revision · {source.revision or 'Unavailable'}"
+            if view.page(title, detail, confirm="Open file"):
+                mode = next((item for item in AuthoringTarget if item.value == source.path), AuthoringTarget.MANUSCRIPT)
+                self._dispatch(view, self._api.ChangeMode(mode.value, source.path))
+                if self._state.document.path == source.path and self._state.status is self._api.ReplyStatus.COMPLETED:
+                    if source.revision and self._state.revision != source.revision:
+                        self._notice("The current file differs from the cited saved revision.")
+                    return True
+                if self._state.message:
+                    view.page("Open file", self._state.message)
 
     def _show_conversations(self, view: WritingEditorView) -> None:
         host = self._conversations
@@ -725,6 +815,8 @@ class WritingEditor:
                 busy = pending is not None and pending.state in {"reserved", "submitted"}
                 transcript = self._conversation_history(host, history, pending) if conversation else ""
                 actions = _conversation_actions(conversation, pending, latest_review, busy=busy)
+                if history:
+                    actions += (("turns", "Earlier turns"),)
                 choice = view.conversation(
                     tuple(
                         (item.conversation_id, item.title, dict(_SPECIALIST_LABELS)[item.agent_id])
@@ -749,6 +841,9 @@ class WritingEditor:
                 elif choice in ids:
                     self._conversation_id = choice
                     open_history = True
+                elif choice == "turns" and conversation is not None:
+                    if self._show_earlier_turns(view, conversation, history):
+                        return
                 elif conversation is not None:
                     self._run_conversation_action(view, host, conversation, history, pending, latest_review, choice)
             except ValueError as error:
@@ -760,11 +855,29 @@ class WritingEditor:
     def _create_conversation(
         self, view: WritingEditorView, host: WritingEditorConversations,
     ) -> AdvisoryConversation | None:
-        title = view.prompt("Conversation title")
-        if title is None:
+        values = view.new_conversation(_SPECIALIST_LABELS, self._state.specialist)
+        if values is None:
             return None
-        specialist = view.choose("Specialist", _SPECIALIST_LABELS, selected=self._state.specialist)
-        return host.create_advisory_conversation(specialist, title.strip()) if specialist is not None else None
+        title, specialist = values
+        return host.create_advisory_conversation(specialist, title.strip())
+
+    def _show_earlier_turns(
+        self, view: WritingEditorView, conversation: AdvisoryConversation, history: tuple[AdvisoryHistoryTurn, ...],
+    ) -> bool:
+        turns = tuple(reversed(history))
+        options = tuple((str(i), str(turn.request.get("question") or turn.request.get("target_path") or "Review"))
+                        for i, turn in enumerate(turns))
+        while turns:
+            selected = view.choose("Earlier turns", options)
+            if selected is None:
+                break
+            turn = turns[int(selected)]
+            reads, cited = self._recorded_sources(turn)
+            advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
+                                      tuple(reads), tuple(cited), "Advice response")
+            if self._read_advice(view, advice):
+                return True
+        return False
 
     def _run_conversation_action(
         self,
@@ -790,17 +903,18 @@ class WritingEditor:
             else:
                 question = retry.get("question")
                 arguments = self._conversation_question(
-                    view, conversation.agent_id, question if isinstance(question, str) else None,
+                    view, conversation, question if isinstance(question, str) else None,
                 )
         elif action == "review":
             arguments = self._conversation_review(view, host, conversation, prior)
         elif action == "ask":
-            arguments = self._conversation_question(view, conversation.agent_id)
+            arguments = self._conversation_question(view, conversation)
         else:
             return
         if arguments is None:
             return
         try:
+            view.progress("Waiting for advice", conversation.title)
             result = host.submit_advisory_turn(
                 conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
             )
@@ -817,19 +931,27 @@ class WritingEditor:
             view.page("Advice / Conversations", message)
 
     def _conversation_question(
-        self, view: WritingEditorView, agent_id: str, previous_question: str | None = None,
+        self, view: WritingEditorView, conversation: AdvisoryConversation, previous_question: str | None = None,
     ) -> AskSpecialist | None:
-        question = view.prompt(
-            "Retry follow-up" if previous_question else "Follow-up", default=previous_question,
-        )
-        if question is None:
-            return None
-        if not question.strip():
-            raise ValueError("Enter a question.")
-        return AskSpecialist(
-            agent_id, question, self._references(self._state.selected_sources),
-            AuthoringTarget(self._state.document.mode),
-        )
+        retry = previous_question is not None
+        question = previous_question
+        while True:
+            if not retry or not question:
+                question = view.prompt("Follow-up", default=question, field="Question", submit="Continue", references=True)
+                if question is None:
+                    return None
+                if not question.strip():
+                    continue
+            if view.page(
+                "Retry follow-up" if retry else "Send follow-up", f"{conversation.title}\n\n{question}",
+                confirm="Send again" if retry else "Send", references=True,
+            ):
+                return AskSpecialist(
+                    conversation.agent_id, question, self._references(self._state.selected_sources),
+                    AuthoringTarget(self._state.document.mode),
+                )
+            if retry:
+                return None
 
     def _conversation_review(
         self, view: WritingEditorView, host: WritingEditorConversations, conversation: AdvisoryConversation,
@@ -843,33 +965,40 @@ class WritingEditor:
         if revision.sha256 is None:
             raise ValueError("Save this document before requesting a review.")
         if saved is not None:
-            approved = saved.line_range
-            if approved is not None:
-                scope = view.choose("Review scope", (
-                    ("same", _review_range(approved)), ("whole", "Whole saved file"),
-                ), selected="same")
-                if scope is None:
-                    return None
-                if scope == "whole":
-                    approved = None
-        else:
-            event = self._review_event(view)
-            if event is None:
+            choice = view.choose("Review scope", (
+                ("same", _review_range(saved.line_range)), ("change", "Choose review scope"),
+            ), selected="same")
+            if choice is None:
                 return None
-            approved = self._artifact_reference(event.scope).line_range
-        sources = self._references(self._state.selected_sources)
-        lines = [path, "", f"Current: {revision.sha256}", _review_range(approved)]
+        else:
+            choice = "change"
+        if choice == "same" and saved is not None:
+            approved = saved.line_range
+        else:
+            scope = self._select_review_scope(view, path, revision.sha256, revision.text or "")
+            if scope is None:
+                return None
+            start, end = scope
+            approved = ArtifactLineRange(start, end) if start is not None and end is not None else None
+
+        def summary(label: str, sha: object, bounds: ArtifactLineRange | None) -> str:
+            scope = f"{bounds.start}–{bounds.end}" if bounds else "Whole file"
+            return f"{label} {_short_revision(sha)} · {scope}"
+
         comparison = prior.request if prior is not None else retry
+        before = None
         if comparison is not None:
             recorded = _review_target(comparison)
             if recorded is None:
                 raise ValueError("The previous saved review scope is unavailable.")
-            lines += ["", f"Previous: {comparison.get('expected_sha256')}", _review_range(recorded.line_range)]
-        lines += ["", *(("References:", *(source.path for source in sources)) if sources else ())]
-        if not view.page("Review revised passage" if prior else "Review saved revision",
-                         "\n".join(lines), confirm="Review saved"):
+            before = summary("Prior", comparison.get("expected_sha256"), recorded.line_range)
+        if not view.review_comparison(path, before, summary("Now", revision.sha256, approved)):
             return None
-        return ReviewDocument(conversation.agent_id, ArtifactReference(path, approved), revision.sha256, sources)
+        if host.load_document(path).sha256 != revision.sha256:
+            view.page("Saved revision changed", "Open Review again to compare the new saved revision.")
+            return None
+        return ReviewDocument(conversation.agent_id, ArtifactReference(path, approved), revision.sha256,
+                              self._references(self._state.selected_sources))
 
     def _conversation_history(
         self, host: WritingEditorConversations, history: tuple[AdvisoryHistoryTurn, ...],
@@ -1193,6 +1322,13 @@ def _review_target(request: dict[str, object]) -> ArtifactReference | None:
             raise ValueError("The recorded review range is unavailable.")
         lines = ArtifactLineRange(bounds[0], bounds[1])
     return ArtifactReference(path, lines)
+
+
+def _reference_label(source: SourceScope) -> str:
+    name = next((label for mode, label in _MODE_LABELS.items() if mode.value == source.path), source.path)
+    if source.start_line is None:
+        return name
+    return f"{name} · {source.start_line}–{source.end_line}"
 
 
 def _review_range(lines: ArtifactLineRange | None) -> str:

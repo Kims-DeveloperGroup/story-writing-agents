@@ -13,13 +13,13 @@ python -m pip install --editable .
 story init ./my-story
 ```
 
-Initialization opens the terminal lobby. Choose **+ New session**, enter a session name, and select a document. To return later, run `story` from the workspace. On macOS it opens the WebKit window. Use `story --terminal` or `story chat` to work in the terminal.
+Initialization opens the terminal lobby. Choose **+ New session**, and enter a session name. New and reopened sessions put the cursor in **Global outline**. To return later, run `story` from the workspace. On macOS it opens the WebKit window. Use `story --terminal` or `story chat` to work in the terminal.
 
 Select a core document or manuscript from **Documents**, or use **New** to create a draft. Use **File menu** to manage a saved manuscript and **Review saved changes** to select files, inspect the diff, and confirm a local commit. Each button shows its keyboard shortcut. In the terminal, Tab or the arrow keys move focus and Enter activates the focused control.
 
 Local editing, Save, and Commit work without signing into a provider. In **Settings**, open the Codex sign-in status before requesting advice.
 
-In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files, F7 shows advice and evidence, and F9 saves your buffer. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
+In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files and F7 shows or hides the Advice area. **More** (Ctrl+O) opens conversations, history, and Codex sign-in. You can choose references while drafting a question. Esc returns to the question with its text intact. F9 runs the labeled action in an Advice form and saves your buffer when the document has focus. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
 
 Story checks an action before running it. When it finds missing criteria or another workflow warning, Lead may provide an explanation. Review the warning before choosing Cancel or a one-time Ignore. Git commits retain their own preview and confirmation. The app displays the files, ranges, and saved revisions verified for each advice response.
 
