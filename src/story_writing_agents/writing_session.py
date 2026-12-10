@@ -22,10 +22,22 @@ from .workspace.schema import WRITING_WORKSPACE_SCHEMA_VERSION
 from .workspace.session_artifact_binding import compose_session_artifact_binding
 from .workspace.session_resources import list_session_resources, provision_session_resources
 from .workspace.writing_workspace import WritingWorkspace, require_writing_workspace, workspace_format
-from .writing_advisory_host import AdvisoryCommandOutcome, RunWritingAdvice, WritingAdvisoryHost
+from .writing_advisory_history import (
+    AdvisoryConversation,
+    AdvisoryConversationStore,
+    AdvisoryHistoryTurn,
+    AdvisoryPendingTurn,
+)
+from .writing_advisory_host import (
+    AdvisoryCommandOutcome,
+    AdvisoryConversationRequest,
+    RunWritingAdvice,
+    WritingAdvisoryHost,
+)
 from .writing_artifacts import ArtifactReference
 from .writing_commands import (
     AuthoringTarget,
+    AskSpecialist,
     CommandDecision,
     CommandResult,
     CommandStatus,
@@ -33,6 +45,7 @@ from .writing_commands import (
     DecisionChoice,
     DocumentRevision,
     OpenDocument,
+    ReviewDocument,
     WritingArguments,
 )
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
@@ -69,6 +82,7 @@ class WritingSession:
         self._explicit_codex_executable = codex_executable
         self._timeout_seconds = timeout_seconds
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
+        self._advisory_history = self._open_advisory_history()
         self._workspace = SessionEditorWorkspace(self._binding)
         self._commands = self._open_commands()
         self._commit_host: WritingCommitHost | None = None
@@ -176,6 +190,43 @@ class WritingSession:
             if decision.choice is DecisionChoice.IGNORE and outcome.result.status is CommandStatus.COMPLETED:
                 self._new_manuscripts.add(pending[1])
         return outcome
+
+    def create_advisory_conversation(self, agent_id: str, title: str) -> AdvisoryConversation:
+        """Start an empty specialist conversation without invoking the provider."""
+        self._ensure_binding()
+        return self._advisory_history.create(agent_id, title)
+
+    def list_advisory_conversations(self) -> tuple[AdvisoryConversation, ...]:
+        """List the conversations in this Git working session."""
+        self._ensure_binding()
+        return self._advisory_history.list()
+
+    def read_advisory_conversation(
+        self, conversation_id: str,
+    ) -> tuple[AdvisoryConversation, tuple[AdvisoryHistoryTurn, ...], AdvisoryPendingTurn | None]:
+        """Open recorded discussion without opening a Codex thread."""
+        self._ensure_binding()
+        return (
+            self._advisory_history.get(conversation_id),
+            self._advisory_history.history(conversation_id),
+            self._advisory_history.pending(conversation_id),
+        )
+
+    async def submit_advisory_turn(
+        self,
+        conversation_id: str,
+        arguments: AskSpecialist | ReviewDocument,
+        *,
+        request_id: str | None = None,
+        prior_review_id: str | None = None,
+        run_advice: RunWritingAdvice | None = None,
+    ) -> AdvisoryCommandOutcome:
+        """Submit an explicit request in a selected specialist conversation."""
+        self._ensure_binding()
+        return await self._commands.submit_in_conversation(
+            arguments, AdvisoryConversationRequest(conversation_id, request_id, prior_review_id),
+            run_advice=run_advice,
+        )
 
     def load_document(self, path: str) -> DocumentRevision:
         """Inspect one guarded saved revision without initiating an advisory call."""
@@ -285,7 +336,10 @@ class WritingSession:
         if self._rebind_after_commit:
             self._binding = compose_session_artifact_binding(self.root, self.session_id)
             self._workspace.bind(self._binding)
-            self._commands = self._open_commands()
+            self._advisory_history = self._open_advisory_history()
+            commands = self._open_commands()
+            self._commands.close()
+            self._commands = commands
             self._rebind_after_commit = False
 
     def update_advice_settings(
@@ -308,6 +362,11 @@ class WritingSession:
     def _open_commands(self) -> WritingAdvisoryHost:
         return self._open_commands_with(self._profiles, self._languages)
 
+    def _open_advisory_history(self) -> AdvisoryConversationStore:
+        return AdvisoryConversationStore(
+            self.root, self.session_id, generation=self._binding.generation_provenance(),
+        )
+
     def _open_commands_with(
         self, profiles: Mapping[str, AgentExecutionProfile], languages: Mapping[str, str],
     ) -> WritingAdvisoryHost:
@@ -318,6 +377,7 @@ class WritingSession:
             language_by_agent=languages,
             timeout_seconds=self._timeout_seconds,
             on_opened=self._workspace.remember_opened,
+            history=self._advisory_history,
         )
 
 

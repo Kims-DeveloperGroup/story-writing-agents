@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 502)
-        self.assertEqual(len(edges), 3179)
+        self.assertEqual(len(modules), 504)
+        self.assertEqual(len(edges), 3191)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2421,255 +2421,172 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.config",
             "story_writing_agents.provider_adapter",
         })
-        profile_observations = "story_writing_agents.provider_execution_profile_observations"
-        self.assertEqual(
-            {source for source, target in edges if target == profile_observations},
-            {"story_writing_agents.backend", activation_owner},
-        )
-        self.assertEqual(
-            {target for source, target in edges if source == profile_observations},
-            {
-                "story_writing_agents.agents",
-                "story_writing_agents.debug_log",
-                "story_writing_agents.errors",
-                "story_writing_agents.provider_adapter",
-                "story_writing_agents.provider_adapter_generations",
-            },
-        )
-        adapter_generations = "story_writing_agents.provider_adapter_generations"
-        self.assertEqual(
-            {source for source, target in edges if target == adapter_generations},
-            {
-                profile_observations,
-                "story_writing_agents.provider_workspace_authority_lifecycle",
-                "story_writing_agents.provider_legacy_thread_compatibility",
-                "story_writing_agents.backend",
-                activation_owner,
-                "story_writing_agents.provider_binding_admission",
-                "story_writing_agents.provider_configuration_candidate",
-                "story_writing_agents.provider_context_invocation",
-                structured_owner,
-            },
-        )
-        self.assertEqual(
-            {target for source, target in edges if source == adapter_generations},
-            {
-                "story_writing_agents.config",
-                "story_writing_agents.errors",
-                "story_writing_agents.interactive_settings",
-                "story_writing_agents.provider_adapter",
-            },
-        )
-        binding_lifetime = "story_writing_agents.provider_binding_call_lifetime"
-        self.assertEqual(
-            {source for source, target in edges if target == binding_lifetime},
-            {"story_writing_agents.backend"},
-        )
-        self.assertEqual(
-            {target for source, target in edges if source == binding_lifetime},
-            {"story_writing_agents.errors"},
-        )
-        accounting_owner = "story_writing_agents.provider_invocation_accounting"
-        self.assertEqual(
-            {source for source, target in edges if target == accounting_owner},
-            {"story_writing_agents.provider_context_invocation", structured_owner},
-        )
-        self.assertEqual(
-            {target for source, target in edges if source == accounting_owner},
-            {"story_writing_agents.agent_context", "story_writing_agents.provider_adapter"},
-        )
-        retrieval_owner = "story_writing_agents.provider_retrieval_handler_outcomes"
-        self.assertEqual({source for source, target in edges if target == retrieval_owner}, {conversation_retrieval_owner})
-        self.assertEqual({target for source, target in edges if source == retrieval_owner}, {"story_writing_agents.conversation_retrieval"})
-        backend_reply_owner = "story_writing_agents.backend_reply_decoding"
-        self.assertEqual(
-            {target for source, target in edges if source == backend_reply_owner},
-            {
-                "story_writing_agents.conversation_retrieval",
-                "story_writing_agents.errors",
-                "story_writing_agents.models",
-                "story_writing_agents.provider_contract_guidance",
-                "story_writing_agents.provider_message_catalog",
-                "story_writing_agents.provider_response_mapping",
-                "story_writing_agents.structured_output_validation",
-                "story_writing_agents.validation_findings",
-            },
-        )
-        self.assertEqual({source for source, target in edges if target == backend_reply_owner}, {"story_writing_agents.backend", structured_owner, conversation_retrieval_owner, direct_structured_owner})
-        codex_stream_owner = codex_stream_observation.__name__
-        self.assertEqual(
-            {target for source, target in edges if source == codex_stream_owner},
-            {"story_writing_agents.agent_context.progress", "story_writing_agents.codex_event_decoding"},
-        )
-        self.assertEqual(
-            {source for source, target in edges if target == codex_stream_owner},
-            {"story_writing_agents.codex_adapter"},
-        )
-        preflight_owner = codex_command_preflight.__name__
-        self.assertEqual(
-            {target for source, target in edges if source == preflight_owner},
-            {
-                "story_writing_agents.agents",
-                "story_writing_agents.config",
-                "story_writing_agents.errors",
-                "story_writing_agents.git.session_contracts",
-                "story_writing_agents.provider_adapter",
-                "story_writing_agents.provider_execution_workspace",
-            },
-        )
-        self.assertEqual({source for source, target in edges if target == preflight_owner},
-                         {"story_writing_agents.codex_adapter"})
-        exchange_finalization_owner = "story_writing_agents.agent_exchanges.provider_finalization"
-        self.assertEqual(
-            {target for source, target in edges if source == exchange_finalization_owner},
-            {
-                "story_writing_agents.agent_context.invocation.provider",
-                "story_writing_agents.agent_exchanges.capture",
-                "story_writing_agents.provider_adapter",
-            },
-        )
-        self.assertEqual({source for source, target in edges if target == exchange_finalization_owner},
-                         {"story_writing_agents.provider_context_invocation", structured_owner})
-        codex_definition_owner = "story_writing_agents.codex_definition_sources"
-        invocation_files_owner = codex_invocation_files.__name__
-        self.assertEqual({target for source, target in edges if source == invocation_files_owner},
-                         {"story_writing_agents.agent_context", "story_writing_agents.provider_adapter",
-                          "story_writing_agents.structured_output_validation"})
-        self.assertEqual({source for source, target in edges if target == invocation_files_owner},
-                         {"story_writing_agents.codex_adapter", "story_writing_agents.codex_native_outcome"})
-        self.assertEqual(
-            {target for source, target in edges if source == codex_definition_owner},
-            {
-                "story_writing_agents.agent_context",
-                "story_writing_agents.models",
-                "story_writing_agents.provider_contract_guidance",
-            },
-        )
-        self.assertEqual(
-            {source for source, target in edges if target == codex_definition_owner},
-            {"story_writing_agents.codex_adapter"},
-        )
-        antigravity_native_owner = antigravity_native_recovery.__name__
-        self.assertEqual(
-            {target for source, target in edges if source == antigravity_native_owner},
-            {"story_writing_agents.antigravity_recovery_matching", "story_writing_agents.provider_adapter"},
-        )
-        self.assertEqual(
-            {source for source, target in edges if target == antigravity_native_owner},
-            {"story_writing_agents.antigravity_adapter"},
-        )
-        antigravity_matching_owner = "story_writing_agents.antigravity_recovery_matching"
-        self.assertEqual(
-            {target for source, target in edges if source == antigravity_matching_owner},
-            {"story_writing_agents.antigravity_response_decoding"},
-        )
-        self.assertEqual(
-            {source for source, target in edges if target == antigravity_matching_owner},
-            {"story_writing_agents.antigravity_adapter", antigravity_native_owner},
-        )
-        records_owner = provider_thread_records.__name__
-        stamps_owner = provider_session_timestamps.__name__
-        access_records_owner = provider_session_access_records.__name__
-        artifacts_owner = provider_session_artifacts.__name__
-        operations_owner = provider_session_lifecycle_operations.__name__
-        queries_owner = provider_session_lifecycle_queries.__name__
-        transactions_owner = provider_session_access_transactions.__name__
-        context_store_owner = provider_context_thread_store.__name__
-        manifest_store_owner = provider_manifest_thread_store.__name__
-        transitions_owner = provider_session_transitions.__name__
-        execution_profiles_owner = provider_execution_profiles.__name__
-        self.assertEqual(
-            {target for source, target in edges if source == records_owner},
-            {
-                "story_writing_agents.agent_context.contracts.errors",
-                "story_writing_agents.agent_context.manifest",
-                "story_writing_agents.errors",
-                "story_writing_agents.models",
-                stamps_owner,
-                "story_writing_agents.runtime_state_paths",
-                "story_writing_agents.session_lifecycle",
-            },
-        )
-        self.assertEqual({source for source, target in edges if target == records_owner},
-                         {"story_writing_agents.backend", "story_writing_agents.provider_context_invocation",
-                          artifacts_owner, context_store_owner, manifest_store_owner, transitions_owner, logical_invocation_owner,
-                          request_validation_owner})
-        self.assertEqual({target for source, target in edges if source == stamps_owner},
-                         {"story_writing_agents.errors"})
-        self.assertEqual({source for source, target in edges if target == stamps_owner},
-                         {records_owner, access_records_owner, queries_owner, transitions_owner})
-        self.assertNotIn(("story_writing_agents.backend", "story_writing_agents.runtime_state_paths"), edges)
-        guard_owner = provider_session_claim_guard.__name__
-        self.assertEqual({target for source, target in edges if source == guard_owner},
-                         {"story_writing_agents.errors", "story_writing_agents.workspace"})
-        self.assertEqual({source for source, target in edges if target == guard_owner},
-                         {transactions_owner, transitions_owner})
-        self.assertEqual(
-            {target for source, target in edges if source == access_records_owner},
-            {"story_writing_agents.errors", stamps_owner, "story_writing_agents.session_lifecycle"},
-        )
-        self.assertEqual(
-            {source for source, target in edges if target == access_records_owner},
-            {artifacts_owner, transactions_owner, transitions_owner},
-        )
-        self.assertEqual(
-            {target for source, target in edges if source == artifacts_owner},
-            {"story_writing_agents.errors", access_records_owner, records_owner, "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == artifacts_owner},
-                         {"story_writing_agents.backend", queries_owner, transactions_owner, manifest_store_owner, transitions_owner})
-        self.assertEqual(
-            {target for source, target in edges if source == queries_owner},
-            {"story_writing_agents.errors", artifacts_owner, stamps_owner, "story_writing_agents.session_lifecycle",
-             "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == queries_owner},
-                         {operations_owner, transactions_owner, transitions_owner})
-        self.assertEqual(
-            {target for source, target in edges if source == operations_owner},
-            {"story_writing_agents.debug_log", "story_writing_agents.errors", queries_owner,
-             "story_writing_agents.session_lifecycle"},
-        )
-        self.assertEqual({source for source, target in edges if target == operations_owner},
-                         {"story_writing_agents.backend"})
-        self.assertEqual(
-            {target for source, target in edges if source == transactions_owner},
-            {"story_writing_agents.errors", access_records_owner, artifacts_owner, guard_owner, queries_owner,
-             "story_writing_agents.session_lifecycle", "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == transactions_owner},
-                         {"story_writing_agents.backend", transitions_owner})
-        self.assertEqual(
-            {target for source, target in edges if source == context_store_owner},
-            {"story_writing_agents.agent_context.contracts.errors", "story_writing_agents.agent_context.manifest",
-             "story_writing_agents.errors", records_owner, "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == context_store_owner},
-                         {"story_writing_agents.provider_bound_context", "story_writing_agents.provider_context_invocation"})
-        self.assertEqual(
-            {target for source, target in edges if source == manifest_store_owner},
-            {"story_writing_agents.errors", "story_writing_agents.models", artifacts_owner, records_owner,
-             "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == manifest_store_owner},
-                         {"story_writing_agents.backend", "story_writing_agents.provider_reference_read_lifecycle",
-                          structured_owner, conversation_retrieval_owner})
-        self.assertEqual(
-            {target for source, target in edges if source == transitions_owner},
-            {"story_writing_agents.errors", access_records_owner, transactions_owner, artifacts_owner, guard_owner,
-             queries_owner, stamps_owner, records_owner, "story_writing_agents.session_lifecycle",
-             "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == transitions_owner},
-                         {"story_writing_agents.backend"})
-        self.assertEqual(
-            {target for source, target in edges if source == execution_profiles_owner},
-            {"story_writing_agents.agents", "story_writing_agents.config",
-             "story_writing_agents.provider_adapter", "story_writing_agents.workspace"},
-        )
-        self.assertEqual({source for source, target in edges if target == execution_profiles_owner},
-                         {"story_writing_agents.backend", "story_writing_agents.writing_session"})
-
+        advisory_dependencies = {
+            'provider_execution_profile_observations': (
+                ('agents', 'debug_log', 'errors', 'provider_adapter', 'provider_adapter_generations'),
+                ('backend', 'provider_configuration_activation'),
+            ),
+            'provider_adapter_generations': (
+                ('config', 'errors', 'interactive_settings', 'provider_adapter'),
+                (
+                    'provider_execution_profile_observations', 'provider_workspace_authority_lifecycle',
+                    'provider_legacy_thread_compatibility', 'backend', 'provider_configuration_activation',
+                    'provider_binding_admission', 'provider_configuration_candidate',
+                    'provider_context_invocation', 'provider_structured_invocation',
+                ),
+            ),
+            'provider_binding_call_lifetime': (('errors',), ('backend',)),
+            'provider_invocation_accounting': (
+                ('agent_context', 'provider_adapter'),
+                ('provider_context_invocation', 'provider_structured_invocation'),
+            ),
+            'provider_retrieval_handler_outcomes': (
+                ('conversation_retrieval',),
+                ('provider_conversation_retrieval_loop',),
+            ),
+            'backend_reply_decoding': (
+                (
+                    'conversation_retrieval', 'errors', 'models', 'provider_contract_guidance',
+                    'provider_message_catalog', 'provider_response_mapping', 'structured_output_validation',
+                    'validation_findings',
+                ),
+                (
+                    'backend', 'provider_structured_invocation', 'provider_conversation_retrieval_loop',
+                    'provider_direct_structured_calls',
+                ),
+            ),
+            'codex_stream_observation': (('agent_context.progress', 'codex_event_decoding'), ('codex_adapter',)),
+            'codex_command_preflight': (
+                (
+                    'agents', 'config', 'errors', 'git.session_contracts', 'provider_adapter',
+                    'provider_execution_workspace',
+                ),
+                ('codex_adapter',),
+            ),
+            'agent_exchanges.provider_finalization': (
+                ('agent_context.invocation.provider', 'agent_exchanges.capture', 'provider_adapter'),
+                ('provider_context_invocation', 'provider_structured_invocation'),
+            ),
+            'codex_invocation_files': (
+                ('agent_context', 'provider_adapter', 'structured_output_validation'),
+                ('codex_adapter', 'codex_native_outcome'),
+            ),
+            'codex_definition_sources': (
+                ('agent_context', 'models', 'provider_contract_guidance'),
+                ('codex_adapter',),
+            ),
+            'antigravity_native_recovery': (
+                ('antigravity_recovery_matching', 'provider_adapter'),
+                ('antigravity_adapter',),
+            ),
+            'antigravity_recovery_matching': (
+                ('antigravity_response_decoding',),
+                ('antigravity_adapter', 'antigravity_native_recovery'),
+            ),
+            'provider_thread_records': (
+                (
+                    'agent_context.contracts.errors', 'agent_context.manifest', 'errors', 'models',
+                    'provider_session_timestamps', 'runtime_state_paths', 'session_lifecycle',
+                ),
+                (
+                    'backend', 'provider_context_invocation', 'provider_session_artifacts',
+                    'provider_context_thread_store', 'provider_manifest_thread_store',
+                    'provider_session_transitions', 'bound_agent_logical_invocation',
+                    'bound_agent_request_validation',
+                ),
+            ),
+            'provider_session_timestamps': (
+                ('errors',),
+                (
+                    'provider_thread_records', 'provider_session_access_records',
+                    'provider_session_lifecycle_queries', 'provider_session_transitions',
+                ),
+            ),
+            'provider_session_claim_guard': (
+                ('errors', 'workspace'),
+                ('provider_session_access_transactions', 'provider_session_transitions'),
+            ),
+            'provider_session_access_records': (
+                ('errors', 'provider_session_timestamps', 'session_lifecycle'),
+                (
+                    'provider_session_artifacts', 'provider_session_access_transactions',
+                    'provider_session_transitions',
+                ),
+            ),
+            'provider_session_artifacts': (
+                ('errors', 'provider_session_access_records', 'provider_thread_records', 'workspace'),
+                (
+                    'backend', 'provider_session_lifecycle_queries', 'provider_session_access_transactions',
+                    'provider_manifest_thread_store', 'provider_session_transitions',
+                ),
+            ),
+            'provider_session_lifecycle_queries': (
+                (
+                    'errors', 'provider_session_artifacts', 'provider_session_timestamps', 'session_lifecycle',
+                    'workspace',
+                ),
+                (
+                    'provider_session_lifecycle_operations', 'provider_session_access_transactions',
+                    'provider_session_transitions',
+                ),
+            ),
+            'provider_session_lifecycle_operations': (
+                ('debug_log', 'errors', 'provider_session_lifecycle_queries', 'session_lifecycle'),
+                ('backend',),
+            ),
+            'provider_session_access_transactions': (
+                (
+                    'errors', 'provider_session_access_records', 'provider_session_artifacts',
+                    'provider_session_claim_guard', 'provider_session_lifecycle_queries', 'session_lifecycle',
+                    'workspace',
+                ),
+                ('backend', 'provider_session_transitions'),
+            ),
+            'provider_context_thread_store': (
+                (
+                    'agent_context.contracts.errors', 'agent_context.manifest', 'errors',
+                    'provider_thread_records', 'workspace',
+                ),
+                ('provider_bound_context', 'provider_context_invocation'),
+            ),
+            'provider_manifest_thread_store': (
+                ('errors', 'models', 'provider_session_artifacts', 'provider_thread_records', 'workspace'),
+                (
+                    'backend', 'provider_reference_read_lifecycle', 'provider_structured_invocation',
+                    'provider_conversation_retrieval_loop',
+                ),
+            ),
+            'provider_session_transitions': (
+                (
+                    'errors', 'provider_session_access_records', 'provider_session_access_transactions',
+                    'provider_session_artifacts', 'provider_session_claim_guard',
+                    'provider_session_lifecycle_queries', 'provider_session_timestamps',
+                    'provider_thread_records', 'session_lifecycle', 'workspace',
+                ),
+                ('backend',),
+            ),
+            'provider_execution_profiles': (
+                ('agents', 'config', 'provider_adapter', 'workspace'),
+                ('backend', 'writing_session'),
+            ),
+            'writing_advisory_history': (
+                ('agents', 'git.repository_lock', 'git.session_contracts'),
+                (
+                    'writing_advice', 'writing_advisory_continuation', 'writing_advisory_host', 'writing_session',
+                ),
+            ),
+            'writing_advisory_continuation': (
+                ('advisory_native_read', 'writing_advisory_history', 'writing_artifacts.references'),
+                ('writing_advice', 'writing_advisory_host'),
+            ),
+        }
+        prefix = "story_writing_agents."
+        for owner, (imports, importers) in advisory_dependencies.items():
+            actual_imports = {target.removeprefix(prefix) for source, target in edges if source == prefix + owner}
+            actual_importers = {source.removeprefix(prefix) for source, target in edges if target == prefix + owner}
+            self.assertEqual(actual_imports, set(imports), owner)
+            self.assertEqual(actual_importers, set(importers), owner)
+        self.assertNotIn(('story_writing_agents.backend', 'story_writing_agents.runtime_state_paths'), edges)
 
     def test_supported_module_surfaces_do_not_expand_the_root_facade(self) -> None:
         from story_writing_agents import structured_output_validation, validation_findings

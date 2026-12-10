@@ -27,6 +27,8 @@ from .agents import (
 from .errors import WorkspaceFormatError, WorkspaceSecurityError
 from .provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from .structured_output_validation import diagnose_value
+from .writing_advisory_continuation import WritingAdvisoryTurn
+from .writing_advisory_history import AdvisoryHistoryError
 from .writing_artifacts.authorization import ReferenceAuthorizationError
 from .writing_artifacts.references import (
     MAX_REFERENCE_COUNT,
@@ -148,6 +150,8 @@ class AdviceMessage:
     read_sources: tuple[NativeReadReceipt, ...] = ()
     cited_sources: tuple[NativeReadReceipt, ...] = ()
     previous_revision: bool = False
+    source_scope: str | None = field(default=None, repr=False)
+    source_permissions: tuple[ArtifactReference, ...] = field(default=(), repr=False)
 
 
 class WritingAdviceService:
@@ -180,7 +184,9 @@ class WritingAdviceService:
             _LEAD_INSTRUCTIONS,
         )
 
-    async def advise(self, arguments: AskSpecialist | ReviewDocument) -> AdviceMessage:
+    async def advise(
+        self, arguments: AskSpecialist | ReviewDocument, *, turn: WritingAdvisoryTurn | None = None,
+    ) -> AdviceMessage:
         """Ask or review with one explicitly selected specialist and exact saved sources."""
         request: dict[str, object]
         if type(arguments) is AskSpecialist:
@@ -192,6 +198,8 @@ class WritingAdviceService:
         elif type(arguments) is ReviewDocument:
             purpose = AdvicePurpose.SPECIALIST_REVIEW
             request = {"review_target": _reference_metadata(arguments.target)}
+            if turn is not None:
+                request["review_target_saved_sha256"] = arguments.expected_sha256
             expected = {arguments.target.path: arguments.expected_sha256}
         else:
             raise TypeError("advice requires an explicit specialist request")
@@ -204,7 +212,7 @@ class WritingAdviceService:
         return await self._run(
             agent_id, binding, purpose, request,
             f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}",
-            approved=approved, required=required, expected_sha256=expected,
+            approved=approved, required=required, expected_sha256=expected, turn=turn,
         )
 
     def _binding(self, agent_id: str) -> AdviceProviderBinding:
@@ -228,6 +236,7 @@ class WritingAdviceService:
         approved: tuple[ArtifactReference, ...] = (),
         required: tuple[ArtifactReference, ...] = (),
         expected_sha256: Mapping[str, str] | None = None,
+        turn: WritingAdvisoryTurn | None = None,
     ) -> AdviceMessage:
         assert binding.executable is not None
         try:
@@ -235,6 +244,7 @@ class WritingAdviceService:
                 self._repository, approved,
                 max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
                 expected_sha256=expected_sha256,
+                **({"unique_ids": True} if turn is not None else {}),
             )
         except NativeReadRevisionMismatch:
             raise AdviceStale("The selected saved revision changed before review.") from None
@@ -244,15 +254,30 @@ class WritingAdviceService:
         schema = _response_schema(purpose, invocation.read_ids)
         if binding.language is not None:
             request["response_language"] = binding.language
+        source_scope = None
+        request = {"purpose": purpose.value, **request}
         try:
-            result = await run_codex_native_advice(
-                invocation, executable=binding.executable, model=binding.model,
-                timeout_seconds=binding.timeout_seconds, instructions=instructions,
-                user_request=json.dumps(
-                    {"purpose": purpose.value, **request}, ensure_ascii=True, separators=(",", ":")
-                ),
-                output_schema=schema,
-            )
+            if turn is None:
+                result = await run_codex_native_advice(
+                    invocation, executable=binding.executable, model=binding.model,
+                    timeout_seconds=binding.timeout_seconds, instructions=instructions,
+                    user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
+                    output_schema=schema,
+                )
+            else:
+                instructions += (
+                    " Cite only IDs offered and read in the current turn. "
+                    "Historical context is earlier discussion. When reassess_prior_review is present, "
+                    "evaluate its observations against the current saved review target and explain what changed."
+                )
+                result, source_scope = await turn.connection.run(
+                    invocation, executable=binding.executable, model=binding.model,
+                    timeout_seconds=binding.timeout_seconds, instructions=instructions,
+                    output_schema=schema, request=request, history=turn.history,
+                    previous_review=turn.previous_review, on_submit=turn.on_submit,
+                )
+        except (AdviceStale, AdvisoryHistoryError):
+            raise
         except (OSError, RuntimeError, ValueError):
             raise AdviceFailure("Codex writing advice could not be completed.") from None
 
@@ -275,7 +300,8 @@ class WritingAdviceService:
         read_sources = tuple(reads.values())
         previous = self._previous_revision(read_sources)
         return AdviceMessage(
-            agent_id, purpose, response_text, read_sources, cited, previous,
+            agent_id, purpose, response_text, read_sources, cited, previous, source_scope,
+            approved if turn is not None else (),
         )
 
     def _previous_revision(self, reads: tuple[NativeReadReceipt, ...]) -> bool:

@@ -43,6 +43,7 @@ class CodexReadExecutor:
         self._invocation = invocation
         self._token = token_urlsafe(32)
         self._connected = False
+        self._revoked = False
         self._thread_id: str | None = None
         self.cwd = f"/story-advice-{invocation.call_id}"
         self._processes: dict[str, CodexVirtualRead] = {}
@@ -52,6 +53,10 @@ class CodexReadExecutor:
         if self._thread_id is not None or not _identifier(thread_id):
             raise ValueError("invalid Codex executor thread binding")
         self._thread_id = thread_id
+
+    def revoke(self) -> None:
+        """Withdraw this executor's authority before closing its socket."""
+        self._revoked = True
 
     def admitted_read(self, execution_id: str) -> CodexVirtualRead | None:
         return self._by_execution.get(execution_id)
@@ -77,7 +82,8 @@ class CodexReadExecutor:
     def _authenticate(self, connection: ServerConnection, request: Request) -> Response | None:
         authorization = request.headers.get_all("Authorization")
         if (
-            request.path != "/"
+            self._revoked
+            or request.path != "/"
             or len(authorization) != 1
             or not compare_digest(authorization[0].encode("utf-8"), f"Bearer {self._token}".encode())
         ):
@@ -99,7 +105,7 @@ class CodexReadExecutor:
         count = 0
         async for message in connection:
             count += 1
-            if type(message) is not str or count > _MAX_REQUESTS:
+            if self._revoked or type(message) is not str or count > _MAX_REQUESTS:
                 await connection.close(1008, "Codex executor request limit")
                 return
             try:

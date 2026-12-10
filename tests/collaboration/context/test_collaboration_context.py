@@ -923,6 +923,86 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         asyncio.run(exercise_advisory())
 
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from story_writing_agents import WritingSession, initialize_writing_workspace
+        from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.workspace.session_resources import require_ready_session_resources
+
+        status = commands.CommandStatus
+        observed = []
+
+        class NativeAdvice:
+            is_open = False
+
+            def abort(self):
+                self.is_open = False
+
+            async def run(self, invocation, *, user_request, on_submit, **_):
+                self.is_open = True
+                observed.append((self, invocation.call_id, json.loads(user_request)))
+                on_submit()
+                if observed[-1][2]["question"] == "Lost":
+                    raise RuntimeError("Connection dropped after submission")
+                reads = tuple(NativeReadReceipt(
+                    invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
+                    proof.source_sha256, proof.source_sha256, 1, "native-test",
+                ) for read_id, proof in zip(invocation.read_ids, invocation.source_proofs))
+                return CodexNativeAdviceResult({"response_text": observed[-1][2]["question"], "cited_read_ids": []}, reads)
+
+        async def exercise_continuation(root):
+            session_options = {"codex_executable": Path("/fixture/codex")}
+            with WritingSession.create(root, "draft", **session_options) as first:
+                conversation = first.create_advisory_conversation(PLOT_ARCHITECT, "Pacing")
+                key = conversation.conversation_id
+                worktree = require_ready_session_resources(root, "draft").identity.worktree_root
+                for path in (outline_path, part_path):
+                    (worktree / path).write_text(completed_outline.text, encoding="utf-8")
+
+                async def submit(session, question, ordinal):
+                    return await session.submit_advisory_turn(
+                        key, commands.AskSpecialist(PLOT_ARCHITECT, question), request_id=f"{ordinal:032x}",
+                    )
+
+                self.assertIs((await submit(first, "A", 1)).result.status, status.COMPLETED)
+                self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
+                self.assertIs(observed[0][0], observed[1][0])
+                self.assertNotEqual(observed[0][1], observed[1][1])
+                self.assertNotIn("historical_context", observed[1][2])
+                with WritingSession(root, "draft", **session_options) as second:
+                    self.assertEqual(second.read_advisory_conversation(key)[0], conversation)
+                    self.assertIs((await submit(second, "C", 3)).result.status, status.COMPLETED)
+                    self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B"])
+                self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
+                self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
+                self.assertEqual(len(observed), 3)
+                self.assertIs((await submit(first, "Lost", 4)).result.status, status.FAILED)
+                self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "C"])
+                self.assertIsNot(observed[0][0], observed[-1][0])
+                self.assertIs((await submit(first, "Lost", 4)).result.status, status.FAILED)
+                self.assertEqual(len(observed), 4)
+                _, history, pending = first.read_advisory_conversation(key)
+                self.assertEqual([item.advice["text"] for item in history], ["A", "B", "C"])
+                self.assertEqual(pending.request_id, f"{4:032x}")
+
+                async def retire_before_send(operation, _agent):
+                    first.close()
+                    return await operation
+
+                retired = await first.submit_advisory_turn(
+                    key, commands.AskSpecialist(PLOT_ARCHITECT, "Retired"), request_id=f"{5:032x}",
+                    run_advice=retire_before_send,
+                )
+                self.assertIs(retired.result.status, status.STALE)
+                self.assertEqual(len(observed), 4)
+
+        boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
+        with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
+            root = Path(directory).resolve() / "advisory"
+            initialize_writing_workspace(root)
+            asyncio.run(exercise_continuation(root))
+
         from terminal_markdown_editor import Advice, Ask, ChangeMode, Decide, ReplyStatus, Review, SourceScope
 
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, PLOT_ARCHITECT

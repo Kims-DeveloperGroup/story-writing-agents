@@ -1,4 +1,4 @@
-"""Run one Codex advice turn with a virtual executor and native output witness."""
+"""Run isolated Codex advice with virtual executors and native output witnesses."""
 
 from __future__ import annotations
 
@@ -7,22 +7,25 @@ import json
 import math
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import current_thread
 
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ._codex_executor import CodexReadExecutor
 from ._codex_witness import CodexTurnWitness, object_id
-from ._invocation import NativeReadInvocation, NativeReadReceipt
+from ._invocation import READ_IDS, NativeReadInvocation, NativeReadReceipt
+from ._snapshot import NativeReadSourceProof
 from ._wire import decode_evidence_line
 
 _SUPPORTED_APP_SERVER = re.compile(r"story_advisory/0\.172\.0(?: |$)")
 _MAX_RPC_BYTES = 1024 * 1024
 _MAX_STREAM_BYTES = 8 * 1024 * 1024
 _MAX_EVENTS = 4096
+_ENVIRONMENT_ID = "story-advisory"
 _CONFIG_FLAGS = (
     "--disable", "apps",
     "--disable", "multi_agent",
@@ -65,31 +68,18 @@ async def run_codex_native_advice(
     timeout_seconds: float,
 ) -> CodexNativeAdviceResult:
     """Run a fresh host-controlled app-server process/turn on the verified platform."""
-    if type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-        raise ValueError("Codex native advisory requires a finite positive timeout")
-    if sys.platform != "darwin" or not executable.is_absolute():
-        raise RuntimeError("Codex native advisory launch is unavailable on this host")
-    launched = executable.resolve(strict=True)
-    if not launched.is_file():
-        raise RuntimeError("Codex native advisory executable is unavailable")
+    launched = _validate_launch(executable, timeout_seconds)
     with invocation, TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp") as process_directory:
         invocation._bind_stream()
         executor = CodexReadExecutor(invocation)
         async with asyncio.timeout(timeout_seconds), executor.listen() as endpoint:
-            process = await asyncio.create_subprocess_exec(
-                str(launched), "app-server", *_CONFIG_FLAGS,
-                cwd=process_directory, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES,
-            )
+            process = await _launch(launched, process_directory)
             try:
                 connection = _AppServer(process)
                 thread_id = await connection.open(executor, endpoint, instructions, model)
-                sources = [source.describe() for source in invocation.approved_sources]
-                prompt = json.dumps(
-                    {"user_request": user_request, "approved_sources": sources, "read_ids": invocation.read_ids},
-                    ensure_ascii=False, separators=(",", ":"),
+                reply = await connection.turn(
+                    thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
                 )
-                reply = await connection.turn(thread_id, prompt, output_schema, invocation, executor)
                 await connection.close_input()
                 if await asyncio.wait_for(process.wait(), timeout=3) != 0:
                     raise RuntimeError("Codex advisory process did not close successfully")
@@ -97,6 +87,204 @@ async def run_codex_native_advice(
                 await stop_process(process)
         invocation._record_native_outcome(success=True)
     return CodexNativeAdviceResult(reply, invocation.receipts)
+
+
+class CodexNativeAdviceThread:
+    """Own one live, ephemeral Codex thread bound to its creating caller and source scope."""
+
+    def __init__(self) -> None:
+        self._owner_thread = current_thread()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._active = False
+        self._closed = False
+        self._directory: TemporaryDirectory | None = None
+        self._process: asyncio.subprocess.Process | None = None
+        self._transport: asyncio.SubprocessTransport | None = None
+        self._connection: _AppServer | None = None
+        self._executor: CodexReadExecutor | None = None
+        self._thread_id: str | None = None
+        self._launch_profile: tuple[Path, str, str | None] | None = None
+        self._previous_sources: tuple[NativeReadSourceProof, ...] | None = None
+
+    @property
+    def is_open(self) -> bool:
+        """Report a verified native thread whose process still accepts turns."""
+        return (
+            not self._closed and self._thread_id is not None
+            and self._process is not None and self._process.returncode is None
+        )
+
+    async def run(
+        self,
+        invocation: NativeReadInvocation,
+        *,
+        executable: Path,
+        user_request: str,
+        instructions: str,
+        output_schema: Mapping[str, object],
+        model: str | None,
+        timeout_seconds: float,
+        on_submit: Callable[[], None] | None = None,
+    ) -> CodexNativeAdviceResult:
+        """Run one turn, registering only this invocation's executor before native submission."""
+        self._require_owner()
+        if self._closed or self._active:
+            raise RuntimeError("Codex advisory thread is unavailable")
+        self._active = True
+        try:
+            if invocation.read_ids[0] in READ_IDS:
+                raise ValueError("Codex continuation requires turn-scoped advisory IDs")
+            launched = _validate_launch(executable, timeout_seconds)
+            profile = (launched, instructions, model)
+            if self._launch_profile is not None and (
+                profile != self._launch_profile or not self._same_sources(invocation.source_proofs)
+            ):
+                raise RuntimeError("Codex advisory thread scope changed")
+            with invocation:
+                invocation._bind_stream()
+                executor = CodexReadExecutor(invocation)
+                self._executor = executor
+                async with asyncio.timeout(timeout_seconds), executor.listen() as endpoint:
+                    connection, thread_id = await self._open_turn(executor, endpoint, profile)
+                    self._require_open()
+                    reply = await connection.turn(
+                        thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
+                        use_current_environment=True, on_submit=on_submit,
+                    )
+                self._require_open()
+                self._previous_sources = invocation.source_proofs
+                invocation._record_native_outcome(success=True)
+            return CodexNativeAdviceResult(reply, invocation.receipts)
+        except BaseException as error:
+            try:
+                await self.aclose()
+            except (Exception, asyncio.CancelledError) as cleanup:
+                error.add_note(f"Codex advisory thread cleanup failed: {type(cleanup).__name__}")
+            raise
+        finally:
+            self._executor = None
+            self._active = False
+
+    async def _open_turn(
+        self, executor: CodexReadExecutor, endpoint: tuple[str, str], profile: tuple[Path, str, str | None],
+    ) -> tuple[_AppServer, str]:
+        if self._connection is not None and self._thread_id is not None:
+            if not self.is_open:
+                raise RuntimeError("Codex advisory process is unavailable")
+            self._connection.reset_event_budget()
+            await self._connection.rebind(self._thread_id, executor, endpoint)
+            return self._connection, self._thread_id
+        executable, instructions, model = profile
+        self._directory = TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp")
+        self._process, self._transport = await _launch_thread_process(executable, self._directory.name)
+        if self._closed:
+            raise RuntimeError("Codex advisory thread was closed")
+        connection = _AppServer(self._process)
+        thread_id = await connection.open(executor, endpoint, instructions, model)
+        self._connection = connection
+        self._thread_id = thread_id
+        self._launch_profile = profile
+        return connection, thread_id
+
+    def _same_sources(self, current: tuple[NativeReadSourceProof, ...]) -> bool:
+        previous = self._previous_sources
+        if previous is None or len(previous) != len(current):
+            return False
+        return all(
+            old.source.reference == new.source.reference
+            and old.source_sha256 == new.source_sha256
+            and old.line_range == new.line_range
+            for old, new in zip(previous, current, strict=True)
+        )
+
+    def abort(self) -> None:
+        """Invalidate the thread and terminate its process when the owner cannot await."""
+        if current_thread() is not self._owner_thread:
+            raise RuntimeError("Codex advisory thread belongs to another caller")
+        self._closed = True
+        if self._executor is not None:
+            self._executor.revoke()
+        try:
+            if self._transport is not None:
+                self._transport.close()
+                self._transport = None
+        finally:
+            if self._directory is not None:
+                self._directory.cleanup()
+                self._directory = None
+
+    async def aclose(self) -> None:
+        """Invalidate the thread and await bounded cleanup on its owning event loop."""
+        self._require_owner()
+        self.abort()
+        process = self._process
+        if process is not None:
+            try:
+                await asyncio.wait_for(process.wait(), timeout=2)
+            except TimeoutError:
+                pass
+        self._process = None
+        self._connection = None
+        self._thread_id = None
+        self._previous_sources = None
+        self._launch_profile = None
+
+    def _require_open(self) -> None:
+        if not self.is_open:
+            raise RuntimeError("Codex advisory thread is no longer available")
+
+    def _require_owner(self) -> None:
+        loop = asyncio.get_running_loop()
+        if current_thread() is not self._owner_thread or (self._loop is not None and self._loop is not loop):
+            raise RuntimeError("Codex advisory thread belongs to another caller")
+        self._loop = loop
+
+
+def _validate_launch(executable: Path, timeout_seconds: float) -> Path:
+    if type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("Codex native advisory requires a finite positive timeout")
+    if sys.platform != "darwin" or not executable.is_absolute():
+        raise RuntimeError("Codex native advisory launch is unavailable on this host")
+    launched = executable.resolve(strict=True)
+    if not launched.is_file():
+        raise RuntimeError("Codex native advisory executable is unavailable")
+    return launched
+
+
+async def _launch(executable: Path, directory: str) -> asyncio.subprocess.Process:
+    return await asyncio.create_subprocess_exec(
+        str(executable), "app-server", *_CONFIG_FLAGS,
+        cwd=directory, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES,
+    )
+
+
+async def _launch_thread_process(
+    executable: Path, directory: str,
+) -> tuple[asyncio.subprocess.Process, asyncio.SubprocessTransport]:
+    # Keep the public transport so synchronous attachment teardown also closes its pipes.
+    loop = asyncio.get_running_loop()
+
+    def make_protocol() -> asyncio.subprocess.SubprocessStreamProtocol:
+        return asyncio.subprocess.SubprocessStreamProtocol(limit=_MAX_RPC_BYTES, loop=loop)
+
+    transport, protocol = await loop.subprocess_exec(
+        make_protocol, str(executable), "app-server", *_CONFIG_FLAGS,
+        cwd=directory, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    return asyncio.subprocess.Process(transport, protocol, loop), transport
+
+
+def _prompt(user_request: str, invocation: NativeReadInvocation) -> str:
+    return json.dumps(
+        {
+            "user_request": user_request,
+            "approved_sources": [source.describe() for source in invocation.approved_sources],
+            "read_ids": invocation.read_ids,
+        },
+        ensure_ascii=False, separators=(",", ":"),
+    )
 
 
 class _AppServer:
@@ -128,15 +316,10 @@ class _AppServer:
         await self._send({"method": "initialized"})
         configuration = await self._request("config/read", {"includeLayers": False})
         overrides = _isolation_overrides(configuration)
-        url, token = endpoint
-        await self._request("environment/add", {
-            "environmentId": "story-advisory",
-            "execServerUrl": url,
-            "authBearerToken": token,
-        })
+        await self._register_environment(endpoint)
         params: dict[str, object] = {
             "cwd": executor.cwd,
-            "environments": [{"environmentId": "story-advisory", "cwd": executor.cwd}],
+            "environments": [_environment(executor)],
             "approvalPolicy": "never",
             "sandbox": "read-only",
             "ephemeral": True,
@@ -151,19 +334,43 @@ class _AppServer:
             raise RuntimeError("Codex native advisory thread did not adopt its approved environment")
         thread_id = object_id(opened.get("thread"))
         executor.bind_thread(thread_id)
+        await self._check_mcp(thread_id)
+        return thread_id
+
+    async def rebind(self, thread_id: str, executor: CodexReadExecutor, endpoint: tuple[str, str]) -> None:
+        await self._register_environment(endpoint)
+        executor.bind_thread(thread_id)
+        await self._check_mcp(thread_id)
+
+    async def _register_environment(self, endpoint: tuple[str, str]) -> None:
+        url, token = endpoint
+        await self._request("environment/add", {
+            "environmentId": _ENVIRONMENT_ID,
+            "execServerUrl": url,
+            "authBearerToken": token,
+        })
+
+    async def _check_mcp(self, thread_id: str) -> None:
         status = await self._request("mcpServerStatus/list", {"threadId": thread_id})
         _require_mcp_disabled(status)
-        return thread_id
+
+    def reset_event_budget(self) -> None:
+        self._received_bytes = 0
+        self._received_events = 0
 
     async def turn(
         self, thread_id: str, prompt: str, schema: Mapping[str, object],
-        invocation: NativeReadInvocation, executor: CodexReadExecutor,
+        invocation: NativeReadInvocation, executor: CodexReadExecutor, *,
+        use_current_environment: bool = False, on_submit: Callable[[], None] | None = None,
     ) -> dict[str, object]:
-        started = await self._request("turn/start", {
+        params: dict[str, object] = {
             "threadId": thread_id,
             "input": [{"type": "text", "text": prompt}],
             "outputSchema": dict(schema),
-        })
+        }
+        if use_current_environment:
+            params["environments"] = [_environment(executor)]
+        started = await self._request("turn/start", params, before_send=on_submit)
         witness = CodexTurnWitness(thread_id, object_id(started.get("turn")), invocation, executor)
         while not witness.done:
             witness.consume(await self._receive())
@@ -178,10 +385,12 @@ class _AppServer:
         self._input.close()
         await self._input.wait_closed()
 
-    async def _request(self, method: str, params: dict[str, object]) -> dict[str, object]:
+    async def _request(
+        self, method: str, params: dict[str, object], *, before_send: Callable[[], None] | None = None,
+    ) -> dict[str, object]:
         self._sequence += 1
         sequence = self._sequence
-        await self._send({"id": sequence, "method": method, "params": params})
+        await self._send({"id": sequence, "method": method, "params": params}, before_send=before_send)
         while True:
             event = await self._receive()
             if "id" not in event:
@@ -190,10 +399,12 @@ class _AppServer:
                 raise RuntimeError(f"Codex advisory protocol could not establish {method}")
             return event["result"]
 
-    async def _send(self, event: dict[str, object]) -> None:
+    async def _send(self, event: dict[str, object], *, before_send: Callable[[], None] | None = None) -> None:
         encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(encoded) >= _MAX_RPC_BYTES:
             raise RuntimeError("Codex advisory protocol request exceeded its limit")
+        if before_send is not None:
+            before_send()
         self._input.write(encoded + b"\n")
         await self._input.drain()
 
@@ -204,12 +415,18 @@ class _AppServer:
         if self._received_bytes > _MAX_STREAM_BYTES or self._received_events > _MAX_EVENTS:
             raise RuntimeError("Codex native advisory event limit exceeded")
         event = decode_evidence_line(raw, _MAX_RPC_BYTES)
+        if event.get("method") in ("thread/compacted", "thread/compaction/started"):
+            raise RuntimeError("Codex advisory context was compacted")
         if event.get("method") in (
             "error", "mcpServer/startupStatus/updated", "item/commandExecution/requestApproval",
             "item/fileChange/requestApproval",
         ):
             raise RuntimeError("Codex advisory environment reported an unsupported capability")
         return event
+
+
+def _environment(executor: CodexReadExecutor) -> dict[str, str]:
+    return {"environmentId": _ENVIRONMENT_ID, "cwd": executor.cwd}
 
 
 def _isolation_overrides(response: dict[str, object]) -> dict[str, object]:
