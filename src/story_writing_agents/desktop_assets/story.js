@@ -11,7 +11,8 @@ let modalBusy = false;
 let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
-  request, button, report: notice, signIn: () => shared.signIn(), pauseSession: () => workspaceFlows.pause()
+  request, button, report: notice, signIn: () => shared.signIn(), pauseSession: () => workspaceFlows.pause(),
+  showSettings, showWorkspace: () => workspaceFlows.menu()
 });
 const workspaceFlows = createWorkspaceFlows({
   request, button, getState: () => current, editor: writingEditor, report: notice,
@@ -25,7 +26,7 @@ const archive = createStoryArchive({
   showHelp, showSettings, chooseWorkspace: workspaceFlows.chooseWorkspace, openWorkspace: workspaceFlows.openWorkspace
 });
 const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help });
-installStoryShortcuts({ canActivate: writingEditor.canActivate, closeEditor: writingEditor.closeEditor });
+installStoryShortcuts({ canActivate: writingEditor.canActivate, activateEditorShortcut: writingEditor.activateShortcut });
 
 window.storyReceive = message => {
   const call = calls.get(message.id);

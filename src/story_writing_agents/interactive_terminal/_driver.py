@@ -246,6 +246,7 @@ class _TerminalSignalState:
 
 
 _EDITOR_VIEW_CONTROLS = {"\t": "tab", "\x11": "ctrl_q", "\x13": "ctrl_s"}
+_STORY_EDITOR_CONTROLS = {"\x07": "ctrl_g", "\x12": "ctrl_r", "\x18": "ctrl_x"}
 _POINTER_VIEW_SHORTCUTS = {
     "\x1bOP": "f1", "\x1b[11~": "f1",
     "\x1bOQ": "f2", "\x1b[12~": "f2",
@@ -4394,6 +4395,8 @@ class RawTerminalDriver:
             return "key\ttab"
         if editor_keys and character in _EDITOR_VIEW_CONTROLS:
             return "key\t" + _EDITOR_VIEW_CONTROLS[character]
+        if editor_keys and pointer_events and character in _STORY_EDITOR_CONTROLS:
+            return "key\t" + _STORY_EDITOR_CONTROLS[character]
         controls = {
             "\r": "enter",
             "\n": "enter",

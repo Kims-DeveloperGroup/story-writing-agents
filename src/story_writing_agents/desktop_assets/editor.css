@@ -6,6 +6,7 @@
 }
 
 body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { height: 100dvh; min-height: 0; }
+body:has(#writing-editor:not([hidden])) .topbar nav { display: none; }
 #writing-editor {
   --document-width: 236px;
   --advice-width: 343px;
@@ -30,7 +31,7 @@ body:has(#writing-editor:not([hidden]), #commit-workspace:not([hidden])) { heigh
   grid-template-columns: var(--document-width) minmax(0, 1fr);
 }
 body:has(#editor-dialog[open]:is(
-  [data-view="file"], [data-view="edit"], [data-view="edit-selection"], [data-view="edit-receipt"],
+  [data-view="file"], [data-view="tools"], [data-view="edit"], [data-view="edit-selection"], [data-view="edit-receipt"],
   [data-view="new"], [data-view="manuscript-part"], [data-view="rename"], [data-view="rename-warning"],
   [data-view="delete"], [data-view="delete-warning"], [data-view="deleted"], [data-view="leave"],
   [data-view="conflict"], [data-view="warning"], [data-view="commit-done"], [data-view="commit-status"],
@@ -47,10 +48,10 @@ body:has(#editor-dialog[open]:is(
 .document-nav { overflow: auto; min-height: 0; }
 .document-rail .eyebrow, .advice-rail .eyebrow { color: var(--subtle); }
 .document-rail .eyebrow { display: block; margin: 0 4px 8px; }
-.document-rail label.eyebrow { margin-bottom: 8px; }
-#writing-session { margin-bottom: 24px; }
+#writing-session { margin: 0 4px 24px; font-weight: 600; }
 .document-choices { display: grid; gap: 2px; }
 .rail-row { width: 100%; text-align: left; font-weight: 400; }
+.document-rail .rail-row { padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 .rail-row[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
 .manuscript-heading {
   display: flex;
@@ -62,14 +63,6 @@ body:has(#editor-dialog[open]:is(
 }
 .manuscript-heading .eyebrow { margin: 0; }
 .part-heading { margin: 10px 7px 7px; color: var(--muted); font-weight: 600; }
-.document-rail-actions {
-  display: grid;
-  gap: 2px;
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-}
-
 .writing-panel { display: flex; min-height: 0; min-width: 0; flex-direction: column; }
 .editor-toolbar {
   display: flex;
@@ -83,13 +76,6 @@ body:has(#editor-dialog[open]:is(
   overflow-x: auto;
 }
 .editor-toolbar button { flex: none; }
-.editor-toolbar button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
-#editor-documents { min-width: 100px; }
-#editor-source { min-width: 83px; }
-#editor-preview { min-width: 88px; }
-#editor-focus, #editor-edit { min-width: 75px; }
-#editor-file { margin-left: auto; min-width: 91px; }
-#editor-save { min-width: 72px; margin-left: 8px; }
 .writing-scroll { min-height: 0; overflow: auto; flex: 1; }
 .writing-paper { max-width: 666px; margin: 24px 0 0 56px; padding: 0 16px 40px 0; }
 #writing-editor[data-layout="focus"] .writing-paper,
@@ -189,9 +175,8 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 }
 .advice-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 27px; }
 .advice-heading h2 { font-size: 23px; line-height: 30px; }
-.advice-heading button { min-width: 65px; }
-.advice-rail label.eyebrow { margin-bottom: 10px; }
-.advice-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 16px 0 10px; }
+#editor-specialist { font-weight: 600; }
+#editor-references { margin-top: 8px; color: var(--muted); }
 .advice-history { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--muted); }
 .advice-history h3 { margin-bottom: 22px; }
 .advice-history p + p { margin-top: 14px; }
@@ -480,14 +465,6 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   .commit-card { padding: 12px; }
   .commit-actions button.primary { min-width: 112px; }
 }
-#writing-editor[data-layout="focus"] .editor-toolbar { justify-content: space-between; padding-inline: 23px 21px; }
-#writing-editor[data-layout="focus"] .editor-toolbar button:not(#editor-focus, #editor-save) { display: none; }
-#writing-editor[data-layout="focus"] #editor-focus { background: var(--paper); border-color: var(--line); color: var(--ink); }
-.editor-toolbar #editor-source[aria-pressed="true"], .editor-toolbar #editor-preview[aria-pressed="true"] {
-  background: var(--paper);
-  border-color: var(--accent);
-  color: var(--ink);
-}
 .preview-heading { margin-top: 18px; color: var(--subtle); }
 .manuscript-preview h1 { margin: 4px 0 13px; }
 .editor-source-panel {
@@ -512,7 +489,6 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 }
 .editor-source-lines { overflow: hidden; max-height: 300px; color: var(--subtle); }
 #editor-source-text { background: transparent; color: var(--ink); }
-#editor-source-edit { align-self: start; margin: auto 0 0 32px; min-width: 145px; }
 #editor-dialog { overflow: auto; }
 #editor-dialog .dialog-actions { flex-wrap: wrap; }
 
@@ -554,6 +530,7 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 }
 #editor-dialog:is([data-view="file"], [data-view="edit"]) .dialog-actions { justify-content: flex-start; }
 #editor-dialog:is([data-view="file"], [data-view="edit"]) .editor-choice-list { gap: 6px; }
+#editor-dialog[data-view="tools"] { --dialog-width: 560px; }
 #editor-dialog[data-view="file"] #editor-dialog-description { line-height: 22px; }
 #editor-dialog[data-view="file"] #editor-dialog-content { margin: 21px -1px 0 -3px; }
 #editor-dialog[data-view="file"] .dialog-actions { padding-top: 2px; }
@@ -645,13 +622,4 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 .commit-outcome p { margin-top: 4px; }
 .danger-outcome { background: var(--danger-soft); color: var(--danger); }
 button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
-#writing-editor[data-layout="wide"] #editor-advice-show { margin-left: auto; }
-#writing-editor[data-layout="wide"] #editor-file { margin-left: 4px; }
-@media (min-width: 1121px) {
-  #writing-editor[data-layout="wide"] .editor-toolbar { padding-right: 27px; }
-  #writing-editor[data-layout="wide"] #editor-edit { display: none; }
-  #writing-editor[data-layout="wide"] #editor-advice-show { width: 134px; }
-  #writing-editor[data-layout="wide"] #editor-file { width: 100px; margin-left: 6px; }
-  #writing-editor[data-layout="wide"] #editor-save { width: 84px; margin-left: 6px; }
-}
 #editor-dialog[data-view="rename"] .dialog-actions { justify-content: space-between; }

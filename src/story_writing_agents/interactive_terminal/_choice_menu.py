@@ -103,10 +103,10 @@ def _menu_page(
     previous = next((choice for choice in reversed(choices[:start]) if choice.enabled), None)
     following = next((choice for choice in choices[stop:] if choice.enabled), None)
     if previous is not None:
-        label = "[ Prev PgUp ]" if show_shortcuts else "[Prev page]"
+        label = ActionShortcuts.caption("Prev", "PgUp") if show_shortcuts else "[Prev page]"
         links.append((label, "PgUp", previous))
     if following is not None:
-        label = "[ Next PgDn ]" if show_shortcuts else "[Next page]"
+        label = ActionShortcuts.caption("Next", "PgDn") if show_shortcuts else "[Next page]"
         links.append((label, "PgDn", following))
     return choices[start:stop], tuple(links)
 
@@ -167,7 +167,7 @@ def _render_menu(
         if show_shortcuts:
             if choice.enabled:
                 badge = bindings.label(key)
-                label = _choice_label(choice.label, prefix + "[ ", f"  {badge} ]", width)
+                label = _choice_label(choice.label, prefix + "[", f"] <{badge}>", width)
             else:
                 label = _choice_label(choice.label, prefix, unavailable, width) or "Unavailable"
         cells, complete = add(label or f"{prefix}{choice.label}", focus=focus)

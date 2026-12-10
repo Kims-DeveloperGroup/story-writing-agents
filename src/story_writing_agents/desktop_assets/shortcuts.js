@@ -1,8 +1,8 @@
 "use strict";
 
-function installStoryShortcuts({ canActivate, closeEditor }) {
+function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   const focusable = "button, input, textarea, select, a[href], [contenteditable], [tabindex]";
-  const directKeys = /^(?:F[1-9]|F10|Escape)$/;
+  const directKeys = /^(?:F[1-9]|F10|Escape|Control\+[GQRSX])$/;
   const buttonKeys = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const blocked = ":disabled, [aria-disabled=true], [hidden], [inert]";
   let bindings = new Map();
@@ -34,7 +34,7 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
   function setBadge(button, key) {
     const face = button.matches(".advice-citation") ? button.querySelector("strong") : button;
     if (key) {
-      const label = key === "Escape" ? "Esc" : key;
+      const label = key === "Escape" ? "Esc" : key.replace(/^Control\+/, "Ctrl+");
       button.dataset.storyShortcut = label;
       if (face) face.dataset.storyShortcut = label;
     } else {
@@ -54,22 +54,23 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
     const claimed = new Set();
     const fallback = [];
     for (const button of buttons) {
-      const declared = button.getAttribute("aria-keyshortcuts");
-      if (directKeys.test(declared) && !claimed.has(declared)) {
-        next.set(button, declared);
-        claimed.add(declared);
+      const keys = button.getAttribute("aria-keyshortcuts")?.split(/\s+/)
+        .filter(key => directKeys.test(key) && !claimed.has(key)) || [];
+      if (keys.length) {
+        next.set(button, keys);
+        for (const key of keys) claimed.add(key);
       } else {
         fallback.push(button);
       }
     }
     dense = fallback.length > buttonKeys.length;
     const available = dense ? fallback.filter(onScreen) : fallback;
-    available.slice(0, buttonKeys.length).forEach((button, index) => next.set(button, buttonKeys[index]));
+    available.slice(0, buttonKeys.length).forEach((button, index) => next.set(button, [buttonKeys[index]]));
     for (const button of bindings.keys()) {
       if (!next.has(button)) setBadge(button);
     }
-    for (const [button, key] of next) {
-      if (bindings.get(button) !== key) setBadge(button, key);
+    for (const [button, [primary]] of next) {
+      if (bindings.get(button)?.[0] !== primary) setBadge(button, primary);
     }
     bindings = next;
   }
@@ -108,28 +109,26 @@ function installStoryShortcuts({ canActivate, closeEditor }) {
       return;
     }
     if (event.shiftKey) return;
-    const save = event.metaKey && !event.ctrlKey && pressed.toLowerCase() === "s";
-    const quit = event.ctrlKey && !event.metaKey && pressed.toLowerCase() === "q";
+    const letter = /^[a-z]$/i.test(pressed) ? pressed.toUpperCase() : /^Key([A-Z])$/.exec(event.code)?.[1];
+    const commandSave = event.metaKey && !event.ctrlKey && letter === "S";
+    if (commandSave && modal) return;
     const typed = plain && /^[a-z0-9]$/i.test(pressed);
     const active = document.activeElement;
     if (typed && (active?.isContentEditable || active?.matches("input, textarea, select"))) return;
-    if ((!save && !quit && !typed && (!plain || !directKeys.test(pressed))) || (save && modal)) return;
+    const key = commandSave ? "Control+S" :
+      event.ctrlKey && !event.metaKey ? "Control+" + letter :
+      plain ? pressed.toUpperCase() : "";
+    const resolved = plain && pressed === "Escape" ? pressed : key;
+    if (!typed && !directKeys.test(resolved)) return;
     refreshBindings();
-    const key = save ? "F9" : quit ? "Control+Q" : typed ? pressed.toUpperCase() : pressed;
-    const match = [...bindings].find(([button, assigned]) =>
-      (assigned === key || quit && button.getAttribute("aria-keyshortcuts") === key) &&
-      (!save || button.id === "editor-save")
-    );
-    const hiddenEditorControl = !modal && /^F[2-7]$/.test(key) &&
-      document.querySelector(`#writing-editor:not([hidden]) button[aria-keyshortcuts="${key}"]:not(:disabled, [aria-disabled=true], [hidden])`);
-    const control = match?.[0] || hiddenEditorControl;
+    const control = [...bindings].find(([, keys]) => keys.includes(resolved))?.[0];
     if (control) {
       event.preventDefault();
       control.click();
-    } else if (modal && key === "Escape") {
+    } else if (modal && resolved === "Escape") {
       event.preventDefault();
       if (modal.dispatchEvent(new Event("cancel", { cancelable: true }))) modal.close();
-    } else if (!modal && key === "Control+Q" && closeEditor()) {
+    } else if (!modal && activateEditorShortcut(resolved)) {
       event.preventDefault();
     }
   });

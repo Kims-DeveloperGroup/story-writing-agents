@@ -9,6 +9,7 @@ _Target = TypeVar("_Target")
 _SINGLE_KEYS = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _DIRECT_EVENTS = {
     **{f"F{number}": f"key\tf{number}" for number in range(1, 11)},
+    **{f"Ctrl+{letter}": f"key\tctrl_{letter.lower()}" for letter in "GQRSX"},
     "Esc": "key\tescape",
     "PgUp": "key\tpage_up",
     "PgDn": "key\tpage_down",
@@ -17,7 +18,7 @@ _DIRECT_EVENTS = {
 
 
 class ActionShortcuts(Generic[_Target]):
-    """Bind each visible enabled button to a single key and its click target."""
+    """Bind displayed shortcuts to visible click targets."""
 
     capacity = len(_SINGLE_KEYS)
 
@@ -28,6 +29,11 @@ class ActionShortcuts(Generic[_Target]):
     @property
     def remaining(self) -> int:
         return self.capacity - len(self._letters_and_digits)
+
+    @staticmethod
+    def caption(label: str, key: str | None = None) -> str:
+        """Keep the key visually distinct from the button label in plain text."""
+        return f"[{label}] <{key}>" if key is not None else f"[{label}]"
 
     def label(self, key: str | None = None) -> str:
         """Return the badge for the next button without registering an invisible hit."""

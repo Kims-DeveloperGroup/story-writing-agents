@@ -2,12 +2,13 @@
 
 function createEditorFlows({
   request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToSession,
-  formatDocumentName, report
+  formatDocumentName, captureFocus, report
 }) {
   const dialog = element("editor-dialog");
   const content = element("editor-dialog-content");
   const actions = element("editor-dialog-actions");
   let cancelAction;
+  let restoreFocus;
   let specialist;
   let sources;
   let advice;
@@ -39,10 +40,15 @@ function createEditorFlows({
 
   function close() {
     cancelAction = undefined;
-    if (dialog.open) dialog.close();
+    if (!dialog.open) return;
+    const restore = restoreFocus;
+    restoreFocus = undefined;
+    dialog.close();
+    restore?.();
   }
 
   function show({ title, view, description = "", fields = [], controls, cancel, focus }) {
+    if (!dialog.open) restoreFocus = captureFocus();
     version++;
     dialog.dataset.view = view || "";
     element("editor-dialog-title").textContent = title;
@@ -89,8 +95,9 @@ function createEditorFlows({
 
   function choices(items, style) {
     const list = node("div", undefined, "editor-choice-list");
-    for (const [label, handler, key] of items) {
+    for (const [label, handler, key, disabled] of items) {
       const control = button(label, () => invoke(handler), style);
+      control.disabled = Boolean(disabled);
       if (key) control.setAttribute("aria-keyshortcuts", key);
       list.append(control);
     }
@@ -108,8 +115,8 @@ function createEditorFlows({
     sources = new Set();
     advice = [];
     adviceSession = getState().session;
-    element("editor-specialist").firstElementChild.textContent = specialist.label;
-    element("editor-references").textContent = "Choose references";
+    element("editor-specialist").textContent = specialist.label;
+    element("editor-references").textContent = "No references selected";
     renderAdvice();
   }
 
@@ -143,7 +150,8 @@ function createEditorFlows({
         node("p", "Core documents", "eyebrow advice-field-label"), documentRows(core),
         node("p", "Manuscript", "eyebrow advice-field-label"), documentRows(manuscript)
       ],
-      controls: selector ? [["Cancel", close]] : [["Back to lobby", pauseSession], ["New manuscript", newDocument, "primary"]]
+      controls: selector ? [["Cancel", close], ["Switch session", sessions]] :
+        [["Back to lobby", pauseSession], ["New manuscript", newDocument, "primary"]]
     });
   }
 
@@ -445,7 +453,7 @@ function createEditorFlows({
     if (manuscript && document.sha256 && !isDirty()) {
       options.push(["Rename manuscript", () => rename(document)], ["Delete manuscript", () => remove(document)]);
     }
-    options.push(["Review saved changes", commits], ["Close editor", closeEditor, "Control+Q"]);
+    options.push(["Review saved changes", commits], ["Pause session", pauseSession], ["Close editor", closeEditor, "Control+Q"]);
     show({
       title: "Manuscript actions", view: "file", description: document?.path, fields: [choices(options, "quiet rail-row")],
       controls: [["Cancel", close]]
@@ -599,7 +607,7 @@ function createEditorFlows({
       const label = labels[agent.id] || agent.label;
       const row = button(label, () => {
         specialist = { id: agent.id, label };
-        element("editor-specialist").firstElementChild.textContent = specialist.label;
+        element("editor-specialist").textContent = specialist.label;
         close();
       }, "quiet rail-row");
       row.setAttribute("aria-current", agent.id === specialist.id ? "true" : "false");
@@ -635,7 +643,7 @@ function createEditorFlows({
       fields: [node("p", "Saved documents", "eyebrow advice-field-label"), list],
       controls: [["Cancel", returnTo], ["Use references", () => {
         sources = new Set(checked().map(input => input.value));
-        element("editor-references").textContent = sources.size ? sources.size + " references selected" : "Choose references";
+        element("editor-references").textContent = sources.size ? sources.size + " references selected" : "No references selected";
         return returnTo();
       }, "primary"]],
       cancel: returnTo
@@ -791,11 +799,19 @@ function createEditorFlows({
       panel.append(
         node("h4", item.review ? "Review · " + item.title : "Advice response"),
         node("small", [item.expert, item.revision ? "saved rev " + item.revision.slice(0, 7) : null].filter(Boolean).join(" · ")),
-        node("p", item.response_text),
-        button(item.review ? "View advice and evidence" : "View advice response", () => showAdvice(item))
+        node("p", item.response_text)
       );
       return panel;
     }));
+  }
+
+  function menu(title, view, options) {
+    show({ title, view, fields: [choices(options, "quiet rail-row")], controls: [["Cancel", close]] });
+  }
+
+  function adviceHistory() {
+    const options = advice.map(item => [item.review ? "Review · " + item.title : item.title, () => showAdvice(item)]);
+    menu("Advice history", "advice-history", options);
   }
 
   function receiptLabel(receipt) {
@@ -1209,8 +1225,9 @@ function createEditorFlows({
   function help(back = close) {
     const keys = node("dl", undefined, "editor-help-keys");
     for (const [action, key] of [
-      ["Documents", "F2"], ["Specialist", "F3"], ["Ask", "F4"], ["Review", "F5"],
-      ["References", "F6"], ["Advice", "F7"], ["Save", "F9"], ["File menu", "F10"], ["Close editor", "Ctrl+Q"]
+      ["Documents", "Ctrl+G · F2"], ["Tools", "Ctrl+R · F8"], ["File menu", "Ctrl+X · F10"],
+      ["Save", "Ctrl+S · F9"], ["Close editor", "Ctrl+Q"], ["Specialist", "F3"], ["Ask", "F4"],
+      ["Review", "F5"], ["References", "F6"], ["Advice", "F7"]
     ]) {
       const pair = node("div");
       pair.append(node("dt", action), node("dd", key));
@@ -1219,7 +1236,7 @@ function createEditorFlows({
     show({
       title: "Writing and editor help",
       view: "editor-help",
-      description: "Press the key beside a button to run it. Use Tab to leave a text field before pressing a number or letter.",
+      description: "Use Ctrl shortcuts while writing. In an open menu, press the key beside an action to select it.",
       fields: [keys, node("p", "Use the document selector for modes and file selection. The File menu contains manuscript changes and local commit.", "editor-dialog-description")],
       controls: [["Back", () => { close(); back(); }, "", false, "Escape"], ["Go to editor", close, "primary"]],
       cancel: () => { close(); back(); }
@@ -1228,7 +1245,7 @@ function createEditorFlows({
 
   return {
     reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
-    revisionConflict, confirmRevisionReload,
+    revisionConflict, confirmRevisionReload, menu, adviceHistory, hasAdvice: () => advice.length > 0,
     specialists, references, ask, review, commits, commitStatus, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }

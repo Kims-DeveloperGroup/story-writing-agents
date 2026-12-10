@@ -153,10 +153,10 @@ class _ArchiveFrame:
     def button(self, row: int, column: int, stop: int, label: str, key: str | None, action: str) -> None:
         prefix = "> " if self.focus == action else "  "
         badge = self.shortcuts.label(key)
-        reserved = _width(f"{prefix}[  {badge} ]")
+        reserved = _width(prefix + ActionShortcuts.caption("", badge))
         if not 0 <= row < self.height or stop - column <= reserved:
             return
-        text = f"{prefix}[ {_clip(label, stop - column - reserved)} {badge} ]"
+        text = prefix + ActionShortcuts.caption(_clip(label, stop - column - reserved), badge)
         self.text(row, column, text, stop, tone=_FOCUS if self.focus == action else _SURFACE)
         self.actions.append(action)
         for cell in range(column + 1, column + _width(text) + 1):
@@ -196,7 +196,7 @@ def _buttons(
     bindings = ActionShortcuts[str]()
     row = ""
     for label, key, action in actions:
-        button = f"{'>' if action == focused else ' '}[ {label} {bindings.label(key)} ]"
+        button = ("> " if action == focused else "  ") + ActionShortcuts.caption(label, bindings.label(key))
         cells = _width(button)
         if cells > width:
             continue
@@ -233,8 +233,8 @@ def _wide_transcript(
     frame.text(7, 27, detail, width)
     range_start = 26
     back_label = "Back to conversations"
-    range_width = _width(f"> [ {range_label} {frame.shortcuts.label()} ]")
-    back_width = _width(f"> [ {back_label} Esc ]")
+    range_width = 2 + _width(ActionShortcuts.caption(range_label, frame.shortcuts.label()))
+    back_width = 2 + _width(ActionShortcuts.caption(back_label, "Esc"))
     range_end = min(width - back_width, max(50, range_start + range_width + 1))
     frame.button(9, range_start, range_end, range_label, None, "range")
     frame.button(9, range_end, width, back_label, "Esc", "back")
@@ -432,7 +432,7 @@ class _ArchiveMenu:
         if can_settings:
             frame.button(0, 55, 76, "Settings", None, "settings")
         if can_switch:
-            workspace_left = width - _width(f"  [ Workspace {frame.shortcuts.label()} ]")
+            workspace_left = width - 2 - _width(ActionShortcuts.caption("Workspace", frame.shortcuts.label()))
             frame.button(0 if workspace_left >= 76 else 1, workspace_left, width, "Workspace", None, "workspace")
         frame.text(3, 1, "ARCHIVED WORKSPACE", 24, tone=_ACCENT)
         frame.text(6, 1, str(self.root), 24, tone=_SIDEBAR)
