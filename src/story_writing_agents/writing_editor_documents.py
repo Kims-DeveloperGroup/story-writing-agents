@@ -196,7 +196,9 @@ class DocumentRail:
                 break
             doc = self.manuscripts[end]
             if group != doc.group:
-                # Continue showing the group for duplicate titles in different parts.
+                # Keep the part heading with its first visible document.
+                if y + 1 == first + limit:
+                    break
                 plane.put(y, 1, doc.group, width, ink="muted")
                 group = doc.group
                 continue
