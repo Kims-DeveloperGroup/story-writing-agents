@@ -474,6 +474,14 @@ class _WritingMenu:
             while result["status"] == "checking":
                 sleep(.05)
                 result = auth.dispatch("auth")
+            if view is not None:
+                label = {
+                    "authenticated": "Signed in",
+                    "unauthenticated": "Signed out",
+                    "signing_in": "Signing in",
+                    "unavailable": "Unavailable",
+                }.get(str(result["status"]), "Unknown")
+                view.set_provider_status(label)
             return result
 
         show_unavailable = False

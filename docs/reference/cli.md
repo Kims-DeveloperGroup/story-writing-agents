@@ -69,6 +69,17 @@ editor, use Shift+Tab to reach the controls before using number or letter keys. 
 pending action. Values such as a session name, manuscript path, or search term have
 their own input fields.
 
+In the wide editor, click anywhere on a document row to open it. Scroll the
+manuscript list or use its page controls to reach later chapters. Ctrl+G moves
+focus to Documents. The current document has a `*` and the focused row has a
+`>`. Switching documents keeps each unsaved draft in the session.
+
+The Advice panel keeps its specialist, Ask, Review saved, references and More
+controls beside the manuscript. A button's padding is clickable. Release over the
+same button to activate it or move outside to cancel. At 38×12, Documents and
+Advice open in the editor with a manuscript line above them. F7 hides or restores
+Advice, including a question in progress.
+
 macOS Terminal uses **View → Allow Mouse Reporting**. The iTerm2 profile's
 **Terminal** settings control mouse reporting. The same actions are available through
 the keyboard when mouse reporting is off. [Terminal on Mac](https://support.apple.com/guide/terminal/trmlc69728a5/mac)

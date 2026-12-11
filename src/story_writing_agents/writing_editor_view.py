@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from terminal_text_input import editor_display_width
+from terminal_text_input import document_line_count, editor_display_width
 
 from .interactive_terminal import (
     Choice,
@@ -23,7 +23,10 @@ from .interactive_terminal import (
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
-from .writing_editor_advice_view import AdviceBounds, AdvicePanel, InlineAdvice
+from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, ready_advice
+from .writing_editor_advice_view import InlineAdvice
+from .writing_editor_canvas import EditorCanvas, clean
+from .writing_editor_documents import DocumentRail
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import Advice, EditorSession, EditorTerminal
@@ -247,11 +250,13 @@ class _EditorLayout:
     first: int
     last: int
     wide: bool
+    gutter: int
 
     @property
     def pane_size(self) -> tuple[int, int]:
         columns, _ = self.physical
-        pane_columns = max(1, columns - self.left - self.right - (2 if self.wide else 1))
+        content = columns - self.left - self.right - (4 if self.wide else 2)
+        pane_columns = max(1, content + self.gutter + 1)
         # The pinned editor frame has a title, a status line and two or three
         # shortcut lines. Reserve its complete writing region inside our own chrome.
         overhead = 4 if pane_columns >= 46 else 5
@@ -271,6 +276,8 @@ class _EditorChrome:
         run_advice: Callable[["_EditorChrome", EditorAction], None] | None = None,
         on_advice_visibility: Callable[[bool], None] | None = None,
         authorize_suspended_close: Callable[[], bool] | None = None,
+        dirty_paths: frozenset[str] = frozenset(), reference_summary: Callable[[], str] | None = None,
+        provider_status: Callable[[], str] | None = None,
     ) -> None:
         self._host = host
         self._theme = theme
@@ -279,7 +286,6 @@ class _EditorChrome:
         self._focused = focused
         self._editing_source = editing_source
         self._advice_open = advice_open
-        self._manuscripts = manuscripts
         self._navigation = navigation
         self._workspace = workspace
         self._session = session
@@ -288,8 +294,19 @@ class _EditorChrome:
         self._run_advice = run_advice
         self._on_advice_visibility = on_advice_visibility
         self._authorize_suspended_close = authorize_suspended_close
+        paths = manuscripts
+        if state.document.mode == "manuscript" and state.document.path and state.document.path not in paths:
+            paths = (*paths, state.document.path)
+        self._documents = DocumentRail(((m.value, m.label) for m in state.modes), paths, state.document.path)
+        self._documents_open = False
+        self._compact_advice = False
+        self._dirty_paths = dirty_paths
+        self._references = reference_summary or (lambda: "No references selected")
+        self._provider_status = provider_status or (lambda: "Not checked")
+        self._hover: str | None = None
         self._advice_hits: _Hits = {}
-        self._advice_press = None
+        self._sized_text: str | None = None
+        self._gutter = 0
         self._draft_repaint = False
         self._size: tuple[int, int] | None = None
         self._hits: _Hits = {}
@@ -303,13 +320,16 @@ class _EditorChrome:
     def _layout(self, size: tuple[int, int]) -> _EditorLayout:
         columns, height = size
         wide = columns >= _WIDE_COLUMNS and height >= _WIDE_ROWS
-        left = _RAIL_COLUMNS if wide and not self._focused else 0
+        left = _RAIL_COLUMNS if wide and (not self._focused or self._documents_open) else 0
         right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
-        compact_advice = columns >= 38 and height >= 12 and self._advice_open and not self._focused
-        first = 10 if wide else min(5 if compact_advice else 4, max(0, height - 2))
-        footer_rows = 4 if wide or compact_advice and self._run_advice is not None else 3
+        first = 9 if wide else min(5, max(0, height - 2))
+        footer_rows = 3
         last = max(first + 1, height - footer_rows)
-        return _EditorLayout(size, left, right, first, last, wide)
+        text = self._state.buffer.text
+        if text is not self._sized_text:
+            self._sized_text = text
+            self._gutter = len(str(document_line_count(text))) + 2
+        return _EditorLayout(size, left, right, first, last, wide, 0 if self._editing_source else self._gutter)
 
     def terminal_size(self) -> tuple[int, int]:
         return self._layout(self._host.terminal_size()).pane_size
@@ -323,222 +343,172 @@ class _EditorChrome:
 
     def _paint_layout(
         self, frame: str, layout: _EditorLayout, *, cursor: tuple[int, int] | None,
-        menu: tuple[_MenuBox, list[str]] | None = None,
-        inline_advice: bool = False,
+        menu: tuple[_MenuBox, list[str]] | None = None, inline: AdvicePanel | None = None,
     ) -> tuple[str, _Hits, ActionShortcuts[str], tuple[int, int] | None]:
         columns, height = layout.physical
-        width = max(1, columns - 1)
-        rows: list[list[tuple[int, str, bool]]] = [[] for _ in range(height)]
-        hits: _Hits = {}
+        canvas = EditorCanvas(max(1, columns - 1), height, self._theme, self._host.color_enabled())
+        width = canvas.width
         bindings = ActionShortcuts[str]()
-
-        def put(row: int, column: int, text: str, *, selected: bool = False) -> None:
-            if 0 <= row < height and column < width and text:
-                rows[row].append((column, text, selected))
-
-        def button(
-            row: int, column: int, action: EditorAction, label: str, available: int, *, compact: bool = False,
-        ) -> int:
-            enabled = action is not EditorAction.REVIEW or self._can_review
-            focused = self._control == action
-            key = _EDITOR_SHORTCUTS[action]
-            prefix = (">" if compact else "> ") if focused else ""
-            label_room = available - _cells(prefix + ActionShortcuts.caption("", key))
-            if label_room < 1 or not 0 <= row < height:
-                return 0
-            face = prefix + ActionShortcuts.caption(_clip(label, label_room), key)
-            length = _cells(face)
-            put(row, column, face, selected=focused)
-            if enabled:
-                hits.setdefault(row + 1, []).append((column + 1, column + length + 1, action.value))
-                bindings.bind(action.value, key)
-            return length + 1
-
-        def pair(
-            row: int, column: int, edge: int,
-            first: tuple[EditorAction, str], second: tuple[EditorAction, str],
-        ) -> None:
-            second_width = _cells(ActionShortcuts.caption(second[1], _EDITOR_SHORTCUTS[second[0]]))
-            if self._control == second[0]:
-                second_width += 2
-            first_minimum = 2 + _cells(ActionShortcuts.caption("", _EDITOR_SHORTCUTS[first[0]]))
-            if self._control == first[0]:
-                first_minimum += 2
-            if edge - column >= first_minimum + second_width:
-                column += button(row, column, *first, edge - column - second_width - 1)
-            button(row, column, *second, edge - column)
-
         state = self._state
         saved = "Modified" if state.dirty else "Saved" if state.revision else "Draft"
-        name = sanitize_terminal_text(state.document.title or state.document.path).replace("\n", " ")
-        original = frame.split("\n")
-        format_name = "Markdown source" if self._editing_source else "Markdown"
-        title_name = self._workspace if layout.wide and self._workspace else name
-        if self._editing_source and not layout.wide:
-            title_name = format_name
-        put(0, 1, _clip(f"Story / {title_name}   {saved}", width - 1))
-        if inline_advice and not layout.wide:
-            put(1, 1, _clip(sanitize_terminal_text(state.document.path).replace("\n", " "), width - 1))
-
-        center = layout.left + (2 if layout.wide else 1)
-        edge = width - layout.right
-        show_advice = self._advice_open and not self._focused
-        if layout.wide:
-            pair(3, center - 1, edge, (EditorAction.DOCUMENT, "Documents"), (EditorAction.TOOLS, "Tools"))
-            pair(5, center - 1, edge, (EditorAction.ACTIONS, "File menu"), (EditorAction.SAVE, "Save"))
-            if not layout.right:
-                button(7, center - 1, EditorAction.ADVICE, "Show advice", edge - center + 1)
-        else:
-            left = 1 if columns >= 36 else 0
-            pair(2, left, width, (EditorAction.DOCUMENT, "Docs"), (EditorAction.SAVE, "Save"))
-            if height >= 8:
-                pair(height - 3, left, width, (EditorAction.ACTIONS, "File"), (EditorAction.TOOLS, "Tools"))
-                if show_advice and columns >= 38 and height >= 12:
-                    first = button(3, 0, EditorAction.ADVICE, "Hide advice", width, compact=True)
-                    button(3, first, EditorAction.SPECIALIST, "Specialist", width - first, compact=True)
-                    column = 0
-                    for action, label in ((EditorAction.ASK, "Ask"), (EditorAction.REVIEW, "Review"),
-                                          (EditorAction.REFERENCES, "Refs")):
-                        column += button(4, column, action, label, width - column, compact=True)
-                else:
-                    label = "Hide advice" if show_advice else "Show advice"
-                    button(3, left, EditorAction.ADVICE, label, width - left)
-                if show_advice and not inline_advice and self._run_advice is not None and height >= 12:
-                    button(height - 4, left, EditorAction.ADVICE_TOOLS, "More", width - left)
-
+        current = self._documents.by_target.get("open:" + state.document.path)
+        name = current.label if current else clean(state.document.title or state.document.path)
+        compact = not layout.wide
+        compact_docs = compact and self._documents_open
+        compact_advice = compact and not compact_docs and (
+            inline is not None or self._compact_advice and not self._focused
+        )
+        body = not compact_docs and not compact_advice
+        paper_x = layout.left
+        end = columns - layout.right if layout.right else width
+        center = paper_x + (2 if layout.wide else 1)
+        canvas.fill(paper_x, 1, end - paper_x, max(0, height - 2), "surface")
         if layout.left:
-            sidebar_width = layout.left - 2
-            put(3, 1, "DOCUMENTS")
-            session = sanitize_terminal_text(self._session).replace("\n", " ") or "Writing session"
-            put(5, 1, _clip(session, sidebar_width))
-            core = (mode for mode in state.modes if mode.value != "manuscript")
-            for index, mode in enumerate(core):
-                marker = "> " if mode.value == state.document.mode else "  "
-                put(8 + index * 2, 1, _clip(marker + mode.label, sidebar_width))
-            paths = self._manuscripts
-            if state.document.mode == "manuscript" and state.document.path not in paths:
-                paths = (*paths, state.document.path)
-            if len(paths) > 2 and state.document.path in paths[2:]:
-                selected = paths.index(state.document.path)
-                paths = paths[selected - 1:selected + 1]
-            for index, path in enumerate(paths[:2]):
-                row = 18 + index * 2
-                if row >= height - 4:
-                    break
-                path_label = sanitize_terminal_text(path.rsplit("/", 1)[-1].removesuffix(".md").replace("-", " ").title())
-                marker = "> " if path == state.document.path else "  "
-                put(row, 1, _clip(marker + path_label, sidebar_width))
-
+            canvas.fill(0, 2, layout.left, max(0, height - 4), "side")
         if layout.right:
-            advice_column = columns - layout.right + 1
-            available = width - advice_column
-            if self._run_advice is not None:
-                put(2, advice_column, "ADVICE")
-            if inline_advice:
-                size = _cells(ActionShortcuts.caption("Hide", "F7"))
-                button(2, width - size, EditorAction.ADVICE, "Hide", size)
-            else:
-                button(3, advice_column, EditorAction.ADVICE, "Hide advice", available)
-                button(5, advice_column, EditorAction.SPECIALIST, "Specialist", available)
-                specialist = next((item.label for item in state.specialists if item.value == state.specialist), "")
-                put(6, advice_column, _clip(specialist, available))
-                button(8, advice_column, EditorAction.ASK, "Ask", available)
-                button(9, advice_column, EditorAction.REVIEW, "Review saved", available)
-                button(10, advice_column, EditorAction.REFERENCES, "Choose references", available)
-                if not self._can_review:
-                    put(11, advice_column, "Save first to review")
-                if self._run_advice is not None:
-                    button(12, advice_column, EditorAction.ADVICE_TOOLS, "More", available)
-                if self._advice is None:
-                    put(15, advice_column, "No advice yet")
-                else:
-                    lines = _wrap(sanitize_terminal_text(self._advice.text), available)[:3]
-                    for index, line in enumerate(lines, 15):
-                        put(index, advice_column, line)
-                if self._navigation and self._run_advice is None:
-                    put(height - 6, advice_column, "Codex")
-            if self._run_advice is not None:
-                lines = _wrap(sanitize_terminal_text(state.document.path), max(1, available))[:2]
-                for row, line in enumerate(lines, height - 6):
-                    put(row, advice_column, line)
+            canvas.fill(end, 2, width - end, max(0, height - 4), "side")
 
+        title = self._workspace if layout.wide and self._workspace else name
+        if self._editing_source and compact:
+            title = "Markdown source"
+        status_col = min(29, width - 10) if layout.wide else max(1, width - max(6, len(saved) + 1))
+        canvas.put(0, 1, "Story / " + title, status_col - 2, bold=True)
+        fill = "warningSoft" if state.dirty else "successSoft"
+        canvas.fill(status_col, 0, len(saved) + 2, 1, fill)
+        canvas.put(0, status_col + 1, saved, ink="warning" if state.dirty else "success", bold=True)
+
+        def control(x: int, y: int, w: int, h: int, action: EditorAction, label: str, *, pad: int = 2,
+                    bounds: bool = False) -> None:
+            key = _EDITOR_SHORTCUTS[action]
+            canvas.button(x, y, w, h, label, key, action.value, state=self._mark(action.value), pad=pad, bounds=bounds)
+            bindings.bind(action.value, key)
+
+        if layout.wide:
+            # A 49-column writing pane has a one-cell inset and a two-cell gap.
+            first = min(24, max(19, (end - paper_x - 1) // 2))
+            second = paper_x + first + 3
+            control(paper_x + 1, 1, first, 3, EditorAction.DOCUMENT, "[Documents]")
+            control(second, 1, min(20, end - second), 3, EditorAction.TOOLS, "[Tools]")
+            control(paper_x + 1, 5, first, 3, EditorAction.ACTIONS, "[File menu]")
+            control(second, 5, min(20, end - second), 3, EditorAction.SAVE, "[Save]")
+            if not layout.right:
+                show = second + 22
+                control(show, 1, min(24, width - show), 3, EditorAction.ADVICE, "[Show advice]")
+        elif body:
+            doc_w = min(20, max(11, width - 17))
+            key_w = width - doc_w - 2
+            control(1, 2, doc_w, 1, EditorAction.DOCUMENT, "Documents", pad=1)
+            canvas.put(2, doc_w + 1, "│", ink="line")
+            control(doc_w + 2, 2, key_w, 1, EditorAction.SAVE, "Save", pad=1)
+            if height >= 8:
+                control(1, 3, min(23, width - 1), 1, EditorAction.ADVICE, "Show advice", bounds=True)
+                split = min(17, max(1, (width - 3) // 2))
+                control(1, height - 3, split, 1, EditorAction.ACTIONS, "File", bounds=True)
+                control(split + 2, height - 3, width - split - 2, 1, EditorAction.TOOLS, "Tools", bounds=True)
+
+        dirty = set(self._dirty_paths)
+        if state.dirty:
+            dirty.add(state.document.path)
+        else:
+            dirty.discard(state.document.path)
+        if layout.left or compact_docs:
+            self._documents.paint(canvas, compact=compact, session=self._session, active=state.document.path,
+                                  dirty=dirty, navigating=self._documents_open, hover=self._hover,
+                                  pressed=self._pressed[0] if self._pressed else None)
+
+        original = frame.split("\n")
         shifted = None
-        if height >= 5:
+        if compact:
+            if body and current:
+                context = (current.group or ("Manuscript" if current.mode == "manuscript" else "Core")) + " / " + current.label
+            else:
+                # The compact overlay always leaves a real source line in view, including a pending draft.
+                excerpt = state.buffer.text[:2048].splitlines()
+                context = next((line.strip() for line in excerpt if line.strip() and not line.startswith("#")), "")
+                if not context:
+                    context = next((line.lstrip("# ").strip() for line in excerpt if line.strip()), name)
+            canvas.put(1, 1, clean(context), width - 1, ink="muted")
+        if body and height >= 5:
             for index, line in enumerate(original[1:1 + max(1, layout.last - layout.first)]):
                 removed = 0
+                heading = False
+                caret = cursor[1] if cursor and cursor[0] == index + 1 else None
                 if not self._editing_source:
                     prefix = _LINE_GUTTER.match(line)
                     removed = prefix.end() if prefix is not None else 0
+                    # Retain the native marked-text slot when the caret is inside
+                    # the Markdown heading prefix that the writing view hides.
+                    if caret in (removed, removed + 1):
+                        i = caret - removed
+                        content = line[removed:]
+                        if content[i:i + 1] == " " and (content[:i] + content[i + 1:]).startswith("# "):
+                            line = line[:removed] + "#  " + content[3:]
                     if line[removed:].startswith("# "):
                         removed += 2
-                column = center
-                candidate = line[removed:]
-                if cursor is not None and cursor[0] == index + 1 and column < edge:
-                    shifted = (layout.first + index, min(edge - 1, center + max(0, cursor[1] - removed)))
+                        heading = True
                 row = layout.first + index
-                put(row, column, _clip(candidate, edge - column))
-                if row < height and column < edge:
-                    hits.setdefault(row + 1, []).append((column + 1, edge + 1, _DRAFT))
-        if height >= 3:
-            close_row = height - 2 if layout.wide else height - 1
-            button(close_row, 1, EditorAction.EXIT, "Close editor", width - 1)
+                if caret is not None and center < end:
+                    shifted = (row, min(end - 1, center + max(0, caret - removed)))
+                canvas.put(row, center, line[removed:], end - center, bold=heading)
+                canvas.hit(row, center, end - center, _DRAFT)
+        if (layout.right or compact_advice) and not compact_docs:
+            bounds = self.advice_bounds()
+            panel = inline if inline is not None else ready_advice(
+                bounds, specialist=next((opt.label for opt in state.specialists if opt.value == state.specialist), ""),
+                can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
+                provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
+                pressed=self._pressed[0] if self._pressed else None,
+            )
+            self._place_advice(canvas, panel)
+            if inline is None:
+                for action in _EDITOR_SHORTCUTS:
+                    if any(control[3] == action.value for control in panel.controls):
+                        bindings.bind(action.value, _EDITOR_SHORTCUTS[action])
+
+        if body and height >= 3:
             if layout.wide:
-                status = f"{name}  ·  {saved}  ·  UTF-8  ·  {format_name}"
-                put(height - 1, 1, _clip(status, width - 1))
-        # The source footer includes exact revision information and any host result.
-        # Display it when actionable, without putting it in the manuscript buffer.
-        if state.message and not inline_advice:
-            message_row = height - (3 if layout.wide else 2)
-            put(message_row, 2, _clip(sanitize_terminal_text(state.message).replace("\n", " "), width - 2))
+                control(1, height - 2, 28, 1, EditorAction.EXIT, "[Close editor]")
+                status = f"{name}  ·  {saved}  ·  UTF-8  ·  {'Markdown source' if self._editing_source else 'Markdown'}"
+                canvas.put(height - 1, 1, status, width - 1, ink="muted")
+            else:
+                control(1, height - 1, min(25, width - 1), 1, EditorAction.EXIT, "Close editor", bounds=True)
+        if state.message and body and inline is None:
+            canvas.put(height - (3 if layout.wide else 2), center, clean(state.message), end - center, ink="muted")
 
-        output = []
-        color = self._host.color_enabled()
-        for index, row in enumerate(rows):
-            menu_left = None
-            if menu is not None:
-                box, menu_rows = menu
-                relative = index - box.top
-                if 0 <= relative < len(menu_rows):
-                    right = box.left + box.width
-                    row = [(start, text, selected) for start, text, selected in row
-                           if start + _cells(text) <= box.left or start >= right]
-                    menu_left = box.left
-                    value = menu_rows[relative]
-                    focused = value.startswith(">" if inline_advice else "|> ")
-                    row.append((box.left, value, focused))
-            parts: list[str] = []
-            offset = 0
-            edges = ((layout.left, width - layout.right, width) if 2 <= index < height - 3 else (width,))
+        if menu is not None:
+            box, menu_rows = menu
+            canvas.fill(box.left, box.top, box.width, min(box.height, len(menu_rows)), "paper")
+            for index, line in enumerate(menu_rows):
+                focus = line.startswith("|> ")
+                canvas.put(box.top + index, box.left, line, box.width, ink="white" if focus else "ink",
+                           surface="accent" if focus else "paper")
 
-            def paint(text: str, start: int, selected: bool = False) -> None:
-                if not color:
-                    parts.append(text)
-                elif start == menu_left:
-                    parts.append(self._theme.style(text, focused=selected))
-                elif selected:
-                    parts.append(self._theme.style(text, focused=True))
-                elif start < layout.left or start >= width - layout.right or index < 2 or index >= height - 3:
-                    ink, surface = (252, 234) if self._theme is MenuTheme.DARK else (17, 255)
-                    parts.append(f"\x1b[38;5;{ink};48;5;{surface}m{text}\x1b[0m")
-                else:
-                    ink, surface = (252, 233) if self._theme is MenuTheme.DARK else (17, 231)
-                    parts.append(f"\x1b[38;5;{ink};48;5;{surface}m{text}\x1b[0m")
+        return canvas.render(), canvas.hits, bindings, shifted if self._control is None and not self._documents_open else None
 
-            for column, value, selected in sorted(row):
-                if column < offset:
-                    continue
-                for limit in sorted({*(limit for limit in edges if offset < limit < column), column}):
-                    if limit > offset:
-                        paint(" " * (limit - offset), offset)
-                        offset = limit
-                paint(value, column, selected)
-                offset = column + _cells(value)
-            for limit in (limit for limit in sorted(set(edges)) if limit > offset):
-                paint(" " * (limit - offset), offset)
-                offset = limit
-            line = "".join(parts)
-            output.append(line if color else line.rstrip())
-        return "\n".join(output), hits, bindings, shifted if self._control is None else None
+    @staticmethod
+    def _place_advice(canvas: EditorCanvas, panel: AdvicePanel) -> None:
+        bounds = panel.bounds
+        styles = {
+            "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"),
+            "accent": ("accent", "side"), "paper": ("ink", "paper"), "key": ("accent", "paper"),
+            "primary": ("white", "accent"), "pressed": ("white", "accent"), "focus": ("accent", "accentSoft"),
+            "disabled": ("subtle", "surface"), "status": ("success", "successSoft"),
+            "heading": ("ink", "side"), "caption": ("muted", "side"), "warning": ("warning", "side"),
+        }
+        for row in range(bounds.height):
+            for col, text, role in panel.segments(row):
+                ink, bg = styles.get(role, styles["ink"])
+                canvas.put(bounds.top + row, bounds.left + col, text, ink=ink, surface=bg,
+                           bold=role in {"primary", "pressed", "focus", "status", "heading", "caption"})
+        for row, col, width, name in panel.controls:
+            canvas.hit(bounds.top + row, bounds.left + col, width, name)
+
+    def _mark(self, identity: str) -> str:
+        if self._pressed and self._pressed[0] == identity:
+            return "!"
+        if self._hover == identity:
+            return "+"
+        return ">" if self._control == identity else ""
 
     def present_editor_frame(
         self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None, cache: bool = True,
@@ -549,6 +519,8 @@ class _EditorChrome:
             return False
         if physical != self._size:
             self._pressed = None
+            self._hover = None
+            self._pointer_shape("")
             self._size, self._hits = None, {}
         painted, hits, bindings, shifted = self._paint_layout(frame, layout, cursor=cursor)
         native = getattr(self._host, "present_editor_frame", None)
@@ -571,7 +543,7 @@ class _EditorChrome:
         is_pointer = event is not None and event.startswith("pointer\t")
         stale = physical != self._size
         if stale:
-            self._pressed = None
+            self._reset_pointer()
             if self._frame is not None and (is_pointer or event in _FOCUS_STEPS or event == "idle"):
                 frame, size, cursor = self._frame
                 if self.terminal_size() == size:
@@ -584,7 +556,9 @@ class _EditorChrome:
             selected = self._click(event)
             if selected is None:
                 return "idle"
-        elif event == "key\tshift_tab" or self._control is not None and event in _FOCUS_STEPS:
+        elif event == "key\tshift_tab" and self._control is None:
+            selected = EditorAction.DOCUMENT
+        elif self._control is not None and event in _FOCUS_STEPS:
             self._move_focus(event)
             return "idle"
         elif self._control is not None and event == "key\tenter":
@@ -596,8 +570,20 @@ class _EditorChrome:
         if selected == _DRAFT:
             self._focus(None)
             return "idle"
+        if selected and self._is_document_control(selected):
+            chosen = self._document_control(selected)
+            if chosen is not None:
+                self.action = chosen
+                return None
+            return "idle"
         layout = self._layout(physical)
         action = EditorAction(selected) if selected else _COMMAND_KEYS.get(event)
+        if not layout.wide and self._compact_advice and event == "key\tescape":
+            action = EditorAction.ADVICE
+        if not layout.wide and self._compact_advice and action is None and event not in (None, "key\teof"):
+            if event in _FOCUS_STEPS:
+                self._move_focus(event)
+            return "idle"
         if event == "key\tpage_down" and not layout.wide:
             action = EditorAction.TOOLS
         if action is None:
@@ -608,8 +594,8 @@ class _EditorChrome:
             return event
         if action is EditorAction.REVIEW and not self._can_review:
             return "idle"
-        if action is EditorAction.ADVICE and self._run_advice is not None:
-            self._set_advice_visible(not (self._advice_open and not self._focused))
+        if action is EditorAction.ADVICE:
+            self._set_advice_visible(not (bool(layout.right) if layout.wide else self._compact_advice))
             self._restore_editor_frame()
             return "key\tunknown"
         if action is EditorAction.SAVE and not any(
@@ -619,8 +605,8 @@ class _EditorChrome:
         if action in _NAVIGATION_ACTIONS and not self._navigation:
             return "idle"
         if action in _EDITOR_MENUS:
-            self._pressed = None
-            action = self._select_menu(self, action)
+            self._reset_pointer()
+            action = self.choose_document() if action is EditorAction.DOCUMENT else self._select_menu(self, action)
             if self.deferred_action is not None:
                 self.action = self.deferred_action
                 return None
@@ -648,11 +634,12 @@ class _EditorChrome:
         self._pressed = None
         self._run_advice(self, action)
         self._advice_hits = {}
-        self._advice_press = None
         if self.deferred_action is None:
             self._restore_editor_frame()
 
     def _set_advice_visible(self, visible: bool) -> None:
+        self._reset_pointer()
+        self._compact_advice = visible
         if self._advice_open == visible and (not visible or not self._focused):
             return
         self._advice_open = visible
@@ -668,9 +655,8 @@ class _EditorChrome:
         layout = self._layout(self._host.terminal_size())
         columns, height = layout.physical
         if layout.right:
-            return AdviceBounds(columns - layout.right + 1, 4, layout.right - 2, height - 12)
-        top = min(6, max(4, height - 5))
-        return AdviceBounds(1, top, max(1, columns - 2), max(1, height - top - 1))
+            return AdviceBounds(columns - layout.right, 2, layout.right - 1, max(1, height - 4))
+        return AdviceBounds(1, 2, max(1, columns - 2), max(1, height - 2), compact=True)
 
     def _advice_base(self, layout: _EditorLayout) -> tuple[str, tuple[int, int] | None]:
         if self._frame is not None and not self._draft_repaint:
@@ -693,10 +679,8 @@ class _EditorChrome:
             return False
         physical = self._host.terminal_size()
         layout = self._layout(physical)
-        frame, _ = self._advice_base(layout)
-        box = _MenuBox(bounds.left, bounds.top, bounds.width, bounds.height)
-        rows = [_pad(line, bounds.width) for line in panel.rows]
-        painted, hits, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows), inline_advice=True)
+        frame, editor_cursor = self._advice_base(layout)
+        painted, hits, _, _ = self._paint_layout(frame, layout, cursor=editor_cursor, inline=panel)
         self._advice_hits = hits
         cursor = None if panel.cursor is None else (bounds.top + panel.cursor[0], bounds.left + panel.cursor[1])
         native = getattr(self._host, "present_editor_frame", None)
@@ -710,34 +694,23 @@ class _EditorChrome:
             return "key\teof"
         event = self._host.read_event()
         if self.advice_bounds() != bounds:
-            self._advice_press = None
-            if event is not None and event.startswith("pointer\t"):
-                return "idle"
-        if event == "key\tf7":
-            return self._suspend_advice()
+            self._reset_pointer()
+            return "resize"
         if event is None or not event.startswith("pointer\t"):
             return event
-        hit = _pointer(event, self._advice_hits)
-        if hit is not None and hit[1] in {EditorAction.ADVICE, EditorAction.SPECIALIST, EditorAction.REFERENCES}:
-            phase, identity = hit
-            if phase == "M":
-                self._advice_press = bounds, identity
-                return "idle"
-            if self._advice_press == (bounds, identity):
-                self._advice_press = None
-                if identity == EditorAction.ADVICE:
-                    return self._suspend_advice()
-                return "key\t" + _EDITOR_SHORTCUTS[EditorAction(identity)].lower()
-        self._advice_press = None
         parts = event.split("\t")
         if len(parts) != 5 or not (parts[2].isdigit() and parts[3].isdigit()):
             return "key\tunknown"
-        parts[2:4] = str(int(parts[2]) - bounds.left), str(int(parts[3]) - bounds.top)
+        absolute_x, absolute_y = int(parts[2]), int(parts[3])
+        target = self._at(self._advice_hits, absolute_x, absolute_y)
+        if parts[1] in {"32", "33", "34", "35"}:
+            self._pointer_shape("xterm" if target in {_DRAFT, "field"} else "hand2" if target else "")
+        parts[2:4] = str(absolute_x - bounds.left), str(absolute_y - bounds.top)
         if int(parts[2]) < 1 or int(parts[3]) < 1:
             parts[2:4] = "0", "0"
         return "\t".join(parts)
 
-    def _suspend_advice(self) -> str | None:
+    def suspend_advice(self) -> str | None:
         self._set_advice_visible(False)
         control, self._control = self._control, None
         self._pressed = None
@@ -766,7 +739,9 @@ class _EditorChrome:
                 selected = self._click(event)
                 if selected is None:
                     continue
-            elif event == "key\tshift_tab" or self._control is not None and event in _FOCUS_STEPS:
+            elif event == "key\tshift_tab" and self._control is None:
+                selected = EditorAction.DOCUMENT
+            elif self._control is not None and event in _FOCUS_STEPS:
                 self._move_focus(event)
                 continue
             elif self._control is not None and event == "key\tenter":
@@ -775,13 +750,16 @@ class _EditorChrome:
             if selected == _DRAFT or event == "key\tescape":
                 self._control = None
                 continue
+            if selected and self._is_document_control(selected):
+                self._apply_suspended_action(self._document_control(selected))
+                continue
             action = EditorAction(selected) if selected else _COMMAND_KEYS.get(event)
             if action is EditorAction.ADVICE:
                 self._set_advice_visible(True)
-                return "idle"
+                return "resize"
             if action in _EDITOR_MENUS:
                 try:
-                    action = self._select_menu(self, action)
+                    action = self.choose_document() if action is EditorAction.DOCUMENT else self._select_menu(self, action)
                 finally:
                     self._set_advice_visible(False)
                 if isinstance(action, DocumentSelection) and action.mode == self._state.document.mode and (
@@ -847,7 +825,7 @@ class _EditorChrome:
         if self._frame is None or physical != self._host.terminal_size():
             return False
         layout = self._layout(physical)
-        frame, _ = self._advice_base(layout)
+        frame, editor_cursor = self._advice_base(layout)
         box = _MenuBox.centered(*physical)
         width, height = box.interior
         if box.width < 14 or box.height < 7:
@@ -857,7 +835,7 @@ class _EditorChrome:
             body = [f"|{_pad(_clip(line, width), width)}|" for line in lines[:height]]
             body.extend("|" + " " * width + "|" for _ in range(height - len(body)))
             rows = [horizontal, *body, horizontal]
-        painted, _, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows))
+        painted, _, _, _ = self._paint_layout(frame, layout, cursor=editor_cursor, menu=(box, rows))
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
             return native(painted, size=physical, cursor=None)
@@ -886,14 +864,128 @@ class _EditorChrome:
             control = controls[(index + _FOCUS_STEPS[event]) % len(controls)]
             self._focus(None if control == _DRAFT else control)
 
-    def _click(self, event: str) -> str | None:
-        hit = _pointer(event, self._hits)
-        if hit is not None and hit[0] == "M":
-            self._pressed = hit[1], self._size
-            return None
-        selected = hit[1] if hit is not None and self._pressed == (hit[1], self._size) else None
+    @staticmethod
+    def _at(hits: _Hits, column: int, row: int) -> str | None:
+        return next((name for x, end, name in hits.get(row, ()) if x <= column < end), None)
+
+    def _pointer_shape(self, name: str) -> None:
+        set_shape = getattr(self._host, "set_pointer_shape", None)
+        if callable(set_shape):
+            set_shape(name)
+
+    def _reset_pointer(self) -> None:
         self._pressed = None
-        return selected
+        self._hover = None
+        self._pointer_shape("")
+
+    def _click(self, event: str) -> str | None:
+        fields = event.split("\t")
+        if len(fields) != 5 or not fields[2].isdigit() or not fields[3].isdigit():
+            self._reset_pointer()
+            return None
+        code, col, row, phase = fields[1], int(fields[2]), int(fields[3]), fields[4]
+        target = self._at(self._hits, col, row)
+        previous = self._hover, self._pressed
+        chosen = None
+        if code in {"64", "65"}:
+            self._pressed = None
+            area = self._documents.scroll_area
+            visible = self._documents_open or self._layout(self._host.terminal_size()).left
+            if phase == "M" and area and visible and area[0] <= col - 1 <= area[2] and area[1] <= row - 1 < area[3]:
+                self._documents.page(-1 if code == "64" else 1, compact=not self._layout(self._host.terminal_size()).wide,
+                                     wheel=True)
+                self._hover = None
+                self._restore_editor_frame()
+            return None
+        if code in {"32", "33", "34", "35"} and phase == "M":
+            self._hover = target
+            if self._pressed and (code != "32" or target != self._pressed[0]):
+                self._pressed = None
+        elif code == "0" and phase == "M":
+            self._hover = target
+            self._pressed = (target, self._size) if target is not None else None
+        elif code == "0" and phase == "m":
+            if target is not None and self._pressed == (target, self._size):
+                chosen = target
+            self._pressed, self._hover = None, target
+        else:
+            self._pressed = None
+        self._pointer_shape("xterm" if target == _DRAFT else "hand2" if target else "")
+        if (self._hover, self._pressed) != previous and self._frame is not None:
+            self._restore_editor_frame()
+        return chosen
+
+    @staticmethod
+    def _is_document_control(target: str) -> bool:
+        return target.startswith(("open:", "documents-"))
+
+    def _document_control(self, target: str) -> DocumentSelection | None:
+        doc = self._documents.by_target.get(target)
+        if doc is not None:
+            if doc.path == self._state.document.path:
+                return None
+            return DocumentSelection(doc.mode, doc.path if doc.mode == "manuscript" else None)
+        if target in {"documents-prev", "documents-next"}:
+            self._documents.page(1 if target == "documents-next" else -1,
+                                 compact=not self._layout(self._host.terminal_size()).wide)
+            self._reset_pointer()
+            self._restore_editor_frame()
+        return None
+
+    def choose_document(self) -> DocumentSelection | None:
+        if not self._documents.documents:
+            return None
+        self._documents_open = True
+        self._reset_pointer()
+        self._control = None
+        previous = self._documents.start, self._documents.compact_first, self._documents.focus
+        self._documents.focus = next(
+            (i for i, doc in enumerate(self._documents.documents) if doc.path == self._state.document.path), 0,
+        )
+        self._documents.locate(compact=not self._layout(self._host.terminal_size()).wide)
+        try:
+            while True:
+                size = self._host.terminal_size()
+                compact = not self._layout(size).wide
+                self._restore_editor_frame()
+                event = self._host.read_event()
+                if size != self._host.terminal_size():
+                    self._reset_pointer()
+                    continue
+                if event in _STOP or event in {"key\tctrl_g", "key\tf2"}:
+                    return None
+                kind, _, key = event.partition("\t")
+                if kind == "pointer":
+                    target = self._click(event)
+                elif kind == "text":
+                    target = self._documents.visible_keys.get(key.upper())
+                elif key in {"up", "down", "tab", "shift_tab", "home", "end"}:
+                    self._documents.move(key, compact=compact)
+                    self._reset_pointer()
+                    continue
+                elif key in {"page_up", "page_down"}:
+                    target = "documents-prev" if key == "page_up" else "documents-next"
+                elif key == "enter":
+                    target = self._documents.documents[self._documents.focus].target
+                elif key == "f7":
+                    target = EditorAction.ADVICE
+                else:
+                    continue
+                if target == EditorAction.ADVICE:
+                    self._set_advice_visible(not (self._compact_advice if compact else self._layout(size).right))
+                    if compact:
+                        return None
+                    continue
+                if target in {"documents-back", EditorAction.DOCUMENT, _DRAFT}:
+                    return None
+                if target is not None:
+                    selected = self._document_control(target)
+                    if selected or target.startswith("open:"):
+                        return selected
+        finally:
+            self._documents.start, self._documents.compact_first, self._documents.focus = previous
+            self._documents_open = False
+            self._reset_pointer()
 
     def close_view(self) -> None:
         self._host.close_view()
@@ -915,6 +1007,10 @@ class WritingEditorView:
         self._workspace = sanitize_terminal_text(workspace).replace("\n", " ")
         self._session = session
         self._inline: InlineAdvice | None = None
+        self._provider_status = "Not checked"
+
+    def set_provider_status(self, label: str) -> None:
+        self._provider_status = clean(label)
 
     def set_theme(self, theme: MenuTheme) -> None:
         self._theme = theme
@@ -929,6 +1025,7 @@ class WritingEditorView:
         on_advice_visibility: Callable[[bool], None] | None = None,
         has_conversations: bool = False,
         authorize_suspended_close: Callable[[], bool] | None = None,
+        dirty_paths: frozenset[str] = frozenset(),
     ) -> EditorAction | DocumentSelection | None:
         action = None
 
@@ -938,8 +1035,6 @@ class WritingEditorView:
             if callable(set_caret):
                 set_caret(_EDITOR_CARET_COLORS[self._theme])
             def select_menu(chrome: _EditorChrome, menu: EditorAction) -> EditorAction | DocumentSelection | None:
-                if menu is EditorAction.DOCUMENT:
-                    return self._select_document(host, chrome, state, manuscripts)
                 title, options = self._action_choices(
                     menu, focused=focused, can_review=state.revision is not None,
                     has_advice=False, advice_open=advice_open, can_manage_files=can_manage_files and not state.dirty,
@@ -966,6 +1061,8 @@ class WritingEditorView:
                 inline = InlineAdvice(
                     chrome, lambda: invoke(EditorAction.REFERENCES),
                     reference_summary or (lambda: "No references selected"),
+                    specialist=lambda: next((item.label for item in state.specialists if item.value == state.specialist), ""),
+                    confirm_scope=action is EditorAction.REVIEW,
                 )
                 previous, self._inline = self._inline, inline
                 try:
@@ -992,6 +1089,7 @@ class WritingEditorView:
                 observe_edit=observe_edit, editing_source=editing_source, select_menu=select_menu,
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
                 authorize_suspended_close=authorize_suspended_close,
+                dirty_paths=dirty_paths, reference_summary=reference_summary, provider_status=lambda: self._provider_status,
             )
             try:
                 run(chrome)
@@ -1000,31 +1098,9 @@ class WritingEditorView:
                     observe_edit(None)
             action = chrome.action
 
-        self._terminal.open(visit, editor_keys=True, pointer_events=True)
+        self._terminal.open(visit, editor_keys=True, pointer_events=True, pointer_motion=True)
         return action
 
-    def _select_document(
-        self, host: EditorTerminal, chrome: _EditorChrome, state: EditorSession, manuscripts: tuple[str, ...],
-    ) -> DocumentSelection | None:
-        modes = state.modes
-        if not modes:
-            return None
-        current = next((i for i, mode in enumerate(modes) if mode.value == state.document.mode), 0)
-        selection = _read_actions(
-            host, "Writing mode", [(mode.label, True, None) for mode in modes], self._theme,
-            chrome=chrome, initial=current,
-        )
-        if selection is None:
-            return None
-        mode = modes[selection].value
-        if mode != "manuscript" or not manuscripts:
-            return DocumentSelection(mode)
-        current = next((i for i, path in enumerate(manuscripts) if path == state.document.path), 0)
-        selection = _read_actions(
-            host, "Choose manuscript", [(path, True, None) for path in manuscripts], self._theme,
-            chrome=chrome, initial=current,
-        )
-        return DocumentSelection(mode, manuscripts[selection]) if selection is not None else None
 
     def choose(
         self, title: str, options: Iterable[tuple[str, str]], *,

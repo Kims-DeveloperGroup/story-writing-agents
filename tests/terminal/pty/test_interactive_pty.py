@@ -883,6 +883,10 @@ _FAKE_CODEX = _FAKE_CODEX.replace("import fcntl\n", "import fcntl\n" + _WIRE_FIX
 _FAKE_AGY = _FAKE_AGY.replace("import json\n", "import json\n" + _WIRE_FIXTURE_SOURCE, 1)
 
 
+def _mouse_report(button: int, column: int, row: int, phase: str = "M") -> bytes:
+    return f"\x1b[<{button};{column};{row}{phase}".encode("ascii")
+
+
 class PtyCliProcess:
     """Own one CLI child, its terminal, bounded reads, and exact group cleanup."""
 
@@ -1977,21 +1981,23 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             probe.send_text("가나다라?")
             probe.send_bytes(b"\x01\x1b[C\x1b[C")
             inline("마".encode(), "가나마 다라?")
-            inline(b"\x1b[17~", "Choose references · 0")
-            inline(b"1", "Choose references · 1")
+            inline(b"\x1b[17~", "0 selected")
+            inline(b"1", "1 selected")
             inline(b"\x1b[20~", "가나마 다라?")
             inline(b"\x1b[20~", "Fixture answer")
-            inline(b"\x1b", "[Ask] <F4>")
-            inline(b"\x1b[15~", "Review saved document")
+            inline(b"\x1b", "<F4>")
+            inline(b"\x1b[15~", "Entire saved file")
+            inline(b"\x1b[20~", "Saved revision")
             inline(b"\x1b[20~", "Fixture review")
-            inline(b"\x1b", "[Ask] <F4>")
-            inline(b"\x1b[15~", "Review saved document")
+            inline(b"\x1b", "<F4>")
+            inline(b"\x1b[15~", "Entire saved file")
             inline(b"2", "Lines:")
             inline(b"1-999", "Select a valid, bounded")
             probe.send_bytes(b"\x1b[20~")
-            inline(b"\x151-3\x1b[20~", "Fixture range review")
-            inline(b"\x1b", "[Ask] <F4>")
-            inline(b"\x1b[20~", "Global outline   Saved")
+            inline(b"\x151-3\x1b[20~", "Saved revision")
+            inline(b"\x1b[20~", "Fixture range review")
+            inline(b"\x1b", "<F4>")
+            inline(b"\x1b[20~", "Saved")
             probe.send_bytes(b"\x11")
             probe.wait_for_text("EDITOR_PTY_RESTORED")
             self._assert_v3_pty_restored(probe)
@@ -2024,13 +2030,13 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             locations = [(row.index(label) + 1, index) for index, row in enumerate(frame, 1) if label in row]
             self.assertEqual(len(locations), 1, frame)
             column, row = locations[0]
-            report = f"\x1b[<0;{column};{row}"
+            press, release = _mouse_report(0, column, row), _mouse_report(0, column, row, "m")
             if hold and expected is None:
-                process.send_bytes((report + "M").encode())
+                process.send_bytes(press)
                 time.sleep(hold)
-                process.send_bytes((report + "m").encode())
+                process.send_bytes(release)
                 return ""
-            event = (report + "M" + report + "m").encode()
+            event = press + release
             if expected is None:
                 process.send_bytes(event)
                 return ""
@@ -2046,6 +2052,69 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
         self.assertRegex(b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes)), rb"\Al*(?:hl+)+\Z")
 
+    def _exercise_document_rail(self, process: PtyCliProcess, first_path: Path, last_path: Path) -> None:
+        process.resize(100, 30)
+        _wait, select, _click, rows = self._v3_pty_controls(process, columns=100, height=30)
+        process.wait_for_text("", readiness=lambda: "UTF-8" in rows()[29])
+
+        def mouse_click(column, row):
+            return _mouse_report(0, column, row) + _mouse_report(0, column, row, "m")
+
+        def ask_feedback(report, marker):
+            mark = process.output_mark()
+            process.send_bytes(report)
+            process.wait_for_text("", after=mark, readiness=lambda: (
+                process.output_mark() > mark and rows()[12][75] == marker
+            ))
+            self.assertIn("123ABC", "\n".join(rows()))
+            self.assertNotIn("Ask a specialist", "\n".join(rows()))
+
+        # Coordinates are one-based physical cells of the approved 100×30 frame.
+        ask_feedback(_mouse_report(35, 76, 12), "+")
+        ask_feedback(_mouse_report(0, 76, 12), "!")
+        ask_feedback(_mouse_report(32, 83, 12) + _mouse_report(0, 83, 12, "m"), " ")
+        select(mouse_click(83, 12) + mouse_click(76, 12), "Ask a specialist")
+        select(b"round trip?\x1b[17~", "Choose references")
+        select(b"\x1b", "round trip?")
+        process.send_bytes(_mouse_report(0, 99, 28))
+        time.sleep(0.55)  # Keep this form press across a real idle interval.
+        select(_mouse_report(0, 99, 28, "m"), "<F4>")
+        self.assertNotIn("round trip?", "\n".join(rows()))
+
+        # Moving the list reveals the last duplicate without changing the document.
+        select(_mouse_report(65, 10, 19) * 8, "Part 02")
+        sheet = rows()
+        self.assertIn("Global outline", sheet[-1])
+        group = next(i for i, line in enumerate(sheet) if "Part 02" in line[:24])
+        row = next(i + 1 for i in range(group + 1, 22) if "Same opening" in sheet[i][:24])
+        shortcut = re.search(r"<([0-9A-Z])>", sheet[row - 1][:24])
+        self.assertIsNotNone(shortcut)
+        select(mouse_click(24, row), "SECOND-COPY")
+        select(b"\x01DRAFT!", "DRAFT!SECOND-COPY")
+        select(b"\x07\x1b[5~5", "FIRST-COPY")
+        select(b"\x07\x1b[6~" + shortcut[1].encode(), "DRAFT!SECOND-COPY")
+        select(b"\x7f" * 6, "SECOND-COPY")
+        self.assertNotIn("DRAFT!", "\n".join(rows()))
+        self.assertEqual((first_path.read_bytes(), last_path.read_bytes()), (b"FIRST-COPY\n", "SECOND-COPY 한글\n".encode()))
+        select(mouse_click(2, 8), "123ABC")
+
+        # A release after a resize must not activate a button in the new layout.
+        ask_feedback(_mouse_report(0, 76, 12), "!")
+        process.resize(38, 12)
+        compact_wait, compact_select, _, compact_rows = self._v3_pty_controls(process, columns=38, height=12)
+        compact_wait("Show advice")
+        compact_select(_mouse_report(0, 2, 3, "m") + b"\x07", "CORE DOCUMENTS")
+        self.assertIn("123ABC", compact_rows()[1])
+        compact_select(b"\x1b", "Show advice")
+        compact_select(b"\x1b[18~", "Review saved")
+        self.assertIn("123ABC", compact_rows()[1])
+        self.assertRegex(compact_rows()[4], r"^ \[ Ask\s+<F4> \]  \[ Review saved\s+<F5> \]")
+        compact_select(mouse_click(14, 5) + mouse_click(3, 5), "Ask a specialist")
+        self.assertIn("123ABC", compact_rows()[1])
+        compact_select(b"\x1b", "Review saved")
+        compact_select(b"\x1b", "Show advice")
+        process.resize(112)
+
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
@@ -2055,7 +2124,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         preference = config / "story-writing-agents" / "appearance"
         lobby = "Workspace lobby"
         attached = "Writing session · draft"
-        editor_ready = "[Save] <Ctrl+S>"
+        editor_ready = "<Ctrl+S>"
 
         def launch(*, decorative_color: bool = False, reduced_motion: bool = True, session: str | None = None) -> PtyCliProcess:
             script = Path(sys.executable).with_name("story")
@@ -2063,7 +2132,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             arguments = ("chat", session) if session is not None else ("--terminal",)
             return self._spawn_command(
                 (*command, *arguments), cwd=root,
-                environment_overrides={"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)},
+                environment_overrides={"TERM": "xterm-256color", "COLORTERM": "", "XDG_CONFIG_HOME": str(config)},
                 terminal_columns=112, decorative_color=decorative_color, reduced_motion=reduced_motion,
             )
 
@@ -2080,7 +2149,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         def assert_direct_outline(output: str) -> None:
             self.assertNotIn("Writing mode", output)
-            self.assertIn("> Global outline", "\n".join(rows()))
+            self.assertRegex("\n".join(rows()), r"(?m)^\s*\*\s+Global outline\b")
 
         def dismiss_inline(title, context, screen=rows) -> None:
             mark = process.output_mark()
@@ -2160,43 +2229,47 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertIn("\x1b[5 q", opened)
         select(b"123ABC", "123ABC")
         select(b"\x7f" * 6, "Saved")
-        assert_inline(click("<Ctrl+G>", "Writing mode"), editor_context)
-        dismiss_inline("Writing mode", editor_context)
-        assert_inline(select(b"\x07", "Writing mode"), editor_context)
-        dismiss_inline("Writing mode", editor_context)
+        assert_inline(click("<Ctrl+G>", "Back"), editor_context)
+        dismiss_inline("Back", editor_context)
+        assert_inline(select(b"\x07", "Back"), editor_context)
+        dismiss_inline("Back", editor_context)
         assert_inline(click("<Ctrl+X>", "Manuscript actions"), editor_context)
         dismiss_inline("Manuscript actions", editor_context)
         assert_inline(select(b"\x18", "Manuscript actions"), editor_context)
         click("Review saved changes]", "No saved changes.")
         select(b"\x1b", editor_ready)
-        for label in ("[Specialist] <F3>", "[Ask] <F4>", "[Review saved] <F5>",
-                      "[Choose references] <F6>", "[Hide advice] <F7>", "[More] <Ctrl+O>"):
+        for label in ("SPECIALIST", "<F3>", "Ask", "<F4>", "Review saved", "<F5>",
+                      "Choose references", "<F6>", "Hide", "<F7>", "More", "<Ctrl+O>"):
             self.assertIn(label, "\n".join(rows()))
-        assert_inline(click("<F3>", "[Execution"), editor_context)
-        dismiss_inline("[Execution", editor_context)
+        assert_inline(click("<F3>", "Execution Specialist"), editor_context)
+        dismiss_inline("Execution Specialist", editor_context)
         assert_inline(select(b"\x1bOS", "Ask a specialist"), editor_context)
         dismiss_inline("Ask a specialist", editor_context)
 
-        assert_inline(select(b"\x0f", "More Advice"), editor_context)
-        assert_inline(click("[Advice history]", "No advice yet"), editor_context)
-        select(b"\x1b", "More Advice")
-        assert_inline(click("[Conversations]", "[New conversation]"), editor_context)
-        click("[New conversation]", "[Create] <F9>")
+        self.assertIn("Not checked", "\n".join(rows()))
+        assert_inline(select(b"\x0f", "Sign-in status"), editor_context)
+        assert_inline(click("Sign-in status", "Codex connected"), editor_context)
+        select(b"\x1b", "Conversations")
+        assert_inline(click("Advice history", "No advice yet"), editor_context)
+        select(b"\x1b", "Conversations")
+        assert_inline(click("Conversations", "New conversation"), editor_context)
+        click("New conversation", "Create")
         select(b"Pacing", "Pacing")
-        select(b"\x1b[13~", "[Execution")
-        click("[Execution", "Pacing")
-        select(b"\x1b[20~", "[Saved turns]")
+        select(b"\x1b[13~", "Execution Specialist")
+        click("Execution Specialist", "Pacing")
+        select(b"\x1b[20~", "Saved turns")
         self.assertIn("Pacing", "\n".join(rows()))
-        assert_inline(click("[Saved turns]", "No turns yet."), editor_context)
-        select(b"\x1b", "[Saved turns]")
-        assert_inline(click("[Follow-up]", "[Continue] <F9>"), editor_context)
-        assert_inline(select(b"How does the pacing read?\x1b[20~", "[Send] <F9>"), editor_context)
-        select(b"\x1b", "[Continue] <F9>")
-        select(b"\x1b", "[Saved turns]")
-        select(b"\x1b", "More Advice")
-        dismiss_inline("More Advice", editor_context)
-        assert_inline(click("[More]", "More Advice"), editor_context)
-        dismiss_inline("More Advice", editor_context)
+        assert_inline(click("Saved turns", "No turns yet."), editor_context)
+        select(b"\x1b", "Saved turns")
+        assert_inline(click("Follow-up", "Continue"), editor_context)
+        assert_inline(select(b"How does the pacing read?\x1b[20~", "Send"), editor_context)
+        select(b"\x1b", "Continue")
+        select(b"\x1b", "Saved turns")
+        select(b"\x1b", "Sign-in status")
+        dismiss_inline("Sign-in status", editor_context)
+        self.assertIn("Signed in", "\n".join(rows()))
+        assert_inline(click("<Ctrl+O>", "Sign-in status"), editor_context)
+        dismiss_inline("Sign-in status", editor_context)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
         selected = "core_documents/global_outline.md"
         document = worktree / selected
@@ -2223,17 +2296,17 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertNotIn("Markdown source", "\n".join(rows()))
         assert_inline(select(b"\x1b[21~", "Manuscript actions"), editor_context)
         dismiss_inline("Manuscript actions", editor_context)
-        assert_inline(select(b"\x1b[17~", "Choose references · 0"), editor_context)
-        select(b"1", "Choose references · 1")
-        assert_inline(click("[Use references]", "[Choose references] <F6>"), editor_context)
+        assert_inline(select(b"\x1b[17~", "0 selected"), editor_context)
+        select(b"1", "1 selected")
+        assert_inline(click("Use references", "<F4>"), editor_context)
         select(("X" + content[1:]).encode("utf-8"), "Modified")
         assert_inline(select(b"\x01\x1b[1;2C\x12", "Editor · Tools"), editor_context)
         process.send_bytes(b"\x07\x13")
         dismiss_inline("Editor · Tools", editor_context)
         process.send_bytes(b"1")
-        assert_inline(select(b"\x1b[15~", "Review saved document"), editor_context)
+        assert_inline(select(b"\x1b[15~", "Entire saved file"), editor_context)
         self.assertEqual(document.read_bytes(), original)
-        dismiss_inline("Review saved document", editor_context)
+        dismiss_inline("Entire saved file", editor_context)
         select(b"\x11", "Leave the editor with unsaved changes?")
         select(b"\x1b", editor_ready)
         select(b"\x12", "Editor · Tools")
@@ -2256,22 +2329,24 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         dismiss_inline("Editor · Tools", "Story / Global outline", compact_rows)
         assert_inline(compact_click("<Ctrl+R>", "Editor · Tools"), "Story / Global outline", compact_rows)
         dismiss_inline("Editor · Tools", "Story / Global outline", compact_rows)
-        compact_select(b"\x1b[18~", "[Show advice] <F7>")
-        compact_click("[Show advice]", "[Hide advice] <F7>")
-        assert_inline(compact_click("[Ask]", "Ask a specialist"), "Story / Global outline", compact_rows)
+        if "Show advice" in "\n".join(compact_rows()):
+            compact_select(b"\x1b[18~", "Review saved")
+        compact_select(b"\x1b[18~", "Show advice")
+        compact_click("Show advice", "Review saved")
+        for label in ("<F3>", "Ask", "<F4>", "Review saved", "<F5>", "Choose references", "<F6>", "Hide", "<F7>"):
+            self.assertIn(label, "\n".join(compact_rows()))
+        assert_inline(compact_click("<F4>", "Ask a specialist"), "Story / Global outline", compact_rows)
         compact_select(b"nested?", "nested?")
-        compact_select(b"\x1b[17~", "Choose references · 1")
+        compact_select(b"\x1b[17~", "1 selected")
         compact_select(b"\x1b", "nested?")
         dismiss_inline("Ask a specialist", "Story / Global outline", compact_rows)
         self.assertEqual(document.read_bytes(), original)
-        compact_select(b"\x1b[15~", "Review saved document")
-        compact_select(b"\x1b[18~", "[Show advice] <F7>")
-        compact_select(b"\x13", "Global outline   Saved")
-        compact_select(b"\x1b[18~", "Review saved document")
+        compact_select(b"\x1b[15~", "Entire saved file")
+        compact_select(b"\x1b[18~", "Show advice")
+        compact_select(b"\x13", "Saved")
+        compact_select(b"\x1b[18~", "Entire saved file")
         assert_inline(compact_select(b"\x1b[20~", "Saved revision changed"), "Story / Global outline", compact_rows)
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
-        for label in ("[Specialist] <F3>", "[Ask] <F4>", "[Review] <F5>", "[Refs] <F6>", "[Hide advice] <F7>"):
-            self.assertIn(label, "\n".join(compact_rows()))
         process.resize(112)
         dismiss_inline("Saved revision changed", editor_context)
         self.assertIn("\x1b[0 q", select(b"\x11", attached))
@@ -2295,8 +2370,17 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(git("diff", "--cached", "--binary"), b"")
         self.assertEqual(unselected.read_bytes(), b"Unselected bytes\r\n")
 
+        name = "same-opening-with-a-long-title.md"
+        first_path = worktree / "manuscript/part-01" / name
+        last_path = worktree / "manuscript/part-02" / name
+        last_path.parent.mkdir(exist_ok=True)
+        first_path.write_bytes(b"FIRST-COPY\n")
+        last_path.write_bytes("SECOND-COPY 한글\n".encode())
+        for number in range(5):
+            (first_path.parent / f"zz-{number}.md").write_bytes(b"Other chapter\n")
         click("[Pause session]", "Open session")
         assert_direct_outline(click("Open session", editor_ready))
+        self._exercise_document_rail(process, first_path, last_path)
         select(b"\x11", attached)
         quit_dialog = click("[Quit Story]", "Save any drafts")
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
@@ -2311,11 +2395,24 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertRegex(b"".join(re.findall(caret_controls, process.raw_bytes)), rb"\A(?:\x1b\[5 q\x1b\[0 q)+\Z")
 
         process = launch(decorative_color=True, session="draft")
-        wait, select, click, rows = self._v3_pty_controls(process)
+        process.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
 
         def exercise_editor_caret(opened: str, color: str) -> None:
+            process.wait_for_text("", readiness=lambda: "UTF-8" in rows()[29])
             assert_direct_outline(opened)
             self.assertLess(opened.index("\x1b[?1049h"), opened.index(f"\x1b[6 q\x1b]12;{color}\x07"))
+            frame = rows()
+            self.assertEqual(frame[2][26:52], "  [Documents] <Ctrl+G>    ")
+            self.assertEqual((frame[1][26:50], frame[3][26:50]), (" " * 24, " " * 24))
+            self.assertEqual((frame[12][75:83], frame[13][75:83]), ("  Ask   ", " <F4>   "))
+            self.assertEqual(frame[12][83:99], "  Review saved  ")
+            self.assertIn("123ABC", "\n".join(frame))
+            self.assertIn(";48;5;" + ("234m" if color == "#5FD7FF" else "254m"), opened)
+            # The opposite padded corners perform the same action as Ctrl+G.
+            select(_mouse_report(0, 27, 2) + _mouse_report(0, 50, 4, "m"), "Back")
+            self.assertIn("123ABC", "\n".join(rows()))
+            select(b"\x1b", editor_ready)
             closed = select(b"\x11", attached)
             self.assertLess(closed.index("\x1b[0 q\x1b]112\x07"), closed.index("\x1b[?1049l"))
 

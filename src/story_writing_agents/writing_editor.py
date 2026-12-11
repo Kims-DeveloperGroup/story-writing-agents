@@ -433,6 +433,7 @@ class WritingEditor:
                 advice_open=self._advice_open, run_advice=run_advice, reference_summary=reference_summary,
                 has_conversations=self._conversations is not None, on_advice_visibility=visibility,
                 authorize_suspended_close=may_close,
+                dirty_paths=frozenset(self._dirty_paths),
                 manuscripts=tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts)),
                 can_manage_files=self._can_manage_files(), observe_edit=self._observe_edit,
             )
