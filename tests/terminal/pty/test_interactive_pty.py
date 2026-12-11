@@ -2080,7 +2080,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         def assert_direct_outline(output: str) -> None:
             self.assertNotIn("Esc close", output)
-            self.assertIn("* Global outline", "\n".join(rows()))
+            wait("* Global outline")
 
         def dismiss_inline(title, context, screen=rows) -> None:
             mark = process.output_mark()
