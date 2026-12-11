@@ -54,12 +54,14 @@ class InlineAdvice:
     """Render one Advice surface at a time; nested forms keep their exact local state."""
 
     def __init__(self, host: AdviceHost, references: Callable[[], None], summary: Callable[[], str],
-                 *, specialist: Callable[[], str] | None = None, confirm_scope: bool = False) -> None:
+                 *, specialist: Callable[[], str] | None = None, confirm_scope: bool = False,
+                 more_context: Callable[[], tuple[str, str]] | None = None) -> None:
         self._host = host
         self._references = references
         self._summary = summary
         self._specialist = specialist
         self._confirm_scope = confirm_scope
+        self._more_context = more_context
 
     def progress(self, title: str, detail: str) -> None:
         bounds = self._host.advice_bounds()
@@ -79,10 +81,13 @@ class InlineAdvice:
             event = self._host.read_advice_event(panel.bounds)
             if event in _CANCEL:
                 return event, None
-            if event == "resize" or self._host.advice_bounds() != panel.bounds:
+            if event == "resize":
                 return "idle", None
-            if event == "idle":
-                continue
+            if event == "idle" or event.startswith("pointer\t"):
+                if self._host.advice_bounds() != panel.bounds:
+                    return "idle", None
+                if event == "idle":
+                    continue
             if not event.startswith("pointer\t"):
                 target = panel.target(event, typing=typing)
                 if event == "key\tf7" or target == "advice" or (event == "key\tenter" and panel.focus == "advice"):
@@ -165,6 +170,11 @@ class InlineAdvice:
                 panel.line(start, "Select a specialist", col=1, role="muted")
             if marked is not None and not compact:
                 panel.line(start, "Select saved files", col=1, role="muted")
+            if compact and title == "More Advice" and h >= 10:
+                status, latest = self._more_context() if self._more_context else ("Not checked", "")
+                panel.line(2, "Provider · Codex · " + status, role="muted")
+                panel.line(4, "Advice history · " + (latest or "No advice yet"), role="muted")
+                top = 5
             bottom = submit_y - 1 if marked is not None else back_y
             note_lines = split_cells(sanitize_terminal_text(note), w - int(not compact)) if note else []
             note_count = min(4, len(note_lines), max(0, bottom - top - button_h - 1))
@@ -341,9 +351,17 @@ class InlineAdvice:
             top = panel.heading("Review saved")
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not compact)
-            panel.line(top, "Saved · " + path.rsplit("/", 1)[-1], col=col, role="muted")
+            filename = path.rsplit("/", 1)[-1]
+            source = filename.removesuffix(".md").replace("_", " ").replace("-", " ")
+            source = source[:1].upper() + source[1:]
+            expanded = compact and bounds.height >= 10
+            if expanded:
+                panel.line(2, "Saved source · " + source, role="muted")
+                panel.line(4, "Selected line range" if ranged else "Entire saved file", role="ink")
+            else:
+                panel.line(top, "Saved " + source, col=col, role="muted")
             if compact:
-                whole_y, range_y, refs_y = 2, 3, submit_y - 1
+                whole_y, range_y, refs_y = (5, 5, submit_y - 1) if expanded else (2, 3, submit_y - 1)
             elif tall:
                 whole_y, range_y, refs_y = (8, 10, 16) if ranged else (10, 13, 16)
                 if not ranged:
@@ -351,16 +369,21 @@ class InlineAdvice:
             else:
                 whole_y, range_y, refs_y = top + 1, top + 3, submit_y - 2
             slot = 1 if compact else 2
-            panel.button(whole_y, "Entire saved file", "whole", "1", selected=not ranged,
-                         height=slot, label_row=0, key_row=slot - 1)
-            panel.button(range_y, "Selected line range", "range", "2", selected=ranged,
-                         height=slot, label_row=0, key_row=slot - 1)
+            if expanded:
+                half = (bounds.width - 1) // 2
+                panel.button(whole_y, "Entire", "whole", "1", width=half, selected=not ranged)
+                panel.button(range_y, "Lines", "range", "2", column=half + 1, selected=ranged)
+            else:
+                panel.button(whole_y, "Entire saved file", "whole", "1", selected=not ranged,
+                             height=slot, label_row=0, key_row=slot - 1)
+                panel.button(range_y, "Selected line range", "range", "2", selected=ranged,
+                             height=slot, label_row=0, key_row=slot - 1)
             match = _RANGE.fullmatch(value.text.strip())
             start = int(match[1]) if match else None
             end = int(match[2] or match[1]) if match else None
             valid = start is not None and end is not None and start <= end and validate_range(start, end)
             if ranged:
-                field_y = range_y + slot
+                field_y = 3 if expanded else range_y + slot
                 caption = "Lines: "
                 x = col + len(caption)
                 width = max(1, bounds.width - x)
@@ -369,11 +392,13 @@ class InlineAdvice:
                 panel.controls.append((field_y, col, bounds.width - col, "field"))
                 if focus == "field" and rendered.cursor is not None and field_y < bounds.height:
                     panel.cursor = field_y, min(bounds.width - 1, x + rendered.cursor[1])
-                if value.text and not valid:
+                if expanded and value.text and not valid:
+                    panel.line(4, f"Valid range · {limits}" if limits else "Enter a valid line range", role="warning")
+                elif value.text and not valid:
                     message = ("Valid range · " + limits) if compact else "Select a valid, bounded range of saved lines."
                     for i, line in enumerate(split_cells(message, bounds.width - col)[:max(0, refs_y - field_y - 1)]):
                         panel.line(field_y + 1 + i, line, col=col, role="disabled")
-                elif limits:
+                elif limits and not expanded:
                     panel.line(field_y + 1, "Saved lines " + limits, col=col, role="muted")
             if references:
                 if not tall and not compact and bounds.width < 29:
@@ -383,7 +408,7 @@ class InlineAdvice:
             confirm = self._confirm_scope and not compact
             panel.button(submit_y, "Continue" if confirm else "Review saved", "review", "F9",
                          enabled=not ranged or valid, height=footer_h, primary=True)
-            panel.button(back_y, "Back", "back", "Esc", height=footer_h)
+            panel.button(back_y, "Cancel" if compact else "Back", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
             if event in _CANCEL or target == "back":
                 return None
@@ -396,7 +421,7 @@ class InlineAdvice:
                 result = (start, end) if ranged else (None, None)
                 if confirm:
                     scope = f"Saved lines {start}–{end}" if ranged else "Entire file"
-                    if not self._confirm_saved(path, revision, scope):
+                    if not self._confirm_saved(source, revision, scope):
                         return None
                 return result
             if target == "whole":
@@ -410,7 +435,7 @@ class InlineAdvice:
             elif focus == "field" and event is not None:
                 _edit(value, event)
 
-    def _confirm_saved(self, path: str, revision: str, scope: str) -> bool:
+    def _confirm_saved(self, source: str, revision: str, scope: str) -> bool:
         focus = "back"
         while True:
             bounds = self._host.advice_bounds()
@@ -422,7 +447,7 @@ class InlineAdvice:
             step = 1 if bounds.compact else 2
             panel.line(start, "Saved revision", col=col, role="accent")
             panel.line(start + step, scope, col=col)
-            panel.line(start + step * 2, path.rsplit("/", 1)[-1], col=col)
+            panel.line(start + step * 2, source, col=col)
             panel.line(start + step * 2 + 1, revision[:12], col=col, role="muted")
             panel.button(submit_y, "Review saved", "confirm", "F9", height=footer_h, primary=True)
             panel.button(back_y, "Cancel", "back", "Esc", height=footer_h)

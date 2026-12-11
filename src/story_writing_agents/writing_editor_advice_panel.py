@@ -36,7 +36,7 @@ def _glyphs(text: str) -> Iterator[tuple[str, int]]:
         yield pending, size
 
 
-def split_cells(text: str, width: int) -> list[str]:
+def split_cells(text: str, width: int, *, wrap_words: bool = False) -> list[str]:
     """Wrap text at terminal cells without splitting the two columns of a wide glyph."""
     width = max(1, width)
     lines = []
@@ -47,8 +47,17 @@ def split_cells(text: str, width: int) -> list[str]:
             if size > width:
                 char, size = "?", 1
             if used + size > width:
-                lines.append(line)
-                line, used = "", 0
+                if wrap_words and char == " ":
+                    lines.append(line.rstrip())
+                    line, used = "", 0
+                    continue
+                if wrap_words and " " in line.rstrip():
+                    completed, _, remainder = line.rpartition(" ")
+                    lines.append(completed.rstrip())
+                    line, used = remainder, cell_width(remainder)
+                else:
+                    lines.append(line)
+                    line, used = "", 0
             line += char
             used += size
         lines.append(line)
@@ -158,18 +167,27 @@ class AdvicePanel:
         name_width = key_x - pad - 1 if key_row == label_row and keycap else width - pad * 2
         if name_width < 1 or key_x < 0:
             return
-        style = "disabled" if not enabled else "primary" if primary else "focus" if selected else "paper"
+        style = "secondary" if identity == "back" and not self.bounds.compact else "paper"
+        if not enabled:
+            style = "disabled"
+        elif primary:
+            style = "primary"
+        elif selected:
+            style = "focus"
         for y in range(row, row + height):
             self._plane[y][column:column + width] = [(" ", style)] * width
         if bracket:
             self.line(row + label_row, "[", col=column, role=style)
             self.line(row + label_row, "]", col=column + width - 1, role=style)
-        if selected and self.bounds.compact and checked is None:
-            self.line(row + label_row, "*", col=column + int(bracket), role=style)
-        self.line(row + label_row, name, col=column + pad, role=style, width=name_width)
+        label_role = "strong-paper" if identity == "ask" and not self.bounds.compact and style == "paper" else style
+        self.line(row + label_row, name, col=column + pad, role=label_role, width=name_width)
+        if selected and self.bounds.compact and checked is None and keycap:
+            marker = key_x - 2
+            if marker >= pad + cell_width(name) and marker > pad:
+                self.line(row + label_row, "*", col=column + marker, role=style)
         if keycap:
             self.line(row + key_row, keycap, col=column + key_x,
-                      role="key" if style == "paper" else style)
+                      role={"paper": "key", "secondary": "secondary-key"}.get(style, style))
         if disclosure:
             self.line(row + key_row, "▾", col=column + width - 3, role=style)
         if enabled:
@@ -179,6 +197,7 @@ class AdvicePanel:
 
     def segments(self, row: int) -> tuple[tuple[int, str, str], ...]:
         cells = self._plane[row].copy()
+        margin = []
         for button in self._buttons:
             if not button.row <= row < button.row + button.height:
                 continue
@@ -193,8 +212,14 @@ class AdvicePanel:
             for index in range(button.col, button.col + button.width):
                 cells[index] = cells[index][0], role
             if row == button.row + button.label_row:
-                cells[button.col] = mark, role
-        segments = []
+                x = button.col
+                if self.bounds.compact and cells[x][0] == "[":
+                    x -= 1
+                if x >= 0:
+                    cells[x] = mark, role
+                elif self.bounds.left > 0:
+                    margin.append((x, mark, role))
+        segments = margin
         start = 0
         for end in range(1, len(cells) + 1):
             if end == len(cells) or cells[end][1] != cells[start][1]:
@@ -278,9 +303,11 @@ def ready_advice(
     if latest:
         first = ref + 6
         if first + 1 < h - 3:
-            panel.line(first, "Latest · " + latest_specialist if latest_specialist else "Latest", col=1, role="accent")
+            short_names = {"Plot Architect": "Plot", "Character Custodian": "Character", "Execution Specialist": "Execution"}
+            author = short_names.get(latest_specialist, latest_specialist)
+            panel.line(first, "Latest · " + author if author else "Latest", col=1, role="accent")
             first += 1
-        for offset, line in enumerate(split_cells(latest, w - 1)[:max(0, h - 3 - first)]):
+        for offset, line in enumerate(split_cells(latest, w - 1, wrap_words=True)[:max(0, h - 3 - first)]):
             panel.line(first + offset, line, col=1)
     else:
         panel.line(ref + 6, "No advice in this" if tall else "No advice yet", col=1, role="muted")

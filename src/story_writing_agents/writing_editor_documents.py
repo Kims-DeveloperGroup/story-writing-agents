@@ -46,6 +46,8 @@ class DocumentRail:
         self.start = max(0, self.focus - len(self.core) - 4)
         self.compact_first = self.focus < len(self.core) + 1
         self.page_size = 5
+        self._middle_size = 4
+        self._first_count = 1
         self.end = 0
         self.visible_keys: dict[str, str] = {}
         self.scroll_area: tuple[int, int, int, int] | None = None
@@ -54,13 +56,17 @@ class DocumentRail:
     def locate(self, *, compact: bool) -> None:
         pos = self.focus - len(self.core)
         if compact:
-            self.compact_first = pos <= 0
+            self.compact_first = pos < self._first_count
         if pos < 0 or compact and self.compact_first:
             self.start = 0
         elif pos < self.start:
             self.start = pos
         else:
             self.start = max(self.start, self._first_for(pos, self.page_size))
+            if compact and not self.compact_first:
+                last_page = self._first_for(len(self.manuscripts) - 1, self.page_size)
+                if self.start < last_page:
+                    self.start = min(last_page, max(self.start, self._first_for(pos, self._middle_size)))
 
     def _first_for(self, last: int, capacity: int) -> int:
         """Fit the last requested document, counting headers between different parts."""
@@ -88,8 +94,10 @@ class DocumentRail:
         if not self.manuscripts:
             return
         if compact and self.compact_first and step > 0:
-            self.compact_first, self.start = False, min(1, len(self.manuscripts) - 1)
-        elif compact and self.start <= 1 and step < 0:
+            if self.end >= len(self.manuscripts):
+                return
+            self.compact_first, self.start = False, self.end
+        elif compact and self.start <= self._first_count and step < 0:
             self.compact_first, self.start = True, 0
         else:
             limit = self._first_for(len(self.manuscripts) - 1, self.page_size)
@@ -99,6 +107,8 @@ class DocumentRail:
                 target = max(self.start + 1, self.end)
             else:
                 target = self._first_for(self.start - 1, self.page_size)
+                if compact:
+                    target = max(self._first_count, target)
             self.start = min(limit, max(0, target))
         if not wheel:
             self.focus = 0 if compact and self.compact_first else len(self.core) + self.start
@@ -120,7 +130,8 @@ class DocumentRail:
         cap = f"<{doc.key}>"
         suffix = " ~" if doc.path in dirty else ""
         label = clip(doc.label, width - 4 - len(cap) - len(suffix)) + suffix
-        plane.put(y, 1, ("*" if selected else " ") + state + " " + label, width, ink=fg, bold=selected)
+        plane.put(y, 1, ("*" if selected else " ") + state + " " + label, width, ink=fg,
+                  bold=selected or state != " ")
         plane.put(y, width + 1 - len(cap), cap, ink="white" if state == "!" else "accent" if navigating else "subtle")
 
     def paint(
@@ -133,13 +144,21 @@ class DocumentRail:
         width = plane.width - 1 if compact else 23
         bottom = height - 1 if compact else height - 3
         if compact:
+            self._middle_size = min(4, max(1, height - 8))
+            first_manuscript_row = 5 + len(self.core)
+            first_slots = min(5, max(1, height - first_manuscript_row - 2)) if first_manuscript_row < bottom else 0
+            self._first_count = min(first_slots, len(self.manuscripts))
+            while self._first_count and self._first_for(self._first_count - 1, first_slots) > 0:
+                self._first_count -= 1
+            if self._size != (compact, height):
+                self.compact_first = self.focus < len(self.core) + self._first_count
             plane.fill(0, 2, plane.width, max(0, height - 2), "side")
             plane.put(2, 1, "Documents", max(1, width - 15), bold=True)
             plane.button(max(1, plane.width - 14), 2, min(14, width), 1, "Back", "Esc", "documents-back", bounds=True)
-            core_heading = 3 if self.compact_first else None
+            core_heading = (3 if height >= 5 + len(self.core) else 2) if self.compact_first else None
             group_row = 4 + len(self.core) if self.compact_first else 3
             first = group_row + 1
-            limit = min(5, max(1, height - first - 2))
+            limit = first_slots if self.compact_first else min(5, max(1, height - first - 2))
         else:
             tall = height >= 28
             start = 3 if tall else 2
@@ -151,7 +170,8 @@ class DocumentRail:
             limit = min(5, max(1, height - first - 8))
             plane.put(group_row - (2 if tall else 1), 1, "─" * width, ink="line")
         if core_heading is not None:
-            plane.put(core_heading, 1, "CORE DOCUMENTS", width, ink="muted", bold=True)
+            if not compact or core_heading >= 3:
+                plane.put(core_heading, 1, "CORE DOCUMENTS", width, ink="muted", bold=True)
             for i, doc in enumerate(self.core):
                 self._row(plane, doc, core_heading + i + 1, width, active=active, dirty=dirty,
                           navigating=navigating, hover=hover, pressed=pressed)
@@ -161,6 +181,8 @@ class DocumentRail:
             self._size = compact, height
         max_start = self._first_for(len(self.manuscripts) - 1, self.page_size)
         self.start = min(self.start, max_start) if not compact or not self.compact_first else 0
+        if compact and not self.compact_first and self.start < max_start:
+            limit = min(limit, self._middle_size)
         group = self.manuscripts[self.start].group if self.manuscripts else ""
         if compact:
             plane.put(group_row, 1, "MANUSCRIPT" + (" / " + group if group else ""), width, ink="muted", bold=True)
@@ -188,9 +210,15 @@ class DocumentRail:
         more = end < len(self.manuscripts)
         row = bottom if compact else first + limit + 1
         if prev and more and compact:
-            mid = width // 2
-            plane.button(1, row, mid, 1, "Previous", "PgUp", "documents-prev", pad=1)
-            plane.button(2 + mid, row, width - mid - 1, 1, "Next", "PgDn", "documents-next", pad=1)
+            if width >= 32:
+                previous_width = min(19, (width + 2) // 2)
+                next_x = previous_width + 3
+                plane.button(1, row - 2, previous_width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
+                plane.button(next_x, row - 2, width + 1 - next_x, 1, "Next", "PgDn", "documents-next", bounds=True)
+            else:
+                plane.button(1, row - 2, width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
+                plane.button(1, row - 1, width, 1, "Next", "PgDn", "documents-next", bounds=True)
+            plane.button(1, row, width, 1, "Back", "Esc", "documents-back", bounds=True)
         elif prev and more:
             plane.button(1, row, width, 1, "Previous page", "PgUp", "documents-prev", pad=1)
             plane.button(1, row + 1, width, 1, "Next page", "PgDn", "documents-next")

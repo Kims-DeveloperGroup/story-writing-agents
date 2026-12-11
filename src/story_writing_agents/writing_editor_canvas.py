@@ -33,6 +33,21 @@ def clip(text: str, width: int) -> str:
     return text[:end] + "…"
 
 
+def clip_excerpt(text: str, width: int) -> str:
+    """End a clipped prose preview at an English word boundary when one fits."""
+    value = clip(text, width)
+    if value == text or not value:
+        return value
+    prefix = value[:-1]
+    if prefix and prefix[-1].isascii() and prefix[-1].isalnum():
+        following = text[len(prefix):len(prefix) + 1]
+        if following.isascii() and following.isalnum():
+            words = prefix.rsplit(maxsplit=1)
+            if len(words) == 2:
+                prefix = words[0]
+    return prefix.rstrip() + "…"
+
+
 # Each semantic color carries its WebKit RGB and a 256-color terminal equivalent.
 _COLORS = {
     MenuTheme.LIGHT: {

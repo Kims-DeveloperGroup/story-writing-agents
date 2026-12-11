@@ -25,7 +25,7 @@ from .interactive_terminal import (
 from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, ready_advice
 from .writing_editor_advice_view import InlineAdvice
-from .writing_editor_canvas import EditorCanvas, clean
+from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
 
 if TYPE_CHECKING:
@@ -277,7 +277,7 @@ class _EditorChrome:
         on_advice_visibility: Callable[[bool], None] | None = None,
         authorize_suspended_close: Callable[[], bool] | None = None,
         dirty_paths: frozenset[str] = frozenset(), reference_summary: Callable[[], str] | None = None,
-        provider_status: Callable[[], str] | None = None,
+        provider_status: Callable[[], str] | None = None, documents_visited: bool = False,
     ) -> None:
         self._host = host
         self._theme = theme
@@ -298,6 +298,7 @@ class _EditorChrome:
         if state.document.mode == "manuscript" and state.document.path and state.document.path not in paths:
             paths = (*paths, state.document.path)
         self._documents = DocumentRail(((m.value, m.label) for m in state.modes), paths, state.document.path)
+        self.documents_visited = documents_visited
         self._documents_open = False
         self._compact_advice = False
         self._dirty_paths = dirty_paths
@@ -371,16 +372,17 @@ class _EditorChrome:
         title = self._workspace if layout.wide and self._workspace else name
         if self._editing_source and compact:
             title = "Markdown source"
-        status_col = min(29, width - 10) if layout.wide else max(1, width - max(6, len(saved) + 1))
+        status_col = min(29, width - 10) if layout.wide else max(1, width - len(saved) - 2)
         canvas.put(0, 1, "Story / " + title, status_col - 2, bold=True)
         fill = "warningSoft" if state.dirty else "successSoft"
         canvas.fill(status_col, 0, len(saved) + 2, 1, fill)
         canvas.put(0, status_col + 1, saved, ink="warning" if state.dirty else "success", bold=True)
 
         def control(x: int, y: int, w: int, h: int, action: EditorAction, label: str, *, pad: int = 2,
-                    bounds: bool = False) -> None:
+                    bounds: bool = False, surface: str = "paper") -> None:
             key = _EDITOR_SHORTCUTS[action]
-            canvas.button(x, y, w, h, label, key, action.value, state=self._mark(action.value), pad=pad, bounds=bounds)
+            canvas.button(x, y, w, h, label, key, action.value, state=self._mark(action.value),
+                          pad=pad, bounds=bounds, surface=surface)
             bindings.bind(action.value, key)
 
         if layout.wide:
@@ -427,7 +429,10 @@ class _EditorChrome:
                 context = next((line.strip() for line in excerpt if line.strip() and not line.startswith("#")), "")
                 if not context:
                     context = next((line.lstrip("# ").strip() for line in excerpt if line.strip()), name)
-            canvas.put(1, 1, clean(context), width - 1, ink="muted")
+            context = clean(context)
+            if not body or not current:
+                context = clip_excerpt(context, width - 1)
+            canvas.put(1, 1, context, width - 1, ink="muted")
         if body and height >= 5:
             for index, line in enumerate(original[1:1 + max(1, layout.last - layout.first)]):
                 removed = 0
@@ -456,6 +461,7 @@ class _EditorChrome:
             panel = inline if inline is not None else ready_advice(
                 bounds, specialist=next((opt.label for opt in state.specialists if opt.value == state.specialist), ""),
                 can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
+                latest_specialist=self._advice.specialist if self._advice else None,
                 provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
                 pressed=self._pressed[0] if self._pressed else None,
             )
@@ -467,7 +473,7 @@ class _EditorChrome:
 
         if body and height >= 3:
             if layout.wide:
-                control(1, height - 2, 28, 1, EditorAction.EXIT, "[Close editor]")
+                control(1, height - 2, 28, 1, EditorAction.EXIT, "[Close editor]", surface="surface")
                 status = f"{name}  ·  {saved}  ·  UTF-8  ·  {'Markdown source' if self._editing_source else 'Markdown'}"
                 canvas.put(height - 1, 1, status, width - 1, ink="muted")
             else:
@@ -491,6 +497,7 @@ class _EditorChrome:
         styles = {
             "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"),
             "accent": ("accent", "side"), "paper": ("ink", "paper"), "key": ("accent", "paper"),
+            "strong-paper": ("ink", "paper"), "secondary": ("ink", "surface"), "secondary-key": ("accent", "surface"),
             "primary": ("white", "accent"), "pressed": ("white", "accent"), "focus": ("accent", "accentSoft"),
             "disabled": ("subtle", "surface"), "status": ("success", "successSoft"),
             "heading": ("ink", "side"), "caption": ("muted", "side"), "warning": ("warning", "side"),
@@ -499,7 +506,7 @@ class _EditorChrome:
             for col, text, role in panel.segments(row):
                 ink, bg = styles.get(role, styles["ink"])
                 canvas.put(bounds.top + row, bounds.left + col, text, ink=ink, surface=bg,
-                           bold=role in {"primary", "pressed", "focus", "status", "heading", "caption"})
+                           bold=role in {"primary", "pressed", "focus", "status", "heading", "caption", "strong-paper"})
         for row, col, width, name in panel.controls:
             canvas.hit(bounds.top + row, bounds.left + col, width, name)
 
@@ -651,6 +658,9 @@ class _EditorChrome:
     def cache_advice(self, advice: Advice | None) -> None:
         self._advice = advice
 
+    def advice_context(self) -> tuple[str, str]:
+        return self._provider_status(), self._advice.text if self._advice else ""
+
     def advice_bounds(self) -> AdviceBounds:
         layout = self._layout(self._host.terminal_size())
         columns, height = layout.physical
@@ -692,10 +702,18 @@ class _EditorChrome:
     def read_advice_event(self, bounds: AdviceBounds) -> str | None:
         if self.deferred_action is not None:
             return "key\teof"
+        if self.advice_bounds() != bounds:
+            self._reset_pointer()
+            self._advice_hits.clear()
+            return "resize"
         event = self._host.read_event()
         if self.advice_bounds() != bounds:
             self._reset_pointer()
-            return "resize"
+            self._advice_hits.clear()
+            # A key or text event already read still belongs to this open form.
+            if event is not None and (event == "idle" or event.startswith("pointer\t")):
+                return "resize"
+            return event
         if event is None or not event.startswith("pointer\t"):
             return event
         parts = event.split("\t")
@@ -942,7 +960,11 @@ class _EditorChrome:
         self._documents.focus = next(
             (i for i, doc in enumerate(self._documents.documents) if doc.path == self._state.document.path), 0,
         )
-        self._documents.locate(compact=not self._layout(self._host.terminal_size()).wide)
+        compact = not self._layout(self._host.terminal_size()).wide
+        if compact and not self.documents_visited and self._documents.focus == len(self._documents.core):
+            self._documents.focus = 0
+        self.documents_visited = True
+        self._documents.locate(compact=compact)
         try:
             while True:
                 size = self._host.terminal_size()
@@ -951,7 +973,8 @@ class _EditorChrome:
                 event = self._host.read_event()
                 if size != self._host.terminal_size():
                     self._reset_pointer()
-                    continue
+                    if event == "idle" or (event is not None and event.startswith("pointer\t")):
+                        continue
                 if event in _STOP or event in {"key\tctrl_g", "key\tf2"}:
                     return None
                 kind, _, key = event.partition("\t")
@@ -1008,6 +1031,7 @@ class WritingEditorView:
         self._session = session
         self._inline: InlineAdvice | None = None
         self._provider_status = "Not checked"
+        self._documents_visited = False
 
     def set_provider_status(self, label: str) -> None:
         self._provider_status = clean(label)
@@ -1062,7 +1086,7 @@ class WritingEditorView:
                     chrome, lambda: invoke(EditorAction.REFERENCES),
                     reference_summary or (lambda: "No references selected"),
                     specialist=lambda: next((item.label for item in state.specialists if item.value == state.specialist), ""),
-                    confirm_scope=action is EditorAction.REVIEW,
+                    confirm_scope=action is EditorAction.REVIEW, more_context=chrome.advice_context,
                 )
                 previous, self._inline = self._inline, inline
                 try:
@@ -1090,10 +1114,12 @@ class WritingEditorView:
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
                 authorize_suspended_close=authorize_suspended_close,
                 dirty_paths=dirty_paths, reference_summary=reference_summary, provider_status=lambda: self._provider_status,
+                documents_visited=self._documents_visited,
             )
             try:
                 run(chrome)
             finally:
+                self._documents_visited = chrome.documents_visited
                 if observe_edit is not None:
                     observe_edit(None)
             action = chrome.action
