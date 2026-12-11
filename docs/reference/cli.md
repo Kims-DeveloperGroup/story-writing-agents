@@ -109,9 +109,11 @@ The Advice area holds these selectors, questions, reviews, conversations, and Co
 Use F6 from a question to select references, F9 to apply them, or Esc to return with
 the previous selection. In Advice forms, F9 activates the labeled action. Follow-ups and
 retries show the question before you confirm sending. Collapsing and reopening Advice
-restores the form; Esc goes back one step. **Documents**, **File**,
-and **Tools** open a selector over the current editor. Use the keys next to
-the choices or click one. Escape restores focus and the current draft.
+restores the form; Esc goes back one step. **File**, **Documents**, and **Tools**
+share a menu bar above the draft. Click a menu name or press its shortcut to open
+it. Use Left and Right to switch menus, Up and Down to highlight a command, and
+Enter to select it. Press Esc or click outside the menu to return to the draft.
+In a narrow terminal, Page Down and Page Up move through a long menu.
 
 Review can target an inclusive range of saved lines. Advice separates cited evidence
 from all sources read. **Source** opens the raw Markdown. **Edit source** opens the

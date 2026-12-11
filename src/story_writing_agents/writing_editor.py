@@ -434,7 +434,7 @@ class WritingEditor:
                 has_conversations=self._conversations is not None, on_advice_visibility=visibility,
                 authorize_suspended_close=may_close,
                 manuscripts=tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts)),
-                can_manage_files=self._can_manage_files(), observe_edit=self._observe_edit,
+                can_manage_files=self._can_manage_files, observe_edit=self._observe_edit,
             )
             if action is None or action is EditorAction.EXIT_CONFIRMED:
                 return

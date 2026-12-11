@@ -62,6 +62,18 @@
   </main>
   <main id="archive-view" hidden></main>
   <main id="writing-editor" hidden>
+    <nav class="editor-toolbar" aria-label="Writing tools">
+      <div class="editor-menubar" role="menubar" aria-label="Editor commands">
+        <button class="quiet" id="editor-file" role="menuitem" aria-keyshortcuts="Control+X F10" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="File (Ctrl+X or F10)">File</button>
+        <button class="quiet" id="editor-documents" role="menuitem" aria-keyshortcuts="Control+G F2" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="Documents (Ctrl+G or F2)">Documents</button>
+        <button class="quiet" id="editor-tools" role="menuitem" aria-keyshortcuts="Control+R F8" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="Tools (Ctrl+R or F8)">Tools</button>
+      </div>
+      <div id="editor-dropdown" role="menu" hidden></div>
+      <div class="editor-file-actions">
+        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>Show advice</button>
+        <button id="editor-save" aria-keyshortcuts="Control+S F9">Save</button>
+      </div>
+    </nav>
     <aside class="document-rail" aria-label="Documents">
       <div class="document-nav">
         <h2 class="eyebrow">Writing session</h2>
@@ -75,15 +87,6 @@
       </div>
     </aside>
     <section class="writing-panel" aria-label="Manuscript editor">
-      <nav class="editor-toolbar" aria-label="Writing tools">
-        <button class="quiet" id="editor-documents" aria-keyshortcuts="Control+G F2" aria-haspopup="dialog">Documents</button>
-        <button class="quiet" id="editor-tools" aria-keyshortcuts="Control+R F8" aria-haspopup="dialog">Tools</button>
-        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>Show advice</button>
-        <div class="editor-file-actions">
-          <button class="quiet" id="editor-file" aria-keyshortcuts="Control+X F10" aria-haspopup="dialog">File menu</button>
-          <button id="editor-save" aria-keyshortcuts="Control+S F9">Save</button>
-        </div>
-      </nav>
       <div class="writing-scroll">
         <div class="writing-paper" id="writing-paper" hidden>
           <p class="path" id="current-document-path"></p>

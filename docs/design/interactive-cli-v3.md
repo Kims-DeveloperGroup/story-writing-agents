@@ -58,7 +58,7 @@ Advice shares the terminal with the document title and a line of manuscript text
 | Control | Interaction |
 | --- | --- |
 | Action | Show the key beside its label. Clicking the control, using its displayed shortcut, or focusing it and pressing Enter runs the same action. |
-| Selector | Open Documents, File, or Tools over the current editor. Move focus with the arrow keys, use a displayed shortcut, or click an option. Show the active value separately from focus. |
+| Editor menu bar | Show File, Documents, and Tools on the same row. Open one dropdown beneath its label. Left and Right switch menus, Up and Down move focus, and Enter selects a command. At 38×12, keep the current item visible and page long lists within the terminal. |
 | Name dialog | New session opens a text field over the lobby. Show Cancel and Create alongside their shortcuts and return focus to the lobby on cancellation. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |
