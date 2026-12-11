@@ -2208,6 +2208,14 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
                 context in screen()[0] and not any(title in line for line in screen()))
             assert_inline(restored, context, screen)
 
+        def assert_more_focus(column: int, initial: str) -> None:
+            history = next(line for line in rows() if "Advice history" in line[column:])
+            self.assertEqual(history[column], initial)
+            process.send_bytes(b"\t")
+            process.wait_for_text("", readiness=lambda: any(
+                line[column] == ">" and "Conversations" in line[column:] for line in rows()
+            ))
+
         editor_context = "Story / v3-writing"
         first_frame = wait("Local workspaces and sessions")
         for label in (lobby, "LOCAL WORKSPACE", "Writing sessions", "+ New session", "[Settings] <1>", "Browse v2 archive"):
@@ -2299,9 +2307,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         self.assertIn("Not checked", "\n".join(rows()))
         assert_inline(select(b"\x0f", "Sign-in status"), editor_context)
-        self.assertEqual(next(line[87] for line in rows() if "Advice history" in line[86:]), " ")
-        process.send_bytes(b"\t")
-        process.wait_for_text("", readiness=lambda: any(line[87] == ">" and "Conversations" in line[86:] for line in rows()))
+        assert_more_focus(87, ">")
         assert_inline(click("Sign-in status", "Codex connected"), editor_context)
         select(b"\x1b", "Conversations")
         assert_inline(click("Advice history", "No advice yet"), editor_context)
@@ -2502,6 +2508,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             click("<Shift+Tab>", "Back")
             self.assertIn("123ABC", "\n".join(rows()))
             dismiss_inline("Back", editor_context, rows)
+            select(b"\x0f", "Sign-in status")
+            assert_more_focus(75, " ")
+            dismiss_inline("Sign-in status", editor_context, rows)
             closed = select(b"\x11", attached)
             self.assertLess(closed.index("\x1b[0 q\x1b]112\x07"), closed.index("\x1b[?1049l"))
 
