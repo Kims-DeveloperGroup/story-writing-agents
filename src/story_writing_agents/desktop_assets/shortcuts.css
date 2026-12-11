@@ -24,10 +24,21 @@ button:is(.selector, .progress-switch, .archive-inclusion)[data-story-shortcut]:
 button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switch { margin-inline-start: auto; order: 1; flex: none; }
 .editor-toolbar button, .topbar nav button { white-space: nowrap; }
 #inspect, #new-session, .session-card button, #archive { width: max-content; max-width: 100%; }
-.editor-toolbar { flex-wrap: wrap; flex-basis: auto; align-content: center; min-height: 62px; padding-block: 8px; }
-.editor-toolbar button { padding-inline: 6px; font-size: 13px; }
-.editor-file-actions { display: flex; gap: 4px; margin-inline-start: auto; }
-.editor-file-actions #editor-save { margin-inline-start: 0; }
+.editor-menubar button[data-story-shortcut]::after { content: none; }
+#editor-dropdown button[data-story-shortcut]::after, .editor-file-actions button[data-story-shortcut]::after {
+  margin-left: auto;
+  padding-left: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+}
+.editor-file-actions .primary[data-story-shortcut]::after { color: inherit; }
+#editor-save:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--surface);
+  border-color: var(--line);
+}
 .topbar nav button:nth-child(n) { width: auto; padding-inline: 10px; }
 .topbar nav button:first-child { min-width: 82px; }
 .topbar nav button:nth-child(3), .settings-actions button {
@@ -42,10 +53,6 @@ button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switc
 .settings-theme button { width: auto; padding-inline: 8px; min-width: max-content; }
 .settings-actions, .dialog-actions { flex-wrap: wrap; }
 body:has(dialog:modal) > :is(header, main, footer) :is(button[data-story-shortcut], #editor-review:disabled)::after { content: none; }
-
-@media (min-width: 1121px) {
-  #writing-editor:not([data-layout="focus"]) .editor-toolbar { padding-inline: 16px 10px; gap: 3px; }
-}
 
 .archive-utilities { gap: 12px; }
 .archive-export, .archive-copy { width: auto; padding-inline: 8px; }

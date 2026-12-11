@@ -435,7 +435,7 @@ class WritingEditor:
                 authorize_suspended_close=may_close,
                 dirty_paths=frozenset(self._dirty_paths),
                 manuscripts=tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts)),
-                can_manage_files=self._can_manage_files(), observe_edit=self._observe_edit,
+                can_manage_files=self._can_manage_files, observe_edit=self._observe_edit,
             )
             if action is None or action is EditorAction.EXIT_CONFIRMED:
                 return

@@ -161,9 +161,8 @@ class DocumentRail:
             limit = first_slots if self.compact_first else min(5, max(1, height - first - 2))
         else:
             tall = height >= 28
-            start = 3 if tall else 2
-            plane.put(start, 1, "WRITING SESSION", width, ink="muted", bold=True)
-            plane.put(start + 1, 1, clean(session) or "Writing session", width, bold=True)
+            plane.put(3, 1, "WRITING SESSION", width, ink="muted", bold=True)
+            plane.put(4, 1, clean(session) or "Writing session", width, bold=True)
             core_heading = 6 if tall else 5
             group_row = 14 if tall else 11
             first = group_row + 2

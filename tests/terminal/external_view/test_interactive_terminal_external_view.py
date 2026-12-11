@@ -192,6 +192,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(rendered.count(driver_module._VIEWER_SCREEN_EXIT), 1)
         self.assertIn("\x1b[36mframe\x1b[0m", rendered)
         self._exercise_editor_paint()
+        self._exercise_resized_dropdown()
 
         driver, input_stream, _output, _fallback, _termios = _raw_driver("€J")
         events = []
@@ -299,6 +300,29 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             InteractiveTranscriptViewer(InteractiveTerminal(lambda _p: "q", plain_writes.append)).open(
                 history, request=Record("context"), result=Notice("PRIVATE transcript"))
         self.assertEqual(plain_writes, [])
+
+    def _exercise_resized_dropdown(self) -> None:
+        from story_writing_agents.writing_editor_dropdown import read_dropdown
+
+        options = [("First", True, None), ("Second", True, None)]
+        for keys, expected in (
+            ("\r", 0), ("2", 1), ("\x1b[C", "Tools"), ("\x12", "Tools"),
+            ("\x1b[<65;22;5M\r", 0), ("\x1b[<0;22;4M\x1b[<0;22;4m2", 1),
+        ):
+            driver, stream, *_ = _raw_driver(keys, width=100, height=30)
+            read_byte = stream.read1
+            present = mock.Mock(return_value=True)
+
+            def resize_and_read(size):
+                driver._os_provider().get_terminal_size = lambda _fd: os.terminal_size((38, 12))
+                return read_byte(size)
+
+            def open_documents(host):
+                self.assertEqual(read_dropdown(host, "Documents", options, present), expected, repr(keys))
+
+            with mock.patch.object(stream, "read1", side_effect=resize_and_read):
+                driver.open_external_view(open_documents, editor_keys=True, pointer_events=True)
+            self.assertEqual([call.args[0] for call in present.call_args_list], [(100, 30), (38, 12)])
 
     def _exercise_editor_paint(self) -> None:
         driver, _input, output, fallback, termios = _raw_driver("", width=20, height=4, stateful_terminal=True)

@@ -46,20 +46,25 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   }
 
   function refreshBindings() {
-    const scope = modalScope() || document;
-    const buttons = [...scope.querySelectorAll("button")].filter(button => visible(button, Boolean(button.closest("#editor-advice"))));
+    const menu = document.querySelector("#writing-editor:not([hidden]) #editor-dropdown:not([hidden])");
+    const scope = modalScope() || menu?.closest(".editor-toolbar") || document;
+    const buttons = [...scope.querySelectorAll("button")].filter(button =>
+      visible(button, button.id === "editor-save" || Boolean(button.closest("#editor-advice")))
+    );
     const advice = document.querySelector("#editor-advice[data-view]");
     if (scope === document && advice) buttons.sort((a, b) => Number(advice.contains(b)) - Number(advice.contains(a)));
     const next = new Map();
     const claimed = new Set();
     const fallback = [];
     for (const button of buttons) {
+      // Both Save controls represent the same keys. The open menu receives them first.
+      const menuBarCommand = menu && scope.contains(menu) && !menu.contains(button);
       const keys = button.getAttribute("aria-keyshortcuts")?.split(/\s+/)
-        .filter(key => (directKeys.test(key) || /^[0-9A-Z]$/.test(key)) && !claimed.has(key)) || [];
+        .filter(key => (directKeys.test(key) || /^[0-9A-Z]$/.test(key)) && (menuBarCommand || !claimed.has(key))) || [];
       if (keys.length) {
         next.set(button, keys);
         for (const key of keys) claimed.add(key);
-      } else {
+      } else if (!menuBarCommand) {
         fallback.push(button);
       }
     }

@@ -69,10 +69,12 @@ editor, use Shift+Tab to reach the controls before using number or letter keys. 
 pending action. Values such as a session name, manuscript path, or search term have
 their own input fields.
 
-In the wide editor, click anywhere on a document row to open it. Scroll the
-manuscript list or use its page controls to reach later chapters. Ctrl+G moves
-focus to Documents. The current document has a `*` and the focused row has a
-`>`. Switching documents keeps each unsaved draft in the session.
+Ctrl+G or F2 opens the Documents dropdown in the top menu bar. To browse the
+grouped document list, click the current document path or press Shift+Tab from
+the draft. In a wide editor you can also click anywhere on a row in the left
+panel. Scroll the list or use its page controls to reach later chapters. The
+current document has a `*` and the focused row has a `>`. Switching documents
+keeps each unsaved draft in the session.
 
 The Advice panel keeps its specialist, Ask, Review saved, references and More
 controls beside the manuscript. A button's padding is clickable. Release over the
@@ -120,9 +122,11 @@ The Advice area holds these selectors, questions, reviews, conversations, and Co
 Use F6 from a question to select references, F9 to apply them, or Esc to return with
 the previous selection. In Advice forms, F9 activates the labeled action. Follow-ups and
 retries show the question before you confirm sending. Collapsing and reopening Advice
-restores the form; Esc goes back one step. **Documents**, **File**,
-and **Tools** open a selector over the current editor. Use the keys next to
-the choices or click one. Escape restores focus and the current draft.
+restores the form; Esc goes back one step. **File**, **Documents**, and **Tools**
+share a menu bar above the draft. Click a menu name or press its shortcut to open
+it. Use Left and Right to switch menus, Up and Down to highlight a command, and
+Enter to select it. Press Esc or click outside the menu to return to the draft.
+In a narrow terminal, Page Down and Page Up move through a long menu.
 
 Review can target an inclusive range of saved lines. Advice separates cited evidence
 from all sources read. **Source** opens the raw Markdown. **Edit source** opens the

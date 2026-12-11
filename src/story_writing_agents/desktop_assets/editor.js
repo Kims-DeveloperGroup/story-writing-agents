@@ -442,6 +442,128 @@ function createDraftEditor(paper, plain, { changed, compositionChanged }) {
   };
 }
 
+function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction }) {
+  const triggers = [...toolbar.querySelectorAll('[aria-haspopup="menu"]')];
+  let current;
+  let restore;
+  let consumeClick = false;
+  for (const trigger of triggers) {
+    trigger.tabIndex = trigger === triggers[0] ? 0 : -1;
+    trigger.addEventListener("focus", () => {
+      for (const item of triggers) item.tabIndex = item === trigger ? 0 : -1;
+    });
+  }
+
+  function position() {
+    if (current) {
+      popup.style.left = Math.max(4, Math.min(current.offsetLeft, toolbar.clientWidth - popup.offsetWidth - 4)) + "px";
+    }
+  }
+  new ResizeObserver(position).observe(toolbar);
+
+  function close(returnFocus = true) {
+    if (!current) return;
+    const refocus = restore;
+    current.setAttribute("aria-expanded", "false");
+    current = restore = undefined;
+    popup.hidden = true;
+    popup.replaceChildren();
+    if (returnFocus) refocus?.();
+  }
+
+  function open(trigger, last = false) {
+    if (trigger.disabled) return;
+    if (current) current.setAttribute("aria-expanded", "false");
+    else {
+      const previous = document.activeElement;
+      restore = captureFocus() || (() => {
+        const target = previous && previous !== document.body && previous.getClientRects().length ? previous : trigger;
+        target.focus({ preventScroll: true });
+      });
+    }
+    current = trigger;
+    current.setAttribute("aria-expanded", "true");
+    popup.setAttribute("aria-labelledby", trigger.id);
+    const nodes = options[trigger.id]().map(option => {
+      if (!option) return document.createElement("hr");
+      if (typeof option === "string") {
+        const heading = document.createElement("div");
+        heading.className = "eyebrow";
+        heading.textContent = option;
+        return heading;
+      }
+      const [label, run, key, disabled, path, selected] = option;
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "quiet";
+      item.tabIndex = -1;
+      item.textContent = label;
+      item.setAttribute("role", "menuitem");
+      item.disabled = Boolean(disabled);
+      if (key) item.setAttribute("aria-keyshortcuts", key);
+      if (path) item.title = path;
+      if (selected) item.setAttribute("aria-current", "page");
+      item.addEventListener("click", () => { close(); runAction(run); });
+      return item;
+    });
+    popup.replaceChildren(...nodes);
+    popup.hidden = false;
+    position();
+    const enabled = popup.querySelectorAll("button:enabled");
+    enabled[last ? enabled.length - 1 : 0]?.focus();
+  }
+
+  for (const trigger of triggers) {
+    trigger.addEventListener("click", () => current === trigger ? close() : open(trigger));
+  }
+  toolbar.addEventListener("keydown", event => {
+    if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return;
+    const trigger = triggers.find(item => item === event.target);
+    if (!trigger && !popup.contains(event.target)) return;
+    const key = event.key;
+    if (key === "Tab" && current) {
+      const anchor = current;
+      close(false);
+      anchor.focus();
+      return;
+    }
+    if (key === "Escape" && current) close();
+    else if (key === "ArrowLeft" || key === "ArrowRight") {
+      const offset = key === "ArrowRight" ? 1 : -1;
+      const next = triggers[(triggers.indexOf(current || trigger) + offset + triggers.length) % triggers.length];
+      if (current) open(next);
+      else next.focus();
+    } else if (trigger && (key === "ArrowDown" || key === "ArrowUp")) open(trigger, key === "ArrowUp");
+    else if (current && ["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+      const items = [...popup.querySelectorAll("button:enabled")];
+      const index = items.indexOf(document.activeElement);
+      const next = key === "Home" ? 0 : key === "End" ? items.length - 1 :
+        (index + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    } else return;
+    event.preventDefault();
+  });
+
+  document.addEventListener("pointerdown", event => {
+    consumeClick = Boolean(current && !popup.contains(event.target) && !triggers.includes(event.target));
+    if (consumeClick) {
+      event.preventDefault();
+      close();
+    }
+  }, true);
+  document.addEventListener("click", event => {
+    if (consumeClick && event.detail) {
+      consumeClick = false;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+    }
+  }, true);
+  document.addEventListener("focusin", event => {
+    if (current && !toolbar.contains(event.target)) close(false);
+  });
+  return { close };
+}
+
 function createStoryEditor({ request, button, report, pauseSession, showSettings, showWorkspace }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
@@ -509,6 +631,10 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     captureFocus, focusWriter: () => { if (active) (view === "source" ? sourceBuffer : writer).focus(); },
     visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus
   });
+  const menubar = createEditorMenubar(toolbar, element("editor-dropdown"), {
+    options: { "editor-file": flows.fileOptions, "editor-documents": documentOptions, "editor-tools": toolOptions },
+    captureFocus, runAction: runEditorAction
+  });
 
   function changeBuffer() {
     rawTitle = title.value;
@@ -554,18 +680,22 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     return item;
   }
 
-  function renderRail() {
-    element("writing-session").textContent = state.session;
-    element("core-choices").replaceChildren(...coreDocuments.map(([label, path]) => row(label, path)));
-    const list = element("manuscript-choices");
+  function manuscriptGroups() {
     const groups = new Map();
     for (const path of visibleManuscripts()) {
       const part = path.split("/").slice(1, -1).join("/");
       if (!groups.has(part)) groups.set(part, []);
       groups.get(part).push(path);
     }
+    return groups;
+  }
+
+  function renderRail() {
+    element("writing-session").textContent = state.session;
+    element("core-choices").replaceChildren(...coreDocuments.map(([label, path]) => row(label, path)));
+    const list = element("manuscript-choices");
     const rows = [];
-    for (const [part, paths] of groups) {
+    for (const [part, paths] of manuscriptGroups()) {
       if (part) {
         const heading = document.createElement("p");
         heading.className = "part-heading";
@@ -632,6 +762,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
       deferredDocument = { document, focus };
       return;
     }
+    menubar.close(false);
     const switched = active && active.path !== document?.path;
     const buffered = document ? drafts.get(document.path) : undefined;
     if (document && !buffered) blockedRevisions.delete(document.path);
@@ -945,13 +1076,6 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     }
   }
 
-  function changeFromMenu(run) {
-    return () => {
-      flows.close();
-      return run();
-    };
-  }
-
   function toggleAdvice() {
     const visible = adviceVisible();
     const toggleHadFocus = document.activeElement === (visible ? hideAdvice : showAdvice);
@@ -963,22 +1087,33 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     else if (toggleHadFocus) (visible ? showAdvice : hideAdvice).focus({ preventScroll: true });
   }
 
-  function toolsMenu() {
+  function documentOptions() {
+    function choice(label, mode, path) {
+      return [label, () => openDocument(mode, path), null, false, path, active?.path === path];
+    }
+    const options = ["Core documents", ...coreDocuments.map(([label, path]) => choice(label, path, path))];
+    for (const [part, paths] of manuscriptGroups()) {
+      const group = part ? "Manuscript · " + part.split("/").map(formatDocumentName).join(" / ") : "Manuscript";
+      options.push(null, group, ...paths.map(path => choice(formatDocumentName(path), "manuscript", path)));
+    }
+    options.push(null, ["Switch session…", flows.sessions]);
+    return options;
+  }
+
+  function toolOptions() {
     const options = [
-      [view === "source" ? "Close source" : "Source", changeFromMenu(() => changeView(view === "source" ? "write" : "source")), null, !active],
-      [view === "preview" ? "Close preview" : "Preview", changeFromMenu(() => changeView(view === "preview" ? "write" : "preview")), null, !active],
-      [root.dataset.layout === "focus" ? "Exit focus mode" : "Focus", changeFromMenu(() => setLayout(root.dataset.layout === "focus" ? "" : "focus"))],
-      ["Edit", changeFromMenu(beginEdit), null, !active],
-      ["Advice", changeFromMenu(() => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); })],
-      ["Settings", changeFromMenu(showSettings)],
-      ["Workspace", changeFromMenu(showWorkspace)],
-      ["Help", () => flows.help()]
+      [view === "source" ? "Close source" : "Source", () => changeView(view === "source" ? "write" : "source"), null, !active],
+      [view === "preview" ? "Close preview" : "Preview", () => changeView(view === "preview" ? "write" : "preview"), null, !active],
+      [root.dataset.layout === "focus" ? "Exit focus mode" : "Focus", () => setLayout(root.dataset.layout === "focus" ? "" : "focus")],
+      null, ["Edit…", beginEdit, null, !active],
+      ["Advice", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
+      null, ["Settings…", showSettings], ["Workspace…", showWorkspace], ["Help…", () => flows.help(), "F1"]
     ];
     if (view === "source") {
       const label = comparison ? "Reload saved revision" : sourceText.readOnly ? "Edit source" : "Done editing";
-      options.push([label, changeFromMenu(editSource)]);
+      options.push([label, editSource]);
     }
-    flows.menu("Editor tools", "tools", options);
+    return options;
   }
 
   const shortcuts = {
@@ -992,9 +1127,6 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     "Control+Q": flows.closeEditor
   };
   const handlers = {
-    "editor-documents": flows.documentSelector,
-    "editor-tools": toolsMenu,
-    "editor-file": flows.file,
     "editor-save": () => save(),
     "editor-show-advice": shortcuts.F7,
     "editor-hide-advice": shortcuts.F7,
@@ -1006,6 +1138,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   };
 
   function runEditorAction(run) {
+    menubar.close();
     Promise.resolve().then(() => {
       if (!advice.deciding() || run === toggleAdvice) return run();
     }).catch(error => report(error.message));

@@ -10,10 +10,10 @@ and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?n
 with [editor selectors and lobby dialogs](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-16043)
 and [compact Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
 The editor opens Documents and Advice beside the manuscript. The native references show
-the [100×30 Light editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=523-32932),
-[100×30 Dark editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=523-33023),
-[compact Documents](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=524-32985)
-and [compact Advice](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=524-33008).
+the [100×30 Light editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=615-33126),
+[100×30 Dark editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=615-33225),
+[compact Documents](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33249)
+and [compact Advice](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33322).
 The [WebKit Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=488-37822)
 supplies the interaction reference. The native [document row](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=522-32932)
 and [padded button](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=548-40601)
@@ -44,8 +44,10 @@ keycap share one click target. Enter also activates a focused button.
 In the manuscript editor, Ctrl+G opens Documents, Ctrl+R opens Tools, Ctrl+X opens
 the File menu, and Ctrl+S saves. Ctrl+Q runs the editor's close action, including
 its unsaved-draft decision. These shortcuts work with the cursor in the draft.
-Existing function-key equivalents remain available. Numbers, letters, and Hangul go
-to the active input while writing. Open a menu to use its displayed choice keys.
+Existing function-key equivalents remain available. In the terminal, clicking the
+document path or pressing Shift+Tab from the manuscript opens the grouped document
+list. Numbers, letters, and Hangul go to the active input while writing. Open a
+menu or focus the document list to use its displayed choice keys.
 Both renderers put the specialist selector, Ask, Review saved, and Choose
 references in the Advice area. F7 is shown next to both Hide advice and
 Show advice in their respective states.
@@ -56,7 +58,7 @@ The [WebKit Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?nod
 and the [native Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=527-34905)
 keep the manuscript visible as writers select references, send questions and review saved passages.
 Ctrl+O opens More. F9 activates the primary form action and Esc returns one level.
-In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=524-33008),
+In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33322),
 Advice shares the terminal with the document title and a line of manuscript text.
 
 ## Terminal controls
@@ -64,7 +66,7 @@ Advice shares the terminal with the document title and a line of manuscript text
 | Control | Interaction |
 | --- | --- |
 | Action | Show the key beside its label. Clicking the control, using its displayed shortcut, or focusing it and pressing Enter runs the same action. |
-| Selector | Open Documents, File, or Tools over the current editor. Move focus with the arrow keys, use a displayed shortcut, or click an option. Show the active value separately from focus. |
+| Editor menu bar | Show File, Documents, and Tools on the same row. Open one dropdown beneath its label. Left and Right switch menus, Up and Down move focus, and Enter selects a command. At 38×12, keep the current item visible and page long lists within the terminal. |
 | Name dialog | New session opens a text field over the lobby. Show Cancel and Create alongside their shortcuts and return focus to the lobby on cancellation. |
 | Toggle or checkbox | Show `[x]` or `[ ]` beside the label. Use the focused control or click its visible target. |
 | Decision | Identify the exact affected command, path or saved revision. Show a cancel path and keep a one-time warning decision separate from the original action. |

@@ -151,7 +151,7 @@ class EditorCanvas:
         if min(w, h) < 1 or x < 0:
             return
         if w < 2 * pad + cells(label) + len(badge) + 1:
-            pad = 1
+            pad = min(pad, 1)
         if w < 2 * pad + len(badge) + 2:
             return
         bg = "accent" if state == "!" else "accentSoft" if state else surface
@@ -166,7 +166,7 @@ class EditorCanvas:
             self.put(row, x, "[")
             self.put(row, x + w - 1, "]")
         if state:
-            self.put(row, x - 1 if bounds else x, state, ink="white" if state == "!" else "accent",
+            self.put(row, x - 1 if bounds or not pad else x, state, ink="white" if state == "!" else "accent",
                      surface=bg, bold=True)
 
     def render(self) -> str:
