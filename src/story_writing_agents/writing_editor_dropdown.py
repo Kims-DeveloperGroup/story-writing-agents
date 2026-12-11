@@ -37,15 +37,17 @@ def menu_headings(columns: int, active: str | None) -> list[MenuHeading]:
     """Reserve one focus cell per label so opening one never shifts another."""
     compact = columns < 64
     keys = _FUNCTION_KEYS if compact else _CONTROL_KEYS
-    column = 0
+    column = 0 if compact else 1
+    # At 38 columns all three headings have a trailing clickable padding cell.
+    padding = " " if columns >= 38 else ""
     result = []
     for name, key in zip(MENU_NAMES, keys):
         marker = ">" if name == active else " "
         badge = "" if columns < 36 else ("" if compact else " ") + "<" + key + ">"
-        face = marker + name + badge
+        face = marker + name + badge + padding
         if column + len(face) <= columns - 1:
             result.append(MenuHeading(name, column, face, key))
-        column += len(face) + (0 if compact else 4)
+        column += len(face) + (0 if compact else 3)
     return result
 
 
@@ -115,6 +117,7 @@ def read_dropdown(
         menu_keys.bind(name, function)
     pressed = None
     painted = None
+    pending_key = None
     while True:
         size = host.terminal_size()
         columns, height = size
@@ -154,13 +157,17 @@ def read_dropdown(
             if usable and not present(size, bounds, rows, menu):
                 continue
             painted = geometry
-        event = host.read_event()
+        event = pending_key if pending_key is not None else host.read_event()
+        pending_key = None
         if event is None or event in ("key\teof", "key\tinterrupt"):
             return None
         if event == "key\tescape":
             return "Documents" if submenu else None
         if host.terminal_size() != size:
-            painted = None
+            painted = pressed = None
+            # Hit coordinates belong to the old frame. Interpret a key on the repainted menu.
+            if event.startswith(("key\t", "text\t")):
+                pending_key = event
             continue
         next_menu = menu_keys.resolve(event, allow_text=False)
         if event in ("key\tleft", "key\tright"):
@@ -178,7 +185,13 @@ def read_dropdown(
             if len(pieces) != 5 or not (pieces[2].isdigit() and pieces[3].isdigit()):
                 continue
             x, y = int(pieces[2]) - 1, int(pieces[3]) - 1
+            if pieces[1] in {"32", "33", "34", "35"} and pieces[4] == "M":
+                pointer = _pointer_target(x, y, bounds, headings, enabled, start, stop, len(options))
+                if pieces[1] != "32" or pointer != pressed:
+                    pressed = None
+                continue
             if pieces[1] in {"64", "65"} and pieces[4] == "M":
+                pressed = None
                 event = "key\tup" if pieces[1] == "64" else "key\tdown"
             elif pieces[1] == "0" and pieces[4] in {"M", "m"}:
                 pointer = _pointer_target(x, y, bounds, headings, enabled, start, stop, len(options))

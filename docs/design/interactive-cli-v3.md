@@ -9,9 +9,15 @@ maps the same actions to iTerm2 and macOS Terminal cells. It includes
 and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597),
 with [editor selectors and lobby dialogs](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-16043)
 and [compact Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
-The approved Advice states are on the [WebKit page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=488-37822)
-and [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=489-35073).
-The [Advice rail and control components](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=492-36699) define their variants.
+The editor opens Documents and Advice beside the manuscript. The native references show
+the [100×30 Light editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=615-33126),
+[100×30 Dark editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=615-33225),
+[compact Documents](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33249)
+and [compact Advice](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33322).
+The [WebKit Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=488-37822)
+supplies the interaction reference. The native [document row](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=522-32932)
+and [padded button](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=548-40601)
+define selection markers, keycaps and click areas.
 The [CLI reference](../reference/cli.md) lists shipped actions. The [Figma workflow](figma-workflow.md#file-names-and-approved-revisions)
 defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
@@ -38,19 +44,21 @@ keycap share one click target. Enter also activates a focused button.
 In the manuscript editor, Ctrl+G opens Documents, Ctrl+R opens Tools, Ctrl+X opens
 the File menu, and Ctrl+S saves. Ctrl+Q runs the editor's close action, including
 its unsaved-draft decision. These shortcuts work with the cursor in the draft.
-Existing function-key equivalents remain available. Numbers, letters, and Hangul go
-to the active input while writing. Open a menu to use its displayed choice keys.
+Existing function-key equivalents remain available. In the terminal, clicking the
+document path or pressing Shift+Tab from the manuscript opens the grouped document
+list. Numbers, letters, and Hangul go to the active input while writing. Open a
+menu or focus the document list to use its displayed choice keys.
 Both renderers put the specialist selector, Ask, Review saved, and Choose
 references in the Advice area. F7 is shown next to both Hide advice and
 Show advice in their respective states.
 
 Opening a writing session focuses Global outline in [WebKit](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=92-307)
-and in the [native terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=494-45400).
+and in the [native terminal](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=527-33865).
 The [WebKit Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=452-15681)
-and the [native Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=452-16330)
+and the [native Advice flow](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=527-34905)
 keep the manuscript visible as writers select references, send questions and review saved passages.
 Ctrl+O opens More. F9 activates the primary form action and Esc returns one level.
-In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=453-16303),
+In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33322),
 Advice shares the terminal with the document title and a line of manuscript text.
 
 ## Terminal controls

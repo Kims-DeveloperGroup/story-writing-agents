@@ -192,6 +192,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(rendered.count(driver_module._VIEWER_SCREEN_EXIT), 1)
         self.assertIn("\x1b[36mframe\x1b[0m", rendered)
         self._exercise_editor_paint()
+        self._exercise_resized_dropdown()
 
         driver, input_stream, _output, _fallback, _termios = _raw_driver("€J")
         events = []
@@ -300,6 +301,29 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
                 history, request=Record("context"), result=Notice("PRIVATE transcript"))
         self.assertEqual(plain_writes, [])
 
+    def _exercise_resized_dropdown(self) -> None:
+        from story_writing_agents.writing_editor_dropdown import read_dropdown
+
+        options = [("First", True, None), ("Second", True, None)]
+        for keys, expected in (
+            ("\r", 0), ("2", 1), ("\x1b[C", "Tools"), ("\x12", "Tools"),
+            ("\x1b[<65;22;5M\r", 0), ("\x1b[<0;22;4M\x1b[<0;22;4m2", 1),
+        ):
+            driver, stream, *_ = _raw_driver(keys, width=100, height=30)
+            read_byte = stream.read1
+            present = mock.Mock(return_value=True)
+
+            def resize_and_read(size):
+                driver._os_provider().get_terminal_size = lambda _fd: os.terminal_size((38, 12))
+                return read_byte(size)
+
+            def open_documents(host):
+                self.assertEqual(read_dropdown(host, "Documents", options, present), expected, repr(keys))
+
+            with mock.patch.object(stream, "read1", side_effect=resize_and_read):
+                driver.open_external_view(open_documents, editor_keys=True, pointer_events=True)
+            self.assertEqual([call.args[0] for call in present.call_args_list], [(100, 30), (38, 12)])
+
     def _exercise_editor_paint(self) -> None:
         driver, _input, output, fallback, termios = _raw_driver("", width=20, height=4, stateful_terminal=True)
         screen = PortableTerminalScreen(20, 4)
@@ -359,6 +383,29 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(screen.snapshot(), primary.snapshot())
         self.assertEqual(termios.attributes, termios.original)
         fallback.assert_not_called()
+
+        for program in ("iTerm.app", "Apple_Terminal"):
+            driver, _input, output, fallback, termios = _raw_driver("", stateful_terminal=True)
+            failure = RuntimeError("editor closed during a press")
+
+            def point_and_close(host):
+                self.assertIn("\x1b[?1003h", "".join(output.records))
+                host.set_pointer_shape("hand2")
+                host.set_pointer_shape("xterm")
+                raise failure
+
+            with mock.patch.dict(os.environ, {"TERM_PROGRAM": program, "TMUX": "", "STY": ""}), self.assertRaises(RuntimeError) as raised:
+                driver.open_external_view(point_and_close, editor_keys=True, pointer_events=True, pointer_motion=True)
+            self.assertIs(raised.exception, failure)
+            transcript = "".join(output.records)
+            for mode in (1000, 1006, 1003):
+                enabled, disabled = f"\x1b[?{mode}h", f"\x1b[?{mode}l"
+                self.assertLess(transcript.index(enabled), transcript.index(disabled))
+                self.assertLess(transcript.index(disabled), transcript.index("\x1b[?1049l"))
+            shapes = re.findall(r"\x1b\]22;([^\x07\x1b]*)(?:\x07|\x1b\\)", transcript)
+            self.assertEqual(shapes, ["hand2", "xterm", ""] if program == "iTerm.app" else [])
+            self.assertEqual(termios.attributes, termios.original)
+            fallback.assert_not_called()
 
     def test_physical_input_has_no_viewer_bindings_prompts_or_history(self) -> None:
         text = "/gGqjkb nNmh?cJK개요😀e\u0301"
@@ -479,6 +526,26 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             driver.open_external_view(operation, editor_keys=editor_keys, pointer_events=pointer_events)
             self.assertEqual(events, [*("key\t" + key for key in expected), "text\tq"])
             self.assertEqual(joined in "".join(output.records), editor_keys)
+            fallback.assert_not_called()
+
+        # The same SGR input is offered to three kinds of borrowed views.
+        wire = "\x1b[<35;8;4M\x1b[<32;8;4M\x1b[<35;8;4m\x1b[<0;8;4M\x1b[<0;8;4m\x1b[<65;8;4Mq"
+        for editor_keys, motion in ((False, False), (True, False), (True, True)):
+            driver, _input, output, fallback, _termios = _raw_driver(wire)
+            events = []
+            terminal = InteractiveTerminal(mock.Mock(), mock.Mock())
+            with mock.patch.object(terminal, "_external_view_open", side_effect=driver.open_external_view):
+                InteractiveExternalViewer(terminal).open(
+                    lambda host: events.extend(host.read_event() for _ in range(7)),
+                    editor_keys=editor_keys, pointer_events=True, pointer_motion=motion,
+                )
+            unknown = "key\tunknown_escape"
+            self.assertEqual(events, [
+                "pointer\t35\t8\t4\tM" if motion else unknown,
+                "pointer\t32\t8\t4\tM" if motion else unknown, unknown,
+                "pointer\t0\t8\t4\tM", "pointer\t0\t8\t4\tm", "pointer\t65\t8\t4\tM", "text\tq",
+            ])
+            self.assertEqual("\x1b[?1003h" in "".join(output.records), motion)
             fallback.assert_not_called()
 
     def test_escape_partial_utf8_deadline_stops_byte_reads_and_restores_terminal(self) -> None:

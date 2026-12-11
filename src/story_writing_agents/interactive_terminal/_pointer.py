@@ -14,7 +14,7 @@ class PointerEvent:
     pressed: bool
 
 
-def decode_pointer(sequence: str) -> PointerEvent | None:
+def decode_pointer(sequence: str, *, motion: bool = False) -> PointerEvent | None:
     """Discard malformed, oversized, or unsupported mouse reports."""
     if len(sequence) > 48:
         return None
@@ -22,6 +22,9 @@ def decode_pointer(sequence: str) -> PointerEvent | None:
     if match is None:
         return None
     button, column, row = map(int, match.group(1, 2, 3))
-    if button not in {0, 1, 2, 3, 64, 65} or not (0 < column <= 32767 and 0 < row <= 32767):
+    is_press = match.group(4) == "M"
+    if not (0 < column <= 32767 and 0 < row <= 32767):
         return None
-    return PointerEvent(button, column, row, match.group(4) == "M")
+    if button not in {0, 1, 2, 3, 64, 65} and not (motion and is_press and 32 <= button <= 35):
+        return None
+    return PointerEvent(button, column, row, is_press)

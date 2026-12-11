@@ -1412,9 +1412,15 @@ class CapabilityAndDriverFoundationTests(unittest.TestCase):
         self.assertEqual(decode_pointer("\x1b[<0;12;3M"), PointerEvent(0, 12, 3, True))
         self.assertEqual(decode_pointer("\x1b[<0;12;3m"), PointerEvent(0, 12, 3, False))
         self.assertEqual(decode_pointer("\x1b[<65;1;3M"), PointerEvent(65, 1, 3, True))
+        for button in (32, 33, 34, 35):
+            motion = f"\x1b[<{button};32767;1M"
+            self.assertIsNone(decode_pointer(motion))
+            self.assertEqual(decode_pointer(motion, motion=True), PointerEvent(button, 32767, 1, True))
+            self.assertIsNone(decode_pointer(motion[:-1] + "m", motion=True))
         for sequence in ("\x1b[<0;0;3M", "\x1b[<0;12;32768M", "\x1b[<999;1;1M",
                          "\x1b[<0;1M", "\x1b[<0;" + "1" * 10000 + ";3M"):
             self.assertIsNone(decode_pointer(sequence))
+            self.assertIsNone(decode_pointer(sequence, motion=True))
             state = _driver._LiveEditorState(escape_sequence="\x1b")
             for character in sequence[1:]:
                 self.assertEqual(_driver._consume_escape_character(state, character), (None, False))

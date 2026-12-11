@@ -7,10 +7,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from terminal_text_input import TextInput, editor_display_width
+from terminal_text_input import TextInput
 
 from .interactive_terminal import sanitize_terminal_text
-from .interactive_terminal.action_shortcuts import ActionShortcuts
+from .writing_editor_advice_panel import (
+    AdviceBounds,
+    AdvicePanel,
+    cell_width,
+    ready_advice,
+    split_cells,
+)
+
+__all__ = ["AdviceBounds", "AdvicePanel", "InlineAdvice", "ready_advice"]
 
 
 _CANCEL = (None, "key\teof", "key\tescape", "key\tinterrupt", "key\tctrl_q")
@@ -22,45 +30,6 @@ _FIELD_LIMIT = 8192
 _RANGE = re.compile(r"([1-9][0-9]{0,8})(?:\s*[-–:]\s*([1-9][0-9]{0,8}))?")
 
 
-def _cells(text: str) -> int:
-    return editor_display_width(text, joined_emoji=False)
-
-
-def _split(text: str, width: int) -> list[str]:
-    output: list[str] = []
-    for paragraph in text.split("\n"):
-        start = used = 0
-        for index, char in enumerate(paragraph):
-            size = _cells(char)
-            if used + size > width:
-                if index > start:
-                    output.append(paragraph[start:index])
-                start, used = index, 0
-            if size > width:
-                output.append("?")
-                start = index + 1
-            else:
-                used += size
-        output.append(paragraph[start:])
-    return output
-
-
-def _cap(text: str, width: int) -> str:
-    if width < 1:
-        return ""
-    if _cells(text) <= width:
-        return text
-    return _split(text, width - 1)[0] + "…" if width > 1 else "…"
-
-
-@dataclass(frozen=True, slots=True)
-class AdviceBounds:
-    left: int
-    top: int
-    width: int
-    height: int
-
-
 class AdviceHost(Protocol):
     """Presentation capability lent by the current editor chrome."""
 
@@ -70,56 +39,7 @@ class AdviceHost(Protocol):
 
     def read_advice_event(self, bounds: AdviceBounds) -> str | None: ...
 
-
-class AdvicePanel:
-    """Map only painted rows and captions to this panel's focus and hit targets."""
-
-    def __init__(self, bounds: AdviceBounds, focus: str | None = None) -> None:
-        self.bounds = bounds
-        self.rows = [""] * bounds.height
-        self.cursor: tuple[int, int] | None = None
-        self.focus = focus
-        self.controls: list[tuple[int, int, int, str]] = []
-        self.keys = ActionShortcuts[str]()
-
-    def line(self, row: int, text: str) -> None:
-        if 0 <= row < self.bounds.height:
-            self.rows[row] = _cap(sanitize_terminal_text(text).replace("\n", " "), self.bounds.width)
-
-    def button(
-        self, row: int, name: str, identity: str, key: str | None = None, *, enabled: bool = True, column: int = 0,
-        checked: bool | None = None, wrap_key: bool = False,
-    ) -> None:
-        if not 0 <= row < self.bounds.height:
-            return
-        badge = self.keys.label(key) if enabled else key
-        marker = ">" if identity == self.focus else ""
-        overhang = _cells(marker + (ActionShortcuts.caption("", badge) if checked is None else f"[ ]  <{badge}>"))
-        room = self.bounds.width - column - overhang
-        if room < 1 or column < _cells(self.rows[row]):
-            return
-        name = sanitize_terminal_text(name).replace("\n", " ")
-        if wrap_key and enabled and badge is not None and room < _cells(name) and row + 1 < self.bounds.height:
-            face = _cap(marker + ActionShortcuts.caption(name), self.bounds.width)
-            cap = f"<{badge}>"
-            self.line(row, face)
-            self.line(row + 1, cap)
-            self.controls.extend(((row, 0, _cells(face), identity), (row + 1, 0, _cells(cap), identity)))
-            self.keys.bind(identity, key)
-            return
-        name = _cap(name, room)
-        face = marker + (ActionShortcuts.caption(name, badge) if checked is None else f"[{'x' if checked else ' '}] {name} <{badge}>")
-        if not enabled:
-            face = _cap(face + " unavailable", self.bounds.width - column)
-        if column:
-            self.rows[row] += " " * (column - _cells(self.rows[row]))
-        self.rows[row] += face
-        if enabled:
-            self.controls.append((row, column, _cells(face), identity))
-            self.keys.bind(identity, key)
-
-    def target(self, event: str | None, *, typing: bool = False) -> str | None:
-        return self.keys.resolve(event, allow_text=not typing)
+    def suspend_advice(self) -> str | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,54 +53,84 @@ class _PromptAction:
 class InlineAdvice:
     """Render one Advice surface at a time; nested forms keep their exact local state."""
 
-    def __init__(self, host: AdviceHost, references: Callable[[], None], summary: Callable[[], str]) -> None:
+    def __init__(self, host: AdviceHost, references: Callable[[], None], summary: Callable[[], str],
+                 *, specialist: Callable[[], str] | None = None, confirm_scope: bool = False,
+                 more_context: Callable[[], tuple[str, str]] | None = None) -> None:
         self._host = host
         self._references = references
         self._summary = summary
+        self._specialist = specialist
+        self._confirm_scope = confirm_scope
+        self._more_context = more_context
 
     def progress(self, title: str, detail: str) -> None:
         bounds = self._host.advice_bounds()
         panel = AdvicePanel(bounds)
-        panel.line(0, title)
-        for row, line in enumerate(_split(detail, max(1, bounds.width))[:max(0, bounds.height - 1)], 1):
-            panel.line(row, line)
+        top = panel.heading(title)
+        col = int(not bounds.compact)
+        for i, line in enumerate(split_cells(detail, bounds.width - col)):
+            if top + i >= bounds.height:
+                break
+            panel.line(top + i, line, col=col)
         self._host.present_advice(panel, bounds)
 
     def _event(self, panel: AdvicePanel, *, typing: bool = False) -> tuple[str | None, str | None]:
         if not self._host.present_advice(panel, panel.bounds):
             return "idle", None
-        pressed: str | None = None
         while True:
             event = self._host.read_advice_event(panel.bounds)
             if event in _CANCEL:
                 return event, None
-            if event == "idle":
-                return event, None
-            target = panel.target(event, typing=typing)
-            if event is not None and event.startswith("pointer\t"):
+            if event == "resize":
+                return "idle", None
+            if event == "idle" or event.startswith("pointer\t"):
                 if self._host.advice_bounds() != panel.bounds:
                     return "idle", None
-                parts = event.split("\t")
-                if len(parts) != 5 or parts[1] != "0" or not (parts[2].isdigit() and parts[3].isdigit()):
-                    pressed = None
+                if event == "idle":
                     continue
-                column, row = int(parts[2]), int(parts[3])
-                hit = next((name for y, x, length, name in panel.controls
-                            if row == y + 1 and x < column <= x + length), None)
-                if parts[4] == "M":
-                    pressed = hit
-                elif parts[4] == "m":
-                    if hit is not None and hit == pressed:
-                        return event, hit
-                    pressed = None
+            if not event.startswith("pointer\t"):
+                target = panel.target(event, typing=typing)
+                if event == "key\tf7" or target == "advice" or (event == "key\tenter" and panel.focus == "advice"):
+                    return self._host.suspend_advice(), None
+                return event, target
+
+            parts = event.split("\t")
+            if len(parts) != 5 or not all(p.isascii() and p.isdigit() for p in parts[1:4]):
                 continue
-            return event, target
+            code, col, row = map(int, parts[1:4])
+            col, row = col - 1, row - 1
+            hit = panel.hit(row, col)
+            before = panel.hover, panel.pressed
+            if code in (64, 65):
+                panel.pressed = None
+                if 0 <= row < panel.bounds.height and 0 <= col < panel.bounds.width:
+                    return ("key\tpage_up" if code == 64 else "key\tpage_down"), None
+            elif code in (32, 33, 34, 35) and parts[4] == "M":
+                panel.hover = hit
+                if code != 32 or hit != panel.pressed:
+                    panel.pressed = None
+            elif code == 0 and parts[4] == "M":
+                panel.hover = panel.pressed = hit
+            elif code == 0 and parts[4] == "m":
+                pressed, panel.pressed = panel.pressed, None
+                panel.hover = hit
+                if pressed is not None and hit == pressed:
+                    if hit == "advice":
+                        return self._host.suspend_advice(), None
+                    return event, hit
+            else:
+                panel.pressed = None
+            if before != (panel.hover, panel.pressed) and not self._host.present_advice(panel, panel.bounds):
+                return "idle", None
 
     def choose(
         self, title: str, choices: tuple[tuple[str, str], ...], *, initial: str | None = None,
         disabled: frozenset[str] = frozenset(),
         keys: dict[str, str] | None = None, note: str = "",
     ) -> str | None:
+        if title == "More Advice":
+            order = {"history": 0, "conversations": 1, "auth": 2}
+            choices = tuple(sorted(choices, key=lambda entry: order.get(entry[0], len(order))))
         keys = keys or {}
         return self._choices(title, choices, initial, disabled, keys, None, 0, note)
 
@@ -197,78 +147,104 @@ class InlineAdvice:
     ) -> str | None:
         names = dict(choices)
         allowed = tuple(identity for identity in names if identity not in disabled)
-        focus = initial if initial in allowed else next(iter(allowed), None)
-        if focus is None and marked is None:
-            focus = "back"
-        index = note_index = 0
+        focus = initial if initial in allowed else next(iter(allowed), "use" if marked is not None else "back")
+        implicit_focus = True
+        first = note_first = 0
+        previous_bounds = None
         while True:
             bounds = self._host.advice_bounds()
-            panel = AdvicePanel(bounds, focus)
-            total = len(choices)
-            footer = bounds.height - (2 if marked is not None else 1)
-            note_lines = _split(sanitize_terminal_text(note), bounds.width) if note else []
-            wrap_key = title == "Specialist" and any(_cells(label) + 7 > bounds.width for _, label in choices)
-            slot = 2 if wrap_key else 1
-            note_count = min(4, len(note_lines), max(0, footer - 1 - slot * min(total, 2)))
-            top = 1 + note_count
-            count = max(1, (footer - top) // slot)
-            side_pagers = bounds.width >= 35
-            note_paged = note_count > 0 and len(note_lines) > note_count
-            if (total > count or note_paged) and not side_pagers:
-                if count > 1:
-                    count -= 1
-                elif note_count > 1:
-                    note_count -= 1
-                    top -= 1
-            index = min(index, max(0, total - count))
-            note_index = min(note_index, max(0, len(note_lines) - note_count))
-            panel.line(0, f"{title} · {len(marked)}" if marked is not None else title)
-            for row, line in enumerate(note_lines[note_index:note_index + note_count], 1):
-                panel.line(row, line)
-            for offset, (identity, label) in enumerate(choices[index:index + count]):
-                enabled = identity not in disabled
+            panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
+            h, w = bounds.height, bounds.width
+            compact, tall = bounds.compact, not bounds.compact and h >= 24
+            start = panel.heading("More" if title == "More Advice" else title)
+            footer_h, submit_y, back_y = _footer(bounds)
+            if tall and (title == "Specialist" or marked is not None):
+                button_h, stride = 4, 5
+            elif tall:
+                button_h, stride = 3, 4
+            elif not compact:
+                button_h, stride = 2, 3
+            else:
+                button_h, stride = 1, 2 if compact and title == "Specialist" else 1
+            top = start + int(tall or compact or title == "Specialist" or marked is not None)
+            if title == "Specialist" and not compact:
+                panel.line(start, "Select a specialist", col=1, role="muted")
+            if marked is not None and not compact:
+                panel.line(start, "Select saved files", col=1, role="muted")
+            if compact and title == "More Advice" and h >= 10:
+                status, latest = self._more_context() if self._more_context else ("Not checked", "")
+                panel.line(2, "Provider · Codex · " + status, role="muted")
+                panel.line(4, "Advice history · " + (latest or "No advice yet"), role="muted")
+                top = 5
+            bottom = submit_y - 1 if marked is not None else back_y
+            note_lines = split_cells(sanitize_terminal_text(note), w - int(not compact)) if note else []
+            note_count = min(4, len(note_lines), max(0, bottom - top - button_h - 1))
+            for i, line in enumerate(note_lines[note_first:note_first + note_count]):
+                panel.line(top + i, line, col=int(not compact))
+            top += note_count
+            available = bottom - top
+            count = max(1, min(panel.keys.capacity, (available - button_h) // stride + 1))
+            paged = len(choices) > count or bool(note_lines and note_count < len(note_lines))
+            if paged:
+                available -= 1
+                count = max(1, min(panel.keys.capacity, (available - button_h) // stride + 1))
+            if bounds != previous_bounds and focus in names:
+                offset = tuple(names).index(focus)
+                if not first <= offset < first + count:
+                    first = offset // count * count
+            previous_bounds = bounds
+            first = min(first, max(0, len(choices) - count))
+            for i, (identity, label) in enumerate(choices[first:first + count]):
                 checked = identity in marked if marked is not None else None
-                panel.button(top + offset * slot, label, identity, keys.get(identity), enabled=enabled,
-                             checked=checked, wrap_key=wrap_key)
+                selected = identity == initial or (not compact and marked is not None and (checked or focus == identity))
+                panel.button(top + i * stride, label, identity, keys.get(identity), enabled=identity not in disabled,
+                             selected=selected, checked=checked, height=button_h,
+                             key_row=2 if button_h == 4 else 1 if button_h == 2 else None)
             if marked is not None:
-                panel.button(footer, "Use references", "use", "F9")
-            panel.button(bounds.height - 1, "Back", "back", "Esc")
-            page_first, page_span, page_total = (
-                (note_index, note_count, len(note_lines)) if note_paged else (index, count, total)
-            )
-            can_next = page_first + page_span < page_total
-            can_prev = page_first > 0
-            if can_next:
-                panel.button(footer if side_pagers else footer - 1, "Next", "next", "PgDn",
-                             column=23 if side_pagers else 0)
-            if can_prev and (side_pagers or not can_next):
-                panel.button(bounds.height - 1 if side_pagers else footer - 1, "Prev", "prev", "PgUp",
-                             column=14 if side_pagers else 0)
-
+                preferred_y = 16 if tall else 4 if compact else submit_y - 1
+                count_y = min(submit_y - 1, max(preferred_y, top + (min(count, len(choices)) - 1) * stride + button_h))
+                if paged:
+                    count_y = submit_y - 1
+                panel.line(count_y, f"{len(marked)} selected", col=int(not compact), role="muted")
+                panel.button(submit_y, "Use references", "use", "F9", height=footer_h, primary=True)
+            can_next_note = bool(note_count and note_first + note_count < len(note_lines))
+            can_next = can_next_note or first + count < len(choices)
+            can_prev = bool(note_first or first)
+            if paged:
+                _page_buttons(panel, bottom - 1, can_prev, can_next)
+            panel.button(back_y, "Back", "back", "Esc", height=footer_h)
             event, target = self._event(panel)
-            if event in _CANCEL or target == "back":
-                return None
-            next_page = can_next and (target == "next" or event == "key\tpage_down")
-            prev_page = can_prev and (target == "prev" or event == "key\tpage_up")
-            if next_page or prev_page:
-                offset = max(0, page_first + (page_span if next_page else -page_span))
-                if note_paged:
-                    note_index = offset
-                else:
-                    index = min(offset, max(0, total - count))
-                    focus = next((identity for identity, _ in choices[index:index + count] if identity in allowed), "back")
-                continue
-            if event in _NAVIGATE:
-                stops = (*allowed, *(("use",) if marked is not None else ()), "back")
-                focus = stops[(stops.index(focus) + _NAVIGATE[event]) % len(stops)] if focus in stops else stops[0]
-                if focus in names:
-                    offset = tuple(names).index(focus)
-                    if not index <= offset < index + count:
-                        index = offset
-                continue
             if event == "key\tenter" or marked is not None and event == "text\t ":
                 target = focus
-            if target == "use" or target == "back":
+            if event in _CANCEL or target == "back":
+                return None
+            if can_next and (event == "key\tpage_down" or target == "next"):
+                if can_next_note:
+                    note_first = min(note_first + note_count, len(note_lines) - note_count)
+                else:
+                    first = min(first + count, len(choices) - count)
+                    focus = next((s for s, _ in choices[first:first + count] if s in allowed), "back")
+                    implicit_focus = False
+                continue
+            if can_prev and (event == "key\tpage_up" or target == "prev"):
+                if first:
+                    first = max(0, first - count)
+                    focus = next((s for s, _ in choices[first:first + count] if s in allowed), "back")
+                    implicit_focus = False
+                else:
+                    note_first = max(0, note_first - note_count)
+                continue
+            if event in _NAVIGATE:
+                implicit_focus = False
+                extras = tuple(identity for identity in _focus_order(panel) if identity not in names)
+                stops = (*allowed, *extras)
+                focus = _move(stops, focus, _NAVIGATE[event])
+                if focus in names:
+                    offset = tuple(names).index(focus)
+                    if not first <= offset < first + count:
+                        first = offset
+                continue
+            if target in ("use", "back"):
                 return target if target == "use" else None
             if target in allowed:
                 if marked is None:
@@ -282,7 +258,7 @@ class InlineAdvice:
     def prompt(
         self, title: str, *, default: str | None, field: str | None, submit: str, references: bool,
     ) -> str | None:
-        action = _PromptAction("References", "F6", self._summary, self._references) if references else None
+        action = _PromptAction("Choose references", "F6", self._summary, self._references) if references else None
         return self._form(title, default=default, field=field, submit=submit, action=action)
 
     def new_conversation(
@@ -312,52 +288,56 @@ class InlineAdvice:
         while True:
             bounds = self._host.advice_bounds()
             panel = AdvicePanel(bounds, focus)
-            compact = bounds.height < 10
-            panel.line(0, title)
-            field_row, field_height = (1, 1) if compact else (3, 3)
-            if not compact:
-                panel.line(2, field or "Input")
-            visible = value.render(max(1, bounds.width * field_height), 1, native_caret=True)
-            lines = _split(visible.rows[0], max(1, bounds.width))
-            for index, line in enumerate(lines[:field_height], field_row):
-                panel.line(index, line)
-                panel.controls.append((index, 0, bounds.width, "field"))
-            if focus == "field" and visible.cursor is not None and bounds.width > 0:
-                column = visible.cursor[1]
-                row = 0
-                while row < len(lines) - 1 and column >= _cells(lines[row]):
-                    column -= _cells(lines[row])
+            compact, tall = bounds.compact, not bounds.compact and bounds.height >= 24
+            details = panel.heading(title)
+            footer_h, submit_y, back_y = _footer(bounds)
+            if not compact and self._specialist:
+                panel.line(details, self._specialist(), col=1, role="accent")
+            field_y = 2 if compact else details + (3 if tall else 2)
+            field_h = 3 if tall else 1
+            panel.line(field_y - 1, (field or "Input") if compact else (field or "Input").upper(),
+                       col=int(not compact), role="muted" if compact else "caption")
+            left, inset = (0, 0) if compact else (1, 1)
+            width = max(1, bounds.width - left - inset * 2)
+            for i in range(field_h):
+                panel.line(field_y + i, " " * (bounds.width - left), col=left, role="paper")
+                panel.controls.append((field_y + i, left, bounds.width - left, "field"))
+            visible = value.render(width * field_h, 1, native_caret=True)
+            lines = split_cells(visible.rows[0], width)
+            for i, line in enumerate(lines[:field_h]):
+                panel.line(field_y + i, line, col=left + inset, role="paper", width=width)
+            if focus == "field" and visible.cursor is not None:
+                col, row = visible.cursor[1], 0
+                for line in lines[:-1]:
+                    if col < cell_width(line):
+                        break
+                    col -= cell_width(line)
                     row += 1
-                if field_row + row < bounds.height and row < field_height:
-                    panel.cursor = field_row + row, min(bounds.width - 1, column)
-            submit_row = bounds.height - 2 if compact else field_row + field_height + (4 if action else 1)
+                if row < field_h and 0 <= field_y + row < bounds.height:
+                    panel.cursor = field_y + row, left + inset + min(width - 1, col)
             if action is not None:
-                if not compact:
-                    panel.line(submit_row - 3, action.detail())
-                    panel.button(submit_row - 1, action.label, "assist", action.key)
-                elif action.key == "F6":
-                    panel.line(submit_row - 1, action.detail())
-                else:
-                    panel.button(submit_row - 1, action.label, "assist", action.key)
+                action_y = 4 if compact else 14 if tall else max(field_y + field_h, submit_y - 4)
+                action_h = 3 if tall else 1
+                panel.button(action_y, action.label, "assist", action.key,
+                             height=action_h, label_row=1 if tall else 0, key_row=2 if tall else 0)
+                panel.line(action_y + action_h, action.detail(), col=int(not compact), role="muted")
             may_submit = ready() and bool(value.text.strip())
-            panel.button(submit_row, submit, "submit", "F9", enabled=may_submit)
-            panel.button(bounds.height - 1, "Back", "back", "Esc")
+            panel.button(submit_y, submit, "submit", "F9", enabled=may_submit, height=footer_h, primary=True)
+            panel.button(back_y, "Back", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
+            if event == "key\tenter":
+                target = "submit" if focus == "field" else focus
             if event in _CANCEL or target == "back":
                 return None
             if action is not None and (target == "assist" or event == f"key\t{action.key.lower()}"):
                 action.run()
                 continue
-            if event == "key\tenter":
-                target = "submit" if focus == "field" else focus
             if target == "submit" and may_submit:
                 return value.text
             if target == "field":
                 focus = "field"
             elif event in ("key\ttab", "key\tshift_tab"):
-                stops = tuple(dict.fromkeys(identity for _, _, _, identity in panel.controls))
-                if stops:
-                    focus = stops[(stops.index(focus) + _NAVIGATE[event]) % len(stops)] if focus in stops else stops[0]
+                focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
             elif focus == "field" and event is not None:
                 _edit(value, event)
 
@@ -369,70 +349,87 @@ class InlineAdvice:
         ranged = False
         value = TextInput(multiline=False)
         focus = "whole"
+        implicit_focus = True
         while True:
             bounds = self._host.advice_bounds()
-            panel = AdvicePanel(bounds, focus)
-            compact = bounds.height < 10
-            shallow = bounds.height < 15
-            title = "Review saved document"
-            panel.line(0, f"{title} · {revision[:7]}" if compact else title)
-            if compact:
-                row = 1
-                if not ranged and limits:
-                    panel.line(2, f"Saved lines {limits}" if line_count else limits)
+            compact, tall = bounds.compact, not bounds.compact and bounds.height >= 24
+            panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
+            top = panel.heading("Review saved")
+            footer_h, submit_y, back_y = _footer(bounds)
+            col = int(not compact)
+            filename = path.rsplit("/", 1)[-1]
+            source = filename.removesuffix(".md").replace("_", " ").replace("-", " ")
+            source = source[:1].upper() + source[1:]
+            expanded = compact and bounds.height >= 10
+            if expanded:
+                panel.line(2, "Saved source · " + source, role="muted")
+                panel.line(4, "Selected line range" if ranged else "Entire saved file", role="ink")
             else:
-                for row, line in enumerate(_split(path, max(1, bounds.width))[:1 if shallow else 2], 1):
-                    panel.line(row, line)
-                panel.line(2 if shallow else 3, "Saved rev " + revision[:7])
-                row = 3 if shallow else 5
-            whole_label = ("* " if not ranged else "") + ("Whole" if compact else "Whole saved file")
-            range_label = ("* " if ranged else "") + ("Range" if compact else "Saved line range")
-            panel.button(row, whole_label, "whole", "1")
-            panel.button(row if compact else row + 1, range_label, "range", "2", column=15 if compact else 0)
-            if ranged:
-                field_row = row + (1 if compact else 2 if shallow else 3)
-                field_col = 7
-                limit_space = _cells(limits) + 2 if compact and limits and bounds.width > 20 else 0
-                field_width = max(1, bounds.width - field_col - limit_space)
-                rendered = value.render(field_width, 1, native_caret=True)
-                field_text = "Lines: " + rendered.rows[0]
-                if limit_space:
-                    field_text += " " * max(1, bounds.width - _cells(field_text) - _cells(limits)) + limits
-                panel.line(field_row, field_text)
-                panel.controls.append((field_row, field_col, field_width, "field"))
-                if focus == "field" and rendered.cursor is not None:
-                    panel.cursor = field_row, field_col + rendered.cursor[1]
+                panel.line(top, "Saved " + source, col=col, role="muted")
+            if compact:
+                whole_y, range_y, refs_y = (5, 5, submit_y - 1) if expanded else (2, 3, submit_y - 1)
+            elif tall:
+                whole_y, range_y, refs_y = (8, 10, 16) if ranged else (10, 13, 16)
+                if not ranged:
+                    panel.line(9, "REVIEW SCOPE", col=col, role="caption")
+            else:
+                whole_y, range_y, refs_y = top + 1, top + 3, submit_y - 2
+            slot = 1 if compact else 2
+            if expanded:
+                half = (bounds.width - 1) // 2
+                panel.button(whole_y, "Entire", "whole", "1", width=half, selected=not ranged)
+                panel.button(range_y, "Lines", "range", "2", column=half + 1, selected=ranged)
+            else:
+                panel.button(whole_y, "Entire saved file", "whole", "1", selected=not ranged,
+                             height=slot, label_row=0, key_row=slot - 1)
+                panel.button(range_y, "Selected line range", "range", "2", selected=ranged,
+                             height=slot, label_row=0, key_row=slot - 1)
             match = _RANGE.fullmatch(value.text.strip())
-            start = int(match[1]) if match is not None else None
-            end = int(match[2] or match[1]) if match is not None else None
+            start = int(match[1]) if match else None
+            end = int(match[2] or match[1]) if match else None
             valid = start is not None and end is not None and start <= end and validate_range(start, end)
-            if not compact:
-                panel.line(bounds.height - 5, self._summary() if references else "")
-                if references:
-                    panel.button(bounds.height - 4, "References", "refs", "F6")
-                if ranged and value.text and not valid:
-                    message = "Select a valid, bounded range of saved document lines."
-                    lines = _split(message, bounds.width)
-                    rows = (row for row in range(field_row + 1, bounds.height - 2)
-                            if row != bounds.height - 4)
-                    for row, line in zip(rows, lines):
-                        panel.line(row, line)
-            label = "Review" if not compact or not ranged or valid else "Enter valid range"
-            panel.button(bounds.height - 2, label, "review", "F9", enabled=not ranged or valid)
-            panel.button(bounds.height - 1, "Back", "back", "Esc")
+            if ranged:
+                field_y = 3 if expanded else range_y + slot
+                caption = "Lines: "
+                x = col + len(caption)
+                width = max(1, bounds.width - x)
+                rendered = value.render(width, 1, native_caret=True)
+                panel.line(field_y, caption + rendered.rows[0], col=col, role="paper")
+                panel.controls.append((field_y, col, bounds.width - col, "field"))
+                if focus == "field" and rendered.cursor is not None and field_y < bounds.height:
+                    panel.cursor = field_y, min(bounds.width - 1, x + rendered.cursor[1])
+                if expanded and value.text and not valid:
+                    panel.line(4, f"Valid range · {limits}" if limits else "Enter a valid line range", role="warning")
+                elif value.text and not valid:
+                    message = ("Valid range · " + limits) if compact else "Select a valid, bounded range of saved lines."
+                    for i, line in enumerate(split_cells(message, bounds.width - col)[:max(0, refs_y - field_y - 1)]):
+                        panel.line(field_y + 1 + i, line, col=col, role="disabled")
+                elif limits and not expanded:
+                    panel.line(field_y + 1, "Saved lines " + limits, col=col, role="muted")
+            if references:
+                if not tall and not compact and bounds.width < 29:
+                    panel.button(refs_y, "Choose references", "refs", "F6", height=2, label_row=0, key_row=1)
+                else:
+                    panel.button(refs_y, "Choose references", "refs", "F6", height=slot, label_row=0, key_row=slot - 1)
+            confirm = self._confirm_scope and not compact
+            panel.button(submit_y, "Continue" if confirm else "Review saved", "review", "F9",
+                         enabled=not ranged or valid, height=footer_h, primary=True)
+            panel.button(back_y, "Cancel" if compact else "Back", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
             if event in _CANCEL or target == "back":
                 return None
             if references and (target == "refs" or event == "key\tf6"):
                 self._references()
                 continue
-            if event == "key\tenter" and focus not in {"field", "review"}:
-                target = focus
-            if target == "review" or event == "key\tenter" and focus in {"review", "field"}:
-                if not ranged:
-                    return None, None
-                if valid:
-                    return start, end
+            if event == "key\tenter":
+                target = "review" if focus == "field" else focus
+            if target == "review" and (not ranged or valid):
+                result = (start, end) if ranged else (None, None)
+                if confirm:
+                    scope = f"Saved lines {start}–{end}" if ranged else "Entire file"
+                    if not self._confirm_saved(source, revision, scope):
+                        return None
+                return result
             if target == "whole":
                 ranged, focus = False, "whole"
             elif target == "range":
@@ -440,53 +437,43 @@ class InlineAdvice:
             elif target == "field":
                 focus = "field"
             elif event in ("key\ttab", "key\tshift_tab"):
-                stops = tuple(dict.fromkeys(identity for _, _, _, identity in panel.controls))
-                if stops:
-                    focus = stops[(stops.index(focus) + _NAVIGATE[event]) % len(stops)] if focus in stops else stops[0]
+                focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
+                implicit_focus = False
             elif focus == "field" and event is not None:
                 _edit(value, event)
 
-    def review_comparison(self, path: str, prior: str | None, current: str, confirm: str) -> bool:
-        title = "Review saved comparison" if prior is not None else "Review saved revision"
-        snapshots = tuple(line for line in (prior, current) if line is not None)
+    def _confirm_saved(self, source: str, revision: str, scope: str) -> bool:
         focus = "back"
+        implicit_focus = True
         while True:
             bounds = self._host.advice_bounds()
-            panel = AdvicePanel(bounds, focus)
-            compact = bounds.height < 10
-            lines = [line for snapshot in snapshots for line in _split(snapshot, bounds.width)]
-            footer = bounds.height - 2
-            if footer <= len(lines):
-                return self.page(title, "\n".join((path, *snapshots)), confirm, references=True)
-            panel.line(0, title)
-            row = 1
-            if not compact:
-                for line in _split(path, bounds.width)[:max(0, footer - len(lines) - 2)]:
-                    panel.line(row, line)
-                    row += 1
-            for line in lines:
-                panel.line(row, line)
-                row += 1
-            if not compact:
-                panel.button(footer - 1, "References", "refs", "F6")
-            panel.button(footer, confirm, "confirm", "F9")
-            panel.button(bounds.height - 1, "Back", "back", "Esc")
+            panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
+            top = panel.heading("Review saved")
+            footer_h, submit_y, back_y = _footer(bounds)
+            col = int(not bounds.compact)
+            start = top if bounds.compact else top + 1
+            step = 1 if bounds.compact else 2
+            panel.line(start, "Saved revision", col=col, role="accent" if bounds.compact else "heading")
+            panel.line(start + step, scope, col=col, role="ink" if bounds.compact else "muted")
+            panel.line(start + step * 2, source, col=col)
+            panel.line(start + step * 2 + 1, revision[:12], col=col, role="muted")
+            panel.button(submit_y, "Review saved", "confirm", "F9", height=footer_h, primary=True)
+            panel.button(back_y, "Cancel", "back", "Esc", height=footer_h)
             event, target = self._event(panel)
-            if event in _CANCEL or target == "back":
-                return False
-            if target == "refs" or event == "key\tf6":
-                self._references()
-                continue
-            if event in _NAVIGATE:
-                stops = tuple(identity for _, _, _, identity in panel.controls)
-                if stops:
-                    focus = stops[(stops.index(focus) + _NAVIGATE[event]) % len(stops)] if focus in stops else stops[0]
             if event == "key\tenter":
                 target = focus
+            if event in _CANCEL or target == "back":
+                return False
             if target == "confirm":
                 return True
-            if target == "back":
-                return False
+            if event in _NAVIGATE:
+                focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
+                implicit_focus = False
+
+    def review_comparison(self, path: str, prior: str | None, current: str, confirm: str) -> bool:
+        title = "Review saved comparison" if prior is not None else "Review saved revision"
+        snapshots = (path, prior, current) if prior is not None else (path, current)
+        return self.page(title, "\n".join(snapshots), confirm, references=True)
 
     def page(
         self, title: str, text: str, confirm: str | None = None, *, references: bool = False,
@@ -500,42 +487,76 @@ class InlineAdvice:
                 first = 0
             previous = bounds
             panel = AdvicePanel(bounds, focus)
-            panel.line(0, title)
-            lines = _split(sanitize_terminal_text(text), max(1, bounds.width))
-            span = max(1, bounds.height - (4 if references else 3))
-            first = min(first, max(0, len(lines) - span))
-            for row, line in enumerate(lines[first:first + span], 1):
-                panel.line(row, line)
-            end = first + span
+            top = panel.heading(title)
+            footer_h, submit_y, back_y = _footer(bounds)
+            col = int(not bounds.compact)
+            if not bounds.compact and bounds.height >= 24:
+                top += 2
+            lines = split_cells(sanitize_terminal_text(text), max(1, bounds.width - col))
+            refs_height = 2 if not bounds.compact and bounds.width < 29 else 1
+            end = submit_y
             if references:
-                panel.button(bounds.height - 3, "References", "refs", "F6")
-            if end < len(lines):
-                panel.button(bounds.height - 2, "Next", "next", "PgDn")
-            elif confirm is not None:
-                panel.button(bounds.height - 2, confirm, "confirm", "F9")
-            elif first > 0:
-                panel.button(bounds.height - 2, "Previous", "prev", "PgUp")
-            panel.button(bounds.height - 1, "Back" if confirm is None else "Cancel", "back", "Esc")
+                end -= refs_height
+                panel.button(end, "Choose references", "refs", "F6",
+                             height=refs_height, label_row=0, key_row=refs_height - 1)
+            paged = len(lines) > end - top
+            span = max(1, end - top - int(paged))
+            first = min(first, max(0, len(lines) - span))
+            for i, line in enumerate(lines[first:first + span]):
+                panel.line(top + i, line, col=col)
+            more = first + span < len(lines)
+            if paged:
+                _page_buttons(panel, end - 1, first > 0, more)
+            if confirm:
+                panel.button(submit_y, confirm, "confirm", "F9", height=footer_h, primary=True, enabled=not more)
+            panel.button(back_y, "Cancel" if confirm else "Back", "back", "Esc", height=footer_h)
             event, target = self._event(panel)
+            if event == "key\tenter":
+                target = focus
             if event in _CANCEL or target == "back":
                 return False
             if event in _NAVIGATE:
-                stops = tuple(identity for _, _, _, identity in panel.controls)
-                if stops:
-                    focus = stops[(stops.index(focus) + _NAVIGATE[event]) % len(stops)] if focus in stops else stops[0]
-            if event == "key\tenter":
-                target = focus
+                focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
             if references and (target == "refs" or event == "key\tf6"):
                 self._references()
-                continue
-            if confirm is not None and end >= len(lines) and target == "confirm":
+            elif confirm and not more and target == "confirm":
                 return True
-            if target == "back":
-                return False
-            if end < len(lines) and (target == "next" or event == "key\tpage_down"):
+            elif more and (target == "next" or event == "key\tpage_down"):
                 first += span
             elif first and (target == "prev" or event == "key\tpage_up"):
                 first = max(0, first - span)
+
+
+def _footer(bounds: AdviceBounds) -> tuple[int, int, int]:
+    height = 3 if not bounds.compact and bounds.height >= 24 else 1
+    back = bounds.height - height
+    submit = back - height - int(bounds.compact and bounds.height >= 8)
+    return height, submit, back
+
+
+def _move(stops: tuple[str, ...], current: str, delta: int) -> str:
+    if not stops:
+        return current
+    if current not in stops:
+        return stops[0]
+    return stops[(stops.index(current) + delta) % len(stops)]
+
+
+def _focus_order(panel: AdvicePanel) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(name for _, _, _, name in panel.controls))
+
+
+def _page_buttons(panel: AdvicePanel, row: int, prev: bool, next_page: bool) -> None:
+    left = int(not panel.bounds.compact)
+    width = panel.bounds.width - left
+    if prev and next_page:
+        first = (width - 1) // 2
+        panel.button(row, "Prev" if width >= 29 else "↑", "prev", "PgUp", column=left, width=first)
+        panel.button(row, "Next" if width >= 29 else "↓", "next", "PgDn", column=left + first + 1)
+    elif prev:
+        panel.button(row, "Previous", "prev", "PgUp")
+    elif next_page:
+        panel.button(row, "Next", "next", "PgDn")
 
 
 def _edit(value: TextInput, event: str) -> None:

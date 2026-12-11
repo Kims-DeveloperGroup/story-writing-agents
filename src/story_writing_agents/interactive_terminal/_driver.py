@@ -112,6 +112,8 @@ _CLEAR_TO_END = "\x1b[J"
 _CURSOR_UP = "\x1b[A"
 _MOUSE_ENABLE = "\x1b[?1000h\x1b[?1006h"
 _MOUSE_DISABLE = "\x1b[?1006l\x1b[?1000l"
+_MOUSE_MOTION_ENABLE = "\x1b[?1003h"
+_MOUSE_MOTION_DISABLE = "\x1b[?1003l"
 _CURSOR_RIGHT = "\x1b[C"
 _SGR_RESET = "\x1b[0m"
 _DEFAULT_TERMINAL_WIDTH = 80
@@ -277,6 +279,7 @@ class _RawExternalViewerHost:
         "_editor_keys",
         "_last_physical_size",
         "_pointer_events",
+        "_pointer_motion",
     )
 
     def __init__(
@@ -287,10 +290,12 @@ class _RawExternalViewerHost:
         *,
         editor_keys: bool = False,
         pointer_events: bool = False,
+        pointer_motion: bool = False,
     ) -> None:
         self._driver = driver
         self._editor_keys = editor_keys
         self._pointer_events = pointer_events
+        self._pointer_motion = pointer_motion
         self._capabilities = capabilities
         self._configuration = configuration
         self._closed = False
@@ -353,6 +358,7 @@ class _RawExternalViewerHost:
             self._configuration,
             editor_keys=self._editor_keys,
             pointer_events=self._pointer_events,
+            pointer_motion=self._pointer_motion,
         )
 
     def close_view(self) -> None:
@@ -369,15 +375,37 @@ class _RawExternalViewerHost:
 class _RawEditorViewerHost(_RawExternalViewerHost):
     """Paint cursor-aware editor frames within the borrowed alternate screen."""
 
-    __slots__ = ("_caret_reset", "_editor_paint")
+    __slots__ = ("_caret_reset", "_editor_paint", "_pointer_shape")
 
     def __init__(
         self, driver: RawTerminalDriver, capabilities: TerminalCapabilities,
-        configuration: _TerminalConfiguration, *, pointer_events: bool = False,
+        configuration: _TerminalConfiguration, *, pointer_events: bool = False, pointer_motion: bool = False,
     ) -> None:
-        super().__init__(driver, capabilities, configuration, editor_keys=True, pointer_events=pointer_events)
+        super().__init__(
+            driver, capabilities, configuration, editor_keys=True,
+            pointer_events=pointer_events, pointer_motion=pointer_motion,
+        )
         self._caret_reset = ""
         self._editor_paint: _PaintSnapshot | None = None
+        self._pointer_shape: str | None = None
+        if (
+            pointer_motion and os.environ.get("TERM_PROGRAM") == "iTerm.app"
+            and not os.environ.get("TMUX") and not os.environ.get("STY")
+        ):
+            self._pointer_shape = ""
+
+    def set_pointer_shape(self, name: str) -> None:
+        """Set the mouse pointer over editor cells on hosts that support OSC 22."""
+        if self._closed:
+            raise RuntimeError("external viewer host is closed")
+        if name not in ("", "hand2", "xterm"):
+            raise ValueError("unsupported editor pointer shape")
+        if self._pointer_shape is None or self._pointer_shape == name:
+            return
+        # A partially written request still needs a reset on borrow exit.
+        self._pointer_shape = name or self._pointer_shape
+        self._driver._write_live_text(f"\x1b]22;{name}\x1b\\")
+        self._pointer_shape = name
 
     def set_editor_caret(self, color: str) -> None:
         """Request the editor cursor's vertical-bar style and optional theme color."""
@@ -397,8 +425,12 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
 
     def close_view(self) -> None:
         try:
-            if self._caret_reset:
-                reset, self._caret_reset = self._caret_reset, ""
+            reset = self._caret_reset
+            if self._pointer_shape:
+                reset += "\x1b]22;\x1b\\"
+                self._pointer_shape = ""
+            if reset:
+                self._caret_reset = ""
                 self._driver._write_live_text(reset)
         finally:
             super().close_view()
@@ -4225,6 +4257,7 @@ class RawTerminalDriver:
         transient_only: bool = False,
         editor_keys: bool = False,
         pointer_events: bool = False,
+        pointer_motion: bool = False,
     ) -> None:
         """Run one injected viewer while retaining sole terminal ownership."""
 
@@ -4234,6 +4267,10 @@ class RawTerminalDriver:
             raise TypeError("editor_keys must be a bool")
         if type(pointer_events) is not bool:
             raise TypeError("pointer_events must be a bool")
+        if type(pointer_motion) is not bool:
+            raise TypeError("pointer_motion must be a bool")
+        if pointer_motion and not (editor_keys and pointer_events):
+            raise ValueError("pointer motion requires an editor with pointer events")
         if not callable(operation):
             raise TypeError("operation must be callable")
         if self._progress_active:
@@ -4261,6 +4298,7 @@ class RawTerminalDriver:
                 capabilities,
                 editor_keys=editor_keys,
                 pointer_events=pointer_events,
+                pointer_motion=pointer_motion,
             )
 
     def _run_external_view_operation(
@@ -4293,6 +4331,7 @@ class RawTerminalDriver:
         *,
         editor_keys: bool = False,
         pointer_events: bool = False,
+        pointer_motion: bool = False,
     ) -> None:
         """Own raw mode, the alternate screen, and optional pointer reporting."""
 
@@ -4320,10 +4359,12 @@ class RawTerminalDriver:
                     try:
                         self._write_live_text(
                             _EXTERNAL_VIEW_SCREEN_ENTER + (_MOUSE_ENABLE if pointer_events else "")
+                            + (_MOUSE_MOTION_ENABLE if pointer_motion else "")
                         )
                         if editor_keys:
                             host = _RawEditorViewerHost(
                                 self, capabilities, configuration, pointer_events=pointer_events,
+                                pointer_motion=pointer_motion,
                             )
                         else:
                             host = _RawExternalViewerHost(
@@ -4336,7 +4377,8 @@ class RawTerminalDriver:
                     if screen_cleanup_required:
                         try:
                             self._write_live_text(
-                                (_MOUSE_DISABLE if pointer_events else "") + _VIEWER_SCREEN_EXIT
+                                (_MOUSE_MOTION_DISABLE if pointer_motion else "")
+                                + (_MOUSE_DISABLE if pointer_events else "") + _VIEWER_SCREEN_EXIT
                             )
                         except BaseException as failure:
                             screen_failure = failure
@@ -4358,6 +4400,7 @@ class RawTerminalDriver:
         *,
         editor_keys: bool = False,
         pointer_events: bool = False,
+        pointer_motion: bool = False,
     ) -> str | None:
         """Deliver physical input or a resumable idle interval to the viewer."""
         deadline = time.monotonic() + _EXTERNAL_VIEW_IDLE_SECONDS
@@ -4392,7 +4435,7 @@ class RawTerminalDriver:
             return "key\teof"
         if character == "\x1b":
             return self._read_external_view_escape(
-                configuration, editor_keys=editor_keys, pointer_events=pointer_events,
+                configuration, editor_keys=editor_keys, pointer_events=pointer_events, pointer_motion=pointer_motion,
             )
         if pointer_events and character == "\t":
             return "key\ttab"
@@ -4423,6 +4466,7 @@ class RawTerminalDriver:
         *,
         editor_keys: bool = False,
         pointer_events: bool = False,
+        pointer_motion: bool = False,
     ) -> str:
         """Decode bounded physical CSI/SS3 input with a total lookahead deadline."""
 
@@ -4486,7 +4530,7 @@ class RawTerminalDriver:
         if received + 1 > _MAX_ESCAPE_SEQUENCE_LENGTH:
             return "key\tunknown_escape"
         if pointer_events:
-            pointer = decode_pointer(sequence)
+            pointer = decode_pointer(sequence, motion=pointer_motion)
             if pointer is not None:
                 phase = "M" if pointer.pressed else "m"
                 return f"pointer\t{pointer.button}\t{pointer.column}\t{pointer.row}\t{phase}"
