@@ -353,7 +353,8 @@ class _EditorChrome:
         paper_x = layout.left
         end = columns - layout.right if layout.right else width
         center = paper_x + (2 if layout.wide else 1)
-        canvas.fill(paper_x, 1, end - paper_x, max(0, height - 2), "surface")
+        inset = 2 if layout.wide else 1
+        canvas.fill(paper_x, inset, end - paper_x, max(0, height - 2 * inset), "surface")
         if layout.left:
             canvas.fill(0, 2, layout.left, max(0, height - 4), "side")
         if layout.right:
@@ -420,7 +421,7 @@ class _EditorChrome:
             row = 2 if compact else 1
             path_width = min(width - 1, _cells(label) + len(" <Shift+Tab>"))
             canvas.button(1, row, path_width, 1, label, "Shift+Tab", EditorAction.BROWSE.value,
-                          pad=0, state=self._mark(EditorAction.BROWSE.value), surface="surface",
+                          pad=0, state=self._mark(EditorAction.BROWSE.value), surface="paper" if layout.wide else "surface",
                           ink="muted", key_ink="ink", bold=True)
         elif compact:
             # The compact overlay always leaves a real source line in view, including a pending draft.

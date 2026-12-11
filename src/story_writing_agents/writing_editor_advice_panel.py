@@ -319,5 +319,6 @@ def ready_advice(
     if provider_status:
         status = clip_cells(sanitize_terminal_text(provider_status), max(1, w - 12))
         role = "status" if provider_status.casefold() == "signed in" else "muted"
-        panel.line(h - 1, status, col=max(12, w - cell_width(status) - 1), role=role)
+        col = max(12, w - cell_width(status) - 1)
+        panel.line(h - 1, status + " " if role == "status" else status, col=col, role=role)
     return panel

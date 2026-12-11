@@ -2471,16 +2471,16 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             self.assertEqual(frame[13][83:99], "  Review saved  ")
             self.assertIn("123ABC", "\n".join(frame))
             self.assertIn(";48;5;" + ("234m" if color == "#5FD7FF" else "254m"), opened)
-            ink, muted, accent, surface, highlight = (
-                (255, 250, 81, 235, 24) if color == "#5FD7FF" else (17, 60, 26, 255, 189)
+            ink, muted, accent, paper, surface, highlight = (
+                (255, 250, 81, 233, 235, 24) if color == "#5FD7FF" else (17, 60, 26, 231, 255, 189)
             )
             heading = f"\x1b[1;38;5;{ink};48;5;{surface}m"
             edge = f"\x1b[1;38;5;{muted};48;5;{surface}m"
             active = f"\x1b[1;38;5;{accent};48;5;{highlight}m"
             for label in ("File <Ctrl+X>", "Documents <Ctrl+G>", "Tools <Ctrl+R>"):
                 self.assertIn(heading + " " + label + " ", opened)
-            self.assertIn(edge + "Documents · " + selected, opened)
-            self.assertIn(heading + "<Shift+Tab>", opened)
+            self.assertIn(f"\x1b[1;38;5;{muted};48;5;{paper}mDocuments · " + selected, opened)
+            self.assertIn(f"\x1b[1;38;5;{ink};48;5;{paper}m<Shift+Tab>", opened)
             normal = f"\x1b[22;38;5;{ink};48;5;{surface}m"
             self.assertRegex(opened, re.escape(normal) + r" *\[Save\] <Ctrl\+S>")
             # Both ends of the Documents heading open the same dropdown as Ctrl+G.
