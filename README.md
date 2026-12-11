@@ -15,7 +15,7 @@ story init ./my-story
 
 Initialization opens the terminal lobby. Choose **+ New session**, and enter a session name. New and reopened sessions put the cursor in **Global outline**. To return later, run `story` from the workspace. On macOS it opens the WebKit window. Use `story --terminal` or `story chat` to work in the terminal.
 
-Select a core document or manuscript from **Documents**, or use **New** to create a draft. Use **File menu** to manage a saved manuscript and **Review saved changes** to select files, inspect the diff, and confirm a local commit. Each button shows its keyboard shortcut. In the terminal, Tab or the arrow keys move focus and Enter activates the focused control.
+The editor's top menu bar contains **File**, **Documents**, and **Tools**. Open **Documents** to switch drafts, or choose **File** to create or manage a manuscript. **File → Review saved changes** lets you select files, inspect the diff, and confirm a local commit. Click a menu or use its shortcut. Use the arrow keys to navigate, Enter to choose an item, and Esc to return to writing.
 
 Local editing, Save, and Commit work without signing into a provider. In **Settings**, open the Codex sign-in status before requesting advice.
 

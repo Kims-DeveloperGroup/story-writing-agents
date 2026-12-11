@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 505)
-        self.assertEqual(len(edges), 3196)
+        self.assertEqual(len(modules), 506)
+        self.assertEqual(len(edges), 3199)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -3789,7 +3789,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                    "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
                 *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono", "literata")
                   for suffix in (".ttf", "-OFL.txt")),
-            "story_writing_agents/writing_editor_advice_view.py",
+            *(f"story_writing_agents/writing_editor_{module}.py" for module in ("advice_view", "dropdown")),
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",
             "story_writing_agents/provider_schema_patterns.py",

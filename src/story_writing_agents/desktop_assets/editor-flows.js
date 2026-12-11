@@ -109,11 +109,11 @@ function createEditorFlows({
     setCommitOpen(false);
   }
 
-  function documentLabel(path, withPart) {
+  function documentLabel(path) {
     const parts = path.split("/").slice(1).map(part => part.replace(/\.md$/i, "").split(/[-_]/).map(word =>
       word ? word[0].toUpperCase() + word.slice(1) : ""
     ).join(" "));
-    return withPart ? parts.join(" / ") : "Manuscript · " + parts.at(-1);
+    return parts.join(" / ");
   }
 
   function documentRows(items) {
@@ -127,20 +127,18 @@ function createEditorFlows({
     return list;
   }
 
-  function documents(selector = false) {
+  function documents() {
     const state = getState();
     const core = coreDocuments.map(([label, path]) => [label, path, path]);
-    const manuscript = state.manuscripts.map(path => [documentLabel(path, !selector), "manuscript", path]);
+    const manuscript = state.manuscripts.map(path => [documentLabel(path), "manuscript", path]);
     show({
-      title: selector ? "Document selector" : "Open a document",
-      view: selector ? "document-selector" : "documents",
-      description: selector ? "Choose a core document or manuscript." : state.session + " · Select what you want to work on.",
-      fields: selector ? [documentRows([...core, ...manuscript])] : [
+      title: "Open a document", view: "documents",
+      description: state.session + " · Select what you want to work on.",
+      fields: [
         node("p", "Core documents", "eyebrow advice-field-label"), documentRows(core),
         node("p", "Manuscript", "eyebrow advice-field-label"), documentRows(manuscript)
       ],
-      controls: selector ? [["Cancel", close], ["Switch session", sessions]] :
-        [["Back to lobby", pauseSession], ["New manuscript", newDocument, "primary"]]
+      controls: [["Back to lobby", pauseSession], ["New manuscript", newDocument, "primary"]]
     });
   }
 
@@ -424,7 +422,7 @@ function createEditorFlows({
     function showOptions() {
       const options = node("div", undefined, "document-dialog-rows");
       for (const item of parts) {
-        const choice = button(documentLabel(item, true), () => { draft.part = item; showForm(); }, "quiet rail-row");
+        const choice = button(documentLabel(item), () => { draft.part = item; showForm(); }, "quiet rail-row");
         choice.setAttribute("aria-current", item === draft.part ? "page" : "false");
         options.append(choice);
       }
@@ -439,18 +437,18 @@ function createEditorFlows({
     showForm();
   }
 
-  function file() {
+  function fileOptions() {
     const document = getDocument();
     const manuscript = document?.mode === "manuscript";
-    const options = [["New manuscript", newDocument]];
+    const options = [
+      ["New manuscript…", newDocument],
+      ["Save", () => save(), "Control+S F9", element("editor-save").disabled]
+    ];
     if (manuscript && document.sha256 && !isDirty()) {
-      options.push(["Rename manuscript", () => rename(document)], ["Delete manuscript", () => remove(document)]);
+      options.push(null, ["Rename manuscript…", () => rename(document)], ["Delete manuscript…", () => remove(document)]);
     }
-    options.push(["Review saved changes", commits], ["Pause session", pauseSession], ["Close editor", closeEditor, "Control+Q"]);
-    show({
-      title: "Manuscript actions", view: "file", description: document?.path, fields: [choices(options, "quiet rail-row")],
-      controls: [["Cancel", close]]
-    });
+    options.push(null, ["Review saved changes…", commits], null, ["Pause session", pauseSession], ["Close editor…", closeEditor, "Control+Q"]);
+    return options;
   }
 
   function rename(document) {
@@ -586,10 +584,6 @@ function createEditorFlows({
       controls: [["Close", () => returnToDraft(selection)]],
       cancel: () => returnToDraft(selection)
     });
-  }
-
-  function menu(title, view, options) {
-    show({ title, view, fields: [choices(options, "quiet rail-row")], controls: [["Cancel", close]] });
   }
 
   function setCommitOpen(visible) {
@@ -957,7 +951,7 @@ function createEditorFlows({
   }
 
   return {
-    reset, close, closeWindow, documents, documentSelector: () => documents(true), sessions, preview, leave, perform, newDocument, file, edit,
-    revisionConflict, confirmRevisionReload, menu, commits, commitStatus, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
+    reset, close, closeWindow, documents, sessions, preview, leave, perform, fileOptions, edit,
+    revisionConflict, confirmRevisionReload, commits, commitStatus, help, pause: pauseSession, closeEditor, committing: () => commitView, showingDecision: () => dialog.open && Boolean(cancelAction)
   };
 }
