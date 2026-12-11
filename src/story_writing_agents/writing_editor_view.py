@@ -500,17 +500,23 @@ class _EditorChrome:
         bounds = panel.bounds
         styles = {
             "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"),
-            "accent": ("accent", "side"), "paper": ("ink", "paper"), "key": ("accent", "paper"),
+            "accent": ("accent", "side"), "accent-strong": ("accent", "side"),
+            "paper": ("ink", "paper"), "key": ("accent", "paper"),
             "strong-paper": ("ink", "paper"), "secondary": ("ink", "surface"), "secondary-key": ("accent", "surface"),
-            "primary": ("white", "accent"), "pressed": ("white", "accent"), "focus": ("accent", "accentSoft"),
-            "disabled": ("subtle", "surface"), "status": ("success", "successSoft"),
+            "primary": ("white", "accent"), "primary-key": ("white", "accent"), "primary-bold-key": ("white", "accent"),
+            "selected": ("accent", "accentSoft"), "selected-key": ("accent", "accentSoft"),
+            "selected-ink": ("ink", "accentSoft"), "hover-strong": ("ink", "accentSoft"),
+            "pressed": ("white", "accent"), "focus": ("accent", "accentSoft"),
+            "disabled": ("subtle", "surface"), "disabled-strong": ("subtle", "surface"), "status": ("success", "successSoft"),
             "heading": ("ink", "side"), "caption": ("muted", "side"), "warning": ("warning", "side"),
         }
+        bold_roles = {"primary", "primary-bold-key", "pressed", "focus", "status", "heading", "caption",
+                      "strong-paper", "disabled-strong", "hover-strong", "accent-strong"}
         for row in range(bounds.height):
-            for col, text, role in panel.segments(row):
+            for col, text, role in panel.segments(row, color=canvas.color):
                 ink, bg = styles.get(role, styles["ink"])
                 canvas.put(bounds.top + row, bounds.left + col, text, ink=ink, surface=bg,
-                           bold=role in {"primary", "pressed", "focus", "status", "heading", "caption", "strong-paper"})
+                           bold=role in bold_roles)
         for row, col, width, name in panel.controls:
             canvas.hit(bounds.top + row, bounds.left + col, width, name)
 

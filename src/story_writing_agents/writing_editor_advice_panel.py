@@ -100,12 +100,24 @@ class _Button:
     identity: str
 
 
+def _pointer_face(base: str, mark: str) -> str:
+    """Keep a button label and its shortcut distinct across the full pointer target."""
+    key = base in {"key", "secondary-key", "selected-key", "primary-key", "primary-bold-key"}
+    bold = base in {"strong-paper", "primary", "primary-bold-key"}
+    if mark == "!":
+        return "primary-key" if key and not bold else "pressed"
+    if key:
+        return "focus" if bold else "selected-key"
+    return "hover-strong" if bold else "selected-ink"
+
+
 class AdvicePanel:
     """Painted cells and their hit targets use the same bounds, including blank padding."""
 
-    def __init__(self, bounds: AdviceBounds, focus: str | None = None) -> None:
+    def __init__(self, bounds: AdviceBounds, focus: str | None = None, *, implicit_focus: bool = False) -> None:
         self.bounds = bounds
         self.focus = focus
+        self._implicit_focus = implicit_focus
         self.hover: str | None = None
         self.pressed: str | None = None
         self.cursor: tuple[int, int] | None = None
@@ -143,7 +155,7 @@ class AdvicePanel:
         column: int | None = None, width: int | None = None, height: int = 1,
         checked: bool | None = None, enabled: bool = True, primary: bool = False,
         selected: bool = False, label_row: int | None = None, key_row: int | None = None,
-        disclosure: bool = False, brackets: bool | None = None,
+        disclosure: bool = False, brackets: bool | None = None, primary_key_bold: bool = True,
     ) -> None:
         column = int(not self.bounds.compact) if column is None else column
         available = self.bounds.width - column
@@ -173,31 +185,41 @@ class AdvicePanel:
         elif primary:
             style = "primary"
         elif selected:
-            style = "focus"
+            style = "focus" if self.bounds.compact else "selected-ink" if checked is not None else "selected"
         for y in range(row, row + height):
             self._plane[y][column:column + width] = [(" ", style)] * width
         if bracket:
             self.line(row + label_row, "[", col=column, role=style)
             self.line(row + label_row, "]", col=column + width - 1, role=style)
-        label_role = "strong-paper" if identity == "ask" and not self.bounds.compact and style == "paper" else style
+        label_role = style
+        if identity == "ask" and not self.bounds.compact and style == "paper":
+            label_role = "strong-paper"
+        elif style == "disabled" and primary and not primary_key_bold:
+            label_role = "disabled-strong"
         self.line(row + label_row, name, col=column + pad, role=label_role, width=name_width)
         if selected and self.bounds.compact and checked is None and keycap:
             marker = key_x - 2
             if marker >= pad + cell_width(name) and marker > pad:
                 self.line(row + label_row, "*", col=column + marker, role=style)
         if keycap:
+            key_roles = {
+                "paper": "key", "secondary": "secondary-key", "selected": "selected-key", "selected-ink": "selected-key",
+                "primary": "primary-bold-key" if primary_key_bold else "primary-key",
+            }
             self.line(row + key_row, keycap, col=column + key_x,
-                      role={"paper": "key", "secondary": "secondary-key"}.get(style, style))
+                      role=key_roles.get(style, style))
         if disclosure:
-            self.line(row + key_row, "▾", col=column + width - 3, role=style)
+            self.line(row + key_row, "▾", col=column + width - 3,
+                      role="strong-paper" if style == "paper" else style)
         if enabled:
             self.keys.bind(identity, key)
             self._buttons.append(_Button(row, column, width, height, label_row, identity))
             self.controls.extend((y, column, width, identity) for y in range(row, row + height))
 
-    def segments(self, row: int) -> tuple[tuple[int, str, str], ...]:
+    def segments(self, row: int, *, color: bool = False) -> tuple[tuple[int, str, str], ...]:
         cells = self._plane[row].copy()
         margin = []
+        show_focus = not self._implicit_focus or self.bounds.compact or not color
         for button in self._buttons:
             if not button.row <= row < button.row + button.height:
                 continue
@@ -205,12 +227,14 @@ class AdvicePanel:
                 role, mark = "pressed", "!"
             elif button.identity == self.hover:
                 role, mark = "focus", "+"
-            elif button.identity == self.focus:
+            elif button.identity == self.focus and show_focus:
                 role, mark = "focus", ">"
             else:
                 continue
             for index in range(button.col, button.col + button.width):
-                cells[index] = cells[index][0], role
+                char, base = cells[index]
+                face = _pointer_face(base, mark) if not self.bounds.compact and mark != ">" else role
+                cells[index] = char, face
             if row == button.row + button.label_row:
                 x = button.col
                 if self.bounds.compact and cells[x][0] == "[":
@@ -291,7 +315,8 @@ def ready_advice(
     button_height = 4 if tall else 2
     priority = {"height": button_height, "label_row": 1 if tall else 0, "key_row": 2 if tall else 1}
     panel.button(top, "Ask", "ask", "F4", width=7, **priority)
-    panel.button(top, "Review saved", "review", "F5", column=9, enabled=can_review, primary=True, **priority)
+    panel.button(top, "Review saved", "review", "F5", column=9, enabled=can_review, primary=True,
+                 primary_key_bold=False, **priority)
     if not can_review:
         panel.line(top + button_height, "Save first to review", col=1, role="warning")
     ref = 14 if tall else 9
@@ -305,7 +330,7 @@ def ready_advice(
         if first + 1 < h - 3:
             short_names = {"Plot Architect": "Plot", "Character Custodian": "Character", "Execution Specialist": "Execution"}
             author = short_names.get(latest_specialist, latest_specialist)
-            panel.line(first, "Latest · " + author if author else "Latest", col=1, role="accent")
+            panel.line(first, "Latest · " + author if author else "Latest", col=1, role="accent-strong")
             first += 1
         for offset, line in enumerate(split_cells(latest, w - 1, wrap_words=True)[:max(0, h - 3 - first)]):
             panel.line(first + offset, line, col=1)
@@ -315,7 +340,7 @@ def ready_advice(
             panel.line(ref + 7, "editor yet.", col=1, role="muted")
     panel.line(h - 3, "─" * (w - 1), col=1, role="rule")
     panel.line(h - 2, "PROVIDER", col=1, role="caption")
-    panel.line(h - 1, provider, col=1, width=11)
+    panel.line(h - 1, provider, col=1, width=11, role="heading")
     if provider_status:
         status = clip_cells(sanitize_terminal_text(provider_status), max(1, w - 12))
         role = "status" if provider_status.casefold() == "signed in" else "muted"

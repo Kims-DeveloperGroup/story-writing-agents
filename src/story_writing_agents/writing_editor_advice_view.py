@@ -148,11 +148,12 @@ class InlineAdvice:
         names = dict(choices)
         allowed = tuple(identity for identity in names if identity not in disabled)
         focus = initial if initial in allowed else next(iter(allowed), "use" if marked is not None else "back")
+        implicit_focus = True
         first = note_first = 0
         previous_bounds = None
         while True:
             bounds = self._host.advice_bounds()
-            panel = AdvicePanel(bounds, focus)
+            panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             h, w = bounds.height, bounds.width
             compact, tall = bounds.compact, not bounds.compact and h >= 24
             start = panel.heading("More" if title == "More Advice" else title)
@@ -195,8 +196,9 @@ class InlineAdvice:
             first = min(first, max(0, len(choices) - count))
             for i, (identity, label) in enumerate(choices[first:first + count]):
                 checked = identity in marked if marked is not None else None
+                selected = identity == initial or (not compact and marked is not None and (checked or focus == identity))
                 panel.button(top + i * stride, label, identity, keys.get(identity), enabled=identity not in disabled,
-                             selected=identity == initial, checked=checked, height=button_h,
+                             selected=selected, checked=checked, height=button_h,
                              key_row=2 if button_h == 4 else 1 if button_h == 2 else None)
             if marked is not None:
                 preferred_y = 16 if tall else 4 if compact else submit_y - 1
@@ -222,15 +224,18 @@ class InlineAdvice:
                 else:
                     first = min(first + count, len(choices) - count)
                     focus = next((s for s, _ in choices[first:first + count] if s in allowed), "back")
+                    implicit_focus = False
                 continue
             if can_prev and (event == "key\tpage_up" or target == "prev"):
                 if first:
                     first = max(0, first - count)
                     focus = next((s for s, _ in choices[first:first + count] if s in allowed), "back")
+                    implicit_focus = False
                 else:
                     note_first = max(0, note_first - note_count)
                 continue
             if event in _NAVIGATE:
+                implicit_focus = False
                 extras = tuple(identity for identity in _focus_order(panel) if identity not in names)
                 stops = (*allowed, *extras)
                 focus = _move(stops, focus, _NAVIGATE[event])
@@ -291,7 +296,7 @@ class InlineAdvice:
             field_y = 2 if compact else details + (3 if tall else 2)
             field_h = 3 if tall else 1
             panel.line(field_y - 1, (field or "Input") if compact else (field or "Input").upper(),
-                       col=int(not compact), role="muted")
+                       col=int(not compact), role="muted" if compact else "caption")
             left, inset = (0, 0) if compact else (1, 1)
             width = max(1, bounds.width - left - inset * 2)
             for i in range(field_h):
@@ -344,10 +349,11 @@ class InlineAdvice:
         ranged = False
         value = TextInput(multiline=False)
         focus = "whole"
+        implicit_focus = True
         while True:
             bounds = self._host.advice_bounds()
             compact, tall = bounds.compact, not bounds.compact and bounds.height >= 24
-            panel = AdvicePanel(bounds, focus)
+            panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             top = panel.heading("Review saved")
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not compact)
@@ -365,7 +371,7 @@ class InlineAdvice:
             elif tall:
                 whole_y, range_y, refs_y = (8, 10, 16) if ranged else (10, 13, 16)
                 if not ranged:
-                    panel.line(9, "REVIEW SCOPE", col=col, role="muted")
+                    panel.line(9, "REVIEW SCOPE", col=col, role="caption")
             else:
                 whole_y, range_y, refs_y = top + 1, top + 3, submit_y - 2
             slot = 1 if compact else 2
@@ -432,21 +438,23 @@ class InlineAdvice:
                 focus = "field"
             elif event in ("key\ttab", "key\tshift_tab"):
                 focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
+                implicit_focus = False
             elif focus == "field" and event is not None:
                 _edit(value, event)
 
     def _confirm_saved(self, source: str, revision: str, scope: str) -> bool:
         focus = "back"
+        implicit_focus = True
         while True:
             bounds = self._host.advice_bounds()
-            panel = AdvicePanel(bounds, focus)
+            panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             top = panel.heading("Review saved")
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not bounds.compact)
             start = top if bounds.compact else top + 1
             step = 1 if bounds.compact else 2
-            panel.line(start, "Saved revision", col=col, role="accent")
-            panel.line(start + step, scope, col=col)
+            panel.line(start, "Saved revision", col=col, role="accent" if bounds.compact else "heading")
+            panel.line(start + step, scope, col=col, role="ink" if bounds.compact else "muted")
             panel.line(start + step * 2, source, col=col)
             panel.line(start + step * 2 + 1, revision[:12], col=col, role="muted")
             panel.button(submit_y, "Review saved", "confirm", "F9", height=footer_h, primary=True)
@@ -460,6 +468,7 @@ class InlineAdvice:
                 return True
             if event in _NAVIGATE:
                 focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
+                implicit_focus = False
 
     def review_comparison(self, path: str, prior: str | None, current: str, confirm: str) -> bool:
         title = "Review saved comparison" if prior is not None else "Review saved revision"

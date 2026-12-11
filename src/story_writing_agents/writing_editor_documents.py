@@ -5,8 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from unicodedata import name as unicode_name
 
-from .writing_editor_canvas import EditorCanvas, clean, clip
+from terminal_text_input import input_text_units
+
+from .writing_editor_canvas import EditorCanvas, cells, clean, clip
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +28,19 @@ class RailDocument:
 def _label(name: str) -> str:
     words = clean(name).replace("-", " ").replace("_", " ").split()
     return " ".join(word[:1].upper() + word[1:] for word in words)
+
+
+def _paint_row_label(plane: EditorCanvas, y: int, text: str, width: int, ink: str, bold: bool) -> None:
+    if not bold or text.isascii():
+        plane.put(y, 1, text, width, ink=ink, bold=bold)
+        return
+    # The document title's Hangul fallback is Regular even when its state marker is Bold.
+    text = clip(text, width)
+    x = 1
+    for unit in input_text_units(text):
+        glyph = text[unit.start:unit.end]
+        plane.put(y, x, glyph, ink=ink, bold=not unicode_name(glyph[0], "").startswith("HANGUL "))
+        x += cells(glyph)
 
 
 class DocumentRail:
@@ -122,16 +138,21 @@ class DocumentRail:
         selected = doc.path == active
         state = ("!" if doc.target == pressed else "+" if doc.target == hover else
                  ">" if navigating and self.documents[self.focus] is doc else " ")
-        bg = "accent" if state == "!" else "accentSoft" if selected or state.strip() else "side"
-        fg = "white" if state == "!" else "accent" if selected or state.strip() else "ink"
+        if state == "!":
+            bg, fg, bold = "accent", "white", True
+        elif selected:
+            bg, fg, bold = "accentSoft", "accent", True
+        elif state == ">":
+            bg, fg, bold = "paper", "accent", True
+        else:
+            bg, fg, bold = ("paper" if state == "+" else "side"), "ink", False
         plane.fill(1, y, width, 1, bg)
         plane.hit(y, 1, width, doc.target)
         self.visible_keys[doc.key] = doc.target
         cap = f"<{doc.key}>"
         suffix = " ~" if doc.path in dirty else ""
         label = clip(doc.label, width - 4 - len(cap) - len(suffix)) + suffix
-        plane.put(y, 1, ("*" if selected else " ") + state + " " + label, width, ink=fg,
-                  bold=selected or state != " ")
+        _paint_row_label(plane, y, ("*" if selected else " ") + state + " " + label, width, fg, bold)
         plane.put(y, width + 1 - len(cap), cap, ink="white" if state == "!" else "accent" if navigating else "subtle")
 
     def paint(
