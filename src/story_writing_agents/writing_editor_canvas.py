@@ -166,7 +166,8 @@ class EditorCanvas:
             self.put(row, x, "[")
             self.put(row, x + w - 1, "]")
         if state:
-            self.put(row, x, state, ink="white" if state == "!" else "accent", bold=True)
+            self.put(row, x - 1 if bounds else x, state, ink="white" if state == "!" else "accent",
+                     surface=bg, bold=True)
 
     def render(self) -> str:
         if not self.color:
