@@ -369,10 +369,10 @@ class _EditorChrome:
         canvas.put(0, status_col + 1, saved, ink="warning" if state.dirty else "success", bold=True)
 
         def control(x: int, y: int, w: int, h: int, action: EditorAction, label: str, *, pad: int = 2,
-                    bounds: bool = False, surface: str = "paper") -> None:
+                    bounds: bool = False, surface: str = "paper", key_ink: str = "accent") -> None:
             key = _EDITOR_SHORTCUTS[action]
             canvas.button(x, y, w, h, label, key, action.value, state=self._mark(action.value),
-                          pad=pad, bounds=bounds, surface=surface)
+                          pad=pad, bounds=bounds, surface=surface, key_ink=key_ink)
             bindings.bind(action.value, key)
 
         # Focused compact panels use their first two rows for the document and its excerpt.
@@ -389,16 +389,15 @@ class _EditorChrome:
                 face = (mark or heading.face[0]) + heading.face[1:]
                 selected = bool(mark) or heading.name == active
                 surface = "accentSoft" if selected else "surface"
-                canvas.put(bar_row, heading.column, face, surface=surface, bold=selected)
-                key_at = face.find("<")
-                if key_at >= 0:
-                    canvas.put(bar_row, heading.column + key_at, face[key_at:], ink="accent", surface=surface)
+                canvas.put(bar_row, heading.column, face, ink="accent" if selected else "ink",
+                           surface=surface, bold=True)
                 canvas.hit(bar_row, heading.column, len(face), identity)
                 bindings.bind(identity, heading.key)
             if layout.wide or height >= 8:
                 save_width = _cells(ActionShortcuts.caption("Save", _EDITOR_SHORTCUTS[EditorAction.SAVE]))
                 save_x, save_y = (width - save_width, bar_row) if layout.wide else (1, height - 3)
-                control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[Save]", pad=0, surface="surface")
+                control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[Save]", pad=0, surface="surface",
+                        key_ink="ink")
             if layout.wide and not layout.right:
                 control(max(paper_x + 1, end - 24), 4, 24, 2, EditorAction.ADVICE, "[Show advice]")
             elif compact and height >= 8:
@@ -421,7 +420,8 @@ class _EditorChrome:
             row = 2 if compact else 1
             path_width = min(width - 1, _cells(label) + len(" <Shift+Tab>"))
             canvas.button(1, row, path_width, 1, label, "Shift+Tab", EditorAction.BROWSE.value,
-                          pad=0, state=self._mark(EditorAction.BROWSE.value), surface="surface")
+                          pad=0, state=self._mark(EditorAction.BROWSE.value), surface="surface",
+                          ink="muted", key_ink="ink", bold=True)
         elif compact:
             # The compact overlay always leaves a real source line in view, including a pending draft.
             excerpt = state.buffer.text[:2048].splitlines()
@@ -479,11 +479,18 @@ class _EditorChrome:
 
         if menu is not None:
             box, menu_rows = menu
-            canvas.fill(box.left, box.top, box.width, min(box.height, len(menu_rows)), "paper")
+            # Clear underlying wide glyphs even where only one half meets the popup.
+            canvas.fill(box.left, box.top, box.width, min(box.height, len(menu_rows)), "surface")
             for index, line in enumerate(menu_rows):
-                focus = line.startswith("|>")
-                canvas.put(box.top + index, box.left, line, box.width, ink="white" if focus else "ink",
-                           surface="accent" if focus else "paper")
+                row = box.top + index
+                if index == 0 or index >= len(menu_rows) - 2:
+                    canvas.put(row, box.left, line, box.width, ink="muted", bold=True)
+                    continue
+                focused = line.startswith("|>")
+                canvas.put(row, box.left, "|", ink="muted", bold=True)
+                canvas.put(row, box.left + 1, line[1:-1], box.width - 2, ink="accent" if focused else "ink",
+                           surface="accentSoft" if focused else "surface", bold=True)
+                canvas.put(row, box.left + box.width - 1, "|", ink="muted", bold=True)
 
         return canvas.render(), canvas.hits, bindings, shifted if self._control is None and not self._documents_open else None
 
@@ -642,7 +649,9 @@ class _EditorChrome:
 
     def _set_advice_visible(self, visible: bool) -> None:
         self._reset_pointer()
-        self._compact_advice = visible
+        # Opening the wide rail leaves the writer's compact view unchanged.
+        if not visible or not self._layout(self._host.terminal_size()).wide:
+            self._compact_advice = visible
         if self._advice_open == visible and (not visible or not self._focused):
             return
         self._advice_open = visible

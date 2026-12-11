@@ -103,13 +103,17 @@ class EditorCanvas:
             start = max(0, x)
             if start >= end:
                 continue
-            # A modal can intersect either half of a double-cell glyph.
-            while start > 0 and not line[start][0]:
-                start -= 1
-            stop = end
-            while stop < self.width and not line[stop][0]:
-                stop += 1
-            line[start:stop] = [(" ", "ink", surface, False)] * (stop - start)
+            # Clear both halves of a glyph cut by an overlay, keeping the
+            # underlying surface on any uncovered cells beside it.
+            first = start
+            while first > 0 and not line[first][0]:
+                first -= 1
+            after = end
+            while after < self.width and not line[after][0]:
+                after += 1
+            for col in (*range(first, start), *range(end, after)):
+                line[col] = (" ", *line[col][1:])
+            line[start:end] = [(" ", "ink", surface, False)] * (end - start)
 
     def put(
         self, row: int, x: int, text: str, limit: int | None = None, *,
@@ -145,6 +149,7 @@ class EditorCanvas:
     def button(
         self, x: int, y: int, w: int, h: int, label: str, key: str, identity: str, *,
         pad: int = 2, bounds: bool = False, state: str = "", surface: str = "paper",
+        ink: str = "ink", key_ink: str = "accent", bold: bool = False,
     ) -> None:
         w = min(w, self.width - x)
         badge = f"<{key}>"
@@ -160,8 +165,9 @@ class EditorCanvas:
             self.hit(row, x, w, identity)
         row = y + (h - 1) // 2
         key_x = x + w - pad - len(badge)
-        self.put(row, x + pad, label, key_x - x - pad - 1, ink="white" if state == "!" else "ink", bold=bool(state))
-        self.put(row, key_x, badge, ink="white" if state == "!" else "accent")
+        self.put(row, x + pad, label, key_x - x - pad - 1, ink="white" if state == "!" else ink,
+                 bold=bold or bool(state))
+        self.put(row, key_x, badge, ink="white" if state == "!" else key_ink, bold=bold)
         if bounds:
             self.put(row, x, "[")
             self.put(row, x + w - 1, "]")
