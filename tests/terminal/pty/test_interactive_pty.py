@@ -2085,7 +2085,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         ask_feedback(_mouse_report(0, 76, 13), "!")
         ask_feedback(_mouse_report(32, 83, 13) + _mouse_report(0, 83, 13, "m"), " ")
         select(mouse_click(83, 13) + mouse_click(76, 13), "Ask a specialist")
-        select(b"round trip?\x1b[17~", "1 selected")
+        select(b"round trip?\x1b[17~", "Select saved files")
         select(b"\x1b", "round trip?")
         back_key = rows()[27].rindex("<Esc>") + 1
         process.send_bytes(_mouse_report(0, back_key, 28))
