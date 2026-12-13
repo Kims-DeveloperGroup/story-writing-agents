@@ -208,6 +208,7 @@ dialog h2 { font-size: 23px; line-height: 30px; }
   width: min(384px, calc(100vw - 32px));
   height: 132px;
   padding: 21px 23px;
+  outline: none;
 }
 #operation-wait[data-over-dialog]::backdrop { background: transparent; }
 .operation-wait-status { outline: none; }

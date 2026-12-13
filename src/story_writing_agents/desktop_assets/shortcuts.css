@@ -52,7 +52,7 @@ button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switc
 #auth { width: auto; letter-spacing: -.22px; }
 .settings-theme button { width: auto; padding-inline: 8px; min-width: max-content; }
 .settings-actions, .dialog-actions { flex-wrap: wrap; }
-body:has(dialog:modal) > :is(header, main, footer) :is(button[data-story-shortcut], #editor-review:disabled)::after { content: none; }
+body:has(dialog:modal:not(#operation-wait)) > :is(header, main, footer) :is(button[data-story-shortcut], #editor-review:disabled)::after { content: none; }
 
 .archive-utilities { gap: 12px; }
 .archive-export, .archive-copy { width: auto; padding-inline: 8px; }
