@@ -375,7 +375,7 @@ class _RawExternalViewerHost:
 class _RawEditorViewerHost(_RawExternalViewerHost):
     """Paint cursor-aware editor frames within the borrowed alternate screen."""
 
-    __slots__ = ("_caret_reset", "_editor_paint", "_pointer_shape")
+    __slots__ = ("_caret_hidden", "_caret_reset", "_editor_paint", "_pointer_shape")
 
     def __init__(
         self, driver: RawTerminalDriver, capabilities: TerminalCapabilities,
@@ -385,6 +385,7 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
             driver, capabilities, configuration, editor_keys=True,
             pointer_events=pointer_events, pointer_motion=pointer_motion,
         )
+        self._caret_hidden = False
         self._caret_reset = ""
         self._editor_paint: _PaintSnapshot | None = None
         self._pointer_shape: str | None = None
@@ -423,9 +424,18 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
         self._caret_reset = reset
         self._driver._write_live_text(setup)
 
+    def _hide_editor_caret(self) -> None:
+        if self._caret_reset and not self._caret_hidden:
+            # Mark the borrow for restoration even if the hide write fails partway.
+            self._caret_hidden = True
+            self._driver._write_live_text("\x1b[?25l")
+
     def close_view(self) -> None:
         try:
             reset = self._caret_reset
+            if self._caret_hidden:
+                reset += "\x1b[?25h"
+                self._caret_hidden = False
             if self._pointer_shape:
                 reset += "\x1b]22;\x1b\\"
                 self._pointer_shape = ""
@@ -443,6 +453,7 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
     def present(self, frame: str) -> None:
         self._editor_paint = None
         super().present(frame)
+        self._hide_editor_caret()
 
     def present_editor_frame(
         self, frame: str, *, size: tuple[int, int], cursor: tuple[int, int] | None,
@@ -486,11 +497,16 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
         if self.terminal_size() != size:
             self._editor_paint = None
             return False
+        if cursor is None:
+            self._hide_editor_caret()
         previous = self._editor_paint
         self._editor_paint = None
         self._editor_paint = self._driver._paint_rows(
             painted, row, column, size, previous, old_cursor_row=0, absolute=True, clear_owned_rows=True,
         )
+        if cursor is not None and self._caret_hidden:
+            self._driver._write_live_text("\x1b[?25h")
+            self._caret_hidden = False
         return True
 
 
