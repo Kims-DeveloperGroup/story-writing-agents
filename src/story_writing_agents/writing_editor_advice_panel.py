@@ -289,27 +289,35 @@ def ready_advice(
     specialist = specialist or "Choose specialist"
     latest = sanitize_terminal_text(latest or "").replace("\n", " ")
     if bounds.compact:
+        if w >= 32 and h >= 10:
+            panel.line(0, "─" * w, role="edge")
         panel.line(0, "Advice", role="heading")
         panel.button(0, "Hide", "advice", "F7", column=max(7, w - 13), width=13)
         panel.button(1, specialist, "specialist", "F3")
         first = min(12, max(8, w // 3))
         panel.button(2, "Ask", "ask", "F4", column=0, width=first)
         panel.button(2, "Review saved", "review", "F5", column=first + 2, enabled=can_review, primary=True)
+        # Saved documents can yield the final row to the frame. When a warning
+        # takes the extra row, Back remains visible within that lower edge.
+        bordered = w >= 32 and h >= 10
+        ref = 3 if bordered and can_review else 4
         if not can_review:
             panel.line(3, "Save first to review", role="warning")
-        panel.button(4, "Choose references", "references", "F6")
-        panel.line(5, reference_summary, role="muted")
-        panel.button(6, "More", "advice tools", "Ctrl+O")
-        panel.line(7, "Advice history · " + (latest or "No advice yet"), role="muted")
-        panel.line(8, " · ".join(filter(None, ("Provider", provider, provider_status))), role="muted")
+        panel.button(ref, "Choose references", "references", "F6")
+        panel.line(ref + 1, reference_summary, role="muted")
+        more = ref + 2
+        panel.button(more, "More", "advice tools", "Ctrl+O")
+        panel.line(more + 1, "Advice history · " + (latest or "No advice yet"), role="muted")
+        panel.line(more + 2, " · ".join(filter(None, ("Provider", provider, provider_status))), role="muted")
         if h >= 10:
-            panel.button(h - 1, "Back", "advice", "Esc")
+            panel.button(h - (2 if bordered and can_review else 1), "Back", "advice", "Esc")
         return panel
 
     # Keep all sections reachable on the shorter wide host, while preserving the
     # four-row priority actions at the approved 100-column, 30-row viewport.
     tall = h >= 25
-    panel.line(0, "Advice", col=1, role="heading", width=10)
+    panel.line(0, "─" * w, role="edge")
+    panel.line(0, "Advice ", col=1, role="heading", width=10)
     panel.button(0, "Hide", "advice", "F7", column=max(1, w - 13), width=13)
     if tall:
         panel.line(1, "─" * (w - 2), col=1, role="rule")

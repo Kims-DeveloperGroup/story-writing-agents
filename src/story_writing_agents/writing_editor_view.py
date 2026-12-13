@@ -27,7 +27,7 @@ from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, ready_advice
 from .writing_editor_advice_view import InlineAdvice
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
-from .writing_editor_dropdown import MENU_NAMES, MenuBounds, menu_headings, menu_row, read_dropdown
+from .writing_editor_dropdown import MENU_NAMES, MenuBounds, menu_edge, menu_has_frame, menu_headings, menu_row, read_dropdown
 from .writing_lobby_view import present_writing_wait, run_writing_wait
 
 if TYPE_CHECKING:
@@ -323,7 +323,7 @@ class _EditorChrome:
         wide = columns >= _WIDE_COLUMNS and height >= _WIDE_ROWS
         left = _RAIL_COLUMNS if wide and (not self._focused or self._documents_open) else 0
         right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
-        first = 9 if wide else min(5, max(0, height - 2))
+        first = 9 if wide else min(6 if menu_has_frame(size) else 5, max(0, height - 2))
         footer_rows = 3
         last = max(first + 1, height - footer_rows)
         text = self._state.buffer.text
@@ -361,6 +361,7 @@ class _EditorChrome:
             inline is not None or self._compact_advice and not self._focused
         )
         body = not compact_docs and not compact_advice
+        framed_menu = menu_has_frame(layout.physical)
         paper_x = layout.left
         end = columns - layout.right if layout.right else width
         center, text_stop = layout.text_start, layout.text_stop
@@ -375,34 +376,41 @@ class _EditorChrome:
         # responsive notices can still use the status row.
         if layout.wide:
             footer = height - 3
-            for row in range(4, footer):
-                canvas.put(row, 0, "│", ink="line")
-                canvas.put(row, width - 1, "│", ink="line")
+            for row in range(5, footer):
+                canvas.put(row, 0, "│", ink="edge")
+                canvas.put(row, width - 1, "│", ink="edge")
                 if layout.left:
-                    canvas.put(row, layout.left - 1, "│", ink="line")
+                    canvas.put(row, layout.left - 1, "│", ink="edge")
                 if layout.right:
-                    canvas.put(row, end - 1, "│", ink="line")
-            canvas.put(3, 0, "┌" + "─" * (width - 2) + "┐", ink="line")
-            canvas.put(footer, 0, "└" + "─" * (end - 2) + ("┤" if layout.right else "┘"), ink="line")
+                    canvas.put(row, end - 1, "│", ink="edge")
+            canvas.put(4, 0, "┌" + "─" * (width - 2) + "┐", ink="edge")
+            canvas.put(footer, 0, "└" + "─" * (end - 2) + ("┤" if layout.right else "┘"), ink="edge")
             if layout.left:
-                canvas.put(3, layout.left - 1, "┬", ink="line")
-                canvas.put(footer, layout.left - 1, "┴", ink="line")
+                canvas.put(4, layout.left - 1, "┬", ink="edge")
+                canvas.put(footer, layout.left - 1, "┴", ink="edge")
             if layout.right:
-                canvas.put(3, end - 1, "┬", ink="line")
+                canvas.put(4, end - 1, "┬", ink="edge")
                 for row in range(footer, height - 1):
-                    canvas.put(row, width - 1, "│", ink="line")
-                canvas.put(footer + 1, end - 1, "│", ink="line")
-                canvas.put(height - 1, end - 1, "└" + "─" * (width - end - 1) + "┘", ink="line")
+                    canvas.put(row, width - 1, "│", ink="edge")
+                canvas.put(footer + 1, end - 1, "│", ink="edge")
+                canvas.put(height - 1, end - 1, "└" + "─" * (width - end - 1) + "┘", ink="edge")
         elif body and height >= 10:
-            canvas.put(4, 0, "┌" + "─" * max(0, width - 2) + "┐", ink="line")
-            for row in range(5, layout.last):
-                canvas.put(row, 0, "│", ink="line")
-                canvas.put(row, width - 1, "│", ink="line")
-            canvas.put(height - 2, 0, "─" * width, ink="line")
+            top = 4
+            bottom = height - (1 if framed_menu else 2)
+            canvas.put(top, 0, "┌" + "─" * max(0, width - 2) + "┐", ink="edge")
+            for row in range(top + 1, bottom):
+                canvas.put(row, 0, "│", ink="edge")
+                canvas.put(row, width - 1, "│", ink="edge")
+            canvas.put(bottom, 0, "└" + "─" * max(0, width - 2) + "┘", ink="edge")
+            if framed_menu:
+                canvas.put(height - 2, 0, "├" + "─" * (width - 2) + "┤", ink="line")
         elif compact_docs or compact_advice:
             for row in range(2, height):
-                canvas.put(row, 0, "│", ink="line")
-                canvas.put(row, width - 1, "│", ink="line")
+                canvas.put(row, 0, "│", ink="edge")
+                canvas.put(row, width - 1, "│", ink="edge")
+            if framed_menu and compact_advice and inline is None and self._can_review:
+                canvas.put(height - 2, 0, "├─", ink="edge")
+                canvas.put(height - 2, width - 2, "─┤", ink="edge")
         title = self._workspace if layout.wide and self._workspace else name
         if self._editing_source and compact:
             title = "Markdown source"
@@ -427,10 +435,13 @@ class _EditorChrome:
             active = active_menu or next(
                 (name for name, action in _MENU_ACTIONS.items() if self._control == action), None,
             )
-            if columns >= 37:
-                canvas.put(bar_row, 0, "│", ink="subtle")
-                canvas.hit(bar_row, 0, 1, _MENU_ACTIONS[MENU_NAMES[0]].value)
-            for heading in menu_headings(columns, active):
+            headings = menu_headings(columns, active)
+            if framed_menu and headings:
+                left = headings[0].column - 1
+                canvas.put(bar_row - 1, left, menu_edge(headings, top=True), ink="muted")
+                canvas.put(bar_row + 1, left, menu_edge(headings, top=False), ink="muted")
+                canvas.put(bar_row, left, "│", ink="muted")
+            for heading in headings:
                 identity = _MENU_ACTIONS[heading.name].value
                 mark = self._mark(identity)
                 face = (mark or heading.face[0]) + heading.face[1:]
@@ -440,21 +451,22 @@ class _EditorChrome:
                 ink = "accent" if selected else "ink"
                 label_width = len(heading.name) + 1
                 canvas.put(bar_row, heading.column, face[:label_width], ink=ink, surface=surface, bold=True)
-                trailing = face[label_width:].removesuffix("│")
+                trailing = face[label_width:]
                 canvas.put(bar_row, heading.column + label_width, trailing, ink=ink, surface=surface)
-                if face.endswith("│"):
-                    canvas.put(bar_row, heading.column + len(face) - 1, "│", ink="subtle")
+                if framed_menu or heading != headings[-1]:
+                    canvas.put(bar_row, heading.column + len(face), "│",
+                               ink="muted" if heading == headings[-1] else "divider")
                 canvas.hit(bar_row, heading.column, len(face), identity)
                 bindings.bind(identity, heading.key)
             if layout.wide or height >= 8:
                 save_width = _cells(ActionShortcuts.caption("Save", _EDITOR_SHORTCUTS[EditorAction.SAVE]))
-                save_x, save_y = (width - save_width, bar_row) if layout.wide else (1, height - 3)
+                save_x, save_y = (width - save_width, bar_row) if layout.wide else (2 if framed_menu else 1, height - 3)
                 control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[Save]", pad=0, surface="surface",
                         key_ink="ink")
             if layout.wide and not layout.right:
                 control(max(paper_x + 1, end - 24), 4, 24, 2, EditorAction.ADVICE, "[Show advice]")
             elif compact and height >= 8:
-                control(1, 3, min(23, width - 1), 1, EditorAction.ADVICE, "Show advice", bounds=True)
+                control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "Show advice", bounds=True)
 
         dirty = set(self._dirty_paths)
         if state.dirty:
@@ -470,9 +482,10 @@ class _EditorChrome:
         shifted = None
         if body:
             label = "Documents · " + (name if compact else clean(state.document.path) or name)
-            row = 2 if compact else 1
-            path_width = min(width - 1, _cells(label) + len(" <Shift+Tab>"))
-            canvas.button(1, row, path_width, 1, label, "Shift+Tab", EditorAction.BROWSE.value,
+            row = (4 if compact else 0) if framed_menu else 2
+            path_start = status_col + len(saved) + 4 if layout.wide else 2 if framed_menu else 1
+            path_width = min(width - path_start - 1, _cells(label) + len(" <Shift+Tab>"))
+            canvas.button(path_start, row, path_width, 1, label, "Shift+Tab", EditorAction.BROWSE.value,
                           pad=0, state=self._mark(EditorAction.BROWSE.value), surface="paper" if layout.wide else "surface",
                           ink="muted", key_ink="ink", bold=True)
         elif compact:
@@ -522,14 +535,24 @@ class _EditorChrome:
 
         if body and height >= 3:
             if layout.wide:
+                canvas.put(height - 2, 0, "─" * (end - 1) + ("┤" if layout.right else "─"), ink="line")
                 control(1, height - 2, 28, 1, EditorAction.EXIT, "[Close editor]", surface="surface")
                 status = f"{name}  ·  {saved}  ·  UTF-8  ·  {'Markdown source' if self._editing_source else 'Markdown'}"
                 canvas.put(height - 1, 1, status, end - 2, ink="muted")
             else:
-                control(1, height - 1, min(25, width - 1), 1, EditorAction.EXIT, "Close editor", bounds=True)
+                control(2 if framed_menu else 1, height - 1, min(25, width - 2), 1, EditorAction.EXIT, "Close editor", bounds=True)
         if state.message and body and inline is None:
             canvas.put(height - (3 if layout.wide else 2), center, clean(state.message), text_stop - center, ink="muted", surface="surface")
 
+        if (compact_docs or compact_advice) and framed_menu:
+            # In the focused 12-row panels, the title is part of the upper edge.
+            # The outer two columns are separate from all button hit rectangles.
+            canvas.put(2, 0, "┌─", ink="edge")
+            canvas.put(2, width - 2, "─┐", ink="edge")
+            canvas.put(height - 1, 0, "└─", ink="edge")
+            canvas.put(height - 1, width - 2, "─┘", ink="edge")
+            if inline is None and (compact_docs or self._can_review):
+                canvas.put(height - 1, 0, "└" + "─" * (width - 2) + "┘", ink="edge")
         if menu is not None:
             box, menu_rows = menu
             # Clear underlying wide glyphs even where only one half meets the popup.
@@ -553,7 +576,7 @@ class _EditorChrome:
     def _place_advice(canvas: EditorCanvas, panel: AdvicePanel) -> None:
         bounds = panel.bounds
         styles = {
-            "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"),
+            "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"), "edge": ("edge", "side"),
             "accent": ("accent", "side"), "accent-strong": ("accent", "side"),
             "paper": ("ink", "paper"), "key": ("accent", "paper"),
             "strong-paper": ("ink", "paper"), "secondary": ("ink", "surface"), "secondary-key": ("accent", "surface"),

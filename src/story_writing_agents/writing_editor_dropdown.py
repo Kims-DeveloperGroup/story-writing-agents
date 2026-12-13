@@ -28,30 +28,34 @@ class MenuHeading:
     key: str
 
 
-def menu_row(size: tuple[int, int]) -> int:
+def menu_has_frame(size: tuple[int, int]) -> bool:
     columns, rows = size
-    return 2 if columns >= 96 and rows >= 24 else 1
+    return columns >= 37 and rows >= 12
+
+
+def menu_row(size: tuple[int, int]) -> int:
+    return 2 if menu_has_frame(size) else 1
 
 
 def menu_headings(columns: int, active: str | None) -> list[MenuHeading]:
-    """Share dividers across adjacent headings and leave one cell for the active mark."""
+    """Return adjoining label regions; the cell between them is a neutral divider."""
     compact = columns < 64
     keys = _FUNCTION_KEYS if compact else _CONTROL_KEYS
-    column = 1 if columns >= 37 else 0
+    column = (2 if compact else 3) if columns >= 37 else 0
     result = []
     for name, key in zip(MENU_NAMES, keys):
-        marker = ">" if name == active else " "
-        badge = f" {key}" if compact else f" <{key}>"
-        if columns < 34:
-            badge = ""
-        last = name == MENU_NAMES[-1]
-        padding = " " if columns >= 37 and (not compact or last) else ""
-        divider = "│" if not last or columns >= 37 else ""
-        face = marker + name + badge + padding + divider
+        badge = (" " + key if compact else f" <{key}>") if columns >= 34 else ""
+        face = (">" if name == active else " ") + name + badge
         if column + len(face) <= columns - 1:
             result.append(MenuHeading(name, column, face, key))
-        column += len(face)
+        column += len(face) + 1
     return result
+
+
+def menu_edge(headings: list[MenuHeading], *, top: bool) -> str:
+    horizontal = ("┌", "┬", "┐") if top else ("└", "┴", "┘")
+    segments = ["─" * len(item.face) for item in headings]
+    return horizontal[0] + horizontal[1].join(segments) + horizontal[2]
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,13 +82,17 @@ def _fit(text: str, width: int) -> str:
 
 
 def _pointer_target(
-    x: int, y: int, bounds: MenuBounds, headings: list[MenuHeading], enabled: list[int],
+    x: int, y: int, heading_row: int, bounds: MenuBounds, headings: list[MenuHeading], enabled: list[int],
     start: int, stop: int, count: int,
 ) -> str | None:
-    if y == bounds.top - 1:
-        if x == 0 and headings and headings[0].column == 1:
-            return headings[0].name
-        return next((h.name for h in headings if h.column <= x < h.column + len(h.face)), "outside")
+    if headings:
+        left = headings[0].column - 1
+        right = headings[-1].column + len(headings[-1].face)
+        if left <= x <= right:
+            if y == heading_row:
+                return next((h.name for h in headings if h.column <= x < h.column + len(h.face)), None)
+            if bounds.top > heading_row + 1 and y in (heading_row - 1, heading_row + 1):
+                return None
     if not (bounds.left <= x < bounds.left + bounds.width and bounds.top <= y < bounds.top + bounds.height):
         return "outside"
     if x in (bounds.left, bounds.left + bounds.width - 1):
@@ -117,7 +125,7 @@ def read_dropdown(
         return None
     focus = initial if initial in enabled else enabled[0]
     labels = [sanitize_terminal_text(label).replace("\n", " ") for label, _, _ in options]
-    widest = max(_width(label) + len(key or "1") + 11 for label, _, key in options)
+    widest = max(_width(label) + len(key or "1") + 9 for label, _, key in options) + int(current is not None)
     menu_keys = ActionShortcuts[str]()
     for name, control, function in zip(MENU_NAMES, _CONTROL_KEYS, _FUNCTION_KEYS):
         menu_keys.bind(name, control)
@@ -130,10 +138,10 @@ def read_dropdown(
         columns, height = size
         headings = menu_headings(columns, menu)
         row = menu_row(size)
-        top = row + 1
+        top = row + (2 if menu_has_frame(size) else 1)
         heading = next((item for item in headings if item.name == menu), None)
         width = min(max(1, columns - 1), max(17, min(52, widest)))
-        left = max(0, min(heading.column if heading else 0, columns - 1 - width))
+        left = max(0, min(heading.column - 1 if heading else 0, columns - 1 - width))
         interior = max(1, width - 2)
         capacity = max(1, min(ActionShortcuts.capacity, height - top - 3))
         if columns <= 40 and len(options) > capacity:
@@ -146,9 +154,9 @@ def read_dropdown(
             label, active, key = options[index]
             badge = bindings.bind(str(index), key) if active else None
             marker = ">" if index == focus else " "
-            marked = "*" if index == current else " "
+            marked = ("*" if index == current else " ") if current is not None else ""
             suffix = " <" + badge + ">" if badge else ""
-            label_width = max(1, interior - 5 - len(suffix))
+            label_width = max(1, interior - 4 - len(marked) - len(suffix))
             line = " " + marker + marked + " " + _fit(label, label_width) + suffix + " "
             rows.append("│" + _fit(line, interior) + "│")
         pages = (len(options) + capacity - 1) // capacity
@@ -197,7 +205,7 @@ def read_dropdown(
                 continue
             x, y = int(pieces[2]) - 1, int(pieces[3]) - 1
             if pieces[1] in {"32", "33", "34", "35"} and pieces[4] == "M":
-                pointer = _pointer_target(x, y, bounds, headings, enabled, start, stop, len(options))
+                pointer = _pointer_target(x, y, row, bounds, headings, enabled, start, stop, len(options))
                 if pieces[1] != "32" or pointer != pressed:
                     pressed = None
                 continue
@@ -205,7 +213,7 @@ def read_dropdown(
                 pressed = None
                 event = "key\tup" if pieces[1] == "64" else "key\tdown"
             elif pieces[1] == "0" and pieces[4] in {"M", "m"}:
-                pointer = _pointer_target(x, y, bounds, headings, enabled, start, stop, len(options))
+                pointer = _pointer_target(x, y, row, bounds, headings, enabled, start, stop, len(options))
                 if pieces[4] == "M":
                     pressed = pointer
                     continue
