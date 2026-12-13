@@ -63,15 +63,15 @@ Advice shares the terminal with the document title and a line of manuscript text
 
 ## Waiting states
 
-Session and document transitions show the current operation and a waiting state until
-the next view can render. The terminal uses a centered status frame with an operation
-name and context. WebKit keeps the source view visible and places an activity track in
-the navigation status. If a dialog is open, the status appears inside the dialog.
+The current lobby, manuscript, or Advice form stays visible while Story opens a
+session or document or waits for an Advice response. A centered dialog shows the
+operation, its context, and an indeterminate progress bar. The dialog closes when the
+request returns and Story displays the result, warning, or error. Ignore once returns
+to the same waiting dialog while the request continues.
 
-Questions, reviews, and conversation requests show progress in the Advice area.
-Continuing after a warning returns to that same waiting state. WebKit shows a stationary
-accent segment when reduced motion is enabled. The terminal displays a text status,
-including in host colors. [Story design revisions](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)
+WebKit uses the Story backdrop and a 6px track. The segment rests at the center when
+reduced motion is enabled. Native Terminal draws the dialog and track with character
+cells, including on a 38×12 terminal with host colors. [Story design revisions](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)
 
 ## Terminal controls
 

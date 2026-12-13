@@ -50,7 +50,7 @@ from .writing_commands import (
 )
 from .writing_desktop_auth import DesktopCodexAuth
 from .writing_lobby_view import (
-    LobbySelection, LobbySession, LobbySettings, confirm_story_quit, run_lobby, run_lobby_settings,
+    LobbySelection, LobbySession, LobbySettings, WritingWaitScreen, confirm_story_quit, run_lobby, run_lobby_settings,
     run_writing_wait,
 )
 from .writing_session import WritingSession
@@ -286,6 +286,7 @@ class _WritingMenu:
         self.settings = settings
         self._appearance_path = preference
         self._theme = theme
+        self._retained = WritingWaitScreen(root.name)
         self.session: WritingSession | None = None
         self.last_session_id: str | None = None
 
@@ -307,6 +308,7 @@ class _WritingMenu:
         title = "Creating session…" if create else "Opening session…"
         return run_writing_wait(
             self.ui.terminal, self._theme, title, name, lambda: self._attach_session(name, create=create),
+            retained=self._retained,
         )
 
     def _attach_session(self, name: str, *, create: bool) -> WritingSession:
@@ -578,7 +580,7 @@ class _WritingMenu:
     def _lobby_sessions(self) -> tuple[LobbySession, ...]:
         inventory = run_writing_wait(
             self.ui.terminal, self._theme, "Loading sessions…", self.root.name, lambda: WritingSession.list(self.root),
-            fallback_notice=False,
+            fallback_notice=False, retained=self._retained,
         )
         return tuple(
             LobbySession(
@@ -621,7 +623,7 @@ class _WritingMenu:
                 sessions = self._lobby_sessions()
                 selection = run_lobby(
                     self.ui.terminal, root=self.root, sessions=sessions,
-                    theme=self._theme, notice=notice, first=first,
+                    theme=self._theme, notice=notice, first=first, retained=self._retained,
                 )
             except ExternalViewUnavailableError:
                 return self._show_workspace_tools(lobby=True)
@@ -643,6 +645,7 @@ class _WritingMenu:
     def _choose_manuscript(self, session: WritingSession, title: str) -> str | None:
         paths = run_writing_wait(
             self.ui.terminal, self._theme, "Loading documents…", session.session_id, session.manuscripts,
+            retained=self._retained,
         )
         if not paths:
             self.ui.show("No saved manuscripts. Use New manuscript to create a draft.")
@@ -705,6 +708,7 @@ class _WritingMenu:
         while True:
             session.editor(
                 self.ui.terminal, document, theme=self._theme, navigate=navigate, advice_auth=self._show_auth,
+                retained=self._retained,
             )
             match transition:
                 case ("session", str(name)):

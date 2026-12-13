@@ -1,6 +1,6 @@
 "use strict";
 
-function createAdvicePanel({ element, button, request, waitIndicator, getDocument, openDocument, documentName,
+function createAdvicePanel({ element, button, request, getDocument, openDocument, documentName,
   captureFocus, focusWriter, reveal, visible, updateControls }) {
   const rail = element("editor-advice");
   const panel = element("advice-panel");
@@ -83,7 +83,7 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
     writerFocus = undefined;
   }
 
-  function page({ view, title, items = [], back = ready, backLabel = "Back", backDisabled, primary, focus }) {
+  function page({ view, title, items = [], back = ready, backLabel = "Back", primary, focus }) {
     if (panel.hidden) {
       writerFocus = captureFocus() || writerFocus || focusWriter;
       reveal();
@@ -96,7 +96,6 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
     fields.replaceChildren(...items);
     message("");
     const goBack = control(backLabel, back, "Escape");
-    goBack.disabled = Boolean(backDisabled);
     actions.replaceChildren(goBack);
     if (primary) {
       const [label, run, disabled] = primary;
@@ -239,7 +238,7 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
         mode: retry ? retry.mode : getDocument()?.mode ?? null };
       if (target) data.conversation_id = target.id;
       return submit(target ? "editor-conversation-ask" : "editor-ask", data, {
-        title: target ? "Sending follow-up" : "Question in progress", expert: expert.label,
+        expert: expert.label,
         back: backTo, done: target ? () => openThread(target.id) : ready
       });
     }
@@ -310,7 +309,7 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
           sources: [...references], line_range: span };
         if (target) Object.assign(data, { conversation_id: target.id, prior_review_id: prior?.request_id ?? null });
         return submit(target ? "editor-conversation-review" : "editor-review", data, {
-          title: target && prior ? "Re-review in progress" : "Review in progress", expert, back: display,
+          expert, back: display,
           done: target ? () => openThread(target.id) : ready
         });
       }
@@ -463,18 +462,11 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
     const ticket = Symbol();
     sending = ticket;
     const documentPath = getDocument()?.path;
-    const path = data.path || documentPath;
-    function showProgress(resuming = false) {
-      const status = note("Waiting for the specialist’s response.");
-      status.setAttribute("role", "status");
-      const items = [eyebrow(context.expert), status, waitIndicator()];
-      if (path) items.push(detail("Document", nameOf(path)));
-      if (resuming) status.tabIndex = -1;
-      page({ view: "progress", title: context.title, items, back: context.done,
-        backDisabled: resuming, focus: resuming ? status : undefined });
-      return revision;
-    }
-    const progress = showProgress();
+    const waiting = {
+      title: "Waiting for advice",
+      detail: action.endsWith("review") ? "Review saved draft" : context.expert
+    };
+    const submitted = revision;
     async function resolve(result, shown) {
       if (owner !== attachment || sending !== ticket) return;
       if (result.status === "awaiting_decision") {
@@ -495,9 +487,10 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
         const choose = async choice => {
           if (!decision || decision.busy) return;
           decision.busy = true;
-          const shown = choice === "ignore" ? showProgress(true) : revision;
+          const shown = revision;
           try {
-            await resolve(await request("editor-decide", { pending_id: result.pending_id, choice }), shown);
+            const pending = { pending_id: result.pending_id, choice };
+            await resolve(await request("editor-decide", pending, choice === "ignore" ? waiting : undefined), shown);
           } catch (problem) {
             if (owner !== attachment || sending !== ticket) return;
             decision.busy = false;
@@ -536,13 +529,13 @@ function createAdvicePanel({ element, button, request, waitIndicator, getDocumen
       if (current) return context.done();
     }
     try {
-      await resolve(await request(action, data), progress);
+      await resolve(await request(action, data, waiting), submitted);
     } catch (problem) {
       if (owner === attachment && sending === ticket) {
         decision = sending = undefined;
         updateControls();
         updateSubmit?.();
-        if (revision === progress) page({ view: "advice-error", title: "Request could not finish",
+        if (revision === submitted) page({ view: "advice-error", title: "Request could not finish",
           items: [note(problem.message)], back: context.back });
       }
     }

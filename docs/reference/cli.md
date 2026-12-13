@@ -100,7 +100,8 @@ requests a blinking vertical caret, or a steady vertical caret when
 cyan caret in Dark when cursor colors are supported. `NO_COLOR` uses the
 terminal's cursor color. On exit, the editor requests the default cursor style
 and resets any color it applied. The terminal controls how these requests are
-rendered. The editor shows progress while it waits for advice.
+rendered. During a session or document transition or an Advice request, Story
+keeps the current screen visible and shows the operation in a progress dialog.
 
 Use **Workspace** to open or inspect a local workspace, initialize a v3 folder,
 open a read-only v2 archive, or inspect a session's Commit status. Initialization

@@ -204,33 +204,30 @@ dialog h2 { font-size: 23px; line-height: 30px; }
 .error { color: var(--warning); margin-top: 12px; }
 .app-notice { position: fixed; bottom: 20px; right: 20px; z-index: 1; max-width: min(48rem, 85vw); padding: 10px 16px; border-radius: 8px; color: var(--warning); background: var(--warning-soft); }
 
-.navigation-wait {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 2;
-  width: min(256px, calc(100vw - 40px));
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-  color: var(--ink);
-  font-weight: 600;
-  pointer-events: none;
+#operation-wait {
+  width: min(384px, calc(100vw - 32px));
+  height: 132px;
+  padding: 21px 23px;
+  outline: none;
 }
-.navigation-wait .waiting-track { margin-top: 8px; }
-dialog > .navigation-wait {
-  position: sticky;
-  bottom: 0;
-  width: min(256px, 100%);
-  margin-top: 12px;
-  margin-inline-start: auto;
+#operation-wait[data-over-dialog]::backdrop { background: transparent; }
+.operation-wait-status { outline: none; }
+#operation-wait h2 { font-size: 20px; line-height: 28px; }
+#operation-wait-detail {
+  min-height: 20px;
+  margin-top: 8px;
+  color: var(--muted);
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .waiting-track {
   display: block;
+  height: 6px;
+  margin-top: 18px;
   overflow: hidden;
-  height: 4px;
-  border-radius: 4px;
+  border-radius: 3px;
   background: var(--accent-soft);
 }
 .waiting-track::after {

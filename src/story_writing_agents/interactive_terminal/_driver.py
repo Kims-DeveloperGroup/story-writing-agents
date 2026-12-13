@@ -361,6 +361,26 @@ class _RawExternalViewerHost:
             pointer_motion=self._pointer_motion,
         )
 
+    def reduced_motion(self) -> bool | None:
+        return self._driver._reduced_motion_preference()
+
+    def discard_pending_input(self) -> None:
+        """Discard input queued while this view showed a blocking overlay."""
+        if self._closed:
+            return
+        self._driver._typeahead_buffer.clear()
+        self._driver._input_latch.reset_after_interrupt()
+        configuration = self._configuration
+        termios_module = configuration.termios_module
+        flush = getattr(termios_module, "tcflush", None)
+        if not callable(flush):
+            return
+        try:
+            flush(configuration.input_descriptor, termios_module.TCIFLUSH)
+        except (OSError, getattr(termios_module, "error", OSError)):
+            # The owner still attempts exact tty restoration if the fd disappeared.
+            pass
+
     def close_view(self) -> None:
         if self._closed:
             return
