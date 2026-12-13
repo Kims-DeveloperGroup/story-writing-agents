@@ -2066,7 +2066,11 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         def rows() -> list[str]:
             screen = PortableTerminalScreen(width=columns, height=height)
-            screen.write(re.sub(r"\x1b(?:\[[056] q|\](?:12;#[0-9A-Fa-f]{6}|112)\x07)", "", process.normalized_text))
+            stream = process.normalized_text
+            entered = stream.rfind("\x1b[?1049h")
+            if entered > stream.rfind("\x1b[?1049l"):
+                stream = stream[entered:]
+            screen.write(re.sub(r"\x1b(?:\[[056] q|\](?:12;#[0-9A-Fa-f]{6}|112)\x07)", "", stream))
             return ["".join(row) for row in screen.screen]
 
         def wait(expected: str, *, after: int = 0) -> str:
@@ -2633,7 +2637,7 @@ raise SystemExit(main())
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
         select(b"\x1b", "Open session")
-        exercise_editor_caret(click("Open session", editor_ready), "#005FAF")
+        exercise_editor_caret(click("[Open session] <5>", editor_ready), "#005FAF")
         click("[Pause session]", "Open session")
         select(b"\x1b", "[Quit Story]")
         click("[Quit Story]", "Save any drafts")
