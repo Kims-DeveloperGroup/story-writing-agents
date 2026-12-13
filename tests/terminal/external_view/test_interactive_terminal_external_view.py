@@ -308,6 +308,7 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         for keys, expected in (
             ("\r", 0), ("2", 1), ("\x1b[C", "Tools"), ("\x12", "Tools"),
             ("\x1b[<65;22;5M\r", 0), ("\x1b[<0;22;4M\x1b[<0;22;4m2", 1),
+            ("\x1b[<35;2;2M\x1b[<0;12;3M\x1b[<0;12;3m2", 1),
         ):
             driver, stream, *_ = _raw_driver(keys, width=100, height=30)
             read_byte = stream.read1
@@ -323,6 +324,12 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             with mock.patch.object(stream, "read1", side_effect=resize_and_read):
                 driver.open_external_view(open_documents, editor_keys=True, pointer_events=True)
             self.assertEqual([call.args[0] for call in present.call_args_list], [(100, 30), (38, 12)])
+            for call, left in zip(present.call_args_list, (17, 11)):
+                size, box, lines, name = call.args
+                self.assertEqual((name, box.left, box.top), ("Documents", left, 4))
+                self.assertLessEqual(box.left + box.width, size[0] - 1)
+                self.assertEqual(lines[0], "┌" + "─" * (box.width - 2) + "┐")
+                self.assertEqual(lines[-1], "└" + "─" * (box.width - 2) + "┘")
 
     def _exercise_editor_paint(self) -> None:
         driver, _input, output, fallback, termios = _raw_driver("", width=20, height=4, stateful_terminal=True)
@@ -383,6 +390,25 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         self.assertEqual(screen.snapshot(), primary.snapshot())
         self.assertEqual(termios.attributes, termios.original)
         fallback.assert_not_called()
+
+        driver, _input, output, _fallback, _termios = _raw_driver("", width=20, height=4, stateful_terminal=True)
+
+        def toggle_caret(host):
+            host.present_editor_frame("draft", size=(20, 4), cursor=None)
+            self.assertNotIn("\x1b[?25l", "".join(output.records))
+            host.set_editor_caret("#5FD7FF")
+            self.assertFalse(host.present_editor_frame("menu", size=(38, 12), cursor=None))
+            self.assertNotIn("\x1b[?25l", "".join(output.records))
+            host.present_editor_frame("menu", size=(20, 4), cursor=None)
+            host.present_editor_frame("menu", size=(20, 4), cursor=None)
+            host.present_editor_frame("draft", size=(20, 4), cursor=(0, 2))
+            host.present("panel")
+
+        driver.open_external_view(toggle_caret, editor_keys=True)
+        painted = "".join(output.records)
+        self.assertEqual(re.findall(r"\x1b\[\?25([hl])", painted), list("lhlh"))
+        self.assertLess(painted.index("\x1b[1;3H"), painted.index("\x1b[?25h"))
+        self.assertLess(painted.rindex("\x1b[?25h"), painted.index(driver_module._VIEWER_SCREEN_EXIT))
 
         for program in ("iTerm.app", "Apple_Terminal"):
             driver, _input, output, fallback, termios = _raw_driver("", stateful_terminal=True)
