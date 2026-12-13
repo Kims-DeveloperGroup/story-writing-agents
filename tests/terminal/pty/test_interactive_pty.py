@@ -69,6 +69,24 @@ _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _SOURCE_ROOT = _REPOSITORY_ROOT / "src"
 _SESSION_DIRECTORY = "agent_states/orchestrator_state/provider_sessions"
 _PROCESS_DEADLINE_SECONDS = 25.0
+_WRITING_WAIT_GATE = """
+import os, time
+from pathlib import Path
+
+def hold_writing_operation(name):
+    path = os.environ.get("STORY_TEST_WRITING_WAIT_GATE")
+    if path is None:
+        return
+    gate = Path(path)
+    if not gate.exists() or gate.read_text() != name:
+        return
+    gate.with_suffix(".started").touch()
+    deadline = time.monotonic() + 15
+    while gate.exists():
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Timed out while the parent observed the waiting frame.")
+        time.sleep(.02)
+"""
 _PROCESS_POLL_QUANTUM_SECONDS = 0.02
 _TEARDOWN_DEADLINE_SECONDS = 3.0
 _ANSI_SGR_BYTES = re.compile(rb"\x1b\[[0-9;]*m")
@@ -1813,7 +1831,7 @@ print(f"SHELL_VALUE={input('shell> ')}")
         )
         edited = outline.replace("가나다라", "가나마다라")
         question = "가나마다라?"
-        source = f"OUTLINE = {outline!r}\nEDITED = {edited!r}\nQUESTION = {question!r}\n" + r"""
+        source = _WRITING_WAIT_GATE + f"OUTLINE = {outline!r}\nEDITED = {edited!r}\nQUESTION = {question!r}\n" + r"""
 import os, sys
 from terminal_markdown_editor import Advice, SourceScope
 from story_writing_agents.agents import PLOT_ARCHITECT
@@ -1823,6 +1841,7 @@ from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactRe
 from story_writing_agents.writing_commands import (
     AskSpecialist, AuthoringTarget, CommandInspection, CommandResult, CommandStatus,
     DocumentRevision, OpenDocument, ReviewDocument, SaveDocument, WritingCommandSession,
+    WarningCode, WritingWarning,
 )
 from story_writing_agents.writing_editor import WritingEditor
 
@@ -1837,6 +1856,10 @@ class Host:
         self.actions = []
 
     def inspect(self, command):
+        if os.environ.get("STORY_TEST_INLINE_ADVICE") and isinstance(command.arguments, AskSpecialist):
+            hold_writing_operation("ask")
+            warnings = (WritingWarning(WarningCode.MISSING_EVIDENCE, PATH, self.document.sha256),)
+            return CommandInspection("head", "editor-fixture", documents=(self.document,), warnings=warnings)
         return CommandInspection("head", "editor-fixture", documents=(self.document,))
 
     def execute(self, command, inspected):
@@ -1845,9 +1868,11 @@ class Host:
         if isinstance(args, OpenDocument):
             self.opened[command.request_id] = self.document
         elif isinstance(args, AskSpecialist):
+            hold_writing_operation("ignore")
             assert (args.agent_id, args.question, args.sources) == (PLOT_ARCHITECT, QUESTION, (SOURCE,))
             self.advice[command.request_id] = Advice("Fixture answer", "Plot Architect")
         elif isinstance(args, ReviewDocument):
+            hold_writing_operation("review")
             ranged = self.actions.count("ReviewDocument") == 2
             assert (args.target, args.expected_sha256, args.sources) == (
                 SOURCE if ranged else ArtifactReference(PATH), self.document.sha256, (SOURCE,),
@@ -1964,8 +1989,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         finally:
             probe.close()
 
+        gate = self.temporary_root / "editor-wait"
         probe = self._spawn_python(source, environment_overrides={
             "TERM": "xterm-256color", "STORY_TEST_INLINE_ADVICE": "1",
+            "STORY_TEST_WRITING_WAIT_GATE": str(gate),
         }, terminal_columns=112)
 
         def inline(keys: bytes, expected: str) -> None:
@@ -1989,16 +2016,33 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             inline(b"\x1b[17~", "0 selected")
             inline(b"1", "1 selected")
             inline(b"\x1b[20~", "가나마 다라?")
-            inline(b"\x1b[20~", "Fixture answer")
+            for step, result in (("ask", "Ignore once"), ("ignore", "Fixture answer")):
+                started = self._observe_writing_wait(
+                    probe, gate, step, "Waiting for advice", lambda: probe.send_bytes(b"\x1b[20~"),
+                    inline_rows, secondary="Working",
+                )
+                self.assertNotRegex(probe.wait_for_text(result, after=started), r"\x1b\[\?1049[hl]")
+                self.assertNotIn("Waiting for advice", "\n".join(inline_rows()))
             inline(b"\x1b", "<F4>")
             inline(b"\x1b[13~", "Select a specialist")
             inline(b"2", "Character Custodian")
+            probe.wait_for_text("", readiness=lambda: any("Latest ·" in row for row in inline_rows()))
             self.assertEqual(next(row[86:].strip() for row in inline_rows() if "Latest ·" in row), "Latest · Plot")
             inline(b"\x1b[13~", "Select a specialist")
             inline(b"1", "<F4>")
             inline(b"\x1b[15~", "Entire saved file")
             inline(b"\x1b[20~", "Saved revision")
-            inline(b"\x1b[20~", "Fixture review")
+            before_resize = probe.output_mark()
+            probe.resize(38, 12)
+            compact_wait, _, _, compact_rows = self._v3_pty_controls(probe, columns=38, height=12)
+            compact_wait("Saved revision", after=before_resize)
+            started = self._observe_writing_wait(
+                probe, gate, "review", "Waiting for advice", lambda: probe.send_bytes(b"\x1b[20~"),
+                compact_rows, secondary="Working",
+            )
+            self.assertNotRegex(probe.wait_for_text("Fixture review", after=started), r"\x1b\[\?1049[hl]")
+            self.assertNotIn("Waiting for advice", "\n".join(compact_rows()))
+            probe.resize(112)
             inline(b"\x1b", "<F4>")
             inline(b"\x1b[15~", "Entire saved file")
             inline(b"2", "Lines:")
@@ -2012,8 +2056,8 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             probe.send_bytes(b"\x11")
             probe.wait_for_text("EDITOR_PTY_RESTORED")
             self._assert_v3_pty_restored(probe)
-            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049h"), 1)
-            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049l"), 1)
+            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049h"), 2)
+            self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049l"), 2)
         finally:
             probe.close()
 
@@ -2055,6 +2099,24 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         return wait, select, click, rows
 
+    def _observe_writing_wait(
+        self, process: PtyCliProcess, gate: Path, operation: str, caption: str,
+        send: Callable[[], object], rows: Callable[[], list[str]], *, secondary: str | None = None,
+    ) -> int:
+        entered = gate.with_suffix(".started")
+        entered.unlink(missing_ok=True)
+        gate.write_text(operation, encoding="utf-8")
+        mark = process.output_mark()
+        try:
+            send()
+            process.wait_for_text(caption, after=mark, readiness=lambda: entered.exists() and
+                                  caption in "\n".join(rows()))
+            if secondary is not None:
+                self.assertIn(secondary, "\n".join(rows()))
+        finally:
+            gate.unlink(missing_ok=True)
+        return mark
+
     def _assert_v3_pty_restored(self, process: PtyCliProcess) -> None:
         self.assertEqual(process.wait_for_exit(), 0, process.normalized_text)
         assert termios is not None
@@ -2063,7 +2125,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertIn(before[3] ^ after[3], (0, getattr(termios, "PENDIN", 0)))
         self.assertRegex(b"".join(re.findall(rb"\x1b\[\?1006([hl])", process.raw_bytes)), rb"\Al*(?:hl+)+\Z")
 
-    def _exercise_document_rail(self, process: PtyCliProcess, first_path: Path, last_path: Path) -> None:
+    def _exercise_document_rail(self, process: PtyCliProcess, first_path: Path, last_path: Path, gate: Path) -> None:
         process.resize(100, 30)
         _wait, select, _click, rows = self._v3_pty_controls(process, columns=100, height=30)
         process.wait_for_text("", readiness=lambda: "UTF-8" in rows()[29])
@@ -2107,7 +2169,11 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertIn("Global outline", sheet[-1])
         group = next(i for i, line in enumerate(sheet) if "Part 02" in line[:24])
         last_key = duplicate_key(sheet[group + 1])
-        select(mouse_click(24, group + 2), "[Ignore once] <1>")
+        mark = self._observe_writing_wait(
+            process, gate, "document", "Opening document", lambda: process.send_bytes(mouse_click(24, group + 2)), rows,
+        )
+        _wait("[Ignore once] <1>", after=mark)
+        self.assertNotIn("Opening document", "\n".join(rows()))
         select(b"1", "SECOND-COPY")
         select(b"\x18", "Delete manuscript")
         self.assertIn("Rename manuscript", "\n".join(rows()))
@@ -2167,22 +2233,45 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
+        from story_writing_agents.writing_session import WritingSession
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
         root = self.temporary_root / "v3-writing"
         config = self.temporary_root / "v3-appearance-config"
+        gate = self.temporary_root / "writing-transition"
         preference = config / "story-writing-agents" / "appearance"
         lobby = "Workspace lobby"
         attached = "Writing session · draft"
         editor_ready = "<Ctrl+S>"
 
-        def launch(*, decorative_color: bool = False, reduced_motion: bool = True, session: str | None = None) -> PtyCliProcess:
+        transition_source = _WRITING_WAIT_GATE + """
+from story_writing_agents.cli import main
+from story_writing_agents.writing_editor import WritingEditor
+from story_writing_agents.writing_session import WritingSession
+
+attach, editor_event = WritingSession.__init__, WritingEditor.handle
+def delayed_attach(self, *args, **kwargs):
+    hold_writing_operation("attach")
+    attach(self, *args, **kwargs)
+def delayed_event(self, event):
+    if isinstance(event, self._api.ChangeMode):
+        hold_writing_operation("document")
+    return editor_event(self, event)
+WritingSession.__init__, WritingEditor.handle = delayed_attach, delayed_event
+raise SystemExit(main())
+"""
+
+        def launch(*, decorative_color: bool = False, reduced_motion: bool = True, session: str | None = None,
+                   observe_waits: bool = False) -> PtyCliProcess:
             script = Path(sys.executable).with_name("story")
             command = (str(script),) if os.access(script, os.X_OK) else (sys.executable, "-m", "story_writing_agents")
+            if observe_waits:
+                command = (sys.executable, "-c", transition_source)
             arguments = ("chat", session) if session is not None else ("--terminal",)
             return self._spawn_command(
                 (*command, *arguments), cwd=root,
-                environment_overrides={"TERM": "xterm-256color", "COLORTERM": "", "XDG_CONFIG_HOME": str(config)},
+                environment_overrides={"TERM": "xterm-256color", "COLORTERM": "", "XDG_CONFIG_HOME": str(config),
+                                       "STORY_TEST_WRITING_WAIT_GATE": str(gate)},
                 terminal_columns=112, decorative_color=decorative_color, reduced_motion=reduced_motion,
             )
 
@@ -2190,7 +2279,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         preference.write_bytes(b"dark\ninvalid")
         with workspace_git_identity():
             initialize_writing_workspace(root)
-            process = launch(reduced_motion=False)
+            process = launch(reduced_motion=False, observe_waits=True)
         wait, select, click, rows = self._v3_pty_controls(process)
 
         def assert_inline(output, context, screen=rows) -> None:
@@ -2249,7 +2338,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         name_input_mark = process.output_mark()
         process.send_text("취소할 이름")
         assert_inline(process.wait_for_text("|[취소할 이름▏                ]|", after=name_input_mark), lobby, name_rows)
-        self.assertIn("[Create] <F9>", "\n".join(name_rows()))
+        name_wait("[Create] <F9>")
         dismiss_inline("[Cancel] <Esc>", lobby, name_rows)
         self.assertEqual(workspace_snapshot(root), before)
         process.resize(112)
@@ -2281,8 +2370,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         assert new_session_key is not None
         assert_inline(select(new_session_key[1].encode(), "[Cancel] <Esc>"), lobby)
         select(b"draft", "[draft")
-        opened = select(b"\x1b[20~", editor_ready)
+        mark = self._observe_writing_wait(
+            process, gate, "attach", "Creating session", lambda: process.send_bytes(b"\x1b[20~"), rows,
+        )
+        opened = wait(editor_ready, after=mark)
         assert_direct_outline(opened)
+        self.assertNotIn("Creating session", "\n".join(rows()))
         self.assertIn("\x1b[5 q", opened)
         select(b"123ABC", "123ABC")
         select(b"\x7f" * 6, "Saved")
@@ -2291,7 +2384,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         self.assertEqual(rows()[2].index(">Documents"), rows()[3].index("+"))
         select(b"\x1b[D", "Review saved changes")
         select(b"\x1b[C", "Manuscript")
-        self.assertIn("Narrative rules", "\n".join(rows()))
+        wait("Narrative rules")
         dismiss_inline("Esc close", editor_context, event=b"\x07")
         assert_inline(click("<Ctrl+X>", "Review saved changes"), editor_context)
         dismiss_inline("Review saved changes", editor_context)
@@ -2305,7 +2398,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             assert_inline(activate(key, title), editor_context)
             dismiss_inline(title, editor_context)
 
-        self.assertIn("Not checked", "\n".join(rows()))
+        wait("Not checked")
         assert_inline(select(b"\x0f", "Sign-in status"), editor_context)
         assert_more_focus(87, ">")
         assert_inline(click("Sign-in status", "Codex connected"), editor_context)
@@ -2318,7 +2411,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x1b[13~", "Execution Specialist")
         click("Execution Specialist", "Pacing")
         select(b"\x1b[20~", "Saved turns")
-        self.assertIn("Pacing", "\n".join(rows()))
+        wait("Pacing")
         assert_inline(click("Saved turns", "No turns yet."), editor_context)
         select(b"\x1b", "Saved turns")
         assert_inline(click("Follow-up", "Continue"), editor_context)
@@ -2327,7 +2420,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x1b", "Saved turns")
         select(b"\x1b", "Sign-in status")
         dismiss_inline("Sign-in status", editor_context)
-        self.assertIn("Signed in", "\n".join(rows()))
+        wait("Signed in")
         assert_inline(click("<Ctrl+O>", "Sign-in status"), editor_context)
         dismiss_inline("Sign-in status", editor_context)
         worktree = require_ready_session_resources(root, "draft").identity.worktree_root
@@ -2343,7 +2436,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             return subprocess.check_output(("git", "-C", str(worktree), *arguments))
 
         head, index = git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")
-        self.assertIn("DOCUMENTS", "\n".join(rows()))
+        wait("DOCUMENTS")
         for opener in (b"\x12", b"\x1b[19~"):
             assert_inline(select(opener, "Preview"), editor_context)
             click("Source", "Markdown source")
@@ -2395,7 +2488,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         compact_select(b"\x1b[18~", "Show advice")
         compact_click("Show advice", "Review saved")
         for label in ("<F3>", "Ask", "<F4>", "Review saved", "<F5>", "Choose references", "<F6>", "Hide", "<F7>"):
-            self.assertIn(label, "\n".join(compact_rows()))
+            compact_wait(label)
         compact_select(b"\x0f", "Conversations")
         more_rows = compact_rows()
         self.assertEqual(more_rows[4].strip(), "Provider · Codex · Signed in")
@@ -2407,7 +2500,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         compact_select(b"\x1b", "nested?")
         dismiss_inline("Ask a specialist", "Story / Global outline", compact_rows)
         self.assertEqual(document.read_bytes(), original)
-        compact_select(b"\x1b[15~", "Entire saved file")
+        compact_select(b"\x1b[15~", "Cancel")
         review_rows = compact_rows()
         self.assertEqual(review_rows[4].strip(), "Saved source · Global outline")
         self.assertEqual(review_rows[6].strip(), "Entire saved file")
@@ -2450,8 +2543,24 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         for number in range(5):
             (first_path.parent / f"zz-{number}.md").write_bytes(b"Other chapter\n")
         click("[Pause session]", "Open session")
-        assert_direct_outline(click("Open session", editor_ready))
-        self._exercise_document_rail(process, first_path, last_path)
+        mark = self._observe_writing_wait(
+            process, gate, "document", "Opening document", lambda: click("Open session"), rows,
+        )
+        assert_direct_outline(wait(editor_ready, after=mark))
+        self.assertNotIn("Opening document", "\n".join(rows()))
+        self._exercise_document_rail(process, first_path, last_path, gate)
+        with workspace_git_identity(), WritingSession.create(root, "notes"):
+            pass
+        select(b"\x12", "Writing session")
+        click("Writing session", "Writing sessions")
+        mark = self._observe_writing_wait(
+            process, gate, "attach", "Opening session", lambda: click("notes"), rows,
+        )
+        assert_direct_outline(wait(editor_ready, after=mark))
+        self.assertNotIn("Opening session", "\n".join(rows()))
+        select(b"\x12", "Writing session")
+        click("Writing session", "Writing sessions")
+        assert_direct_outline(click("draft", editor_ready))
         select(b"\x11", attached)
         quit_dialog = click("[Quit Story]", "Save any drafts")
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
@@ -2506,7 +2615,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             self.assertIn(edge + border + normal, below)
             dismiss_inline("Esc close", editor_context, rows)
             click("<Shift+Tab>", "Back")
-            self.assertIn("123ABC", "\n".join(rows()))
+            wait("123ABC")
             dismiss_inline("Back", editor_context, rows)
             select(b"\x0f", "Sign-in status")
             assert_more_focus(75, " ")

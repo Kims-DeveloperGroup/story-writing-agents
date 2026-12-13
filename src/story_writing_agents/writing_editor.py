@@ -426,6 +426,9 @@ class WritingEditor:
             self._remember_draft()
             return self._may_leave(view)
 
+        def manuscripts() -> tuple[str, ...]:
+            return tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts))
+
         while True:
             rail_advice = self._state.advice
             action = view.edit(
@@ -434,7 +437,7 @@ class WritingEditor:
                 has_conversations=self._conversations is not None, on_advice_visibility=visibility,
                 authorize_suspended_close=may_close,
                 dirty_paths=frozenset(self._dirty_paths),
-                manuscripts=tuple(sorted(set(self._workspace.manuscripts()) | self._new_manuscripts)),
+                manuscripts=manuscripts,
                 can_manage_files=self._can_manage_files, observe_edit=self._observe_edit,
             )
             if action is None or action is EditorAction.EXIT_CONFIRMED:
@@ -702,7 +705,6 @@ class WritingEditor:
             if event is None:
                 return
         if action in (EditorAction.ASK, EditorAction.REVIEW):
-            view.progress("Waiting for advice", dict(_SPECIALIST_LABELS).get(state.specialist, ""))
             before = state.advice
             self._dispatch(view, event)
             if state.advice is not None and state.advice is not before:
@@ -915,14 +917,16 @@ class WritingEditor:
         if arguments is None:
             return
         try:
-            view.progress("Waiting for advice", conversation.title)
-            result = host.submit_advisory_turn(
-                conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
+            waiting = ("Waiting for advice", conversation.title)
+            result = view.wait(
+                *waiting, lambda: host.submit_advisory_turn(
+                    conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
+                ),
             )
             if result.recorded_advice is not None and result.advice is None:
                 return
             reply = self._project(arguments, result)
-            self._deliver(view, reply, lambda final: self._show_conversation_outcome(view, final))
+            self._deliver(view, reply, lambda final: self._show_conversation_outcome(view, final), waiting=waiting)
         except KeyboardInterrupt:
             view.page("Advice / Conversations", "Operation interrupted. Edits kept.")
 
@@ -1074,10 +1078,19 @@ class WritingEditor:
         self._state.message = message
 
     def _dispatch(self, view: WritingEditorView, event: EditorEvent) -> None:
-        self._deliver(view, self._guarded_reply(event), lambda reply: self._receive(event, reply))
+        waiting = None
+        if isinstance(event, self._api.ChangeMode):
+            detail = event.path or _MODE_LABELS.get(event.mode, "Document")
+            waiting = ("Opening document…", detail)
+        elif isinstance(event, (self._api.Ask, self._api.Review)):
+            detail = dict(_SPECIALIST_LABELS).get(event.specialist, "")
+            waiting = ("Waiting for advice", detail)
+        reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
+        self._deliver(view, reply, lambda result: self._receive(event, result), waiting=waiting)
 
     def _deliver(
         self, view: WritingEditorView, reply: EditorReply, receive: Callable[[EditorReply], None],
+        *, waiting: tuple[str, str] | None = None,
     ) -> None:
         if reply.pending_id is None:
             receive(reply)
@@ -1086,7 +1099,11 @@ class WritingEditor:
         try:
             ignore = view.page("Review this warning", reply.message, confirm="Ignore once")
         finally:
-            receive(self._guarded_reply(self._api.Decide(reply.pending_id, ignore)))
+            decision = self._api.Decide(reply.pending_id, ignore)
+            if ignore and waiting:
+                receive(view.wait(*waiting, lambda: self._guarded_reply(decision)))
+            else:
+                receive(self._guarded_reply(decision))
 
     def _guarded_reply(self, event: EditorEvent) -> EditorReply:
         try:

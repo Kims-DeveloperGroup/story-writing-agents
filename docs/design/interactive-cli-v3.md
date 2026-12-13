@@ -61,6 +61,18 @@ Ctrl+O opens More. F9 activates the primary form action and Esc returns one leve
 In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33322),
 Advice shares the terminal with the document title and a line of manuscript text.
 
+## Waiting states
+
+Session and document transitions show the current operation and a waiting state until
+the next view can render. The terminal uses a centered status frame with an operation
+name and context. WebKit keeps the source view visible and places an activity track in
+the navigation status. If a dialog is open, the status appears inside the dialog.
+
+Questions, reviews, and conversation requests show progress in the Advice area.
+Continuing after a warning returns to that same waiting state. WebKit shows a stationary
+accent segment when reduced motion is enabled. The terminal displays a text status,
+including in host colors. [Story design revisions](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)
+
 ## Terminal controls
 
 | Control | Interaction |

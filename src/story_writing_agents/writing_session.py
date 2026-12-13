@@ -54,6 +54,7 @@ from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
+from .writing_lobby_view import run_writing_wait
 
 if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
@@ -256,12 +257,7 @@ class WritingSession:
         """Report whether the retained editor holds changes for this path."""
         return self._editor is not None and self._editor.has_unsaved_changes(path)
 
-    def editor(
-        self, terminal: InteractiveTerminal, initial: OpenDocument, *, theme: MenuTheme | None = None,
-        navigate: Callable[[str], bool | MenuTheme] | None = None,
-        advice_auth: Callable[[WritingEditorView], bool] | None = None,
-    ) -> WritingEditor:
-        """Borrow the terminal and retain this session's editor across exits."""
+    def _prepare_editor(self, initial: OpenDocument) -> WritingEditor:
         self._ensure_binding()
         draft = None
         if initial.mode is AuthoringTarget.MANUSCRIPT and initial.document_path in self._new_manuscripts:
@@ -275,6 +271,22 @@ class WritingSession:
             commands = _EditorCommands(self, self._editor_runner)
             self._editor = WritingEditor(commands, self._workspace, initial, conversations=commands)
         self._editor.select_document(initial, draft=draft)
+        return self._editor
+
+    def editor(
+        self, terminal: InteractiveTerminal, initial: OpenDocument, *, theme: MenuTheme | None = None,
+        navigate: Callable[[str], bool | MenuTheme] | None = None,
+        advice_auth: Callable[[WritingEditorView], bool] | None = None,
+    ) -> WritingEditor:
+        """Borrow the terminal and retain this session's editor across exits."""
+        if theme is None:
+            editor = self._prepare_editor(initial)
+        else:
+            editor = run_writing_wait(
+                terminal, theme, "Preparing editor…", self.session_id, lambda: self._prepare_editor(initial),
+                fallback_notice=False,
+            )
+
         def open_commit() -> None:
             self.commit(terminal, theme=theme)
 
@@ -286,11 +298,11 @@ class WritingSession:
                 theme = result
             return result
 
-        self._editor.open(
+        editor.open(
             terminal, theme=theme, commit=open_commit, navigate=navigate_editor if navigate else None,
             workspace_name=self.root.name, session_name=self.session_id, advice_auth=advice_auth,
         )
-        return self._editor
+        return editor
 
     def commit(
         self, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None,

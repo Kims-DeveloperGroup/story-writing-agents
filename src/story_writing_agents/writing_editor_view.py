@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from terminal_text_input import document_line_count, editor_display_width
 
@@ -28,9 +28,13 @@ from .writing_editor_advice_view import InlineAdvice
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
 from .writing_editor_dropdown import MENU_NAMES, MenuBounds, menu_headings, menu_row, read_dropdown
+from .writing_lobby_view import present_writing_wait, run_writing_wait
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import Advice, EditorSession, EditorTerminal
+
+
+_WaitResult = TypeVar("_WaitResult")
 
 
 class EditorAction(StrEnum):
@@ -1024,6 +1028,7 @@ class WritingEditorView:
         self, terminal: InteractiveTerminal, theme: MenuTheme, *, can_commit: bool,
         navigation: bool = False, workspace: str = "", session: str = "",
     ) -> None:
+        self._terminal_session = terminal
         self._terminal = InteractiveExternalViewer(terminal)
         self._picker = InteractiveChoiceMenu(terminal)
         self._prompt = InteractivePromptInput(terminal)
@@ -1044,7 +1049,7 @@ class WritingEditorView:
 
     def edit(
         self, run: Callable[[EditorTerminal], None], *, state: EditorSession, focused: bool,
-        advice_open: bool = True, manuscripts: tuple[str, ...] = (),
+        advice_open: bool = True, manuscripts: tuple[str, ...] | Callable[[], tuple[str, ...]] = (),
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False, can_manage_files: bool | Callable[[], bool] = False,
         run_advice: Callable[[EditorAction], Advice | None] | None = None,
@@ -1058,6 +1063,11 @@ class WritingEditorView:
 
         def visit(host: EditorTerminal) -> None:
             nonlocal action
+            if callable(manuscripts):
+                present_writing_wait(host, self._theme, "Loading documents…", self._session)
+                paths = manuscripts()
+            else:
+                paths = manuscripts
             set_caret = getattr(host, "set_editor_caret", None)
             if callable(set_caret):
                 set_caret(_EDITOR_CARET_COLORS[self._theme])
@@ -1068,8 +1078,8 @@ class WritingEditorView:
                 while True:
                     if name == "Documents":
                         modes = state.modes
-                        documents = manuscripts if manuscript_list else tuple(mode.label for mode in modes)
-                        identities = manuscripts if manuscript_list else tuple(mode.value for mode in modes)
+                        documents = paths if manuscript_list else tuple(mode.label for mode in modes)
+                        identities = paths if manuscript_list else tuple(mode.value for mode in modes)
                         current_value = state.document.path if manuscript_list else state.document.mode
                         current = identities.index(current_value) if current_value in identities else None
                         choices = [(label, True, None) for label in documents]
@@ -1093,9 +1103,9 @@ class WritingEditorView:
                         return None
                     if name == "Documents":
                         if manuscript_list:
-                            return DocumentSelection("manuscript", manuscripts[result])
+                            return DocumentSelection("manuscript", paths[result])
                         mode = modes[result].value
-                        if mode != "manuscript" or not manuscripts:
+                        if mode != "manuscript" or not paths:
                             return DocumentSelection(mode)
                         manuscript_list, initial = True, None
                         continue
@@ -1139,7 +1149,7 @@ class WritingEditorView:
 
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused,
-                advice_open=advice_open, manuscripts=manuscripts, navigation=self._navigation,
+                advice_open=advice_open, manuscripts=paths, navigation=self._navigation,
                 workspace=self._workspace, session=self._session,
                 observe_edit=observe_edit, editing_source=editing_source, select_menu=select_menu,
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
@@ -1286,6 +1296,13 @@ class WritingEditorView:
             return False
         self._inline.progress(title, detail)
         return True
+
+    def wait(self, title: str, detail: str, operation: Callable[[], _WaitResult]) -> _WaitResult:
+        """Present progress during a command and return before any following prompt."""
+        if self._inline is not None:
+            self._inline.progress(title, detail, working=True)
+            return operation()
+        return run_writing_wait(self._terminal_session, self._theme, title, detail, operation)
 
     def new_conversation(
         self, specialists: tuple[tuple[str, str], ...], selected: str | None,

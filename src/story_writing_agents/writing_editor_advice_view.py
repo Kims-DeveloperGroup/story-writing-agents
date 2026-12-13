@@ -63,16 +63,21 @@ class InlineAdvice:
         self._confirm_scope = confirm_scope
         self._more_context = more_context
 
-    def progress(self, title: str, detail: str) -> None:
-        bounds = self._host.advice_bounds()
-        panel = AdvicePanel(bounds)
-        top = panel.heading(title)
-        col = int(not bounds.compact)
-        for i, line in enumerate(split_cells(detail, bounds.width - col)):
-            if top + i >= bounds.height:
-                break
-            panel.line(top + i, line, col=col)
-        self._host.present_advice(panel, bounds)
+    def progress(self, title: str, detail: str, *, working: bool = False) -> None:
+        for _ in range(2):
+            bounds = self._host.advice_bounds()
+            panel = AdvicePanel(bounds)
+            top = panel.heading(title)
+            col = int(not bounds.compact)
+            lines = split_cells(detail, bounds.width - col) if detail else []
+            if working:
+                lines = lines[:max(0, bounds.height - top - 1)]
+            for row, line in enumerate(lines, top):
+                panel.line(row, line, col=col, role="muted" if working else "ink")
+            if working:
+                panel.line(top + len(lines), "Working…", col=col, role="accent-strong")
+            if self._host.present_advice(panel, bounds):
+                return
 
     def _event(self, panel: AdvicePanel, *, typing: bool = False) -> tuple[str | None, str | None]:
         if not self._host.present_advice(panel, panel.bounds):
