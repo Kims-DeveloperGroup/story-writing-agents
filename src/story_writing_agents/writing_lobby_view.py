@@ -1,4 +1,4 @@
-"""Paint the Story workspace lobby on a borrowed terminal view."""
+"""Paint the Story workspace lobby and transition waits on a borrowed terminal view."""
 
 from __future__ import annotations
 
@@ -7,14 +7,17 @@ from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from textwrap import wrap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from terminal_text_input import TextInput, editor_display_width
 
 from .interactive_terminal import (
+    ExternalViewUnavailableError,
     InteractiveExternalViewer,
+    InteractiveSemanticOutput,
     InteractiveTerminal,
     MenuTheme,
+    Notice,
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
@@ -337,6 +340,60 @@ def _compact(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page
 def _new_frame(size: tuple[int, int]) -> _Frame:
     columns, rows = size
     return _Frame(max(0, min(columns - 1, 240)), max(1, min(rows, 100)))
+
+
+_WaitResult = TypeVar("_WaitResult")
+
+
+def _wait_frame(size: tuple[int, int], title: str, detail: str) -> _Frame:
+    frame = _new_frame(size)
+    columns, rows = size
+    panel_width = min(frame.width, 46 if columns >= 74 and rows >= 23 else 34)
+    if panel_width < 20 or frame.height < 7:
+        frame.text(0, 0, title)
+        frame.text(1, 0, "Working…", "accent")
+        return frame
+
+    left = min(frame.width - panel_width, (columns - panel_width) // 2)
+    top = (frame.height - 7) // 2
+    frame.overlay(left, top, panel_width, 7)
+    text_left, text_edge = left + 2, left + panel_width - 2
+    frame.text(top + 2, text_left, title, stop=text_edge)
+    frame.text(top + 3, text_left, detail, "muted", stop=text_edge)
+    frame.text(top + 4, text_left, "Working…", "accent", stop=text_edge)
+    return frame
+
+
+def present_writing_wait(host: ExternalViewerHost, theme: MenuTheme, title: str, detail: str) -> None:
+    """Paint a transition status on an already borrowed terminal."""
+    frame = _wait_frame(host.terminal_size(), title, detail)
+    host.present(frame.paint(theme, None, color=host.color_enabled()))
+
+
+def run_writing_wait(
+    terminal: InteractiveTerminal, theme: MenuTheme, title: str, detail: str,
+    operation: Callable[[], _WaitResult], *, fallback_notice: bool = True,
+) -> _WaitResult:
+    """Hold a status frame during a synchronous operation that reads no terminal input."""
+    result: tuple[_WaitResult] | None = None
+    started = False
+
+    def visit(host: ExternalViewerHost) -> None:
+        nonlocal result, started
+        present_writing_wait(host, theme, title, detail)
+        started = True
+        result = (operation(),)
+
+    try:
+        InteractiveExternalViewer(terminal).open(visit, transient_only=True)
+    except ExternalViewUnavailableError:
+        if started:
+            raise
+        if fallback_notice:
+            InteractiveSemanticOutput(terminal).write_component(Notice(title))
+        return operation()
+    assert result is not None
+    return result[0]
 
 
 def _layout(

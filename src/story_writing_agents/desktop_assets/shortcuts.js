@@ -126,6 +126,10 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
       plain ? pressed.toUpperCase() : "";
     const resolved = plain && pressed === "Escape" ? pressed : key;
     if (!typed && !directKeys.test(resolved)) return;
+    if (resolved === "F9" && active?.closest("#editor-advice[data-view='progress']")) {
+      event.preventDefault();
+      return;
+    }
     refreshBindings();
     const control = [...bindings].find(([, keys]) => keys.includes(resolved))?.[0];
     if (control) {

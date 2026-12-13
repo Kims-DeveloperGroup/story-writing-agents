@@ -4,6 +4,19 @@ const byId = id => document.getElementById(id);
 const settings = byId("settings");
 const prompt = byId("prompt");
 const calls = new Map();
+const waitingLabels = {
+  state: "Loading workspace…",
+  "workspace-open": "Opening workspace…",
+  "workspace-initialize": "Creating workspace…",
+  "open-session": "Opening session…",
+  "create-session": "Creating session…",
+  "editor-open": "Opening document…",
+  back: "Returning to lobby…"
+};
+const waitingStatus = byId("navigation-wait");
+const waitingLabel = byId("navigation-wait-label");
+let waitingRequest;
+let latestDocumentRead;
 let sequence = 0;
 let current;
 let submitPrompt;
@@ -11,7 +24,7 @@ let modalBusy = false;
 let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
-  request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
+  request, button, waitIndicator, report: notice, pauseSession: () => workspaceFlows.pause(),
   showSettings, showWorkspace: () => workspaceFlows.menu()
 });
 const workspaceFlows = createWorkspaceFlows({
@@ -33,13 +46,42 @@ window.storyReceive = message => {
   if (!call) return;
   calls.delete(message.id);
   try {
-    if (message.state) render(message.state);
+    if (message.state && (!call.documentRead || latestDocumentRead === message.id)) render(message.state);
     if (message.ok) call.resolve(message.result);
     else call.reject(new Error(message.error || "Story could not complete the action."));
   } catch (error) {
     call.reject(error);
+  } finally {
+    finishWaiting(message.id);
   }
 };
+
+function waitIndicator() {
+  const indicator = document.createElement("span");
+  indicator.className = "waiting-track";
+  indicator.setAttribute("aria-hidden", "true");
+  return indicator;
+}
+
+waitingStatus.append(waitIndicator());
+
+function placeWaitingStatus() {
+  const modals = [...document.querySelectorAll("dialog:modal")];
+  const active = document.activeElement?.closest("dialog:modal");
+  const owner = active || modals.at(-1) || document.body;
+  if (waitingStatus.parentElement !== owner) owner.append(waitingStatus);
+}
+
+document.addEventListener("close", () => {
+  if (waitingRequest !== undefined) placeWaitingStatus();
+}, true);
+
+function finishWaiting(id) {
+  if (waitingRequest !== id) return;
+  waitingRequest = undefined;
+  waitingStatus.hidden = true;
+  waitingLabel.textContent = "";
+}
 
 function request(action, data = {}) {
   return new Promise((resolve, reject) => {
@@ -49,11 +91,20 @@ function request(action, data = {}) {
       return;
     }
     const id = ++sequence;
-    calls.set(id, { resolve, reject });
+    const documentRead = action === "editor-open";
+    if (documentRead) latestDocumentRead = id;
+    calls.set(id, { resolve, reject, documentRead });
+    if (Object.hasOwn(waitingLabels, action)) {
+      waitingRequest = id;
+      placeWaitingStatus();
+      waitingStatus.hidden = false;
+      waitingLabel.textContent = waitingLabels[action];
+    }
     try {
       host.postMessage({ id, action, data });
     } catch (error) {
       calls.delete(id);
+      finishWaiting(id);
       reject(error);
     }
   });
@@ -100,6 +151,9 @@ function sessionCard(item, index) {
 }
 
 function render(state) {
+  if (current?.session !== state.session || current?.workspace.path !== state.workspace.path) {
+    latestDocumentRead = undefined;
+  }
   current = state;
   workspaceFlows.update(state);
   document.documentElement.dataset.theme = state.theme;

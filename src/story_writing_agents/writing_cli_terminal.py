@@ -51,6 +51,7 @@ from .writing_commands import (
 from .writing_desktop_auth import DesktopCodexAuth
 from .writing_lobby_view import (
     LobbySelection, LobbySession, LobbySettings, confirm_story_quit, run_lobby, run_lobby_settings,
+    run_writing_wait,
 )
 from .writing_session import WritingSession
 
@@ -303,6 +304,12 @@ class _WritingMenu:
 
     def _attach(self, name: str, *, create: bool = False) -> WritingSession:
         validate_workspace_identifier(name)
+        title = "Creating session…" if create else "Opening session…"
+        return run_writing_wait(
+            self.ui.terminal, self._theme, title, name, lambda: self._attach_session(name, create=create),
+        )
+
+    def _attach_session(self, name: str, *, create: bool) -> WritingSession:
         states = {item.identity.session_id: item.state for item in WritingSession.list(self.root).sessions}
         if create and name in states:
             raise ValueError(f"Writing session {name} already exists. Open it from the lobby.")
@@ -569,6 +576,10 @@ class _WritingMenu:
                     return False
 
     def _lobby_sessions(self) -> tuple[LobbySession, ...]:
+        inventory = run_writing_wait(
+            self.ui.terminal, self._theme, "Loading sessions…", self.root.name, lambda: WritingSession.list(self.root),
+            fallback_notice=False,
+        )
         return tuple(
             LobbySession(
                 item.identity.session_id,
@@ -577,7 +588,7 @@ class _WritingMenu:
                 "Last opened in this run" if item.identity.session_id == self.last_session_id
                 else "Local writing session",
             )
-            for item in WritingSession.list(self.root).sessions
+            for item in inventory.sessions
         )
 
     def _dispatch_lobby(self, selection: LobbySelection, sessions: tuple[LobbySession, ...]) -> bool | Path:
@@ -630,7 +641,9 @@ class _WritingMenu:
         return False
 
     def _choose_manuscript(self, session: WritingSession, title: str) -> str | None:
-        paths = session.manuscripts()
+        paths = run_writing_wait(
+            self.ui.terminal, self._theme, "Loading documents…", session.session_id, session.manuscripts,
+        )
         if not paths:
             self.ui.show("No saved manuscripts. Use New manuscript to create a draft.")
             return None

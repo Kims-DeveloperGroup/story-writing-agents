@@ -564,7 +564,7 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
   return { close };
 }
 
-function createStoryEditor({ request, button, report, pauseSession, showSettings, showWorkspace }) {
+function createStoryEditor({ request, button, waitIndicator, report, pauseSession, showSettings, showWorkspace }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const toolbar = root.querySelector(".editor-toolbar");
@@ -627,7 +627,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, captureFocus, report
   });
   const advice = createAdvicePanel({
-    element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
+    element, button, request, waitIndicator, getDocument: () => active, openDocument, documentName: formatDocumentName,
     captureFocus, focusWriter: () => { if (active) (view === "source" ? sourceBuffer : writer).focus(); },
     visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus
   });

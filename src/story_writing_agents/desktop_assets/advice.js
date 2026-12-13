@@ -1,6 +1,6 @@
 "use strict";
 
-function createAdvicePanel({ element, button, request, getDocument, openDocument, documentName,
+function createAdvicePanel({ element, button, request, waitIndicator, getDocument, openDocument, documentName,
   captureFocus, focusWriter, reveal, visible, updateControls }) {
   const rail = element("editor-advice");
   const panel = element("advice-panel");
@@ -83,7 +83,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     writerFocus = undefined;
   }
 
-  function page({ view, title, items = [], back = ready, backLabel = "Back", primary, focus }) {
+  function page({ view, title, items = [], back = ready, backLabel = "Back", backDisabled, primary, focus }) {
     if (panel.hidden) {
       writerFocus = captureFocus() || writerFocus || focusWriter;
       reveal();
@@ -96,6 +96,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     fields.replaceChildren(...items);
     message("");
     const goBack = control(backLabel, back, "Escape");
+    goBack.disabled = Boolean(backDisabled);
     actions.replaceChildren(goBack);
     if (primary) {
       const [label, run, disabled] = primary;
@@ -463,10 +464,17 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     sending = ticket;
     const documentPath = getDocument()?.path;
     const path = data.path || documentPath;
-    const items = [eyebrow(context.expert), note("Waiting for the specialist’s response.")];
-    if (path) items.push(detail("Document", nameOf(path)));
-    page({ view: "progress", title: context.title, items, back: context.done });
-    const progress = revision;
+    function showProgress(resuming = false) {
+      const status = note("Waiting for the specialist’s response.");
+      status.setAttribute("role", "status");
+      const items = [eyebrow(context.expert), status, waitIndicator()];
+      if (path) items.push(detail("Document", nameOf(path)));
+      if (resuming) status.tabIndex = -1;
+      page({ view: "progress", title: context.title, items, back: context.done,
+        backDisabled: resuming, focus: resuming ? status : undefined });
+      return revision;
+    }
+    const progress = showProgress();
     async function resolve(result, shown) {
       if (owner !== attachment || sending !== ticket) return;
       if (result.status === "awaiting_decision") {
@@ -487,20 +495,23 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         const choose = async choice => {
           if (!decision || decision.busy) return;
           decision.busy = true;
-          const current = revision;
+          const shown = choice === "ignore" ? showProgress(true) : revision;
           try {
-            await resolve(await request("editor-decide", { pending_id: result.pending_id, choice }), current);
+            await resolve(await request("editor-decide", { pending_id: result.pending_id, choice }), shown);
           } catch (problem) {
-            if (owner === attachment) {
-              if (decision) decision.busy = false;
-              message(problem.message);
-            }
+            if (owner !== attachment || sending !== ticket) return;
+            decision.busy = false;
+            if (shown === revision) showWarning(problem.message);
           }
         };
+        function showWarning(problem) {
+          page({ view: "advice-warning", title: "Confirm request", items: warnings, backLabel: "Cancel",
+            back: () => choose("cancel"), primary: ["Ignore once", () => choose("ignore")] });
+          if (problem) message(problem);
+        }
         decision = { busy: false };
         updateControls();
-        page({ view: "advice-warning", title: "Confirm request", items: warnings, backLabel: "Cancel",
-          back: () => choose("cancel"), primary: ["Ignore once", () => choose("ignore")] });
+        showWarning();
         return;
       }
       decision = sending = undefined;

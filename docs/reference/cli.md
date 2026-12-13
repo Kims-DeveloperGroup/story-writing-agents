@@ -29,6 +29,7 @@ From a terminal in a v3 workspace on macOS, run `story` to open the graphical
 lobby. `story gui` opens the same window and accepts a workspace path. If the
 window cannot start during a default launch, Story opens the terminal interface.
 Open or create a writing session to edit its Global outline immediately. Use **Documents** to switch to a manuscript or another core document.
+Story shows which session or document it is opening while the next view loads.
 Open **Tools** for **Source**, **Preview**, **Focus**, and **Edit**. **Save** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
 window lets you keep working, save the draft, or discard it. Open **Help** in
@@ -41,6 +42,8 @@ references. **Review saved** uses a saved revision and
 can restrict the review to an inclusive line range. **Review saved changes**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
+The Advice pane shows when the specialist is working, including after you choose
+**Ignore once** in a request warning.
 
 Open **More** (Ctrl+O) in Advice and choose **Conversations** to start or reopen a
 specialist conversation in the current writing session. You can read saved

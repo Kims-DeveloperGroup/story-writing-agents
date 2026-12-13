@@ -7,6 +7,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
   const actions = element("workspace-dialog-actions");
   const error = element("workspace-dialog-error");
   let pending = false;
+  let navigationPending = false;
   let revision = 0;
   let escape = close;
   let recentWorkspace;
@@ -28,7 +29,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     if (pending) return;
     const shown = revision;
     pending = true;
-    dialog.setAttribute("aria-busy", "true");
+    fields.setAttribute("aria-busy", "true");
     error.hidden = true;
     Promise.resolve().then(run).catch(problem => {
       if (dialog.open && shown === revision) {
@@ -39,7 +40,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       }
     }).finally(() => {
       pending = false;
-      dialog.removeAttribute("aria-busy");
+      fields.removeAttribute("aria-busy");
     });
   }
 
@@ -190,7 +191,15 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
   }
 
   async function navigate(run) {
-    return editor.guardNavigation(run, close);
+    return editor.guardNavigation(async () => {
+      if (navigationPending) return;
+      navigationPending = true;
+      try {
+        return await run();
+      } finally {
+        navigationPending = false;
+      }
+    }, close);
   }
 
   async function openWorkspace(path) {
