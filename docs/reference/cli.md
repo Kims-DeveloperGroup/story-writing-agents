@@ -123,7 +123,8 @@ Use F6 from a question to select references, F9 to apply them, or Esc to return 
 the previous selection. In Advice forms, F9 activates the labeled action. Follow-ups and
 retries show the question before you confirm sending. Collapsing and reopening Advice
 restores the form; Esc goes back one step. **File**, **Documents**, and **Tools**
-share a menu bar above the draft. Click a menu name or press its shortcut to open
+share a compact menu group above the draft. In Terminal, a border separates the
+open dropdown from the workspace. Click a menu name or press its shortcut to open
 it. Use Left and Right to switch menus, Up and Down to highlight a command, and
 Enter to select it. Press Esc or click outside the menu to return to the draft.
 In a narrow terminal, Page Down and Page Up move through a long menu.

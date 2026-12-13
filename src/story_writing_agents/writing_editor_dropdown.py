@@ -34,20 +34,23 @@ def menu_row(size: tuple[int, int]) -> int:
 
 
 def menu_headings(columns: int, active: str | None) -> list[MenuHeading]:
-    """Reserve one focus cell per label so opening one never shifts another."""
+    """Share dividers across adjacent headings and leave one cell for the active mark."""
     compact = columns < 64
     keys = _FUNCTION_KEYS if compact else _CONTROL_KEYS
-    column = 0 if compact else 1
-    # At 38 columns all three headings have a trailing clickable padding cell.
-    padding = " " if columns >= 38 else ""
+    column = 1 if columns >= 37 else 0
     result = []
     for name, key in zip(MENU_NAMES, keys):
         marker = ">" if name == active else " "
-        badge = "" if columns < 36 else ("" if compact else " ") + "<" + key + ">"
-        face = marker + name + badge + padding
+        badge = f" {key}" if compact else f" <{key}>"
+        if columns < 34:
+            badge = ""
+        last = name == MENU_NAMES[-1]
+        padding = " " if columns >= 37 and (not compact or last) else ""
+        divider = "│" if not last or columns >= 37 else ""
+        face = marker + name + badge + padding + divider
         if column + len(face) <= columns - 1:
             result.append(MenuHeading(name, column, face, key))
-        column += len(face) + (0 if compact else 3)
+        column += len(face)
     return result
 
 
@@ -79,16 +82,20 @@ def _pointer_target(
     start: int, stop: int, count: int,
 ) -> str | None:
     if y == bounds.top - 1:
+        if x == 0 and headings and headings[0].column == 1:
+            return headings[0].name
         return next((h.name for h in headings if h.column <= x < h.column + len(h.face)), "outside")
     if not (bounds.left <= x < bounds.left + bounds.width and bounds.top <= y < bounds.top + bounds.height):
         return "outside"
+    if x in (bounds.left, bounds.left + bounds.width - 1):
+        return None
     index = start + y - bounds.top - 1
     if start <= index < stop and index in enabled:
         return str(index)
     if y == bounds.top + bounds.height - 2:
         if start == 0 and stop == count:
             return "back"
-        if stop == count or start > 0 and x < bounds.left + 6:
+        if stop == count or start > 0 and x < bounds.left + 7:
             return "prev"
         return "next"
     return None
@@ -110,7 +117,7 @@ def read_dropdown(
         return None
     focus = initial if initial in enabled else enabled[0]
     labels = [sanitize_terminal_text(label).replace("\n", " ") for label, _, _ in options]
-    widest = max(_width(label) + len(key or "1") + 9 for label, _, key in options)
+    widest = max(_width(label) + len(key or "1") + 11 for label, _, key in options)
     menu_keys = ActionShortcuts[str]()
     for name, control, function in zip(MENU_NAMES, _CONTROL_KEYS, _FUNCTION_KEYS):
         menu_keys.bind(name, control)
@@ -134,27 +141,31 @@ def read_dropdown(
         start = focus // capacity * capacity
         stop = min(len(options), start + capacity)
         bindings = ActionShortcuts[str]()
-        rows = ["+" + "-" * interior + "+"]
+        rows = ["┌" + "─" * interior + "┐"]
         for index in range(start, stop):
             label, active, key = options[index]
             badge = bindings.bind(str(index), key) if active else None
             marker = ">" if index == focus else " "
             marked = "*" if index == current else " "
             suffix = " <" + badge + ">" if badge else ""
-            line = marker + marked + " " + _fit(label, max(1, interior - 3 - len(suffix))) + suffix
-            rows.append("|" + _fit(line, interior) + "|")
+            label_width = max(1, interior - 5 - len(suffix))
+            line = " " + marker + marked + " " + _fit(label, label_width) + suffix + " "
+            rows.append("│" + _fit(line, interior) + "│")
         pages = (len(options) + capacity - 1) // capacity
         footer = "Esc back" if submenu else "Esc close"
         if pages > 1:
             nav = "/".join(key for key, show in (("PgUp", start > 0), ("PgDn", stop < len(options))) if show)
             footer = nav + "  " + str(start // capacity + 1) + "/" + str(pages)
-        rows += ["|" + _fit(footer, interior) + "|", rows[0]]
+        rows += ["│" + _fit(" " + footer, interior) + "│", "└" + "─" * interior + "┘"]
         bounds = MenuBounds(left, top, width, len(rows))
         geometry = size, focus
         usable = width >= 8 and height >= top + 4
         if painted != geometry:
             pressed = None
-            if usable and not present(size, bounds, rows, menu):
+            if not usable:
+                bounds = MenuBounds(0, min(top, max(0, height - 1)), max(1, columns - 1), 1)
+                rows = [_fit("Esc close", bounds.width)]
+            if not present(size, bounds, rows, menu):
                 continue
             painted = geometry
         event = pending_key if pending_key is not None else host.read_event()
