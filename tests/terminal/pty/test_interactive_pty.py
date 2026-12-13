@@ -2073,9 +2073,19 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             return ["".join(row) for row in screen.screen]
 
         def wait(expected: str, *, after: int = 0) -> str:
-            return process.wait_for_text(
-                expected, after=after, readiness=lambda: any(expected in row for row in rows()),
-            )
+            wide = columns >= 74 and height >= 23
+            width, count, segment = (44, 7, 12) if wide else (32, 6, 8)
+            left, top = (columns - width) // 2, (height - count) // 2
+            border = "┌" + "─" * (width - 2) + "┐"
+
+            def controls_ready() -> bool:
+                frame = rows()
+                pending = frame[top][left:left + width] == border and (
+                    "━" * segment in frame[top + count - 2][left + 2:left + width - 2]
+                )
+                return not pending and any(expected in row for row in frame)
+
+            return process.wait_for_text(expected, after=after, readiness=controls_ready)
 
         def select(event: bytes, expected: str) -> str:
             mark = process.output_mark()

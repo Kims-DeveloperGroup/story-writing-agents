@@ -450,14 +450,23 @@ def run_writing_wait_on_host(
     motion_preference = getattr(host, "reduced_motion", None)
     still = callable(motion_preference) and motion_preference() is not False
     drawn_size: tuple[int, int] | None = None
+    present_editor_frame = getattr(host, "present_editor_frame", None)
 
-    def draw(step: int | None) -> None:
+    def draw(step: int | None) -> bool:
         nonlocal drawn_size
         size = host.terminal_size()
         if step is None and size == drawn_size:
-            return
-        host.present(paint(size, theme, host.color_enabled(), title, detail, step))
+            return True
+        frame = paint(size, theme, host.color_enabled(), title, detail, step)
+        if callable(present_editor_frame):
+            # The borrowed editor retains acknowledged rows, so a stable tick writes
+            # only the moving bar instead of flooding the terminal with full frames.
+            if not present_editor_frame(frame, size=size, cursor=None):
+                return False
+        else:
+            host.present(frame)
         drawn_size = size
+        return True
 
     def animate() -> None:
         step = 3
@@ -473,7 +482,9 @@ def run_writing_wait_on_host(
             step += 3
 
     try:
-        draw(None if still else 0)
+        first_step = None if still else 0
+        if not draw(first_step):
+            draw(first_step)
     except (ExternalViewUnavailableError, OSError):
         # The borrowed host can recover its geometry or output on a later tick.
         pass
