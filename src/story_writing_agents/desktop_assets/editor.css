@@ -45,14 +45,20 @@ body:has(#editor-dialog[open]:is(
 #writing-editor[data-layout="wide"] .advice-rail { display: none; }
 
 .document-rail, .advice-rail { display: flex; flex-direction: column; min-width: 0; }
-.document-rail { padding: 25px 17px 15px; }
+.document-rail { padding: 24px 16px 15px 17px; }
 .document-nav { overflow: auto; min-height: 0; }
 .document-rail .eyebrow, .advice-rail .eyebrow { color: var(--subtle); }
-.document-rail .eyebrow { display: block; margin: 0 4px 8px; }
-#writing-session { margin: 0 4px 24px; font-weight: 600; }
+.document-nav > .eyebrow { margin: 0 4px 7px; }
+.document-nav > .eyebrow:first-child { margin-bottom: 13px; }
+#writing-session { margin: 0 4px 40px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .document-choices { display: grid; gap: 2px; }
 .rail-row { width: 100%; text-align: left; font-weight: 400; }
-.document-rail .rail-row { padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+.document-rail .rail-row {
+  min-height: 40px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
 .rail-row[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
 .manuscript-heading {
   display: flex;
@@ -60,10 +66,10 @@ body:has(#editor-dialog[open]:is(
   align-items: center;
   border-top: 1px solid var(--line);
   margin: 12px 4px 0;
-  padding-top: 9px;
+  padding-top: 23px;
 }
 .manuscript-heading .eyebrow { margin: 0; }
-.part-heading { margin: 10px 7px 7px; color: var(--muted); font-weight: 600; }
+.part-heading { margin: 25px 7px 5px; color: var(--muted); font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .writing-panel { display: flex; min-height: 0; min-width: 0; flex-direction: column; }
 .editor-toolbar {
   grid-column: 1 / -1;
