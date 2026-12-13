@@ -779,6 +779,7 @@ class _EditorChrome:
 
     def _present_canvas(
         self, canvas: EditorCanvas, physical: tuple[int, int], cursor: tuple[int, int] | None,
+        *, retain: bool = True,
     ) -> bool:
         painted = canvas.render()
         native = getattr(self._host, "present_editor_frame", None)
@@ -789,7 +790,8 @@ class _EditorChrome:
             self._host.present(painted)
             if self._host.terminal_size() != physical:
                 return False
-        self._retained.remember(partial(_editor_wait_paint, canvas))
+        if retain:
+            self._retained.remember(partial(_editor_wait_paint, canvas))
         return True
 
     def wait(self, title: str, detail: str, operation: Callable[[], _WaitResult]) -> _WaitResult:
@@ -1206,7 +1208,8 @@ class _EditorChrome:
         canvas, _, _ = self._paint_layout(
             frame, layout, cursor=None, menu=(box, rows), inline=inline, active_menu=active,
         )
-        return self._present_canvas(canvas, physical, None)
+        # A menu can close directly into an operation on the retained editor.
+        return self._present_canvas(canvas, physical, None, retain=False)
 
     def _restore_editor_frame(self) -> None:
         layout = self._layout(self._host.terminal_size())
