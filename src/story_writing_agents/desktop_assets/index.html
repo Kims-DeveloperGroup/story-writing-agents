@@ -168,9 +168,13 @@
     <div class="dialog-actions" id="editor-dialog-actions"></div>
   </dialog>
   <p id="app-notice" class="app-notice" role="alert" hidden></p>
-  <div id="navigation-wait" class="navigation-wait" role="status" hidden>
-    <span id="navigation-wait-label"></span>
-  </div>
+  <dialog id="operation-wait" aria-labelledby="operation-wait-label" aria-describedby="operation-wait-detail">
+    <div class="operation-wait-status" role="status" tabindex="-1" autofocus>
+      <h2 id="operation-wait-label"></h2>
+      <p id="operation-wait-detail"></p>
+    </div>
+    <div class="waiting-track" role="progressbar" aria-labelledby="operation-wait-label"></div>
+  </dialog>
 
   <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
     <h2 id="workspace-dialog-title"></h2>

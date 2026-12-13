@@ -54,7 +54,7 @@ from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
-from .writing_lobby_view import run_writing_wait
+from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 
 if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
@@ -277,14 +277,17 @@ class WritingSession:
         self, terminal: InteractiveTerminal, initial: OpenDocument, *, theme: MenuTheme | None = None,
         navigate: Callable[[str], bool | MenuTheme] | None = None,
         advice_auth: Callable[[WritingEditorView], bool] | None = None,
+        retained: WritingWaitScreen | None = None,
     ) -> WritingEditor:
         """Borrow the terminal and retain this session's editor across exits."""
         if theme is None:
             editor = self._prepare_editor(initial)
         else:
+            if retained is None:
+                retained = WritingWaitScreen(self.root.name)
             editor = run_writing_wait(
                 terminal, theme, "Preparing editor…", self.session_id, lambda: self._prepare_editor(initial),
-                fallback_notice=False,
+                fallback_notice=False, retained=retained,
             )
 
         def open_commit() -> None:
@@ -300,7 +303,7 @@ class WritingSession:
 
         editor.open(
             terminal, theme=theme, commit=open_commit, navigate=navigate_editor if navigate else None,
-            workspace_name=self.root.name, session_name=self.session_id, advice_auth=advice_auth,
+            workspace_name=self.root.name, session_name=self.session_id, advice_auth=advice_auth, retained=retained,
         )
         return editor
 
