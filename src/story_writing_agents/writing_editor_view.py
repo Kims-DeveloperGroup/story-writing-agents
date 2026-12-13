@@ -464,7 +464,7 @@ class _EditorChrome:
                 control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[Save]", pad=0, surface="surface",
                         key_ink="ink")
             if layout.wide and not layout.right:
-                control(max(paper_x + 1, end - 24), 4, 24, 2, EditorAction.ADVICE, "[Show advice]")
+                control(max(paper_x + 1, end - 24), 4, 23, 2, EditorAction.ADVICE, "[Show advice]")
             elif compact and height >= 8:
                 control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "Show advice", bounds=True)
 
