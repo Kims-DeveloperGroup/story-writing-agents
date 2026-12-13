@@ -174,7 +174,10 @@ class AdvicePanel:
         pad = 2
         bracket = self.bounds.compact and checked is None if brackets is None else brackets
         if key_row == label_row and width < cell_width(name) + len(keycap) + 5:
-            pad, bracket = 1, False
+            pad = 1
+            bracket = bracket and width >= cell_width(name) + len(keycap) + 3
+        elif key_row != label_row and width < cell_width(name) + 2 * pad:
+            pad = 1
         key_x = width - pad - len(keycap) - (3 if disclosure else 0)
         name_width = key_x - pad - 1 if key_row == label_row and keycap else width - pad * 2
         if name_width < 1 or key_x < 0:
@@ -305,13 +308,15 @@ def ready_advice(
 
     # Keep all sections reachable on the shorter wide host, while preserving the
     # four-row priority actions at the approved 100-column, 30-row viewport.
-    tall = h >= 26
-    panel.line(1 if tall else 0, "Advice", col=1, role="heading", width=10)
-    panel.button(0, "Hide", "advice", "F7", column=max(1, w - 13), width=13, height=3 if tall else 1)
-    panel.line(3 if tall else 2, "SPECIALIST", col=1, role="caption")
-    panel.button(4 if tall else 3, specialist, "specialist", "F3", height=4 if tall else 2,
+    tall = h >= 25
+    panel.line(0, "Advice", col=1, role="heading", width=10)
+    panel.button(0, "Hide", "advice", "F7", column=max(1, w - 13), width=13)
+    if tall:
+        panel.line(1, "─" * (w - 2), col=1, role="rule")
+    panel.line(2, "SPECIALIST", col=1, role="caption")
+    panel.button(3, specialist, "specialist", "F3", height=4 if tall else 2,
                  label_row=1 if tall else 0, key_row=2 if tall else 1, disclosure=True)
-    top = 9 if tall else 6
+    top = 8 if tall else 6
     button_height = 4 if tall else 2
     priority = {"height": button_height, "label_row": 1 if tall else 0, "key_row": 2 if tall else 1}
     panel.button(top, "Ask", "ask", "F4", width=7, **priority)
@@ -319,19 +324,24 @@ def ready_advice(
                  primary_key_bold=False, **priority)
     if not can_review:
         panel.line(top + button_height, "Save first to review", col=1, role="warning")
-    ref = 14 if tall else 9
+    elif tall:
+        panel.line(top + button_height, "─" * (w - 2), col=1, role="rule")
+    ref = 13 if tall else 9
     panel.button(ref, "Choose references", "references", "F6", height=2, label_row=0, key_row=1)
     panel.line(ref + 2, reference_summary, col=1, role="muted")
     panel.button(ref + 3, "More", "advice tools", "Ctrl+O")
     panel.line(ref + 4, "─" * (w - 1), col=1, role="rule")
-    panel.line(ref + 5, "ADVICE HISTORY", col=1, role="caption")
+    history_row = ref + 5
+    panel.line(history_row, "ADVICE HISTORY", col=1, role="caption")
     if latest:
-        first = ref + 6
-        if first + 1 < h - 3:
-            short_names = {"Plot Architect": "Plot", "Character Custodian": "Character", "Execution Specialist": "Execution"}
-            author = short_names.get(latest_specialist, latest_specialist)
-            panel.line(first, "Latest · " + author if author else "Latest", col=1, role="accent-strong")
-            first += 1
+        # On a short rail the attribution doubles as the section heading, leaving
+        # at least one row for the answer above the provider divider.
+        author_row = history_row + 1 if history_row + 2 < h - 3 else history_row
+        short_names = {"Plot Architect": "Plot", "Character Custodian": "Character", "Execution Specialist": "Execution"}
+        author = short_names.get(latest_specialist, latest_specialist)
+        label = "Latest · " + author if author else "Latest"
+        panel.line(author_row, label.ljust(w - 1), col=1, role="accent-strong")
+        first = author_row + 1
         for offset, line in enumerate(split_cells(latest, w - 1, wrap_words=True)[:max(0, h - 3 - first)]):
             panel.line(first + offset, line, col=1)
     else:
@@ -340,10 +350,12 @@ def ready_advice(
             panel.line(ref + 7, "editor yet.", col=1, role="muted")
     panel.line(h - 3, "─" * (w - 1), col=1, role="rule")
     panel.line(h - 2, "PROVIDER", col=1, role="caption")
-    panel.line(h - 1, provider, col=1, width=11, role="heading")
+    provider = clip_cells(sanitize_terminal_text(provider), 11)
+    panel.line(h - 1, provider, col=1, role="heading")
     if provider_status:
-        status = clip_cells(sanitize_terminal_text(provider_status), max(1, w - 12))
+        first = 1 + cell_width(provider) + 1
+        status = clip_cells(sanitize_terminal_text(provider_status), max(1, w - first - 1))
         role = "status" if provider_status.casefold() == "signed in" else "muted"
-        col = max(12, w - cell_width(status) - 1)
+        col = max(first, w - cell_width(status) - 1)
         panel.line(h - 1, status + " " if role == "status" else status, col=col, role=role)
     return panel

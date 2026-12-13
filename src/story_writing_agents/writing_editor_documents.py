@@ -30,13 +30,12 @@ def _label(name: str) -> str:
     return " ".join(word[:1].upper() + word[1:] for word in words)
 
 
-def _paint_row_label(plane: EditorCanvas, y: int, text: str, width: int, ink: str, bold: bool) -> None:
+def _paint_row_label(plane: EditorCanvas, y: int, x: int, text: str, width: int, ink: str, bold: bool) -> None:
     if not bold or text.isascii():
-        plane.put(y, 1, text, width, ink=ink, bold=bold)
+        plane.put(y, x, text, width, ink=ink, bold=bold)
         return
     # The document title's Hangul fallback is Regular even when its state marker is Bold.
     text = clip(text, width)
-    x = 1
     for unit in input_text_units(text):
         glyph = text[unit.start:unit.end]
         plane.put(y, x, glyph, ink=ink, bold=not unicode_name(glyph[0], "").startswith("HANGUL "))
@@ -130,7 +129,7 @@ class DocumentRail:
             self.focus = 0 if compact and self.compact_first else len(self.core) + self.start
 
     def _row(
-        self, plane: EditorCanvas, doc: RailDocument, y: int, width: int, *,
+        self, plane: EditorCanvas, doc: RailDocument, y: int, left: int, width: int, *,
         active: str, dirty: set[str], navigating: bool, hover: str | None, pressed: str | None,
     ) -> None:
         if not 0 <= y < plane.height or width < 1:
@@ -146,14 +145,14 @@ class DocumentRail:
             bg, fg, bold = "paper", "accent", True
         else:
             bg, fg, bold = ("paper" if state == "+" else "side"), "ink", False
-        plane.fill(1, y, width, 1, bg)
-        plane.hit(y, 1, width, doc.target)
+        plane.fill(left, y, width, 1, bg)
+        plane.hit(y, left, width, doc.target)
         self.visible_keys[doc.key] = doc.target
         cap = f"<{doc.key}>"
         suffix = " ~" if doc.path in dirty else ""
         label = clip(doc.label, width - 4 - len(cap) - len(suffix)) + suffix
-        _paint_row_label(plane, y, ("*" if selected else " ") + state + " " + label, width, fg, bold)
-        plane.put(y, width + 1 - len(cap), cap, ink="white" if state == "!" else "accent" if navigating else "subtle")
+        _paint_row_label(plane, y, left, ("*" if selected else " ") + state + " " + label, width, fg, bold)
+        plane.put(y, left + width - len(cap), cap, ink="white" if state == "!" else "accent" if navigating else "subtle")
 
     def paint(
         self, plane: EditorCanvas, *, compact: bool, session: str, active: str, dirty: set[str],
@@ -162,7 +161,8 @@ class DocumentRail:
         self.visible_keys.clear()
         self.scroll_area = None
         height = plane.height
-        width = plane.width - 1 if compact else 23
+        left = 2
+        width = max(1, plane.width - left * 2) if compact else 21
         bottom = height - 1 if compact else height - 3
         if compact:
             self._middle_size = min(4, max(1, height - 8))
@@ -173,27 +173,29 @@ class DocumentRail:
                 self._first_count -= 1
             if self._size != (compact, height):
                 self.compact_first = self.focus < len(self.core) + self._first_count
-            plane.fill(0, 2, plane.width, max(0, height - 2), "side")
-            plane.put(2, 1, "Documents", max(1, width - 15), bold=True)
-            plane.button(max(1, plane.width - 14), 2, min(14, width), 1, "Back", "Esc", "documents-back", bounds=True)
+            plane.fill(1, 2, plane.width - 2, max(0, height - 2), "side")
+            plane.put(2, left, "Documents", max(1, width - 15), bold=True)
+            plane.button(left + max(0, width - 14), 2, min(14, width), 1, "Back", "Esc", "documents-back", bounds=True)
             core_heading = (3 if height >= 5 + len(self.core) else 2) if self.compact_first else None
             group_row = 4 + len(self.core) if self.compact_first else 3
             first = group_row + 1
             limit = first_slots if self.compact_first else min(5, max(1, height - first - 2))
         else:
             tall = height >= 28
-            plane.put(3, 1, "WRITING SESSION", width, ink="muted", bold=True)
-            plane.put(4, 1, clean(session) or "Writing session", width, bold=True)
-            core_heading = 6 if tall else 5
-            group_row = 14 if tall else 11
+            plane.put(4, 2, "WRITING SESSION", width - 1, ink="muted", bold=True)
+            plane.put(5, 2, clean(session) or "Writing session", width - 1, bold=True)
+            if tall:
+                plane.put(6, 2, "─" * (width - 2), ink="line")
+            core_heading = 7 if tall else 6
+            group_row = 14 if tall else 12
             first = group_row + 2
             limit = min(5, max(1, height - first - 8))
-            plane.put(group_row - (2 if tall else 1), 1, "─" * width, ink="line")
+            plane.put(group_row - (2 if tall else 1), 2, "─" * (width - 2), ink="line")
         if core_heading is not None:
             if not compact or core_heading >= 3:
-                plane.put(core_heading, 1, "CORE DOCUMENTS", width, ink="muted", bold=True)
+                plane.put(core_heading, 2, "CORE DOCUMENTS", width - 1, ink="muted", bold=True)
             for i, doc in enumerate(self.core):
-                self._row(plane, doc, core_heading + i + 1, width, active=active, dirty=dirty,
+                self._row(plane, doc, core_heading + i + 1, left, width, active=active, dirty=dirty,
                           navigating=navigating, hover=hover, pressed=pressed)
         self.page_size = min(5, max(1, height - 6)) if compact else limit
         if self._size != (compact, height):
@@ -205,11 +207,11 @@ class DocumentRail:
             limit = min(limit, self._middle_size)
         group = self.manuscripts[self.start].group if self.manuscripts else ""
         if compact:
-            plane.put(group_row, 1, "MANUSCRIPT" + (" / " + group if group else ""), width, ink="muted", bold=True)
+            plane.put(group_row, left, "MANUSCRIPT" + (" / " + group if group else ""), width, ink="muted", bold=True)
         else:
-            plane.put(group_row, 1, "MANUSCRIPT", width, ink="muted", bold=True)
+            plane.put(group_row, 2, "MANUSCRIPT", width - 1, ink="muted", bold=True)
             plane.put(group_row + 1, 2, group, width - 1, ink="muted")
-        self.scroll_area = (1, group_row, width, first + limit)
+        self.scroll_area = (left, group_row, left + width - 1, first + limit)
         end = self.start
         for y in range(first, first + limit):
             if end >= len(self.manuscripts):
@@ -219,10 +221,10 @@ class DocumentRail:
                 # Keep the part heading with its first visible document.
                 if y + 1 == first + limit:
                     break
-                plane.put(y, 1, doc.group, width, ink="muted")
+                plane.put(y, left, doc.group, width, ink="muted")
                 group = doc.group
                 continue
-            self._row(plane, doc, y, width, active=active, dirty=dirty,
+            self._row(plane, doc, y, left, width, active=active, dirty=dirty,
                       navigating=navigating, hover=hover, pressed=pressed)
             end += 1
         self.end = end
@@ -234,19 +236,19 @@ class DocumentRail:
         if prev and more and compact:
             if width >= 32:
                 previous_width = min(19, (width + 2) // 2)
-                next_x = previous_width + 3
-                plane.button(1, row - 2, previous_width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
-                plane.button(next_x, row - 2, width + 1 - next_x, 1, "Next", "PgDn", "documents-next", bounds=True)
+                next_x = left + previous_width + 2
+                plane.button(left, row - 2, previous_width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
+                plane.button(next_x, row - 2, left + width - next_x, 1, "Next", "PgDn", "documents-next", bounds=True)
             else:
-                plane.button(1, row - 2, width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
-                plane.button(1, row - 1, width, 1, "Next", "PgDn", "documents-next", bounds=True)
-            plane.button(1, row, width, 1, "Back", "Esc", "documents-back", bounds=True)
+                plane.button(left, row - 2, width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
+                plane.button(left, row - 1, width, 1, "Next", "PgDn", "documents-next", bounds=True)
+            plane.button(left, row, width, 1, "Back", "Esc", "documents-back", bounds=True)
         elif prev and more:
-            plane.button(1, row, width, 1, "Previous page", "PgUp", "documents-prev", pad=1)
+            plane.button(left, row, width, 1, "Previous page", "PgUp", "documents-prev", pad=1)
             plane.button(1, row + 1, width, 1, "Next page", "PgDn", "documents-next")
         elif prev or more:
             name, key, target = ("Previous page", "PgUp", "documents-prev") if prev else ("Next page", "PgDn", "documents-next")
-            plane.button(1, row, width, 1 if compact else 2, name, key, target, bounds=compact)
+            plane.button(left, row, width, 1 if compact else 2, name, key, target, bounds=compact)
         if not compact:
             if self.manuscripts:
                 plane.put(row + 2, 2, f"{self.start + 1}–{end} of {len(self.manuscripts)} manuscripts", width - 1, ink="muted")
