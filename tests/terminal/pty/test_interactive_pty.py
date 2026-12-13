@@ -2315,6 +2315,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         process.wait_for_text("", readiness=lambda: any(question in line[70:] for line in rows()))
         self.assertEqual(document.read_bytes(), saved)
         select(b"\x1b", "<F4>")
+        tools("Advice Left")
+        process.wait_for_text("", readiness=lambda: re.search(r"Codex +Not checked", rows()[27][25:54]))
+        tools("Advice Bottom")
+        process.wait_for_text("", readiness=lambda: "Plot Architect" in rows()[18][25:49]
+                              and "<F3>" in rows()[19][25:49])
+        tools("Advice Right")
         select(b"\x7f" * len(manuscript), "Saved")
         process.resize(112)
 

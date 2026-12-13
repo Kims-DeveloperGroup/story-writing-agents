@@ -337,7 +337,9 @@ def ready_advice(
     panel.line(2, "SPECIALIST", col=1, role="caption")
     panel.button(3, specialist, "specialist", "F3", height=4 if tall else 2,
                  label_row=1 if tall else 0, key_row=2 if tall else 1, disclosure=True)
-    top = 8 if tall else 6
+    # Leave room for the latest response above the provider on the shortest side pane.
+    short_side = int(h < 19)
+    top = 8 if tall else 6 - short_side
     button_height = 4 if tall else 2
     priority = {"height": button_height, "label_row": 1 if tall else 0, "key_row": 2 if tall else 1}
     panel.button(top, "Ask", "ask", "F4", width=7, **priority)
@@ -347,7 +349,7 @@ def ready_advice(
         panel.line(top + button_height, "Save first to review", col=1, role="warning")
     elif tall:
         panel.line(top + button_height, "─" * (w - 2), col=1, role="rule")
-    ref = 13 if tall else 9
+    ref = 13 if tall else 9 - short_side
     panel.button(ref, "Choose references", "references", "F6", height=2, label_row=0, key_row=1)
     panel.line(ref + 2, reference_summary, col=1, role="muted")
     panel.button(ref + 3, "More", "advice tools", "Ctrl+O")
@@ -392,7 +394,8 @@ def _ready_bottom(
     panel.line(0, "Advice", col=1, role="heading")
     panel.button(0, "Hide", "advice", "F7", column=width - 13, width=13)
     panel.line(2, "SPECIALIST", col=1, role="caption")
-    panel.button(3, specialist, "specialist", "F3", width=actions - 2, height=2, disclosure=True)
+    panel.button(3, specialist, "specialist", "F3", width=actions - 2, height=2,
+                 label_row=0, key_row=1, disclosure=True)
     panel.button(6, "Choose references", "references", "F6", width=actions - 2)
     panel.line(7, reference_summary, col=1, width=actions - 2, role="muted")
     panel.button(3, "Ask", "ask", "F4", column=actions, width=8, height=2, label_row=0, key_row=1)

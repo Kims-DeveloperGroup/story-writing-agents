@@ -411,7 +411,8 @@ class _EditorChrome:
                 last = height - 2 - extent
                 advice = AdviceBounds(left, last + 1, columns - left - 2, extent - 1, bottom=True)
             elif dock is _AdviceDock.LEFT:
-                advice = AdviceBounds(left, 4, extent - 1, height - 5)
+                # The full-width Close editor row sits below the left Advice pane.
+                advice = AdviceBounds(left, 4, extent - 1, height - 6)
             else:
                 right = extent
                 advice = AdviceBounds(columns - right, 4, right - 3, height - 5)
