@@ -91,6 +91,16 @@ class EditorCanvas:
         self.rows = [[(" ", "ink", "paper", False)] * width for _ in range(height)]
         self.hits: dict[int, list[tuple[int, int, str]]] = {}
 
+    def resized(self, width: int, height: int, theme: MenuTheme, color: bool) -> EditorCanvas:
+        """Copy visible cells for an overlay without transferring hit targets."""
+        result = EditorCanvas(width, height, theme, color)
+        for row, old in zip(result.rows, self.rows):
+            end = min(width, len(old))
+            while 0 < end < len(old) and not old[end][0]:
+                end -= 1
+            row[:end] = old[:end]
+        return result
+
     def hit(self, row: int, x: int, width: int, identity: str) -> None:
         end = min(self.width, x + width)
         if 0 <= row < self.height and 0 <= x < end:

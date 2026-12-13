@@ -13,8 +13,9 @@ const waitingLabels = {
   "editor-open": "Opening document…",
   back: "Returning to lobby…"
 };
-const waitingStatus = byId("navigation-wait");
-const waitingLabel = byId("navigation-wait-label");
+const waitingDialog = byId("operation-wait");
+const waitingLabel = byId("operation-wait-label");
+const waitingDetail = byId("operation-wait-detail");
 let waitingRequest;
 let latestDocumentRead;
 let sequence = 0;
@@ -24,7 +25,7 @@ let modalBusy = false;
 let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
-  request, button, waitIndicator, report: notice, pauseSession: () => workspaceFlows.pause(),
+  request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
   showSettings, showWorkspace: () => workspaceFlows.menu()
 });
 const workspaceFlows = createWorkspaceFlows({
@@ -56,34 +57,24 @@ window.storyReceive = message => {
   }
 };
 
-function waitIndicator() {
-  const indicator = document.createElement("span");
-  indicator.className = "waiting-track";
-  indicator.setAttribute("aria-hidden", "true");
-  return indicator;
-}
+waitingDialog.addEventListener("cancel", event => event.preventDefault());
 
-waitingStatus.append(waitIndicator());
-
-function placeWaitingStatus() {
-  const modals = [...document.querySelectorAll("dialog:modal")];
-  const active = document.activeElement?.closest("dialog:modal");
-  const owner = active || modals.at(-1) || document.body;
-  if (waitingStatus.parentElement !== owner) owner.append(waitingStatus);
+function updateWaitBackdrop() {
+  const beneath = document.querySelector("dialog:modal:not(#operation-wait)");
+  waitingDialog.toggleAttribute("data-over-dialog", Boolean(beneath));
 }
 
 document.addEventListener("close", () => {
-  if (waitingRequest !== undefined) placeWaitingStatus();
+  if (waitingDialog.open) updateWaitBackdrop();
 }, true);
 
 function finishWaiting(id) {
   if (waitingRequest !== id) return;
   waitingRequest = undefined;
-  waitingStatus.hidden = true;
-  waitingLabel.textContent = "";
+  if (waitingDialog.open) waitingDialog.close();
 }
 
-function request(action, data = {}) {
+function request(action, data = {}, waiting) {
   return new Promise((resolve, reject) => {
     const host = window.webkit?.messageHandlers?.story;
     if (!host) {
@@ -94,13 +85,15 @@ function request(action, data = {}) {
     const documentRead = action === "editor-open";
     if (documentRead) latestDocumentRead = id;
     calls.set(id, { resolve, reject, documentRead });
-    if (Object.hasOwn(waitingLabels, action)) {
-      waitingRequest = id;
-      placeWaitingStatus();
-      waitingStatus.hidden = false;
-      waitingLabel.textContent = waitingLabels[action];
-    }
     try {
+      const title = waiting?.title || (Object.hasOwn(waitingLabels, action) ? waitingLabels[action] : undefined);
+      if (title) {
+        waitingRequest = id;
+        waitingLabel.textContent = title;
+        waitingDetail.textContent = waiting?.detail ?? (data.name || data.path || "");
+        updateWaitBackdrop();
+        if (!waitingDialog.open) waitingDialog.showModal();
+      }
       host.postMessage({ id, action, data });
     } catch (error) {
       calls.delete(id);

@@ -28,7 +28,8 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   }
 
   function modalScope() {
-    return document.activeElement?.closest("dialog:modal") || document.querySelector("dialog:modal");
+    return document.querySelector("#operation-wait:modal") ||
+      document.activeElement?.closest("dialog:modal") || document.querySelector("dialog:modal");
   }
 
   function setBadge(button, key) {
@@ -48,6 +49,7 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   function refreshBindings() {
     const menu = document.querySelector("#writing-editor:not([hidden]) #editor-dropdown:not([hidden])");
     const scope = modalScope() || menu?.closest(".editor-toolbar") || document;
+    if (scope.id === "operation-wait") return;
     const buttons = [...scope.querySelectorAll("button")].filter(button =>
       visible(button, button.id === "editor-save" || Boolean(button.closest("#editor-advice")))
     );
@@ -109,6 +111,10 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
     const plain = !event.metaKey && !event.ctrlKey;
     const tab = plain && pressed === "Tab";
     const modal = modalScope();
+    if (modal?.id === "operation-wait") {
+      if (tab || pressed === "Escape" || directKeys.test(pressed)) event.preventDefault();
+      return;
+    }
     if (tab) {
       event.preventDefault();
       focusNext(modal || document.activeElement?.closest("#editor-advice[data-view]") || document, event.shiftKey);
@@ -126,10 +132,6 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
       plain ? pressed.toUpperCase() : "";
     const resolved = plain && pressed === "Escape" ? pressed : key;
     if (!typed && !directKeys.test(resolved)) return;
-    if (resolved === "F9" && active?.closest("#editor-advice[data-view='progress']")) {
-      event.preventDefault();
-      return;
-    }
     refreshBindings();
     const control = [...bindings].find(([, keys]) => keys.includes(resolved))?.[0];
     if (control) {

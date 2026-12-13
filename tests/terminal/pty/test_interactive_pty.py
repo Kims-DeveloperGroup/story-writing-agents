@@ -2019,7 +2019,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             for step, result in (("ask", "Ignore once"), ("ignore", "Fixture answer")):
                 started = self._observe_writing_wait(
                     probe, gate, step, "Waiting for advice", lambda: probe.send_bytes(b"\x1b[20~"),
-                    inline_rows, secondary="Working",
+                    inline_rows, backdrop="Story / Global outline", during=b"\x1b[20~" if step == "ask" else b"",
                 )
                 self.assertNotRegex(probe.wait_for_text(result, after=started), r"\x1b\[\?1049[hl]")
                 self.assertNotIn("Waiting for advice", "\n".join(inline_rows()))
@@ -2037,7 +2037,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             compact_wait("Saved revision", after=before_resize)
             started = self._observe_writing_wait(
                 probe, gate, "review", "Waiting for advice", lambda: probe.send_bytes(b"\x1b[20~"),
-                compact_rows, secondary="Working",
+                compact_rows, backdrop="Story / Global outline",
             )
             self.assertNotRegex(probe.wait_for_text("Fixture review", after=started), r"\x1b\[\?1049[hl]")
             self.assertNotIn("Waiting for advice", "\n".join(compact_rows()))
@@ -2104,18 +2104,41 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
     def _observe_writing_wait(
         self, process: PtyCliProcess, gate: Path, operation: str, caption: str,
-        send: Callable[[], object], rows: Callable[[], list[str]], *, secondary: str | None = None,
+        send: Callable[[], object], rows: Callable[[], list[str]], *, backdrop: str, animated: bool = False,
+        during: bytes = b"",
     ) -> int:
         entered = gate.with_suffix(".started")
         entered.unlink(missing_ok=True)
         gate.write_text(operation, encoding="utf-8")
         mark = process.output_mark()
+
+        def progress_bar() -> str | None:
+            frame = rows()
+            columns, lines = len(frame[0]), len(frame)
+            width, height, segment = (32, 6, 8) if columns == 38 else (44, 7, 12)
+            left, top = (columns - width) // 2, (lines - height) // 2
+            panel = [row[left:left + width] for row in frame[top:top + height]]
+            track = panel[-2][2:-2]
+            if (
+                backdrop in frame[0]
+                and panel[0] == "┌" + "─" * (width - 2) + "┐"
+                and panel[-1] == "└" + "─" * (width - 2) + "┘"
+                and caption in panel[1]
+                and re.fullmatch(rf"─*━{{{segment}}}─*", track)
+            ):
+                return track
+            return None
+
         try:
             send()
-            process.wait_for_text(caption, after=mark, readiness=lambda: entered.exists() and
-                                  caption in "\n".join(rows()))
-            if secondary is not None:
-                self.assertIn(secondary, "\n".join(rows()))
+            process.wait_for_text(caption, after=mark, readiness=lambda: entered.exists() and progress_bar() is not None)
+            if animated:
+                first = progress_bar()
+                process.wait_for_text(caption, after=mark, readiness=lambda: progress_bar() not in (None, first))
+            if len(rows()[0]) == 38:
+                self.assertFalse(set(_ANSI_SGR_BYTES.findall(process.normalized_bytes[mark:])) - {b"\x1b[0m"})
+            if during:
+                process.send_bytes(during)
         finally:
             gate.unlink(missing_ok=True)
         return mark
@@ -2175,6 +2198,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         last_key = duplicate_key(sheet[group + 1])
         mark = self._observe_writing_wait(
             process, gate, "document", "Opening document", lambda: process.send_bytes(mouse_click(23, group + 2)), rows,
+            backdrop="Story / v3-writing",
         )
         _wait("[Ignore once] <1>", after=mark)
         self.assertNotIn("Opening document", "\n".join(rows()))
@@ -2376,6 +2400,7 @@ raise SystemExit(main())
         select(b"draft", "[draft")
         mark = self._observe_writing_wait(
             process, gate, "attach", "Creating session", lambda: process.send_bytes(b"\x1b[20~"), rows,
+            backdrop=lobby, animated=True,
         )
         opened = wait(editor_ready, after=mark)
         assert_direct_outline(opened)
@@ -2549,6 +2574,7 @@ raise SystemExit(main())
         click("[Pause session]", "Open session")
         mark = self._observe_writing_wait(
             process, gate, "document", "Opening document", lambda: click("Open session"), rows,
+            backdrop=lobby,
         )
         assert_direct_outline(wait(editor_ready, after=mark))
         self.assertNotIn("Opening document", "\n".join(rows()))
@@ -2559,6 +2585,7 @@ raise SystemExit(main())
         click("Writing session", "Writing sessions")
         mark = self._observe_writing_wait(
             process, gate, "attach", "Opening session", lambda: click("notes"), rows,
+            backdrop=editor_context,
         )
         assert_direct_outline(wait(editor_ready, after=mark))
         self.assertNotIn("Opening session", "\n".join(rows()))

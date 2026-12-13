@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from textwrap import wrap
+from threading import Event, Thread
 from typing import TYPE_CHECKING, TypeVar
 
 from terminal_text_input import TextInput, editor_display_width
@@ -343,49 +345,178 @@ def _new_frame(size: tuple[int, int]) -> _Frame:
 
 
 _WaitResult = TypeVar("_WaitResult")
+_WaitPaint = Callable[[tuple[int, int], MenuTheme, bool, str, str, int | None], str]
 
 
-def _wait_frame(size: tuple[int, int], title: str, detail: str) -> _Frame:
-    frame = _new_frame(size)
+class WritingWaitScreen:
+    """Retain the current acknowledged screen for one Story terminal session."""
+
+    def __init__(self, workspace: str = "") -> None:
+        self.workspace = workspace
+        self._background: _WaitPaint | None = None
+
+    def remember(self, background: _WaitPaint) -> None:
+        self._background = background
+
+    def painter(self) -> _WaitPaint:
+        if self._background is not None:
+            return self._background
+
+        def initial(
+            size: tuple[int, int], theme: MenuTheme, color: bool, title: str, detail: str, step: int | None,
+        ) -> str:
+            frame = _new_frame(size)
+            frame.text(0, 1, "Story / Workspace lobby")
+            if self.workspace:
+                frame.text(2, 1, self.workspace, "muted")
+            return _lobby_wait_paint(frame, size, theme, color, title, detail, step)
+
+        return initial
+
+
+def paint_writing_wait(
+    width: int, height: int, size: tuple[int, int], title: str, detail: str, step: int | None,
+    *, cover: Callable[[int, int, int, int], None],
+    put: Callable[[int, int, str, str, int | None], None],
+) -> None:
+    """Stand out from the retained screen using the same cell geometry in both views."""
     columns, rows = size
-    panel_width = min(frame.width, 46 if columns >= 74 and rows >= 23 else 34)
-    if panel_width < 20 or frame.height < 7:
-        frame.text(0, 0, title)
-        frame.text(1, 0, "Working…", "accent")
-        return frame
+    wide = columns >= 74 and rows >= 23
+    panel_width, panel_height = min(width, 44 if wide else 32), 7 if wide else 6
+    if panel_width < 20 or height < panel_height:
+        cover(0, 0, width, min(height, 2))
+        put(0, 0, title, "ink", width)
+        put(1, 0, "━" * min(8, width), "accent", width)
+        return
 
-    left = min(frame.width - panel_width, (columns - panel_width) // 2)
-    top = (frame.height - 7) // 2
-    frame.overlay(left, top, panel_width, 7)
-    text_left, text_edge = left + 2, left + panel_width - 2
-    frame.text(top + 2, text_left, title, stop=text_edge)
-    frame.text(top + 3, text_left, detail, "muted", stop=text_edge)
-    frame.text(top + 4, text_left, "Working…", "accent", stop=text_edge)
-    return frame
+    left = min(width - panel_width, (columns - panel_width) // 2)
+    top = (height - panel_height) // 2
+    cover(left, top, panel_width, panel_height)
+    rule = "─" * (panel_width - 2)
+    put(top, left, "┌" + rule + "┐", "ink", None)
+    for row in range(top + 1, top + panel_height - 1):
+        put(row, left, "│", "ink", None)
+        put(row, left + panel_width - 1, "│", "ink", None)
+    put(top + panel_height - 1, left, "└" + rule + "┘", "ink", None)
+    text_left, text_width = left + 2, panel_width - 4
+    put(top + 1, text_left, title, "ink", text_width)
+    put(top + 2, text_left, detail, "muted", text_width)
+    bar_row = top + panel_height - 2
+    segment = min(text_width, 12 if wide else 8)
+    travel = text_width - segment
+    position = travel // 2 if step is None else step % (2 * travel) if travel else 0
+    offset = min(position, 2 * travel - position)
+    put(bar_row, text_left, "─" * text_width, "muted", None)
+    put(bar_row, text_left + offset, "━" * segment, "accent", None)
 
 
-def present_writing_wait(host: ExternalViewerHost, theme: MenuTheme, title: str, detail: str) -> None:
-    """Paint a transition status on an already borrowed terminal."""
-    frame = _wait_frame(host.terminal_size(), title, detail)
-    host.present(frame.paint(theme, None, color=host.color_enabled()))
+def _lobby_wait_paint(
+    background: _Frame, size: tuple[int, int], theme: MenuTheme, color: bool,
+    title: str, detail: str, step: int | None,
+) -> str:
+    frame = _new_frame(size)
+    for row, old in zip(frame._rows, background._rows):
+        width = min(len(row), len(old))
+        # Never retain the first half of a glyph falling off a resized screen.
+        while width > 0 and width < len(old) and not old[width].text:
+            width -= 1
+        row[:width] = [_Cell(cell.text, cell.ink, cell.surface) for cell in old[:width]]
+
+    def cover(x: int, y: int, width: int, height: int) -> None:
+        edge = x + width
+        for row in frame._rows[y:y + height]:
+            left, right = x, edge
+            while left > 0 and not row[left].text:
+                left -= 1
+            while right < frame.width and not row[right].text:
+                right += 1
+            for column in range(left, right):
+                row[column] = _Cell(surface="paper" if x <= column < edge else row[column].surface)
+
+    def put(row: int, col: int, value: str, ink: str, width: int | None) -> None:
+        frame.text(row, col, value, ink, stop=col + width if width is not None else None)
+
+    paint_writing_wait(frame.width, frame.height, size, title, detail, step, cover=cover, put=put)
+    return frame.paint(theme, None, color=color)
+
+
+def run_writing_wait_on_host(
+    host: ExternalViewerHost, theme: MenuTheme, title: str, detail: str,
+    operation: Callable[[], _WaitResult], *, retained: WritingWaitScreen,
+) -> _WaitResult:
+    """Animate the retained screen while the synchronous command owns its own work."""
+    paint = retained.painter()
+    stopped = Event()
+    motion_preference = getattr(host, "reduced_motion", None)
+    still = callable(motion_preference) and motion_preference() is not False
+    drawn_size: tuple[int, int] | None = None
+
+    def draw(step: int | None) -> None:
+        nonlocal drawn_size
+        size = host.terminal_size()
+        if step is None and size == drawn_size:
+            return
+        host.present(paint(size, theme, host.color_enabled(), title, detail, step))
+        drawn_size = size
+
+    def animate() -> None:
+        step = 3
+        while not stopped.wait(0.16):
+            try:
+                draw(None if still else step)
+            except ExternalViewUnavailableError:
+                # An unobservable intermediate window size can recover at the next tick.
+                continue
+            except Exception:
+                # Presentation must not replace or retry the authoritative command result.
+                return
+            step += 3
+
+    try:
+        draw(None if still else 0)
+    except (ExternalViewUnavailableError, OSError):
+        # The borrowed host can recover its geometry or output on a later tick.
+        pass
+    animator = Thread(target=animate, name="story-terminal-wait", daemon=True)
+    try:
+        animator.start()
+        return operation()
+    finally:
+        stopped.set()
+        if animator.ident is not None:
+            animator.join()
+        discard_input = getattr(host, "discard_pending_input", None)
+        if callable(discard_input):
+            try:
+                discard_input()
+            except OSError:
+                # A closing terminal cannot discard queued input; the result is still valid.
+                pass
 
 
 def run_writing_wait(
     terminal: InteractiveTerminal, theme: MenuTheme, title: str, detail: str,
     operation: Callable[[], _WaitResult], *, fallback_notice: bool = True,
+    retained: WritingWaitScreen | None = None,
 ) -> _WaitResult:
-    """Hold a status frame during a synchronous operation that reads no terminal input."""
+    """Borrow a transient view for work begun between Story screens."""
     result: tuple[_WaitResult] | None = None
     started = False
+    screen = retained if retained is not None else WritingWaitScreen()
+
+    def perform() -> _WaitResult:
+        nonlocal started
+        started = True
+        return operation()
 
     def visit(host: ExternalViewerHost) -> None:
-        nonlocal result, started
-        present_writing_wait(host, theme, title, detail)
-        started = True
-        result = (operation(),)
+        nonlocal result
+        result = (run_writing_wait_on_host(host, theme, title, detail, perform, retained=screen),)
 
     try:
-        InteractiveExternalViewer(terminal).open(visit, transient_only=True)
+        InteractiveExternalViewer(terminal).open(
+            visit, transient_only=True, editor_keys=True, pointer_events=True,
+        )
     except ExternalViewUnavailableError:
         if started:
             raise
@@ -442,6 +573,7 @@ def _edit_session_name(name: TextInput, event: str) -> bool:
 
 def _read_session_name(
     host: ExternalViewerHost, theme: MenuTheme, background: Callable[[tuple[int, int]], _Frame],
+    retained: WritingWaitScreen | None,
 ) -> str | None:
     name = TextInput(multiline=False)
     field, cancel, create = (LobbySelection(action) for action in ("field", "cancel", "create"))
@@ -475,6 +607,8 @@ def _read_session_name(
                 frame.shortcuts = ActionShortcuts[LobbySelection]()
                 frame.text(1, 1, "New session · Resize or Esc", "warning")
             host.present(frame.paint(theme, focus, color=host.color_enabled()))
+            if retained is not None and host.terminal_size() == size:
+                retained.remember(partial(_lobby_wait_paint, frame))
             drawn_size, pressed = size, None
         event = host.read_event()
         if event in (None, "key\teof", "key\tescape"):
@@ -507,6 +641,7 @@ def _read_session_name(
 def run_lobby(
     terminal: InteractiveTerminal, *, root: Path, sessions: tuple[LobbySession, ...],
     theme: MenuTheme, notice: str | None = None, first: int = 0,
+    retained: WritingWaitScreen | None = None,
 ) -> LobbySelection:
     """Return the exact visible selection while the terminal owns the screen and input."""
     selected = LobbySelection("quit", first=first)
@@ -526,6 +661,8 @@ def run_lobby(
                 if focus not in selections:
                     focus = _default_focus(selections, empty=not sessions)
                 host.present(frame.paint(theme, focus, color=host.color_enabled()))
+                if retained is not None and host.terminal_size() == size:
+                    retained.remember(partial(_lobby_wait_paint, frame))
                 painted_size, redraw = size, False
             event = host.read_event()
             if event in (None, "key\teof"):
@@ -546,7 +683,7 @@ def run_lobby(
             if choice is not None:
                 if choice.action == "new":
                     name = _read_session_name(
-                        host, theme, lambda size: _layout(size, root, sessions, first, notice)[0],
+                        host, theme, lambda size: _layout(size, root, sessions, first, notice)[0], retained,
                     )
                     if name is None:
                         redraw = True

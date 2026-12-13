@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
 from terminal_text_input import document_line_count, editor_display_width
@@ -28,13 +29,32 @@ from .writing_editor_advice_view import InlineAdvice
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
 from .writing_editor_dropdown import MENU_NAMES, MenuBounds, menu_headings, menu_row, read_dropdown
-from .writing_lobby_view import present_writing_wait, run_writing_wait
+from .writing_lobby_view import (
+    WritingWaitScreen, paint_writing_wait, run_writing_wait, run_writing_wait_on_host,
+)
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import Advice, EditorSession, EditorTerminal
 
 
 _WaitResult = TypeVar("_WaitResult")
+
+
+def _editor_wait_paint(
+    background: EditorCanvas, size: tuple[int, int], theme: MenuTheme, color: bool,
+    title: str, detail: str, step: int | None,
+) -> str:
+    columns, rows = size
+    canvas = background.resized(max(1, columns - 1), rows, theme, color)
+
+    def cover(x: int, y: int, width: int, height: int) -> None:
+        canvas.fill(x, y, width, height, "paper")
+
+    def put(row: int, col: int, value: str, ink: str, width: int | None) -> None:
+        canvas.put(row, col, clean(value), width, ink=ink, bold=ink == "accent")
+
+    paint_writing_wait(canvas.width, canvas.height, size, title, detail, step, cover=cover, put=put)
+    return canvas.render()
 
 
 class EditorAction(StrEnum):
@@ -269,7 +289,7 @@ class _EditorChrome:
     def __init__(
         self, host: EditorTerminal, theme: MenuTheme, state: EditorSession, *,
         focused: bool, advice_open: bool, manuscripts: tuple[str, ...],
-        navigation: bool, workspace: str, session: str,
+        navigation: bool, workspace: str, session: str, retained: WritingWaitScreen,
         select_menu: Callable[["_EditorChrome", EditorAction], EditorAction | DocumentSelection | None],
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False,
@@ -280,6 +300,7 @@ class _EditorChrome:
         provider_status: Callable[[], str] | None = None, documents_visited: bool = False,
     ) -> None:
         self._host = host
+        self._retained = retained
         self._theme = theme
         self._state = state
         self._advice = state.advice
@@ -346,7 +367,7 @@ class _EditorChrome:
         self, frame: str, layout: _EditorLayout, *, cursor: tuple[int, int] | None,
         menu: tuple[MenuBounds, list[str]] | None = None, inline: AdvicePanel | None = None,
         active_menu: str | None = None,
-    ) -> tuple[str, _Hits, ActionShortcuts[str], tuple[int, int] | None]:
+    ) -> tuple[EditorCanvas, ActionShortcuts[str], tuple[int, int] | None]:
         columns, height = layout.physical
         canvas = EditorCanvas(max(1, columns - 1), height, self._theme, self._host.color_enabled())
         width = canvas.width
@@ -547,7 +568,7 @@ class _EditorChrome:
                         label, _, cap = content.rpartition("<")
                         canvas.put(row, box.left + 1 + _cells(label), "<" + cap, ink=ink, surface=surface)
 
-        return canvas.render(), canvas.hits, bindings, shifted if self._control is None and not self._documents_open else None
+        return canvas, bindings, shifted if self._control is None and not self._documents_open else None
 
     @staticmethod
     def _place_advice(canvas: EditorCanvas, panel: AdvicePanel) -> None:
@@ -593,20 +614,34 @@ class _EditorChrome:
             self._hover = None
             self._pointer_shape("")
             self._size, self._hits = None, {}
-        painted, hits, bindings, shifted = self._paint_layout(frame, layout, cursor=cursor)
+        canvas, bindings, shifted = self._paint_layout(frame, layout, cursor=cursor)
+        if not self._present_canvas(canvas, physical, shifted):
+            return False
+        self._size, self._hits, self._bindings = physical, canvas.hits, bindings
+        if cache:
+            self._frame = frame, size, cursor
+            self._draft_repaint = False
+        return True
+
+    def _present_canvas(
+        self, canvas: EditorCanvas, physical: tuple[int, int], cursor: tuple[int, int] | None,
+    ) -> bool:
+        painted = canvas.render()
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
-            if not native(painted, size=physical, cursor=shifted):
+            if not native(painted, size=physical, cursor=cursor):
                 return False
         else:
             self._host.present(painted)
             if self._host.terminal_size() != physical:
                 return False
-        self._size, self._hits, self._bindings = physical, hits, bindings
-        if cache:
-            self._frame = frame, size, cursor
-            self._draft_repaint = False
+        self._retained.remember(partial(_editor_wait_paint, canvas))
         return True
+
+    def wait(self, title: str, detail: str, operation: Callable[[], _WaitResult]) -> _WaitResult:
+        self._reset_pointer()
+        self._advice_hits.clear()
+        return run_writing_wait_on_host(self._host, self._theme, title, detail, operation, retained=self._retained)
 
     def read_event(self) -> str | None:
         event = self._host.read_event()
@@ -756,14 +791,12 @@ class _EditorChrome:
         physical = self._host.terminal_size()
         layout = self._layout(physical)
         frame, editor_cursor = self._advice_base(layout)
-        painted, hits, _, _ = self._paint_layout(frame, layout, cursor=editor_cursor, inline=panel)
-        self._advice_hits = hits
+        canvas, _, _ = self._paint_layout(frame, layout, cursor=editor_cursor, inline=panel)
         cursor = None if panel.cursor is None else (bounds.top + panel.cursor[0], bounds.left + panel.cursor[1])
-        native = getattr(self._host, "present_editor_frame", None)
-        if callable(native):
-            return native(painted, size=physical, cursor=cursor)
-        self._host.present(painted)
-        return physical == self._host.terminal_size()
+        if not self._present_canvas(canvas, physical, cursor):
+            return False
+        self._advice_hits = canvas.hits
+        return True
 
     def read_advice_event(self, bounds: AdviceBounds) -> str | None:
         if self.deferred_action is not None:
@@ -897,12 +930,8 @@ class _EditorChrome:
             return False
         layout = self._layout(physical)
         frame, _ = self._advice_base(layout)
-        painted, _, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows), active_menu=active)
-        native = getattr(self._host, "present_editor_frame", None)
-        if callable(native):
-            return native(painted, size=physical, cursor=None)
-        self._host.present(painted)
-        return physical == self._host.terminal_size()
+        canvas, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows), active_menu=active)
+        return self._present_canvas(canvas, physical, None)
 
     def _restore_editor_frame(self) -> None:
         layout = self._layout(self._host.terminal_size())
@@ -1077,8 +1106,11 @@ class WritingEditorView:
     def __init__(
         self, terminal: InteractiveTerminal, theme: MenuTheme, *, can_commit: bool,
         navigation: bool = False, workspace: str = "", session: str = "",
+        retained: WritingWaitScreen | None = None,
     ) -> None:
         self._terminal_session = terminal
+        self._retained = retained if retained is not None else WritingWaitScreen(workspace)
+        self._inline_chrome: _EditorChrome | None = None
         self._terminal = InteractiveExternalViewer(terminal)
         self._picker = InteractiveChoiceMenu(terminal)
         self._prompt = InteractivePromptInput(terminal)
@@ -1114,8 +1146,9 @@ class WritingEditorView:
         def visit(host: EditorTerminal) -> None:
             nonlocal action
             if callable(manuscripts):
-                present_writing_wait(host, self._theme, "Loading documents…", self._session)
-                paths = manuscripts()
+                paths = run_writing_wait_on_host(
+                    host, self._theme, "Loading documents…", self._session, manuscripts, retained=self._retained,
+                )
             else:
                 paths = manuscripts
             set_caret = getattr(host, "set_editor_caret", None)
@@ -1180,6 +1213,7 @@ class WritingEditorView:
                     confirm_scope=action is EditorAction.REVIEW, more_context=chrome.advice_context,
                 )
                 previous, self._inline = self._inline, inline
+                previous_chrome, self._inline_chrome = self._inline_chrome, chrome
                 try:
                     if action is not EditorAction.ADVICE_TOOLS:
                         invoke(action)
@@ -1196,11 +1230,12 @@ class WritingEditorView:
                         selected = choice
                 finally:
                     self._inline = previous
+                    self._inline_chrome = previous_chrome
 
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused,
                 advice_open=advice_open, manuscripts=paths, navigation=self._navigation,
-                workspace=self._workspace, session=self._session,
+                workspace=self._workspace, session=self._session, retained=self._retained,
                 observe_edit=observe_edit, editing_source=editing_source, select_menu=select_menu,
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
                 authorize_suspended_close=authorize_suspended_close,
@@ -1349,10 +1384,11 @@ class WritingEditorView:
 
     def wait(self, title: str, detail: str, operation: Callable[[], _WaitResult]) -> _WaitResult:
         """Present progress during a command and return before any following prompt."""
-        if self._inline is not None:
-            self._inline.progress(title, detail, working=True)
-            return operation()
-        return run_writing_wait(self._terminal_session, self._theme, title, detail, operation)
+        if self._inline_chrome is not None:
+            return self._inline_chrome.wait(title, detail, operation)
+        return run_writing_wait(
+            self._terminal_session, self._theme, title, detail, operation, retained=self._retained,
+        )
 
     def new_conversation(
         self, specialists: tuple[tuple[str, str], ...], selected: str | None,

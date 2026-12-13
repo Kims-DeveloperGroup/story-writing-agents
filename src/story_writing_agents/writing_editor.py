@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from .advisory_native_read import NativeReadReceipt
     from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn, AdvisoryPendingTurn
     from .writing_advisory_host import WritingAdvisoryHost
+    from .writing_lobby_view import WritingWaitScreen
 
 
 _MODE_LABELS = {
@@ -330,6 +331,7 @@ class WritingEditor:
         navigate: Callable[[str], bool | MenuTheme] | None = None,
         workspace_name: str = "", session_name: str = "",
         advice_auth: Callable[[WritingEditorView], bool] | None = None,
+        retained: WritingWaitScreen | None = None,
     ) -> None:
         """Borrow the current terminal and continue the same editor session."""
         try:
@@ -338,7 +340,7 @@ class WritingEditor:
             else:
                 view = WritingEditorView(
                     terminal, theme, can_commit=commit is not None, navigation=navigate is not None,
-                    workspace=workspace_name, session=session_name,
+                    workspace=workspace_name, session=session_name, retained=retained,
                 )
                 self._open_themed(view, commit, navigate, advice_auth)
         finally:
