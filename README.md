@@ -21,6 +21,8 @@ Local editing, Save, and Commit work without signing into a provider. In **Setti
 
 In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files and F7 shows or hides the Advice area. **More** (Ctrl+O) opens conversations, history, and Codex sign-in. You can choose references while drafting a question. Esc returns to the question with its text intact. F9 runs the labeled action in an Advice form and saves your buffer when the document has focus. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
 
+In the graphical editor or a wide terminal, use **Tools** to move Advice to the left, right, or bottom of the manuscript. Drag the divider to resize it. In the graphical editor, focus the divider with Tab and use the arrow keys. In Terminal, choose **Resize Advice** in **Tools** and use the arrow keys, then press Enter to apply the size or Esc to cancel.
+
 Story checks an action before running it. When it finds missing criteria or another workflow warning, Lead may provide an explanation. Review the warning before choosing Cancel or a one-time Ignore. Git commits retain their own preview and confirmation. The app displays the files, ranges, and saved revisions verified for each advice response.
 
 ## Existing v2 workspaces

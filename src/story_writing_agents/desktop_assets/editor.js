@@ -564,6 +564,117 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
   return { close };
 }
 
+function createAdviceDock(root, toolbar, compact) {
+  const dock = root.querySelector(".editor-advice-dock");
+  const grip = dock.querySelector('[role="separator"]');
+  const documents = root.querySelector(".document-rail");
+  const positions = ["Right", "Left", "Bottom"];
+  let position = "Right";
+  let sideWidth;
+  let bottomHeight;
+  let drag;
+
+  function range() {
+    if (position === "Bottom") {
+      const available = root.clientHeight - toolbar.offsetHeight;
+      const max = Math.max(0, available - Math.min(240, Math.ceil(available * 0.45)));
+      return { min: Math.min(248, max), max, preferred: bottomHeight ?? 300, axis: "height", direction: -1 };
+    }
+    const width = root.clientWidth;
+    const max = compact.matches ? Math.floor(width * 0.63) :
+      Math.max(0, width - documents.offsetWidth - Math.min(420, Math.ceil(width * 0.45)));
+    const preferred = sideWidth ?? (width > 1120 || compact.matches ? 343 : 310);
+    return { min: Math.min(272, max), max, preferred, axis: "width", direction: position === "Left" ? 1 : -1 };
+  }
+
+  function setSize(next, commit = false) {
+    const { min, max, axis, preferred } = range();
+    const size = Math.max(min, Math.min(max, next ?? preferred));
+    const cssName = "--advice-" + axis;
+    const cssValue = size + "px";
+    if (root.style.getPropertyValue(cssName) !== cssValue) root.style.setProperty(cssName, cssValue);
+    grip.setAttribute("aria-valuemin", min);
+    grip.setAttribute("aria-valuemax", max);
+    grip.setAttribute("aria-valuenow", size);
+    if (commit) {
+      if (axis === "height") bottomHeight = size;
+      else sideWidth = size;
+    }
+  }
+
+  function stopDrag(commit) {
+    if (!drag) return;
+    const pointer = drag.pointer;
+    drag = undefined;
+    if (grip.hasPointerCapture(pointer)) grip.releasePointerCapture(pointer);
+    setSize(commit ? Number(grip.getAttribute("aria-valuenow")) : undefined, commit);
+  }
+
+  function sync() {
+    if (root.hidden || dock.hidden) return stopDrag(false);
+    const current = drag ? Number(grip.getAttribute("aria-valuenow")) : undefined;
+    setSize(current);
+  }
+
+  function select(next) {
+    stopDrag(false);
+    position = next;
+    root.dataset.advicePosition = next.toLowerCase();
+    grip.setAttribute("aria-orientation", next === "Bottom" ? "horizontal" : "vertical");
+    grip.setAttribute("aria-label", next === "Bottom" ? "Resize Advice height" : "Resize Advice width");
+    sync();
+  }
+
+  const observer = new ResizeObserver(sync);
+  observer.observe(root);
+  observer.observe(toolbar);
+  grip.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    const { axis } = range();
+    drag = {
+      pointer: event.pointerId, start: axis === "height" ? event.clientY : event.clientX,
+      size: Number(grip.getAttribute("aria-valuenow"))
+    };
+    grip.setPointerCapture(event.pointerId);
+  });
+  grip.addEventListener("pointermove", event => {
+    if (drag?.pointer !== event.pointerId) return;
+    const { axis, direction } = range();
+    const coordinate = axis === "height" ? event.clientY : event.clientX;
+    setSize(drag.size + direction * (coordinate - drag.start));
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    grip.addEventListener(type, event => {
+      if (drag?.pointer !== event.pointerId) return;
+      const changed = drag.size !== Number(grip.getAttribute("aria-valuenow"));
+      stopDrag(type === "pointerup" && changed);
+    });
+  }
+  grip.addEventListener("keydown", event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const { axis, direction, min, max } = range();
+    const [back, forward] = axis === "height" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+    const size = Number(grip.getAttribute("aria-valuenow"));
+    const step = event.shiftKey ? 32 : 8;
+    const targets = { Home: min, End: max, [back]: size - step * direction, [forward]: size + step * direction };
+    if (!Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    setSize(targets[event.key], true);
+  });
+
+  return {
+    setVisible(visible) {
+      if (dock.hidden === visible) dock.hidden = !visible;
+      sync();
+    },
+    reset() { sideWidth = bottomHeight = undefined; select("Right"); },
+    options(choose) {
+      return positions.map(next => [next, () => { select(next); choose(); }, null, false, null, next === position]);
+    }
+  };
+}
+
 function createStoryEditor({ request, button, report, pauseSession, showSettings, showWorkspace }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
@@ -571,9 +682,6 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   const showAdvice = element("editor-show-advice");
   const hideAdvice = element("editor-hide-advice");
   const reviewSaved = element("editor-review");
-  new ResizeObserver(() => {
-    root.style.setProperty("--editor-toolbar-height", toolbar.offsetHeight + "px");
-  }).observe(toolbar);
   const title = element("manuscript-title");
   const writer = createDraftEditor(element("manuscript-body"), element("manuscript-plain-body"), {
     changed: changeBuffer, compositionChanged: setComposing
@@ -598,6 +706,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   revisionSlot.append(revisionBanner);
   element("writing-paper").closest(".writing-panel").append(revisionSlot);
   const compact = matchMedia("(max-width: 900px)");
+  const dock = createAdviceDock(root, toolbar, compact);
   let state;
   let active;
   let source = "";
@@ -614,6 +723,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   let deferredDocument;
   let pending = false;
   let pointerFocus;
+  let pointerAdviceFocus;
   let documentRequest = 0;
   const drafts = new Map();
   const blockedRevisions = new Set();
@@ -633,7 +743,12 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   });
   const menubar = createEditorMenubar(toolbar, element("editor-dropdown"), {
     options: { "editor-file": flows.fileOptions, "editor-documents": documentOptions, "editor-tools": toolOptions },
-    captureFocus, runAction: runEditorAction
+    captureFocus: () => {
+      const restore = captureFocus() || pointerAdviceFocus;
+      pointerAdviceFocus = undefined;
+      return restore;
+    },
+    runAction: runEditorAction
   });
 
   function changeBuffer() {
@@ -918,17 +1033,18 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
 
   function adviceVisible() {
     const { layout, advice } = root.dataset;
-    return layout !== "focus" && (compact.matches ? advice === "open" : layout !== "wide");
+    return layout !== "focus" && advice !== "closed" && (!compact.matches || advice === "open");
   }
 
   function setAdvice(visible) {
-    root.dataset.advice = visible ? "open" : "";
-    setLayout(visible || compact.matches ? "" : "wide");
+    root.dataset.advice = visible ? "open" : "closed";
+    setLayout(visible ? "" : "wide");
   }
 
   function setLayout(mode) {
     root.dataset.layout = mode;
     const showPanel = adviceVisible();
+    dock.setVisible(showPanel);
     showAdvice.hidden = showPanel;
     hideAdvice.hidden = !showPanel;
     if (mode === "focus" && view !== "write") changeView("write");
@@ -963,6 +1079,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     blockedRevisions.clear();
     flows.reset();
     advice.reset();
+    dock.reset();
     root.dataset.advice = "";
     setLayout("");
     applyDocument(null);
@@ -1011,6 +1128,10 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
 
   document.addEventListener("pointerdown", event => {
     pointerFocus = event.target.closest?.(".editor-toolbar button, .advice-rail button") ? currentWritingFocus() : undefined;
+    const field = document.activeElement;
+    pointerAdviceFocus = event.target.closest?.(".editor-menubar button") && field?.closest("#editor-advice")
+      ? () => { if (field.isConnected && field.getClientRects().length) field.focus({ preventScroll: true }); }
+      : undefined;
   }, { capture: true });
 
   function captureFocus() {
@@ -1104,9 +1225,22 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     const options = [
       [view === "source" ? "Close source" : "Source", () => changeView(view === "source" ? "write" : "source"), null, !active],
       [view === "preview" ? "Close preview" : "Preview", () => changeView(view === "preview" ? "write" : "preview"), null, !active],
-      [root.dataset.layout === "focus" ? "Exit focus mode" : "Focus", () => setLayout(root.dataset.layout === "focus" ? "" : "focus")],
+      [root.dataset.layout === "focus" ? "Exit focus mode" : "Focus", () => {
+        if (root.dataset.layout === "focus") {
+          setLayout(root.dataset.advice === "closed" ? "wide" : "");
+          if (adviceVisible()) advice.resume();
+        } else {
+          setLayout("focus");
+          advice.suspend();
+        }
+      }],
       null, ["Edit…", beginEdit, null, !active],
       ["Advice", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
+      "Advice position", ...dock.options(() => {
+        const wasVisible = adviceVisible();
+        setAdvice(true);
+        if (!wasVisible) advice.resume();
+      }),
       null, ["Settings…", showSettings], ["Workspace…", showWorkspace], ["Help…", () => flows.help(), "F1"]
     ];
     if (view === "source") {
