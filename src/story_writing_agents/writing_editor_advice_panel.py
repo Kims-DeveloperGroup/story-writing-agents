@@ -88,6 +88,11 @@ class AdviceBounds:
     width: int
     height: int
     compact: bool = False
+    bottom: bool = False
+
+    @property
+    def short(self) -> bool:
+        return self.compact or self.bottom
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +268,10 @@ class AdvicePanel:
     def heading(self, title: str) -> int:
         """Draw the form header and return the first available detail row."""
         h, w = self.bounds.height, self.bounds.width
+        if self.bounds.bottom:
+            self.line(0, title, col=1, role="heading", width=w - 15)
+            self.button(0, "Hide", "advice", "F7", column=w - 13, width=13)
+            return 1
         if self.bounds.compact or h < 10:
             self.line(0, title, role="heading")
             return 1
@@ -311,6 +320,10 @@ def ready_advice(
         panel.line(more + 2, " · ".join(filter(None, ("Provider", provider, provider_status))), role="muted")
         if h >= 10:
             panel.button(h - (2 if bordered and can_review else 1), "Back", "advice", "Esc")
+        return panel
+
+    if bounds.bottom:
+        _ready_bottom(panel, specialist, can_review, reference_summary, latest, latest_specialist, provider, provider_status)
         return panel
 
     # Keep all sections reachable on the shorter wide host, while preserving the
@@ -367,3 +380,40 @@ def ready_advice(
         col = max(first, w - cell_width(status) - 1)
         panel.line(h - 1, status + " " if role == "status" else status, col=col, role=role)
     return panel
+
+
+def _ready_bottom(
+    panel: AdvicePanel, specialist: str, can_review: bool, reference_summary: str,
+    latest: str, latest_specialist: str | None, provider: str, provider_status: str,
+) -> None:
+    width = panel.bounds.width
+    actions = width // 3 + 2
+    history = width * 2 // 3 + 3
+    panel.line(0, "Advice", col=1, role="heading")
+    panel.button(0, "Hide", "advice", "F7", column=width - 13, width=13)
+    panel.line(2, "SPECIALIST", col=1, role="caption")
+    panel.button(3, specialist, "specialist", "F3", width=actions - 2, height=2, disclosure=True)
+    panel.button(6, "Choose references", "references", "F6", width=actions - 2)
+    panel.line(7, reference_summary, col=1, width=actions - 2, role="muted")
+    panel.button(3, "Ask", "ask", "F4", column=actions, width=8, height=2, label_row=0, key_row=1)
+    panel.button(3, "Review saved", "review", "F5", column=actions + 8, width=history - actions - 9,
+                 height=2, label_row=0, key_row=1, enabled=can_review, primary=True)
+    if not can_review:
+        panel.line(5, "Save first to review", col=actions, width=history - actions - 1, role="warning")
+    panel.button(6, "More", "advice tools", "Ctrl+O", column=actions, width=history - actions - 1)
+    for row in range(2, panel.bounds.height - 1):
+        panel.line(row, "│", col=history - 1, role="rule")
+    panel.line(2, "ADVICE HISTORY", col=history, role="caption")
+    if latest:
+        label = "Latest · " + latest_specialist if latest_specialist else "Latest"
+        panel.line(3, label, col=history, role="accent")
+        for row, line in enumerate(split_cells(latest, width - history, wrap_words=True)[:2], 4):
+            panel.line(row, line, col=history, role="muted")
+    else:
+        panel.line(3, "No advice yet", col=history, role="muted")
+    panel.line(6, "PROVIDER", col=history, role="caption")
+    panel.line(7, provider, col=history, role="heading")
+    if provider_status:
+        col = history + cell_width(provider) + 2
+        role = "status" if provider_status.casefold() == "signed in" else "muted"
+        panel.line(7, provider_status, col=col, role=role)

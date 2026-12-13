@@ -64,6 +64,10 @@ class EditorAction(StrEnum):
     REVIEW = "review"
     ADVICE = "advice"
     ADVICE_TOOLS = "advice tools"
+    ADVICE_RIGHT = "advice right"
+    ADVICE_LEFT = "advice left"
+    ADVICE_BOTTOM = "advice bottom"
+    RESIZE_ADVICE = "resize advice"
     COMMIT = "commit"
     EXIT = "exit"
     EXIT_CONFIRMED = "exit confirmed"
@@ -96,8 +100,14 @@ _COMMAND_KEYS = {
 }
 _RAIL_COLUMNS = 25
 _ADVICE_COLUMNS = 26
+_ADVICE_ROWS = 11
+_MIN_ADVICE_ROWS = 10
+_MIN_MANUSCRIPT_COLUMNS = 38
+_MIN_MANUSCRIPT_ROWS = 3
+_ADVICE_DIVIDER = "resize advice divider"
 _WIDE_COLUMNS = 96
 _WIDE_ROWS = 24
+_FIRST_WIDE_TEXT_ROW = 9
 _DRAFT = "draft"
 _EDITOR_CARET_COLORS = {MenuTheme.LIGHT: "#005FAF", MenuTheme.DARK: "#5FD7FF"}
 _STOP = (None, "key\teof", "key\tescape", "key\tinterrupt", "key\tctrl_q")
@@ -235,6 +245,44 @@ def _themed_rows(rows: Iterable[str], width: int, theme: MenuTheme, color: bool)
     )
 
 
+class _AdviceDock(StrEnum):
+    RIGHT = "right"
+    LEFT = "left"
+    BOTTOM = "bottom"
+
+
+_ADVICE_DOCK_ACTIONS = {
+    EditorAction.ADVICE_RIGHT: _AdviceDock.RIGHT,
+    EditorAction.ADVICE_LEFT: _AdviceDock.LEFT,
+    EditorAction.ADVICE_BOTTOM: _AdviceDock.BOTTOM,
+}
+
+
+@dataclass(slots=True)
+class _AdvicePlacement:
+    dock: _AdviceDock = _AdviceDock.RIGHT
+    columns: int = _ADVICE_COLUMNS
+    rows: int = _ADVICE_ROWS
+
+    @property
+    def extent(self) -> int:
+        return self.rows if self.dock is _AdviceDock.BOTTOM else self.columns
+
+    @extent.setter
+    def extent(self, cells: int) -> None:
+        if self.dock is _AdviceDock.BOTTOM:
+            self.rows = cells
+        else:
+            self.columns = cells
+
+
+@dataclass(frozen=True, slots=True)
+class _AdviceDrag:
+    screen: tuple[int, int]
+    anchor: int
+    extent: int
+
+
 @dataclass(frozen=True, slots=True)
 class _EditorLayout:
     physical: tuple[int, int]
@@ -244,10 +292,31 @@ class _EditorLayout:
     last: int
     wide: bool
     gutter: int
+    dock: _AdviceDock
+    extent: int
+    advice: AdviceBounds | None
+
+    @property
+    def paper_left(self) -> int:
+        return self.left + (self.extent if self.dock is _AdviceDock.LEFT else 0)
+
+    @property
+    def bottom(self) -> bool:
+        return self.advice is not None and self.dock is _AdviceDock.BOTTOM
+
+    @property
+    def divider(self) -> tuple[int, int, int, int] | None:
+        if self.advice is None:
+            return None
+        columns, height = self.physical
+        if self.bottom:
+            return self.left, self.last, columns - self.left - 2, 1
+        x = self.paper_left - 1 if self.dock is _AdviceDock.LEFT else columns - self.right - 1
+        return x, 5, 1, height - 8
 
     @property
     def text_start(self) -> int:
-        return self.left + (3 if self.wide else 2)
+        return self.paper_left + (3 if self.wide else 2)
 
     @property
     def text_stop(self) -> int:
@@ -269,7 +338,7 @@ class _EditorChrome:
     def __init__(
         self, host: EditorTerminal, theme: MenuTheme, state: EditorSession, *,
         focused: bool, advice_open: bool, manuscripts: tuple[str, ...],
-        navigation: bool, workspace: str, session: str,
+        navigation: bool, workspace: str, session: str, placement: _AdvicePlacement,
         select_menu: Callable[["_EditorChrome", EditorAction], EditorAction | DocumentSelection | None],
         observe_edit: Callable[[str | None], None] | None = None,
         editing_source: bool = False,
@@ -286,6 +355,11 @@ class _EditorChrome:
         self._focused = focused
         self._editing_source = editing_source
         self._advice_open = advice_open
+        self._placement = placement
+        self._advice_drag: _AdviceDrag | None = None
+        self._keyboard_resize: int | None = None
+        self._inline_menu = False
+        self._shown_advice: AdvicePanel | None = None
         self._navigation = navigation
         self._workspace = workspace
         self._session = session
@@ -318,19 +392,42 @@ class _EditorChrome:
         self.deferred_action: EditorAction | DocumentSelection | None = None
         self.action: EditorAction | DocumentSelection | None = None
 
+    @staticmethod
+    def _is_wide(size: tuple[int, int]) -> bool:
+        return size[0] >= _WIDE_COLUMNS and size[1] >= _WIDE_ROWS
+
     def _layout(self, size: tuple[int, int]) -> _EditorLayout:
         columns, height = size
-        wide = columns >= _WIDE_COLUMNS and height >= _WIDE_ROWS
+        wide = self._is_wide(size)
         left = _RAIL_COLUMNS if wide and (not self._focused or self._documents_open) else 0
-        right = _ADVICE_COLUMNS if wide and not self._focused and self._advice_open else 0
-        first = 9 if wide else min(6 if menu_has_frame(size) else 5, max(0, height - 2))
-        footer_rows = 3
-        last = max(first + 1, height - footer_rows)
+        first = _FIRST_WIDE_TEXT_ROW if wide else min(6 if menu_has_frame(size) else 5, max(0, height - 2))
+        last = max(first + 1, height - 3)
+        dock = self._placement.dock
+        advice = None
+        extent = right = 0
+        if wide and not self._focused and self._advice_open:
+            extent = self._bounded_extent(size, self._placement.extent)
+            if dock is _AdviceDock.BOTTOM:
+                last = height - 2 - extent
+                advice = AdviceBounds(left, last + 1, columns - left - 2, extent - 1, bottom=True)
+            elif dock is _AdviceDock.LEFT:
+                advice = AdviceBounds(left, 4, extent - 1, height - 5)
+            else:
+                right = extent
+                advice = AdviceBounds(columns - right, 4, right - 3, height - 5)
         text = self._state.buffer.text
         if text is not self._sized_text:
             self._sized_text = text
             self._gutter = len(str(document_line_count(text))) + 2
-        return _EditorLayout(size, left, right, first, last, wide, 0 if self._editing_source else self._gutter)
+        return _EditorLayout(
+            size, left, right, first, last, wide, 0 if self._editing_source else self._gutter, dock, extent, advice,
+        )
+
+    def _bounded_extent(self, size: tuple[int, int], extent: int) -> int:
+        columns, rows = size
+        if self._placement.dock is _AdviceDock.BOTTOM:
+            return max(_MIN_ADVICE_ROWS, min(extent, rows - 2 - _FIRST_WIDE_TEXT_ROW - _MIN_MANUSCRIPT_ROWS))
+        return max(_ADVICE_COLUMNS, min(extent, columns - _RAIL_COLUMNS - _MIN_MANUSCRIPT_COLUMNS))
 
     def terminal_size(self) -> tuple[int, int]:
         return self._layout(self._host.terminal_size()).pane_size
@@ -362,15 +459,18 @@ class _EditorChrome:
         )
         body = not compact_docs and not compact_advice
         framed_menu = menu_has_frame(layout.physical)
-        paper_x = layout.left
+        paper_x = layout.paper_left
         end = columns - layout.right if layout.right else width
         center, text_stop = layout.text_start, layout.text_stop
         inset = 2 if layout.wide else 1
         canvas.fill(paper_x, inset, end - paper_x, max(0, height - 2 * inset), "surface")
         if layout.left:
             canvas.fill(0, 2, layout.left, max(0, height - 4), "side")
-        if layout.right:
-            canvas.fill(end, 3, width - end, max(0, height - 4), "side")
+        if layout.advice is not None:
+            bounds = layout.advice
+            canvas.fill(bounds.left, bounds.top, bounds.width, bounds.height, "side")
+            if layout.right:
+                canvas.fill(end, 3, width - end, max(0, height - 4), "side")
 
         # Dividers occupy their own cells. Draw them before controls and text so
         # responsive notices can still use the status row.
@@ -388,6 +488,9 @@ class _EditorChrome:
             if layout.left:
                 canvas.put(4, layout.left - 1, "┬", ink="edge")
                 canvas.put(footer, layout.left - 1, "┴", ink="edge")
+            if layout.advice is not None and layout.dock is _AdviceDock.LEFT:
+                canvas.put(4, paper_x - 1, "┬", ink="edge")
+                canvas.put(footer, paper_x - 1, "┴", ink="edge")
             if layout.right:
                 canvas.put(4, end - 1, "┬", ink="edge")
                 for row in range(footer, height - 1):
@@ -463,7 +566,7 @@ class _EditorChrome:
                 save_x, save_y = (width - save_width, bar_row) if layout.wide else (2 if framed_menu else 1, height - 3)
                 control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[Save]", pad=0, surface="surface",
                         key_ink="ink")
-            if layout.wide and not layout.right:
+            if layout.wide and layout.advice is None:
                 control(max(paper_x + 1, end - 24), 4, 23, 2, EditorAction.ADVICE, "[Show advice]")
             elif compact and height >= 8:
                 control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "Show advice", bounds=True)
@@ -518,8 +621,8 @@ class _EditorChrome:
                     shifted = (row, min(text_stop - 1, center + max(0, caret - removed)))
                 canvas.put(row, center, line[removed:], text_stop - center, bold=heading)
                 canvas.hit(row, center, text_stop - center, _DRAFT)
-        if (layout.right or compact_advice) and not compact_docs:
-            bounds = self.advice_bounds()
+        if (layout.advice is not None or compact_advice) and not compact_docs:
+            bounds = layout.advice or self._compact_advice_bounds(layout.physical)
             panel = inline if inline is not None else ready_advice(
                 bounds, specialist=next((opt.label for opt in state.specialists if opt.value == state.specialist), ""),
                 can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
@@ -543,6 +646,8 @@ class _EditorChrome:
                 control(2 if framed_menu else 1, height - 1, min(25, width - 2), 1, EditorAction.EXIT, "Close editor", bounds=True)
         if state.message and body and inline is None:
             canvas.put(height - (3 if layout.wide else 2), center, clean(state.message), text_stop - center, ink="muted", surface="surface")
+        if (divider := layout.divider) is not None:
+            self._paint_advice_divider(canvas, layout, divider)
 
         if (compact_docs or compact_advice) and framed_menu:
             # In the focused 12-row panels, the title is part of the upper edge.
@@ -571,6 +676,30 @@ class _EditorChrome:
                         canvas.put(row, box.left + 1 + _cells(label), "<" + cap, ink=ink, surface=surface)
 
         return canvas.render(), canvas.hits, bindings, shifted if self._control is None and not self._documents_open else None
+
+    def _paint_advice_divider(
+        self, canvas: EditorCanvas, layout: _EditorLayout, divider: tuple[int, int, int, int],
+    ) -> None:
+        x, y, width, height = divider
+        active = self._keyboard_resize is not None or self._advice_drag is not None
+        grip = "accent" if active else "ink"
+        if layout.bottom:
+            canvas.put(y, x, "─" * width, ink="edge")
+            canvas.put(y, x - 1, "├", ink="edge")
+            canvas.put(y, x + width, "┤", ink="edge")
+            canvas.put(y, x + width // 2 - 1, "═══", ink=grip)
+            canvas.hit(y, x, width, _ADVICE_DIVIDER)
+        else:
+            for row in range(y, y + height):
+                marked = abs(row - (y + height // 2)) <= 1
+                canvas.put(row, x, "┃" if marked else "│", ink=grip if marked else "edge")
+                canvas.hit(row, x, 1, _ADVICE_DIVIDER)
+        if self._keyboard_resize is not None:
+            status = canvas.height - 2
+            axes = "↑/↓ height" if layout.bottom else "←/→ width"
+            canvas.fill(0, status, canvas.width, 1, "accentSoft")
+            canvas.put(status, 1, f"Resize Advice  {axes}   Enter done   Esc cancel",
+                       ink="accent", surface="accentSoft")
 
     @staticmethod
     def _place_advice(canvas: EditorCanvas, panel: AdvicePanel) -> None:
@@ -612,9 +741,7 @@ class _EditorChrome:
         if layout.pane_size != size:
             return False
         if physical != self._size:
-            self._pressed = None
-            self._hover = None
-            self._pointer_shape("")
+            self._reset_pointer()
             self._size, self._hits = None, {}
         painted, hits, bindings, shifted = self._paint_layout(frame, layout, cursor=cursor)
         native = getattr(self._host, "present_editor_frame", None)
@@ -643,6 +770,12 @@ class _EditorChrome:
                 if self.terminal_size() == size:
                     self.present_editor_frame(frame, size=size, cursor=cursor)
                 return "idle"
+        if not stale or self._keyboard_resize is not None:
+            resized = self._read_resize(event, self._layout(physical), self._hits)
+            if resized is not None:
+                if resized:
+                    self._restore_editor_frame()
+                return "key\tunknown" if resized else "idle"
         selected = None if stale else self._bindings.resolve(event, allow_text=False)
         if selected is not None:
             self._pressed = None
@@ -689,7 +822,7 @@ class _EditorChrome:
         if action is EditorAction.REVIEW and not self._can_review:
             return "idle"
         if action is EditorAction.ADVICE:
-            self._set_advice_visible(not (bool(layout.right) if layout.wide else self._compact_advice))
+            self._set_advice_visible(not (layout.advice is not None if layout.wide else self._compact_advice))
             self._restore_editor_frame()
             return "key\tunknown"
         if action is EditorAction.SAVE and not any(
@@ -707,6 +840,9 @@ class _EditorChrome:
             if action is None:
                 self._restore_editor_frame()
                 return "idle"
+        if self._apply_dock_action(action):
+            self._restore_editor_frame()
+            return "key\tunknown"
         if action is EditorAction.SAVE and self._run_advice is not None and self._advice_open and not self._focused:
             self._run_advice(self, action)
             self._draft_repaint = True
@@ -728,6 +864,7 @@ class _EditorChrome:
         self._pressed = None
         self._run_advice(self, action)
         self._advice_hits = {}
+        self._shown_advice = None
         if self.deferred_action is None:
             self._restore_editor_frame()
 
@@ -750,12 +887,88 @@ class _EditorChrome:
     def advice_context(self) -> tuple[str, str]:
         return self._provider_status(), self._advice.text if self._advice else ""
 
+    @staticmethod
+    def _compact_advice_bounds(size: tuple[int, int]) -> AdviceBounds:
+        columns, rows = size
+        return AdviceBounds(2, 2, max(1, columns - 5), max(1, rows - 2), compact=True)
+
     def advice_bounds(self) -> AdviceBounds:
         layout = self._layout(self._host.terminal_size())
-        columns, height = layout.physical
-        if layout.right:
-            return AdviceBounds(columns - layout.right, 4, layout.right - 3, max(1, height - 5))
-        return AdviceBounds(2, 2, max(1, columns - 5), max(1, height - 2), compact=True)
+        return layout.advice or self._compact_advice_bounds(layout.physical)
+
+    def _apply_dock_action(self, action: EditorAction | DocumentSelection | None) -> bool:
+        if action is EditorAction.RESIZE_ADVICE:
+            if self._layout(self._host.terminal_size()).advice is not None:
+                self._keyboard_resize = self._placement.extent
+                self._reset_pointer()
+            return True
+        if isinstance(action, EditorAction) and action in _ADVICE_DOCK_ACTIONS:
+            self._placement.dock = _ADVICE_DOCK_ACTIONS[action]
+            self._set_advice_visible(True)
+            return True
+        return False
+
+    def _resize_extent(self, layout: _EditorLayout, extent: int) -> None:
+        bounded = self._bounded_extent(layout.physical, extent)
+        if bounded != layout.extent:
+            self._placement.extent = bounded
+
+    def _read_resize(self, event: str | None, layout: _EditorLayout, hits: _Hits) -> bool | None:
+        """Return whether consumed resize input needs a redraw, or None to route it normally."""
+        if self._keyboard_resize is not None:
+            if event in (None, "key\teof", "key\tinterrupt", "key\tctrl_q"):
+                self._placement.extent = self._keyboard_resize
+                self._keyboard_resize = None
+                return None
+            if event in ("key\tescape", "key\tenter") or layout.advice is None:
+                if event != "key\tenter" or layout.advice is None:
+                    self._placement.extent = self._keyboard_resize
+                self._keyboard_resize = None
+                return True
+            if layout.bottom:
+                grow, shrink = "key\tup", "key\tdown"
+            elif layout.dock is _AdviceDock.LEFT:
+                grow, shrink = "key\tright", "key\tleft"
+            else:
+                grow, shrink = "key\tleft", "key\tright"
+            if event in (grow, shrink):
+                self._resize_extent(layout, layout.extent + (1 if event == grow else -1))
+                return True
+            return False
+        if event is None or not event.startswith("pointer\t"):
+            if event != "idle":
+                self._advice_drag = None
+            return None
+        parts = event.split("\t")
+        if len(parts) != 5 or not (parts[2].isdigit() and parts[3].isdigit()):
+            return None
+        _, code, x, y, phase = parts
+        col, row = int(x), int(y)
+        target = self._at(hits, col, row)
+        if layout.advice is None:
+            self._advice_drag = None
+            return None
+        coordinate = row if layout.bottom else col
+        drag = self._advice_drag
+        if drag is not None:
+            if drag.screen != layout.physical or (code, phase) not in {("32", "M"), ("0", "m")}:
+                self._advice_drag = None
+            else:
+                offset = coordinate - drag.anchor
+                extent = drag.extent + (offset if layout.dock is _AdviceDock.LEFT else -offset)
+                self._resize_extent(layout, extent)
+                if phase == "m":
+                    self._advice_drag = None
+            return True
+        if target != _ADVICE_DIVIDER:
+            return None
+        repaint = self._pressed is not None or self._hover is not None
+        self._pressed = self._hover = None
+        self._pointer_shape("hand2")
+        if code == "0" and phase == "M":
+            self._advice_drag = _AdviceDrag(layout.physical, coordinate, layout.extent)
+            return True
+        return repaint
 
     def _advice_base(self, layout: _EditorLayout) -> tuple[str, tuple[int, int] | None]:
         if self._frame is not None and not self._draft_repaint:
@@ -781,6 +994,7 @@ class _EditorChrome:
         frame, editor_cursor = self._advice_base(layout)
         painted, hits, _, _ = self._paint_layout(frame, layout, cursor=editor_cursor, inline=panel)
         self._advice_hits = hits
+        self._shown_advice = panel
         cursor = None if panel.cursor is None else (bounds.top + panel.cursor[0], bounds.left + panel.cursor[1])
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
@@ -803,6 +1017,14 @@ class _EditorChrome:
             if event is not None and (event == "idle" or event.startswith("pointer\t")):
                 return "resize"
             return event
+        resized = self._read_resize(event, self._layout(self._host.terminal_size()), self._advice_hits)
+        if resized is not None:
+            return "resize" if resized else "idle"
+        if _COMMAND_KEYS.get(event) is EditorAction.TOOLS:
+            if not bounds.compact:
+                self._open_inline_tools()
+                return "resize"
+            return "idle"
         if event is None or not event.startswith("pointer\t"):
             return event
         parts = event.split("\t")
@@ -810,12 +1032,28 @@ class _EditorChrome:
             return "key\tunknown"
         absolute_x, absolute_y = int(parts[2]), int(parts[3])
         target = self._at(self._advice_hits, absolute_x, absolute_y)
+        if not bounds.compact and target == EditorAction.TOOLS.value:
+            if parts[1] == "0" and parts[4] == "M":
+                self._pressed = (target, self._host.terminal_size())
+            elif parts[1] == "0" and parts[4] == "m" and self._pressed == (target, self._host.terminal_size()):
+                self._open_inline_tools()
+                return "resize"
+            return "idle"
+        self._pressed = None
         if parts[1] in {"32", "33", "34", "35"}:
             self._pointer_shape("xterm" if target in {_DRAFT, "field"} else "hand2" if target else "")
         parts[2:4] = str(absolute_x - bounds.left), str(absolute_y - bounds.top)
         if int(parts[2]) < 1 or int(parts[3]) < 1:
             parts[2:4] = "0", "0"
         return "\t".join(parts)
+
+    def _open_inline_tools(self) -> None:
+        self._reset_pointer()
+        self._inline_menu = True
+        try:
+            self._apply_dock_action(self._navigate(EditorAction.TOOLS))
+        finally:
+            self._inline_menu = False
 
     def suspend_advice(self) -> str | None:
         self._set_advice_visible(False)
@@ -869,6 +1107,9 @@ class _EditorChrome:
                     action = self._navigate(action)
                 finally:
                     self._set_advice_visible(False)
+                if self._apply_dock_action(action):
+                    self._set_advice_visible(True)
+                    return "resize"
                 if isinstance(action, DocumentSelection) and action.mode == self._state.document.mode and (
                     action.path is None or action.path == self._state.document.path
                 ):
@@ -920,7 +1161,14 @@ class _EditorChrome:
             return False
         layout = self._layout(physical)
         frame, _ = self._advice_base(layout)
-        painted, _, _, _ = self._paint_layout(frame, layout, cursor=None, menu=(box, rows), active_menu=active)
+        inline = self._shown_advice if self._inline_menu else None
+        if inline is not None and inline.bounds != layout.advice:
+            # A menu can outlive the form's last physical frame during a window resize.
+            # Keep the form state in its existing event loop and paint it on return.
+            inline = None
+        painted, _, _, _ = self._paint_layout(
+            frame, layout, cursor=None, menu=(box, rows), inline=inline, active_menu=active,
+        )
         native = getattr(self._host, "present_editor_frame", None)
         if callable(native):
             return native(painted, size=physical, cursor=None)
@@ -941,6 +1189,7 @@ class _EditorChrome:
     def _move_focus(self, event: str) -> None:
         controls = tuple(dict.fromkeys(
             identity for row in sorted(self._hits) for _, _, identity in sorted(self._hits[row])
+            if identity != _ADVICE_DIVIDER
         ))
         if controls:
             # Shift+Tab leaves the draft; regular Tab remains indentation in it.
@@ -961,6 +1210,7 @@ class _EditorChrome:
     def _reset_pointer(self) -> None:
         self._pressed = None
         self._hover = None
+        self._advice_drag = None
         self._pointer_shape("")
 
     def _click(self, event: str) -> str | None:
@@ -1113,6 +1363,7 @@ class WritingEditorView:
         self._inline: InlineAdvice | None = None
         self._provider_status = "Not checked"
         self._documents_visited = False
+        self._advice_placement = _AdvicePlacement()
 
     def set_provider_status(self, label: str) -> None:
         self._provider_status = clean(label)
@@ -1149,6 +1400,9 @@ class WritingEditorView:
                 manuscript_list = False
                 initial = None
                 while True:
+                    base_tools_count = None
+                    if chrome._inline_menu and name != "Tools":
+                        return None
                     if name == "Documents":
                         modes = state.modes
                         documents = paths if manuscript_list else tuple(mode.label for mode in modes)
@@ -1163,11 +1417,26 @@ class WritingEditorView:
                             can_manage_files=can_manage_files() if callable(can_manage_files)
                             else can_manage_files and not state.dirty,
                         )
-                        choices = _menu_buttons(actions)
                         current = None
+                        if name == "Tools":
+                            base_tools_count = len(actions)
+                            if chrome._inline_menu:
+                                actions = [(action, label, False) for action, label, _ in actions]
+                            current = len(actions) + tuple(_ADVICE_DOCK_ACTIONS.values()).index(self._advice_placement.dock)
+                            actions += [(action, _action_label(action, False, True), True) for action in _ADVICE_DOCK_ACTIONS]
+                            actions.append((EditorAction.RESIZE_ADVICE, "Resize Advice",
+                                            chrome._advice_open and not chrome._focused))
+                        choices = _menu_buttons(actions)
+                    default_index = initial if initial is not None else current if name == "Documents" else None
+
+                    def visible_count(size: tuple[int, int]) -> int:
+                        if base_tools_count is not None and not chrome._is_wide(size):
+                            return base_tools_count
+                        return len(choices)
+
                     result = read_dropdown(
                         host, name, choices, chrome.present_menu, current=current,
-                        initial=initial if initial is not None else current, submenu=manuscript_list,
+                        initial=default_index, submenu=manuscript_list, visible_count=visible_count,
                     )
                     if isinstance(result, str):
                         name, manuscript_list, initial = result, False, None
@@ -1223,7 +1492,7 @@ class WritingEditorView:
             chrome = _EditorChrome(
                 host, self._theme, state, focused=focused,
                 advice_open=advice_open, manuscripts=paths, navigation=self._navigation,
-                workspace=self._workspace, session=self._session,
+                workspace=self._workspace, session=self._session, placement=self._advice_placement,
                 observe_edit=observe_edit, editing_source=editing_source, select_menu=select_menu,
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
                 authorize_suspended_close=authorize_suspended_close,

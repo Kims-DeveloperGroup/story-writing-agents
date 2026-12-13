@@ -111,7 +111,8 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
     const modal = modalScope();
     if (tab) {
       event.preventDefault();
-      focusNext(modal || document.activeElement?.closest("#editor-advice[data-view]") || document, event.shiftKey);
+      const adviceDock = document.activeElement?.closest(".editor-advice-dock:has(#editor-advice[data-view])");
+      focusNext(modal || adviceDock || document, event.shiftKey);
       return;
     }
     if (event.shiftKey) return;
