@@ -150,7 +150,6 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
       intro: "Press the key beside a button to run it. Use Tab to leave a text field before pressing a number or letter.",
       contents: [choices([
         ["Writing and editor", () => { close(); writingHelp(help); }],
-        ["Workspace and sessions", go("workspace-tools")],
         ["Settings and Codex", () => openSettings()],
         ["Read-only v2 archive", go("archive")]
       ])],

@@ -23,7 +23,7 @@ button:is(.selector, .progress-switch, .archive-inclusion)[data-story-shortcut] 
 button:is(.selector, .progress-switch, .archive-inclusion)[data-story-shortcut]::after { flex: none; }
 button.selector .chevron, button:is(.progress-switch, .archive-inclusion) .switch { margin-inline-start: auto; order: 1; flex: none; }
 .editor-toolbar button, .topbar nav button { white-space: nowrap; }
-#inspect, #new-session, .session-card button, #archive { width: max-content; max-width: 100%; }
+.workspace-actions button, #new-session, .session-card button, #archive { width: max-content; max-width: 100%; }
 .editor-menubar button[data-story-shortcut]::after { content: none; }
 #editor-dropdown button[data-story-shortcut]::after, .editor-file-actions button[data-story-shortcut]::after {
   margin-left: auto;

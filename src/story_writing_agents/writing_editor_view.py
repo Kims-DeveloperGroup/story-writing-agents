@@ -73,7 +73,6 @@ class EditorAction(StrEnum):
     CONVERSATIONS = "conversations"
     HELP = "help"
     SETTINGS = "settings"
-    WORKSPACE = "workspace"
     SESSIONS = "sessions"
     AUTH = "auth"
     PAUSE = "pause"
@@ -90,6 +89,7 @@ class EditorAction(StrEnum):
     RESIZE_ADVICE = "resize advice"
     COMMIT = "commit"
     EXIT = "exit"
+    QUIT = "quit"
     EXIT_CONFIRMED = "exit confirmed"
 
 
@@ -178,12 +178,13 @@ _LABELS = {
     EditorAction.HISTORY: "Advice history",
     EditorAction.COMMIT: "Review saved changes",
     EditorAction.EXIT: "Close editor",
+    EditorAction.QUIT: "Quit Story",
     EditorAction.AUTH: "Sign-in status",
     EditorAction.PAUSE: "Pause session",
 }
 _NAVIGATION_ACTIONS = frozenset({
-    EditorAction.HELP, EditorAction.SETTINGS, EditorAction.WORKSPACE,
-    EditorAction.SESSIONS, EditorAction.AUTH, EditorAction.PAUSE,
+    EditorAction.HELP, EditorAction.SETTINGS, EditorAction.SESSIONS,
+    EditorAction.AUTH, EditorAction.PAUSE, EditorAction.QUIT,
 })
 _FOCUS_STEPS = {
     "key\ttab": 1, "key\tshift_tab": -1, "key\tup": -1, "key\tdown": 1,
@@ -1615,7 +1616,7 @@ class WritingEditorView:
                 actions = (EditorAction.NEW,)
                 if can_manage_files:
                     actions += (EditorAction.RENAME, EditorAction.DELETE)
-                actions += (EditorAction.COMMIT, EditorAction.PAUSE, EditorAction.EXIT)
+                actions += (EditorAction.COMMIT, EditorAction.PAUSE, EditorAction.EXIT, EditorAction.QUIT)
             case EditorAction.ADVICE_TOOLS:
                 title = "Editor · Advice"
                 actions = (
@@ -1629,7 +1630,7 @@ class WritingEditorView:
                 actions = (
                     EditorAction.SOURCE, EditorAction.PREVIEW, EditorAction.FOCUS, EditorAction.EDIT,
                     EditorAction.ADVICE_TOOLS, EditorAction.HELP, EditorAction.SETTINGS,
-                    EditorAction.WORKSPACE, EditorAction.SESSIONS,
+                    EditorAction.SESSIONS,
                 )
         options = [
             (action, (

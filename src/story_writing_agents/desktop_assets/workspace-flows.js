@@ -1,6 +1,6 @@
 "use strict";
 
-function createWorkspaceFlows({ request, button, getState, editor, report, onClosed }) {
+function createWorkspaceFlows({ request, button, getState, editor, report }) {
   const element = id => document.getElementById(id);
   const dialog = element("workspace-dialog");
   const fields = element("workspace-dialog-fields");
@@ -110,25 +110,6 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     return control;
   }
 
-  function menu() {
-    const state = getState();
-    if (!state) return;
-    show({
-      view: "menu", title: "Workspace menu",
-      description: "Open a folder, inspect its version, or leave Story.",
-      content: [rows([
-        ["Writing sessions", sessions],
-        ["Open workspace…", () => chooseWorkspace()],
-        ["Initialize workspace…", () => initialize()],
-        ["Inspect workspace", inspect],
-        ["Browse v2 archive", () => chooseWorkspace(true)],
-        ["Commit status", () => commitStatus()],
-        ["Quit Story", quit]
-      ])],
-      controls: [["Back", close, "", 84]]
-    });
-  }
-
   function paths() {
     const { workspace } = getState();
     const known = (workspace.locations || []).filter(item => item.path !== workspace.path);
@@ -185,8 +166,8 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
         selector(selection?.path || "Select a workspace folder", choose),
         node("p", !canOpen && archive && selection?.kind === "writing" ? "Select a Story v2 archive." : format, "workspace-caption")
       ],
-      controls: [["Cancel", menu, "", 86], ["Open workspace", () => openWorkspace(selection.path), "primary", 157, !canOpen]],
-      cancel: menu
+      controls: [["Cancel", close, "", 86], ["Open workspace", () => openWorkspace(selection.path), "primary", 157, !canOpen]],
+      cancel: close
     });
   }
 
@@ -206,7 +187,6 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     return navigate(async () => {
       await request("workspace-open", { path });
       close();
-      onClosed(false);
     });
   }
 
@@ -221,11 +201,10 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
         node("p", eligible ? "Folder check · Empty and eligible" :
           selected?.error || (selected ? "Choose an empty directory." : "Choose a directory to check its contents."), "workspace-caption")
       ],
-      controls: [["Cancel", menu, "", 83], ["Initialize workspace", () => navigate(async () => {
+      controls: [["Cancel", close, "", 83], ["Initialize workspace", () => navigate(async () => {
         const result = await request("workspace-initialize", { path: selected.path });
-        onClosed(false);
         initialized(result);
-      }), "primary", 164, !eligible]], cancel: menu
+      }), "primary", 164, !eligible]], cancel: close
     });
   }
 
@@ -233,7 +212,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     show({
       view: "initialized", title: "Workspace initialized", description: "Story v3 · " + result.path,
       content: [panel("Ready for writing", "Create your first local writing session.", "workspace-success")],
-      controls: [["Close", menu, "", 97], ["Create a session", newSession, "primary", 150]], cancel: menu
+      controls: [["Close", close, "", 97], ["Create a session", newSession, "primary", 150]], cancel: close
     });
   }
 
@@ -248,7 +227,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     if (result.error) lines.push(result.error);
     show({
       view: "inspect", title: "Workspace details", description: "Local inspection of the selected workspace.",
-      content: [node("pre", lines.join("\n"), "path")], controls: [["Close", menu, "", 98]], cancel: menu
+      content: [node("pre", lines.join("\n"), "path")], controls: [["Close", close, "", 98]], cancel: close
     });
   }
 
@@ -256,26 +235,6 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     const preferred = state.session || (recentWorkspace === state.workspace.path && recentSession);
     const first = state.sessions.find(choice => choice.name === preferred);
     return first ? [first, ...state.sessions.filter(choice => choice !== first)] : state.sessions;
-  }
-
-  function sessions() {
-    const state = getState();
-    const inventory = sessionChoices(state);
-    const entries = inventory.map(item => [
-      item.name + " · " + (item.ready ? "Ready" : "Needs attention"),
-      () => openSession(item),
-      item.name === (state.session || (recentWorkspace === state.workspace.path && recentSession))
-    ]);
-    show({
-      view: "sessions", title: "Writing sessions", description: "Select a ready session, create one, or return to the lobby.",
-      content: [
-        entries.length ? rows(entries, "workspace-session-rows") : node("p", "No writing sessions yet."),
-        action(["Commit status", () => commitStatus(), "", 161, !entries.length])
-      ],
-      controls: [["Back to lobby", () => state.session ? pause() : close(), "", 108],
-        ["+ New session", newSession, "primary", 154, state.workspace.kind !== "writing"]],
-      cancel: close
-    });
   }
 
   async function openSession(item) {
@@ -317,7 +276,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       view: "new", title: "Create a writing session",
       description: "Add a local session to the selected v3 workspace.",
       content: [label, input, node("p", "This creates a session branch and isolated worktree.")],
-      controls: [["Cancel", sessions, "", 84], ["Create and open", create, "primary", 177]], cancel: sessions
+      controls: [["Cancel", close, "", 84], ["Create and open", create, "primary", 177]], cancel: close
     });
   }
 
@@ -326,8 +285,8 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       view: "unavailable", title: "Session cannot open",
       description: item.name + " has worktree resources that need attention.",
       content: [panel("Session stays closed", message || "Choose a ready session or inspect commit status.", "workspace-warning")],
-      controls: [["Choose a session", sessions, "", 142], ["Commit status", () => commitStatus(item.name), "primary", 158]],
-      cancel: sessions
+      controls: [["Back to lobby", close, "", 142], ["Commit status", () => commitStatus(item.name), "primary", 158]],
+      cancel: close
     });
   }
 
@@ -338,7 +297,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       show({
         view: "commit-empty", title: "Commit status",
         description: "Create a writing session to inspect its local commits.",
-        controls: [["Close", menu, "", 98]], cancel: menu
+        controls: [["Close", close, "", 98]], cancel: close
       });
       return;
     }
@@ -367,18 +326,17 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
   function quit() {
     show({
       view: "quit", title: "Quit Story?",
-      description: "Save any drafts you want to keep before closing the workspace.",
-      controls: [["Cancel", menu, "", 89], ["Quit Story", () => navigate(async () => {
-        if (getState().workspace.kind === "archive") await request("archive-copy-cancel");
-        await request("back");
+      description: "Save any drafts you want to keep before quitting.",
+      controls: [["Cancel", close, "", 89], ["Quit Story", () => {
         close();
-        onClosed(true);
-      }), "primary", 145]], cancel: menu
+        return request("quit-window");
+      }, "primary", 145]],
+      cancel: close
     });
   }
 
   return {
-    menu, chooseWorkspace, openWorkspace, inspect, newSession, openSession, pause, returnToLobby, sessionChoices,
+    chooseWorkspace, initialize, openWorkspace, inspect, newSession, openSession, pause, returnToLobby, sessionChoices, commitStatus, quit,
     update(state) {
       if (state.session) {
         recentWorkspace = state.workspace.path;

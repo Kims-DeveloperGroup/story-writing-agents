@@ -1,7 +1,7 @@
 "use strict";
 
 function createEditorFlows({
-  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToLobby,
+  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToLobby, quitStory,
   formatDocumentName, captureFocus, report
 }) {
   const dialog = element("editor-dialog");
@@ -437,7 +437,7 @@ function createEditorFlows({
     if (manuscript && document.sha256 && !isDirty()) {
       options.push(null, ["Rename manuscript…", () => rename(document)], ["Delete manuscript…", () => remove(document)]);
     }
-    options.push(null, ["Review saved changes…", commits], null, ["Pause session", pauseSession], ["Close editor", closeEditor, "Control+Q"]);
+    options.push(null, ["Review saved changes…", commits], null, ["Pause session", pauseSession], ["Close editor", closeEditor, "Control+Q"], ["Quit Story", quitStory]);
     return options;
   }
 

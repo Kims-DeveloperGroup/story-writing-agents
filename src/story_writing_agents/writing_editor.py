@@ -477,11 +477,11 @@ class WritingEditor:
             return self._may_leave(view)
         if action in (
             EditorAction.HELP, EditorAction.SETTINGS, EditorAction.AUTH,
-            EditorAction.WORKSPACE, EditorAction.SESSIONS, EditorAction.PAUSE,
+            EditorAction.SESSIONS, EditorAction.PAUSE, EditorAction.QUIT,
         ):
             if navigate is None:
                 return False
-            leaves = action in (EditorAction.WORKSPACE, EditorAction.SESSIONS, EditorAction.PAUSE)
+            leaves = action in (EditorAction.SESSIONS, EditorAction.PAUSE, EditorAction.QUIT)
             if leaves and not self._may_leave(view):
                 return False
             result = navigate(action.value)
