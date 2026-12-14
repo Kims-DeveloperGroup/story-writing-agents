@@ -3238,6 +3238,92 @@ class CliTests(unittest.TestCase):
             ],
         )
 
+    def _assert_writing_advice_catalog(self, root: Path, worktree: Path) -> None:
+        from threading import Event
+        from time import monotonic, sleep
+        from story_writing_agents import writing_advice_catalog as advice_catalog
+        from story_writing_agents import writing_desktop as desktop
+        from story_writing_agents.provider_catalog import (
+            ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
+        )
+
+        models = (
+            ProviderModel("fixture-story", "Story fixture", None, "low", (ProviderEffort("low", "Low"),)),
+            ProviderModel("fixture-other", "Other fixture", None, "high", (ProviderEffort("high", "High"),)),
+        )
+        ready = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", models))
+        started, release = Event(), Event()
+
+        def load(provider: str) -> ProviderCatalogDiscovery:
+            self.assertEqual(provider, "codex")
+            started.set()
+            self.assertTrue(release.wait(5))
+            return ready
+
+        def await_snapshot(cache: advice_catalog.WritingAdviceCatalog) -> ProviderCatalogDiscovery:
+            deadline = monotonic() + 5
+            while (snapshot := cache.snapshot()) is None and monotonic() < deadline:
+                sleep(0.001)
+            self.assertIsNotNone(snapshot)
+            return snapshot
+
+        def request(lobby, action="advice-settings", *, ok=True, **data):
+            body = json.dumps({"id": action, "action": action, "data": data}).encode()
+            reply = lobby.receive(body)
+            self.assertEqual((reply["id"], reply["ok"]), (action, ok), reply)
+            return reply.get("result", reply.get("error"))
+
+        def choose(lobby, field, value, *, ok=True):
+            return request(lobby, "advice-setting", ok=ok, agent=PLOT_ARCHITECT, field=field, value=value)
+
+        executable = mock.Mock(path=Path("/fixture/codex"))
+        executable.current.return_value = True
+        with (
+            mock.patch.object(advice_catalog, "find_story_codex", return_value=executable) as find,
+            mock.patch.object(advice_catalog.ProviderCatalogService, "discover", side_effect=load) as discover,
+        ):
+            with contextlib.closing(desktop._DesktopLobby(root, None)) as lobby:
+                try:
+                    self.assertTrue(started.wait(5))
+                    loading = request(lobby)
+                    self.assertEqual((loading["catalogState"], loading["models"]), ("loading", []))
+                    self.assertEqual(request(lobby), loading)
+                finally:
+                    release.set()
+                self.assertIs(await_snapshot(lobby._catalog), ready)
+                self.assertIs(lobby._catalog.snapshot(), ready)
+                defaults = request(lobby)
+                self.assertEqual(defaults["catalogState"], "ready")
+                self.assertEqual([model["identity"] for model in defaults["models"]], [model.identity for model in models])
+                choose(lobby, "provider", "codex")
+                choose(lobby, "model", "fixture-story")
+                choose(lobby, "effort", "low")
+                self.assertIn("unsupported", choose(lobby, "provider", "antigravity", ok=False))
+                self.assertIn("supported by", choose(lobby, "effort", "high", ok=False))
+                selected = {row["agent"]: row for row in request(lobby)["agents"]}
+                chosen = selected.pop(PLOT_ARCHITECT)
+                self.assertEqual((chosen["provider"], chosen["model"], chosen["effort"]), ("codex", "fixture-story", "low"))
+                self.assertEqual(selected, {row["agent"]: row for row in defaults["agents"] if row["agent"] != PLOT_ARCHITECT})
+                choose(lobby, "model", "fixture-other")
+                changed = next(row for row in request(lobby)["agents"] if row["agent"] == PLOT_ARCHITECT)
+                self.assertEqual((changed["model"], changed["effort"]), ("fixture-other", None))
+                choose(lobby, "model", None)
+                choose(lobby, "provider", None)
+                self.assertEqual(request(lobby), defaults)
+                request(lobby, "workspace-open", path=str(worktree))
+                self.assertEqual(request(lobby), defaults)
+                discover.assert_called_once_with("codex")
+                find.assert_called_once_with(root)
+            discover.side_effect = OSError("private discovery details")
+            with contextlib.closing(desktop._DesktopLobby(root, None)) as lobby:
+                failure = await_snapshot(lobby._catalog)
+                self.assertEqual(failure, ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED))
+                self.assertIs(lobby._catalog.snapshot(), failure)
+                self.assertIn("model list", choose(lobby, "model", "fixture-story", ok=False))
+                failed = request(lobby)
+                self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], defaults["agents"]))
+                self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
+
     def _assert_graphical_editor_bridge(self, root: Path) -> None:
         from story_writing_agents import writing_advice, writing_desktop as desktop
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
@@ -3271,6 +3357,7 @@ class CliTests(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root.parent / "desktop-config")}),
             mock.patch("story_writing_agents.writing_desktop_auth._find_codex", return_value=None) as find_codex,
+            mock.patch("story_writing_agents.writing_advice_catalog.find_story_codex", return_value=None),
             contextlib.closing(desktop._DesktopLobby(root / ".." / root.name, None)) as lobby,
             mock.patch.object(writing_advice, "run_codex_native_advice") as provider,
         ):
@@ -3336,6 +3423,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((attached["ok"], attached["state"]["session"]), (True, "proof"))
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
+            self._assert_writing_advice_catalog(root, worktree)
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

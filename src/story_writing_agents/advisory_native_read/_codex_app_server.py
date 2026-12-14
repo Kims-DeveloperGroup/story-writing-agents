@@ -15,13 +15,14 @@ from threading import current_thread
 
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
+from ..writing_codex_path import WRITING_CODEX_VERSION
 from ._codex_executor import CodexReadExecutor
 from ._codex_witness import CodexTurnWitness, object_id
 from ._invocation import READ_IDS, NativeReadInvocation, NativeReadReceipt
 from ._snapshot import NativeReadSourceProof
 from ._wire import decode_evidence_line
 
-_SUPPORTED_APP_SERVER = re.compile(r"story_advisory/0\.172\.0(?: |$)")
+_SUPPORTED_APP_SERVER = re.compile(rf"story_advisory/{re.escape(WRITING_CODEX_VERSION)}(?: |$)")
 _MAX_RPC_BYTES = 1024 * 1024
 _MAX_STREAM_BYTES = 8 * 1024 * 1024
 _MAX_EVENTS = 4096
@@ -66,6 +67,7 @@ async def run_codex_native_advice(
     output_schema: Mapping[str, object],
     model: str | None,
     timeout_seconds: float,
+    effort: str | None = None,
 ) -> CodexNativeAdviceResult:
     """Run a fresh host-controlled app-server process/turn on the verified platform."""
     launched = _validate_launch(executable, timeout_seconds)
@@ -78,7 +80,7 @@ async def run_codex_native_advice(
                 connection = _AppServer(process)
                 thread_id = await connection.open(executor, endpoint, instructions, model)
                 reply = await connection.turn(
-                    thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
+                    thread_id, _prompt(user_request, invocation), output_schema, invocation, executor, effort=effort,
                 )
                 await connection.close_input()
                 if await asyncio.wait_for(process.wait(), timeout=3) != 0:
@@ -103,7 +105,7 @@ class CodexNativeAdviceThread:
         self._connection: _AppServer | None = None
         self._executor: CodexReadExecutor | None = None
         self._thread_id: str | None = None
-        self._launch_profile: tuple[Path, str, str | None] | None = None
+        self._launch_profile: tuple[Path, str, str | None, str | None] | None = None
         self._previous_sources: tuple[NativeReadSourceProof, ...] | None = None
 
     @property
@@ -125,6 +127,7 @@ class CodexNativeAdviceThread:
         model: str | None,
         timeout_seconds: float,
         on_submit: Callable[[], None] | None = None,
+        effort: str | None = None,
     ) -> CodexNativeAdviceResult:
         """Run one turn, registering only this invocation's executor before native submission."""
         self._require_owner()
@@ -135,7 +138,7 @@ class CodexNativeAdviceThread:
             if invocation.read_ids[0] in READ_IDS:
                 raise ValueError("Codex continuation requires turn-scoped advisory IDs")
             launched = _validate_launch(executable, timeout_seconds)
-            profile = (launched, instructions, model)
+            profile = (launched, instructions, model, effort)
             if self._launch_profile is not None and (
                 profile != self._launch_profile or not self._same_sources(invocation.source_proofs)
             ):
@@ -149,7 +152,7 @@ class CodexNativeAdviceThread:
                     self._require_open()
                     reply = await connection.turn(
                         thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
-                        use_current_environment=True, on_submit=on_submit,
+                        use_current_environment=True, on_submit=on_submit, effort=effort,
                     )
                 self._require_open()
                 self._previous_sources = invocation.source_proofs
@@ -166,7 +169,7 @@ class CodexNativeAdviceThread:
             self._active = False
 
     async def _open_turn(
-        self, executor: CodexReadExecutor, endpoint: tuple[str, str], profile: tuple[Path, str, str | None],
+        self, executor: CodexReadExecutor, endpoint: tuple[str, str], profile: tuple[Path, str, str | None, str | None],
     ) -> tuple[_AppServer, str]:
         if self._connection is not None and self._thread_id is not None:
             if not self.is_open:
@@ -174,7 +177,7 @@ class CodexNativeAdviceThread:
             self._connection.reset_event_budget()
             await self._connection.rebind(self._thread_id, executor, endpoint)
             return self._connection, self._thread_id
-        executable, instructions, model = profile
+        executable, instructions, model, _ = profile
         self._directory = TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp")
         self._process, self._transport = await _launch_thread_process(executable, self._directory.name)
         if self._closed:
@@ -362,12 +365,15 @@ class _AppServer:
         self, thread_id: str, prompt: str, schema: Mapping[str, object],
         invocation: NativeReadInvocation, executor: CodexReadExecutor, *,
         use_current_environment: bool = False, on_submit: Callable[[], None] | None = None,
+        effort: str | None = None,
     ) -> dict[str, object]:
         params: dict[str, object] = {
             "threadId": thread_id,
             "input": [{"type": "text", "text": prompt}],
             "outputSchema": dict(schema),
         }
+        if effort is not None:
+            params["effort"] = effort
         if use_current_environment:
             params["environments"] = [_environment(executor)]
         started = await self._request("turn/start", params, before_send=on_submit)

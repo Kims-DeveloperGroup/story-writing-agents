@@ -72,6 +72,7 @@ class WritingAdvisoryContinuation:
         history: tuple[AdvisoryHistoryTurn, ...],
         previous_review: AdvisoryHistoryTurn | None,
         on_submit: Callable[[], None],
+        effort: str | None = None,
     ) -> tuple[CodexNativeAdviceResult, str]:
         loop = asyncio.get_running_loop()
         sources = [
@@ -81,7 +82,7 @@ class WritingAdvisoryContinuation:
         source_digest = sha256(_encode(sources).encode("utf-8")).hexdigest()
         scope = (
             tuple(proof.source.reference for proof in invocation.source_proofs),
-            source_digest, executable, model, instructions,
+            source_digest, executable, model, effort, instructions,
         )
         if (
             self._scope != scope
@@ -118,6 +119,7 @@ class WritingAdvisoryContinuation:
                 output_schema=output_schema,
                 user_request=_encode(request),
                 on_submit=on_submit,
+                effort=effort,
             )
         except BaseException:
             self.close()

@@ -928,7 +928,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from unittest.mock import patch
         from story_writing_agents import WritingSession, initialize_writing_workspace
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
+        from story_writing_agents.workspace.writing_workspace import require_writing_workspace
+        from story_writing_agents.writing_session import resolve_writing_advice_profiles
 
         status = commands.CommandStatus
         observed = []
@@ -939,9 +942,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             def abort(self):
                 self.is_open = False
 
-            async def run(self, invocation, *, user_request, on_submit, **_):
+            async def run(self, invocation, *, user_request, on_submit, model, effort=None, **_):
                 self.is_open = True
-                observed.append((self, invocation.call_id, json.loads(user_request)))
+                observed.append((self, invocation.call_id, json.loads(user_request), model, effort))
                 on_submit()
                 if observed[-1][2]["question"] == "Lost":
                     raise RuntimeError("Connection dropped after submission")
@@ -953,7 +956,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         async def exercise_continuation(root):
             session_options = {"codex_executable": Path("/fixture/codex")}
-            with WritingSession.create(root, "draft", **session_options) as first:
+            source = ExecutionValueSource.LAUNCH_OVERRIDE
+            profile = AgentExecutionProfile(PLOT_ARCHITECT, "codex", source, "gpt-example", source, "medium", source)
+            profiles = {PLOT_ARCHITECT: profile}
+            workspace = require_writing_workspace(root)
+            for model, effort in (("gpt-example", "medium"), ("gpt-replacement", None)):
+                effective, _ = resolve_writing_advice_profiles(workspace, profiles, None, codex_model_override=model)
+                self.assertEqual((effective[PLOT_ARCHITECT].model, effective[PLOT_ARCHITECT].effort), (model, effort))
+            with WritingSession.create(root, "draft", profiles=profiles, **session_options) as first:
                 conversation = first.create_advisory_conversation(PLOT_ARCHITECT, "Pacing")
                 key = conversation.conversation_id
                 worktree = require_ready_session_resources(root, "draft").identity.worktree_root
@@ -970,32 +980,42 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertIs(observed[0][0], observed[1][0])
                 self.assertNotEqual(observed[0][1], observed[1][1])
                 self.assertNotIn("historical_context", observed[1][2])
+                self.assertEqual([call[3:] for call in observed], [("gpt-example", "medium")] * 2)
+                first.update_advice_settings({PLOT_ARCHITECT: replace(profile, effort="high")}, None)
+                self.assertFalse(observed[1][0].is_open)
+                self.assertIs((await submit(first, "Tuned", 3)).result.status, status.COMPLETED)
+                self.assertIsNot(observed[1][0], observed[-1][0])
+                self.assertEqual(observed[-1][3:], ("gpt-example", "high"))
+                self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B"])
                 with WritingSession(root, "draft", **session_options) as second:
                     self.assertEqual(second.read_advisory_conversation(key)[0], conversation)
-                    self.assertIs((await submit(second, "C", 3)).result.status, status.COMPLETED)
-                    self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B"])
+                    self.assertIs((await submit(second, "C", 4)).result.status, status.COMPLETED)
+                    self.assertEqual(observed[-1][3:], (None, None))
+                    self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned"])
                 self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
                 self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
-                self.assertEqual(len(observed), 3)
-                self.assertIs((await submit(first, "Lost", 4)).result.status, status.FAILED)
-                self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "C"])
-                self.assertIsNot(observed[0][0], observed[-1][0])
-                self.assertIs((await submit(first, "Lost", 4)).result.status, status.FAILED)
                 self.assertEqual(len(observed), 4)
+                first.update_advice_settings(None, None)
+                self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
+                self.assertEqual(observed[-1][3:], (None, None))
+                self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned", "C"])
+                self.assertIsNot(observed[0][0], observed[-1][0])
+                self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
+                self.assertEqual(len(observed), 5)
                 _, history, pending = first.read_advisory_conversation(key)
-                self.assertEqual([item.advice["text"] for item in history], ["A", "B", "C"])
-                self.assertEqual(pending.request_id, f"{4:032x}")
+                self.assertEqual([item.advice["text"] for item in history], ["A", "B", "Tuned", "C"])
+                self.assertEqual(pending.request_id, f"{5:032x}")
 
                 async def retire_before_send(operation, _agent):
                     first.close()
                     return await operation
 
                 retired = await first.submit_advisory_turn(
-                    key, commands.AskSpecialist(PLOT_ARCHITECT, "Retired"), request_id=f"{5:032x}",
+                    key, commands.AskSpecialist(PLOT_ARCHITECT, "Retired"), request_id=f"{6:032x}",
                     run_advice=retire_before_send,
                 )
                 self.assertIs(retired.result.status, status.STALE)
-                self.assertEqual(len(observed), 4)
+                self.assertEqual(len(observed), 5)
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):

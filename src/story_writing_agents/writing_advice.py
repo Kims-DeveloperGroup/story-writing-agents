@@ -121,6 +121,7 @@ class AdviceProviderBinding:
     model: str | None = None
     timeout_seconds: float = 60.0
     language: str | None = None
+    effort: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.provider) is not str or not self.provider:
@@ -135,9 +136,9 @@ class AdviceProviderBinding:
             or self.timeout_seconds <= 0
         ):
             raise ValueError("advice provider timeout must be positive and finite")
-        for value in (self.model, self.language):
+        for value in (self.model, self.language, self.effort):
             if value is not None and (type(value) is not str or not value.strip()):
-                raise ValueError("advice model and language must be nonblank text")
+                raise ValueError("advice model, language and effort must be nonblank text")
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +263,7 @@ class WritingAdviceService:
                     invocation, executable=binding.executable, model=binding.model,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
-                    output_schema=schema,
+                    output_schema=schema, effort=binding.effort,
                 )
             else:
                 instructions += (
@@ -274,7 +275,7 @@ class WritingAdviceService:
                     invocation, executable=binding.executable, model=binding.model,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     output_schema=schema, request=request, history=turn.history,
-                    previous_review=turn.previous_review, on_submit=turn.on_submit,
+                    previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
                 )
         except (AdviceStale, AdvisoryHistoryError):
             raise

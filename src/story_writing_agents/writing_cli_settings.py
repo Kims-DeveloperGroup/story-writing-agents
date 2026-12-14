@@ -1,4 +1,4 @@
-"""Terminal-local advice preferences and explicit Codex sign-in status."""
+"""Launch-local advice preferences shared by the Story interfaces."""
 
 from __future__ import annotations
 
@@ -9,8 +9,32 @@ from .agents import ROSTER
 from .config import ConfigManager
 from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_auth import ProviderAuthService
+from .provider_catalog import ProviderCatalog, ProviderCatalogDiscovery
 from .workspace.writing_workspace import require_writing_workspace
 from .writing_session import resolve_writing_advice_profiles
+
+
+@dataclass(frozen=True, slots=True)
+class _AgentAdviceOptions:
+    agent: str
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    effort_model: str | None = None
+
+    def apply(self, profile: AgentExecutionProfile) -> AgentExecutionProfile:
+        if profile.provider != "codex":
+            return profile
+        override = ExecutionValueSource.LAUNCH_OVERRIDE
+        if self.provider is not None:
+            profile = replace(profile, provider_source=override)
+        if self.model is not None:
+            if self.model != profile.model:
+                profile = replace(profile, effort=None, effort_source=ExecutionValueSource.PROVIDER_DEFAULT)
+            profile = replace(profile, model=self.model, model_source=override)
+        if self.effort is not None and self.effort_model == profile.model:
+            profile = replace(profile, effort=self.effort, effort_source=override)
+        return profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,8 +42,9 @@ class AdviceSettings:
     launch_model: str | None
     model_override: str | None = None
     language_override: str | None = None
+    _agents: tuple[_AgentAdviceOptions, ...] = ()
 
-    def profiles(self) -> dict[str, AgentExecutionProfile] | None:
+    def _launch_profiles(self) -> dict[str, AgentExecutionProfile] | None:
         model = self.launch_model
         if model is None:
             return None
@@ -31,6 +56,83 @@ class AdviceSettings:
             for agent in ROSTER
         }
 
+    def _resolve(self, root: Path) -> tuple[dict[str, AgentExecutionProfile], dict[str, str]]:
+        backends = {option.agent: option.provider for option in self._agents if option.provider is not None}
+        profiles, languages = resolve_writing_advice_profiles(
+            require_writing_workspace(root), self._launch_profiles(), self.languages(),
+            codex_model_override=self.model_override, backend_overrides=backends,
+        )
+        for option in self._agents:
+            profiles[option.agent] = option.apply(profiles[option.agent])
+        return profiles, languages
+
+    def profiles(self, root: Path) -> dict[str, AgentExecutionProfile]:
+        """Resolve workspace, launch and selected-agent settings in that order."""
+        return self._resolve(root)[0]
+
+    def _options(self, agent: str) -> _AgentAdviceOptions:
+        return next((option for option in self._agents if option.agent == agent), _AgentAdviceOptions(agent))
+
+    def _with_options(self, option: _AgentAdviceOptions) -> AdviceSettings:
+        if option == self._options(option.agent):
+            return self
+        others = tuple(old for old in self._agents if old.agent != option.agent)
+        return replace(self, _agents=others if option == _AgentAdviceOptions(option.agent) else (*others, option))
+
+    def update_agent(
+        self, root: Path, agent: str, field: str, value: str | None,
+        discovery: ProviderCatalogDiscovery | None,
+    ) -> AdviceSettings:
+        """Validate one dropdown selection and return a revised value."""
+        if agent not in ROSTER:
+            raise ValueError("Choose a writing agent.")
+        option = self._options(agent)
+        catalog = discovery.catalog if discovery is not None else None
+        match field:
+            case "provider":
+                if value not in (None, "codex"):
+                    raise ValueError("This advice provider is unsupported.")
+                updated = self._with_options(replace(option, provider=value))
+                if updated.profiles(root)[agent].provider != "codex":
+                    return self._with_options(_AgentAdviceOptions(agent))
+                return updated
+            case "model":
+                if value is not None:
+                    if self.profiles(root)[agent].provider != "codex":
+                        raise ValueError("Choose a supported advice provider first.")
+                    if catalog is None or catalog.model_for(value) is None:
+                        raise ValueError("Choose a model from the Codex model list.")
+                option = replace(option, model=value)
+                updated = self._with_options(option)
+                effective = updated.profiles(root)[agent].model
+                if option.effort is None or option.effort_model == effective:
+                    return updated
+                if _supports_effort(catalog, effective, option.effort):
+                    return self._with_options(replace(option, effort_model=effective))
+                return self._with_options(replace(option, effort=None, effort_model=None))
+            case "effort":
+                if value is None:
+                    return self._with_options(replace(option, effort=None, effort_model=None))
+                profile = self.profiles(root)[agent]
+                if profile.provider != "codex" or not _supports_effort(catalog, profile.model, value):
+                    raise ValueError("Choose a reasoning level supported by this Codex model.")
+                return self._with_options(replace(option, effort=value, effort_model=profile.model))
+        raise ValueError("Choose an advice setting.")
+
+    def agent_choices(self, root: Path) -> tuple[dict[str, str | None], ...]:
+        """Project effective values and the saved choices that apply in this workspace."""
+        choices = []
+        for agent, profile in self.profiles(root).items():
+            option = self._options(agent)
+            uses_codex = profile.provider == "codex"
+            choices.append({
+                "agent": agent, "provider": profile.provider, "model": profile.model, "effort": profile.effort,
+                "providerOverride": option.provider,
+                "modelOverride": option.model if uses_codex else None,
+                "effortOverride": option.effort if uses_codex and option.effort_model == profile.model else None,
+            })
+        return tuple(choices)
+
     def languages(self) -> dict[str, str] | None:
         if self.language_override is None:
             return None
@@ -40,7 +142,13 @@ class AdviceSettings:
         match args:
             case ["model", value]:
                 model = None if value == "default" else ConfigManager.validate_codex_model(value)
-                return replace(self, model_override=model)
+                if model == self.model_override:
+                    return self
+                options = tuple(
+                    replace(option, effort=None, effort_model=None) if option.model is None else option
+                    for option in self._agents
+                )
+                return replace(self, model_override=model, _agents=options)
             case ["language", value]:
                 language = None if value == "default" else ConfigManager.validate_language(value)
                 return replace(self, language_override=language)
@@ -50,10 +158,7 @@ class AdviceSettings:
                 raise ValueError("Usage: /settings [model [MODEL|default] | language [LANG|default]]")
 
     def lines(self, root: Path, args: list[str]) -> tuple[str, ...]:
-        profiles, languages = resolve_writing_advice_profiles(
-            require_writing_workspace(root), self.profiles(), self.languages(),
-            codex_model_override=self.model_override,
-        )
+        profiles, languages = self._resolve(root)
         codex_models = {
             agent: profile.model or "provider default"
             for agent, profile in profiles.items()
@@ -66,6 +171,11 @@ class AdviceSettings:
         if args[:1] == ["language"]:
             return (language,)
         return model, language, "Use /settings model MODEL or /settings language LANG. Changes last until Story exits."
+
+
+def _supports_effort(catalog: ProviderCatalog | None, model_id: str | None, value: str) -> bool:
+    model = catalog.model_for(model_id) if catalog is not None else None
+    return model is not None and any(effort.identity == value for effort in model.efforts)
 
 
 def _describe(label: str, values: dict[str, str], *, fallback: str) -> str:

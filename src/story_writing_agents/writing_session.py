@@ -7,7 +7,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
-from shutil import which
 from typing import TYPE_CHECKING
 
 from .agents import ROSTER
@@ -49,6 +48,7 @@ from .writing_commands import (
     ReviewDocument,
     WritingArguments,
 )
+from .writing_codex_path import find_story_codex
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
 from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
@@ -396,7 +396,7 @@ class WritingSession:
         return WritingAdvisoryHost.open_session(
             self._binding,
             profiles,
-            codex_executable=_codex_path(self._explicit_codex_executable, profiles),
+            codex_executable=_codex_path(self._explicit_codex_executable, profiles, self.root),
             language_by_agent=languages,
             timeout_seconds=self._timeout_seconds,
             on_opened=self._workspace.remember_opened,
@@ -443,6 +443,7 @@ def resolve_writing_advice_profiles(
     languages: Mapping[str, str] | None,
     *,
     codex_model_override: str | None = None,
+    backend_overrides: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, AgentExecutionProfile], dict[str, str]]:
     """Resolve effective advice values without starting a provider or writing configuration."""
     manager = ConfigManager(workspace)
@@ -451,7 +452,7 @@ def resolve_writing_advice_profiles(
         workspace.read_json("config/agent_configs.json"),
     )
     resolved = dict(resolve_execution_profiles(
-        workspace, snapshot, backend_overrides={}, explicit_model=None,
+        workspace, snapshot, backend_overrides=backend_overrides or {}, explicit_model=None,
         explicit_antigravity_model=None, explicit_antigravity_effort=None,
     ))
     if profiles is not None:
@@ -463,6 +464,8 @@ def resolve_writing_advice_profiles(
         model = ConfigManager.validate_codex_model(codex_model_override)
         for agent_id, profile in resolved.items():
             if profile.provider == "codex":
+                if model != profile.model:
+                    profile = replace(profile, effort=None, effort_source=ExecutionValueSource.PROVIDER_DEFAULT)
                 resolved[agent_id] = replace(profile, model=model, model_source=ExecutionValueSource.LAUNCH_OVERRIDE)
     configured_languages = {
         agent_id: manager.resolve_from_snapshot(snapshot, agent_id).language
@@ -477,9 +480,9 @@ def resolve_writing_advice_profiles(
 
 
 def _codex_path(
-    explicit: Path | None, profiles: Mapping[str, AgentExecutionProfile],
+    explicit: Path | None, profiles: Mapping[str, AgentExecutionProfile], root: Path,
 ) -> Path | None:
     if explicit is not None:
         return explicit
-    executable = which("codex") if any(profile.provider == "codex" for profile in profiles.values()) else None
-    return None if executable is None else Path(executable).absolute()
+    executable = find_story_codex(root) if any(profile.provider == "codex" for profile in profiles.values()) else None
+    return None if executable is None or not executable.current() else executable.path
