@@ -442,9 +442,11 @@ function createDraftEditor(paper, plain, { changed, compositionChanged }) {
   };
 }
 
-function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction }) {
+function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, runAction, positionTrigger, positionPopup }) {
   const triggers = [...toolbar.querySelectorAll('[aria-haspopup="menu"]')];
+  const allTriggers = [...triggers, positionTrigger];
   let current;
+  let popup;
   let restore;
   let consumeClick = false;
   for (const trigger of triggers) {
@@ -455,11 +457,26 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
   }
 
   function position() {
-    if (current) {
+    if (!current) return;
+    if (current !== positionTrigger) {
       popup.style.left = Math.max(4, Math.min(current.offsetLeft, toolbar.clientWidth - popup.offsetWidth - 4)) + "px";
+      return;
     }
+    const anchor = current.getBoundingClientRect();
+    if (!anchor.width) return close(false);
+    const below = innerHeight - anchor.bottom - 8;
+    const above = anchor.top - 8;
+    const placeAbove = below < popup.scrollHeight && above > below;
+    const left = Math.max(4, Math.min(anchor.right - popup.offsetWidth, innerWidth - popup.offsetWidth - 4));
+    popup.style.maxHeight = Math.max(32, placeAbove ? above : below) + "px";
+    popup.style.left = left + "px";
+    popup.style.top = (placeAbove ? anchor.top - popup.offsetHeight - 4 : anchor.bottom + 4) + "px";
   }
   new ResizeObserver(position).observe(toolbar);
+  window.addEventListener("resize", position);
+  document.addEventListener("scroll", event => {
+    if (current === positionTrigger && event.target !== positionPopup) position();
+  }, { capture: true, passive: true });
 
   function close(returnFocus = true) {
     if (!current) return;
@@ -468,11 +485,16 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
     current = restore = undefined;
     popup.hidden = true;
     popup.replaceChildren();
+    popup = undefined;
     if (returnFocus) refocus?.();
   }
 
   function open(trigger, last = false) {
     if (trigger.disabled) return;
+    const local = trigger === positionTrigger;
+    if (local && !trigger.getClientRects().length) return;
+    const targetPopup = local ? positionPopup : toolbarPopup;
+    if (current && popup !== targetPopup) close(false);
     if (current) current.setAttribute("aria-expanded", "false");
     else {
       const previous = document.activeElement;
@@ -482,6 +504,7 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
       });
     }
     current = trigger;
+    popup = targetPopup;
     current.setAttribute("aria-expanded", "true");
     popup.setAttribute("aria-labelledby", trigger.id);
     const nodes = options[trigger.id]().map(option => {
@@ -498,28 +521,31 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
       item.className = "quiet";
       item.tabIndex = -1;
       item.textContent = label;
-      item.setAttribute("role", "menuitem");
+      item.setAttribute("role", local ? "menuitemradio" : "menuitem");
       item.disabled = Boolean(disabled);
       if (key) item.setAttribute("aria-keyshortcuts", key);
       if (path) item.title = path;
-      if (selected) item.setAttribute("aria-current", "page");
+      if (local) item.setAttribute("aria-checked", Boolean(selected));
+      else if (selected) item.setAttribute("aria-current", "page");
       item.addEventListener("click", () => { close(); runAction(run); });
       return item;
     });
     popup.replaceChildren(...nodes);
     popup.hidden = false;
     position();
+    if (!popup) return;
     const enabled = popup.querySelectorAll("button:enabled");
-    enabled[last ? enabled.length - 1 : 0]?.focus();
+    const initial = local && !last ? popup.querySelector('[aria-checked="true"]') : undefined;
+    (initial || enabled[last ? enabled.length - 1 : 0])?.focus({ preventScroll: local });
   }
 
-  for (const trigger of triggers) {
+  for (const trigger of allTriggers) {
     trigger.addEventListener("click", () => current === trigger ? close() : open(trigger));
   }
-  toolbar.addEventListener("keydown", event => {
+  function readMenuKey(event) {
     if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return;
-    const trigger = triggers.find(item => item === event.target);
-    if (!trigger && !popup.contains(event.target)) return;
+    const trigger = allTriggers.find(item => item === event.target);
+    if (!trigger && !popup?.contains(event.target)) return;
     const key = event.key;
     if (key === "Tab" && current) {
       const anchor = current;
@@ -528,7 +554,7 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
       return;
     }
     if (key === "Escape" && current) close();
-    else if (key === "ArrowLeft" || key === "ArrowRight") {
+    else if (current !== positionTrigger && trigger !== positionTrigger && (key === "ArrowLeft" || key === "ArrowRight")) {
       const offset = key === "ArrowRight" ? 1 : -1;
       const next = triggers[(triggers.indexOf(current || trigger) + offset + triggers.length) % triggers.length];
       if (current) open(next);
@@ -542,10 +568,13 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
       items[next]?.focus();
     } else return;
     event.preventDefault();
-  });
+  }
+  toolbar.addEventListener("keydown", readMenuKey);
+  positionTrigger.addEventListener("keydown", readMenuKey);
+  positionPopup.addEventListener("keydown", readMenuKey);
 
   document.addEventListener("pointerdown", event => {
-    consumeClick = Boolean(current && !popup.contains(event.target) && !triggers.includes(event.target));
+    consumeClick = Boolean(current && !popup.contains(event.target) && !allTriggers.some(item => item.contains(event.target)));
     if (consumeClick) {
       event.preventDefault();
       close();
@@ -559,9 +588,12 @@ function createEditorMenubar(toolbar, popup, { options, captureFocus, runAction 
     }
   }, true);
   document.addEventListener("focusin", event => {
-    if (current && !toolbar.contains(event.target)) close(false);
+    if (current && !popup.contains(event.target) && !allTriggers.includes(event.target)) close(false);
   });
-  return { close };
+  return {
+    close,
+    closePosition() { if (current === positionTrigger) close(false); }
+  };
 }
 
 function createAdviceDock(root, toolbar, compact) {
@@ -669,8 +701,8 @@ function createAdviceDock(root, toolbar, compact) {
       sync();
     },
     reset() { sideWidth = bottomHeight = undefined; select("Right"); },
-    options(choose) {
-      return positions.map(next => [next, () => { select(next); choose(); }, null, false, null, next === position]);
+    options() {
+      return ["Advice position", ...positions.map(next => [next, () => select(next), null, false, null, next === position])];
     }
   };
 }
@@ -742,7 +774,12 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus
   });
   const menubar = createEditorMenubar(toolbar, element("editor-dropdown"), {
-    options: { "editor-file": flows.fileOptions, "editor-documents": documentOptions, "editor-tools": toolOptions },
+    options: {
+      "editor-file": flows.fileOptions, "editor-documents": documentOptions, "editor-tools": toolOptions,
+      "editor-advice-position": dock.options
+    },
+    positionTrigger: element("editor-advice-position"),
+    positionPopup: element("editor-advice-position-menu"),
     captureFocus: () => {
       const restore = captureFocus() || pointerAdviceFocus;
       pointerAdviceFocus = undefined;
@@ -1044,6 +1081,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   function setLayout(mode) {
     root.dataset.layout = mode;
     const showPanel = adviceVisible();
+    if (!showPanel) menubar.closePosition();
     dock.setVisible(showPanel);
     showAdvice.hidden = showPanel;
     hideAdvice.hidden = !showPanel;
@@ -1057,6 +1095,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     state = next;
     const visible = Boolean(next.session);
     root.hidden = !visible || flows.committing();
+    if (root.hidden) menubar.close(false);
     element("editor-footer").hidden = root.hidden;
     element("workspace-lobby").hidden = visible;
     element("lobby-footer").hidden = visible;
@@ -1075,6 +1114,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
       renderRail();
       return true;
     }
+    menubar.close(false);
     drafts.clear();
     blockedRevisions.clear();
     flows.reset();
@@ -1129,7 +1169,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
   document.addEventListener("pointerdown", event => {
     pointerFocus = event.target.closest?.(".editor-toolbar button, .advice-rail button") ? currentWritingFocus() : undefined;
     const field = document.activeElement;
-    pointerAdviceFocus = event.target.closest?.(".editor-menubar button") && field?.closest("#editor-advice")
+    pointerAdviceFocus = event.target.closest?.(".editor-menubar button, #editor-advice-position") && field?.closest("#editor-advice")
       ? () => { if (field.isConnected && field.getClientRects().length) field.focus({ preventScroll: true }); }
       : undefined;
   }, { capture: true });
@@ -1236,11 +1276,6 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
       }],
       null, ["Edit…", beginEdit, null, !active],
       ["Advice", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
-      "Advice position", ...dock.options(() => {
-        const wasVisible = adviceVisible();
-        setAdvice(true);
-        if (!wasVisible) advice.resume();
-      }),
       null, ["Settings…", showSettings], ["Workspace…", showWorkspace], ["Help…", () => flows.help(), "F1"]
     ];
     if (view === "source") {

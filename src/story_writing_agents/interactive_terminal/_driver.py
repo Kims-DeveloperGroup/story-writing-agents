@@ -248,7 +248,7 @@ class _TerminalSignalState:
 
 
 _EDITOR_VIEW_CONTROLS = {"\t": "tab", "\x11": "ctrl_q", "\x13": "ctrl_s"}
-_STORY_EDITOR_CONTROLS = {"\x07": "ctrl_g", "\x0f": "ctrl_o", "\x12": "ctrl_r", "\x18": "ctrl_x"}
+_STORY_EDITOR_CONTROLS = {"\x07": "ctrl_g", "\x0f": "ctrl_o", "\x10": "ctrl_p", "\x12": "ctrl_r", "\x18": "ctrl_x"}
 _POINTER_VIEW_SHORTCUTS = {
     "\x1bOP": "f1", "\x1b[11~": "f1",
     "\x1bOQ": "f2", "\x1b[12~": "f2",

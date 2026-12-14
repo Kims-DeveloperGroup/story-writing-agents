@@ -48,9 +48,11 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
 
   function refreshBindings() {
     const menu = document.querySelector("#writing-editor:not([hidden]) #editor-dropdown:not([hidden])");
-    const scope = modalScope() || menu?.closest(".editor-toolbar") || document;
+    const positionMenu = document.querySelector("#writing-editor:not([hidden]) #editor-advice-position-menu:not([hidden])");
+    const scope = modalScope() || menu?.closest(".editor-toolbar") || positionMenu || document;
     if (scope.id === "operation-wait") return;
     const buttons = [...scope.querySelectorAll("button")].filter(button =>
+      button.id !== "editor-advice-position" &&
       visible(button, button.id === "editor-save" || Boolean(button.closest("#editor-advice")))
     );
     const advice = document.querySelector("#editor-advice[data-view]");
@@ -66,7 +68,7 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
       if (keys.length) {
         next.set(button, keys);
         for (const key of keys) claimed.add(key);
-      } else if (!menuBarCommand) {
+      } else if (!menuBarCommand && scope !== positionMenu) {
         fallback.push(button);
       }
     }
