@@ -117,6 +117,16 @@ test('current automatic evidence passes and a rename out of desktop scope still 
   assert.ok(candidate.calls.includes(candidate.artifactsEndpoint));
 });
 
+test('an open PR without REST merge_commit_sha uses its canonical merge ref', () => {
+  const candidate = fixture();
+  candidate.pr.merge_commit_sha = null;
+  assert.equal(candidate.check(), undefined);
+  assert.throws(() => candidate.check((id, name) => {
+    if (name === 'measurements.json') candidate.responses.get(mergeRef).object.sha = head;
+    return candidate.readArtifact(id, name);
+  }), /merge checkout changed during evaluation/);
+});
+
 test('missing, superseding, cancelled and stale run attempts cannot authorize delivery', () => {
   const endpoint = runs('pull_request');
   const missing = fixture();

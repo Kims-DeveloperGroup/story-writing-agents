@@ -66,9 +66,11 @@ function assertMain(pr, root, api) {
 function expectedPlan(pr, paths, root, api) {
   const base = pr.base.sha;
   const head = pr.head.sha;
-  const checkout = pr.merge_commit_sha;
-  if (![base, head, checkout].every(sha) || !pr.mergeable ||
-      api(`${root}/git/ref/pull/${pr.number}/merge`).object?.sha !== checkout) {
+  if (![base, head].every(sha) || pr.mergeable !== true) {
+    throw new Error('Current visual merge checkout is unavailable');
+  }
+  const checkout = api(`${root}/git/ref/pull/${pr.number}/merge`).object?.sha;
+  if (!sha(checkout) || (pr.merge_commit_sha != null && pr.merge_commit_sha !== checkout)) {
     throw new Error('Current visual merge checkout is unavailable');
   }
   const merge = api(`${root}/git/commits/${checkout}`);
@@ -208,6 +210,9 @@ export function checkVisualEvidence(pr, { root, api, readArtifact }) {
   const current = newestRun(pr, root, api, trustedOnly);
   if (current.id !== run.id || current.run_attempt !== run.run_attempt) {
     throw new Error('Visual run changed during evaluation');
+  }
+  if (api(`${root}/git/ref/pull/${pr.number}/merge`).object?.sha !== expected.checkout) {
+    throw new Error('Visual merge checkout changed during evaluation');
   }
   assertMain(pr, root, api);
 }
