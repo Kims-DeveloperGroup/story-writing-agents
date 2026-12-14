@@ -2510,7 +2510,30 @@ raise SystemExit(main())
         name_click("[Settings]", "[Agent settings]")
         name_click("[Agent settings]", "[Lead Orchestrator]")
         name_select(b"\r", "[Model · Configured default]")
-        name_select(b"\x1b[B\r", "[Next] <PgDn>")
+
+        def compact_model_options() -> str:
+            frame = name_rows()
+            return "\n".join(frame[1:]) if frame[0].strip() == "Model" else ""
+
+        next_model_page = "[Next] <PgDn>"
+        model_key = b"\x1b[B\r"
+        catalog_deadline = time.monotonic() + _PROCESS_DEADLINE_SECONDS
+        while True:
+            remaining = catalog_deadline - time.monotonic()
+            self.assertGreater(remaining, 0, "The startup catalog did not become ready.")
+            model_mark = process.output_mark()
+            process.send_bytes(model_key)
+            process.wait_for_text(
+                "Model", after=model_mark, timeout=remaining,
+                readiness=lambda: "[Back]" in (page := compact_model_options()) or next_model_page in page,
+            )
+            page = compact_model_options()
+            if next_model_page in page:
+                break
+            self.assertRegex(page, r"Loading Codex .* \(unavailable\)")
+            self.assertNotIn("[GPT PTY]", page)
+            name_select(b"\x1b", "> [Model · Configured default]")
+            model_key = b"\r"
         name_select(b"\x1b[6~", "[GPT Fixture 08]")
         self.assertIn("[Prev] <PgUp>", "\n".join(name_rows()))
         name_select(b"\x1b", "> [Model · Configured default]")
