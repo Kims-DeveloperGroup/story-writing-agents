@@ -114,7 +114,12 @@
       <aside class="advice-rail" id="editor-advice" aria-label="Advice">
         <div class="advice-heading">
           <h2>Advice</h2>
-          <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
+          <div class="advice-heading-actions">
+            <button id="editor-advice-position" aria-label="Advice position" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-advice-position-menu" title="Advice position">
+              <span class="advice-position-icon" aria-hidden="true"></span><span aria-hidden="true">⌄</span>
+            </button>
+            <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
+          </div>
         </div>
         <h3 class="eyebrow advice-specialist-label">Specialist</h3>
         <button class="selector" id="editor-specialist-picker" aria-controls="advice-panel" aria-keyshortcuts="F3">
@@ -147,6 +152,7 @@
         </section>
       </aside>
     </div>
+    <div id="editor-advice-position-menu" role="menu" aria-labelledby="editor-advice-position" hidden></div>
   </main>
   <main id="commit-workspace" hidden>
     <div class="commit-intro">

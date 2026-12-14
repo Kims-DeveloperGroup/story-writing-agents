@@ -94,6 +94,11 @@ class AdviceBounds:
     def short(self) -> bool:
         return self.compact or self.bottom
 
+    @property
+    def position_column(self) -> int:
+        """Leave eleven header cells for Hide after the four-cell position button."""
+        return self.width - 15
+
 
 @dataclass(frozen=True, slots=True)
 class _Button:
@@ -269,14 +274,14 @@ class AdvicePanel:
         """Draw the form header and return the first available detail row."""
         h, w = self.bounds.height, self.bounds.width
         if self.bounds.bottom:
-            self.line(0, title, col=1, role="heading", width=w - 15)
-            self.button(0, "Hide", "advice", "F7", column=w - 13, width=13)
+            self.line(0, title, col=1, role="heading", width=self.bounds.position_column - 2)
+            self.button(0, "Hide", "advice", "F7", column=self.bounds.position_column + 4, width=11)
             return 1
         if self.bounds.compact or h < 10:
             self.line(0, title, role="heading")
             return 1
         self.line(1, "Advice", col=1, role="heading", width=10)
-        self.button(0, "Hide", "advice", "F7", column=max(1, w - 13), width=13, height=3)
+        self.button(0, "Hide", "advice", "F7", column=self.bounds.position_column + 4, width=11, height=3)
         self.line(4, title, col=1, role="heading")
         self.line(5, "─" * max(0, w - 1), col=1, role="rule")
         return 7
@@ -331,7 +336,7 @@ def ready_advice(
     tall = h >= 25
     panel.line(0, "─" * w, role="edge")
     panel.line(0, "Advice ", col=1, role="heading", width=10)
-    panel.button(0, "Hide", "advice", "F7", column=max(1, w - 13), width=13)
+    panel.button(0, "Hide", "advice", "F7", column=bounds.position_column + 4, width=11)
     if tall:
         panel.line(1, "─" * (w - 2), col=1, role="rule")
     panel.line(2, "SPECIALIST", col=1, role="caption")
@@ -392,7 +397,7 @@ def _ready_bottom(
     actions = width // 3 + 2
     history = width * 2 // 3 + 3
     panel.line(0, "Advice", col=1, role="heading")
-    panel.button(0, "Hide", "advice", "F7", column=width - 13, width=13)
+    panel.button(0, "Hide", "advice", "F7", column=panel.bounds.position_column + 4, width=11)
     panel.line(2, "SPECIALIST", col=1, role="caption")
     panel.button(3, specialist, "specialist", "F3", width=actions - 2, height=2,
                  label_row=0, key_row=1, disclosure=True)

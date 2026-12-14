@@ -119,8 +119,11 @@ def read_dropdown(
     initial: int | None = None,
     submenu: bool = False,
     visible_count: Callable[[tuple[int, int]], int] | None = None,
+    anchor: tuple[int, int] | None = None,
 ) -> str | int | None:
-    """Return a selected row, the next heading, or None on dismissal."""
+    """Read a menu bar dropdown or a standalone dropdown at a physical anchor."""
+    standalone = anchor is not None
+    anchor_size = host.terminal_size() if standalone else None
     focus = initial
     labels = [sanitize_terminal_text(label).replace("\n", " ") for label, _, _ in options]
     widths = [_width(label) + len(key or "1") + 9 for label, _, key in options]
@@ -133,6 +136,8 @@ def read_dropdown(
     pending_key = None
     while True:
         size = host.terminal_size()
+        if anchor_size is not None and size != anchor_size:
+            return None
         columns, height = size
         count = visible_count(size) if visible_count is not None else len(options)
         enabled = [index for index, (_, active, _) in enumerate(options[:count]) if active]
@@ -142,12 +147,15 @@ def read_dropdown(
             focus = enabled[0]
         show_current = current is not None and current < count
         widest = max(widths[:count]) + int(show_current)
-        headings = menu_headings(columns, menu)
+        headings = [] if standalone else menu_headings(columns, menu)
         row = menu_row(size)
         top = row + (2 if menu_has_frame(size) else 1)
         heading = next((item for item in headings if item.name == menu), None)
+        left = heading.column - 1 if heading else 0
+        if anchor is not None:
+            left, top = anchor
         width = min(max(1, columns - 1), max(17, min(52, widest)))
-        left = max(0, min(heading.column - 1 if heading else 0, columns - 1 - width))
+        left = max(0, min(left, columns - 1 - width))
         interior = max(1, width - 2)
         capacity = max(1, min(ActionShortcuts.capacity, height - top - 3))
         if columns <= 40 and count > capacity:
@@ -158,7 +166,7 @@ def read_dropdown(
         rows = ["┌" + "─" * interior + "┐"]
         for index in range(start, stop):
             label, active, key = options[index]
-            badge = bindings.bind(str(index), key) if active else None
+            badge = bindings.bind(str(index), key) if active and not standalone else None
             marker = ">" if index == focus else " "
             marked = ("*" if index == current else " ") if show_current else ""
             suffix = " <" + badge + ">" if badge else ""
@@ -170,7 +178,9 @@ def read_dropdown(
         if pages > 1:
             nav = "/".join(key for key, show in (("PgUp", start > 0), ("PgDn", stop < count)) if show)
             footer = nav + "  " + str(start // capacity + 1) + "/" + str(pages)
-        rows += ["│" + _fit(" " + footer, interior) + "│", "└" + "─" * interior + "┘"]
+        if not standalone or pages > 1:
+            rows.append("│" + _fit(" " + footer, interior) + "│")
+        rows.append("└" + "─" * interior + "┘")
         bounds = MenuBounds(left, top, width, len(rows))
         geometry = size, focus
         usable = width >= 8 and height >= top + 4
@@ -189,13 +199,15 @@ def read_dropdown(
         if event == "key\tescape":
             return "Documents" if submenu else None
         if host.terminal_size() != size:
+            if standalone:
+                return None
             painted = pressed = None
             # Hit coordinates belong to the old frame. Interpret a key on the repainted menu.
             if event.startswith(("key\t", "text\t")):
                 pending_key = event
             continue
-        next_menu = menu_keys.resolve(event, allow_text=False)
-        if event in ("key\tleft", "key\tright"):
+        next_menu = None if standalone else menu_keys.resolve(event, allow_text=False)
+        if not standalone and event in ("key\tleft", "key\tright"):
             direction = -1 if event == "key\tleft" else 1
             return MENU_NAMES[(MENU_NAMES.index(menu) + direction) % len(MENU_NAMES)]
         if next_menu is not None:

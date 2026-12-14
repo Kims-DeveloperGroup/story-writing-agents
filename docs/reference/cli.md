@@ -133,8 +133,9 @@ it. Use Left and Right to switch menus, Up and Down to highlight a command, and
 Enter to select it. Press Esc or click outside the menu to return to the draft.
 In a narrow terminal, Page Down and Page Up move through a long menu.
 
-In a wide terminal, use **Tools** to put Advice to the left or right of the draft,
-or below it. Drag the divider or choose **Resize Advice** and use the arrow keys.
+In a wide terminal, click the **Advice position** symbol in the panel header or press
+Ctrl+P while Advice is visible. Choose Right, Left, or Bottom. Drag the divider or
+choose **Resize Advice** in **Tools** and use the arrow keys.
 Press Enter to keep the keyboard adjustment or Esc to cancel it. A narrow terminal
 opens Advice in its compact panel and restores the chosen layout when it widens.
 

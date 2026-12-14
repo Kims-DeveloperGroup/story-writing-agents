@@ -86,9 +86,7 @@ class EditorAction(StrEnum):
     REVIEW = "review"
     ADVICE = "advice"
     ADVICE_TOOLS = "advice tools"
-    ADVICE_RIGHT = "advice right"
-    ADVICE_LEFT = "advice left"
-    ADVICE_BOTTOM = "advice bottom"
+    ADVICE_POSITION = "advice position"
     RESIZE_ADVICE = "resize advice"
     COMMIT = "commit"
     EXIT = "exit"
@@ -116,6 +114,7 @@ _COMMAND_KEYS = {
     "key\tf9": EditorAction.SAVE,
     "key\tf10": EditorAction.ACTIONS,
     "key\tctrl_o": EditorAction.ADVICE_TOOLS,
+    "key\tctrl_p": EditorAction.ADVICE_POSITION,
     "key\tctrl_s": EditorAction.SAVE,
     "key\tctrl_q": EditorAction.EXIT,
     "key\tinterrupt": EditorAction.EXIT,
@@ -127,6 +126,7 @@ _MIN_ADVICE_ROWS = 10
 _MIN_MANUSCRIPT_COLUMNS = 38
 _MIN_MANUSCRIPT_ROWS = 3
 _ADVICE_DIVIDER = "resize advice divider"
+_ADVICE_POSITION_MENU = "Advice position"
 _WIDE_COLUMNS = 96
 _WIDE_ROWS = 24
 _FIRST_WIDE_TEXT_ROW = 9
@@ -273,10 +273,10 @@ class _AdviceDock(StrEnum):
     BOTTOM = "bottom"
 
 
-_ADVICE_DOCK_ACTIONS = {
-    EditorAction.ADVICE_RIGHT: _AdviceDock.RIGHT,
-    EditorAction.ADVICE_LEFT: _AdviceDock.LEFT,
-    EditorAction.ADVICE_BOTTOM: _AdviceDock.BOTTOM,
+_ADVICE_DOCK_GLYPHS = {
+    _AdviceDock.RIGHT: "◨",
+    _AdviceDock.LEFT: "◧",
+    _AdviceDock.BOTTOM: "⬓",
 }
 
 
@@ -656,6 +656,8 @@ class _EditorChrome:
                 pressed=self._pressed[0] if self._pressed else None,
             )
             self._place_advice(canvas, panel)
+            if layout.advice is not None:
+                self._paint_advice_position(canvas, bounds, layout.dock, inline is not None, active_menu)
             if inline is None:
                 for action in _EDITOR_SHORTCUTS:
                     if any(control[3] == action.value for control in panel.controls):
@@ -687,10 +689,11 @@ class _EditorChrome:
             box, menu_rows = menu
             # Clear underlying wide glyphs even where only one half meets the popup.
             canvas.fill(box.left, box.top, box.width, box.height, "surface")
+            footer_rows = 1 if active_menu == _ADVICE_POSITION_MENU else 2
             for index, line in enumerate(menu_rows):
                 row = box.top + index
                 canvas.put(row, box.left, line, box.width, ink="muted")
-                if 0 < index < box.height - 2:
+                if 0 < index < box.height - footer_rows:
                     focused = line.startswith("│ >")
                     ink = "accent" if focused else "ink"
                     surface = "accentSoft" if focused else "surface"
@@ -701,6 +704,17 @@ class _EditorChrome:
                         canvas.put(row, box.left + 1 + _cells(label), "<" + cap, ink=ink, surface=surface)
 
         return canvas, bindings, shifted if self._control is None and not self._documents_open else None
+
+    def _paint_advice_position(
+        self, canvas: EditorCanvas, bounds: AdviceBounds, dock: _AdviceDock, inline: bool, active_menu: str | None,
+    ) -> None:
+        row = bounds.top + int(inline and not bounds.bottom)
+        column = bounds.left + bounds.position_column
+        identity = EditorAction.ADVICE_POSITION.value
+        active = self._mark(identity) or active_menu == _ADVICE_POSITION_MENU
+        canvas.put(row, column, f"[{_ADVICE_DOCK_GLYPHS[dock]}▾]", 4, ink="ink",
+                   surface="accentSoft" if active else "side", bold=True)
+        canvas.hit(row, column, 4, identity)
 
     def _paint_advice_divider(
         self, canvas: EditorCanvas, layout: _EditorLayout, divider: tuple[int, int, int, int],
@@ -881,7 +895,11 @@ class _EditorChrome:
             if action is None:
                 self._restore_editor_frame()
                 return "idle"
-        if self._apply_dock_action(action):
+        if action in (EditorAction.ADVICE_POSITION, EditorAction.RESIZE_ADVICE):
+            if action is EditorAction.ADVICE_POSITION:
+                self._choose_advice_position(layout)
+            else:
+                self._start_advice_resize()
             self._restore_editor_frame()
             return "key\tunknown"
         if action is EditorAction.SAVE and self._run_advice is not None and self._advice_open and not self._focused:
@@ -937,17 +955,26 @@ class _EditorChrome:
         layout = self._layout(self._host.terminal_size())
         return layout.advice or self._compact_advice_bounds(layout.physical)
 
-    def _apply_dock_action(self, action: EditorAction | DocumentSelection | None) -> bool:
-        if action is EditorAction.RESIZE_ADVICE:
-            if self._layout(self._host.terminal_size()).advice is not None:
-                self._keyboard_resize = self._placement.extent
-                self._reset_pointer()
-            return True
-        if isinstance(action, EditorAction) and action in _ADVICE_DOCK_ACTIONS:
-            self._placement.dock = _ADVICE_DOCK_ACTIONS[action]
-            self._set_advice_visible(True)
-            return True
-        return False
+    def _choose_advice_position(self, layout: _EditorLayout) -> None:
+        bounds = layout.advice
+        if bounds is None or self._host.terminal_size() != layout.physical:
+            return
+        self._reset_pointer()
+        row = bounds.top + int(self._inline_menu and not bounds.bottom)
+        left = bounds.left + max(0, bounds.position_column - 8)
+        positions = tuple(_AdviceDock)
+        current = positions.index(layout.dock)
+        choice = read_dropdown(
+            self._host, _ADVICE_POSITION_MENU, [(dock.value.title(), True, None) for dock in positions],
+            self.present_menu, current=current, initial=current, anchor=(left, row + 1),
+        )
+        if isinstance(choice, int) and self._host.terminal_size() == layout.physical:
+            self._placement.dock = positions[choice]
+
+    def _start_advice_resize(self) -> None:
+        if self._layout(self._host.terminal_size()).advice is not None:
+            self._keyboard_resize = self._placement.extent
+            self._reset_pointer()
 
     def _resize_extent(self, layout: _EditorLayout, extent: int) -> None:
         bounded = self._bounded_extent(layout.physical, extent)
@@ -1056,12 +1083,14 @@ class _EditorChrome:
             if event is not None and (event == "idle" or event.startswith("pointer\t")):
                 return "resize"
             return event
-        resized = self._read_resize(event, self._layout(self._host.terminal_size()), self._advice_hits)
+        layout = self._layout(self._host.terminal_size())
+        resized = self._read_resize(event, layout, self._advice_hits)
         if resized is not None:
             return "resize" if resized else "idle"
-        if _COMMAND_KEYS.get(event) is EditorAction.TOOLS:
+        menu = _COMMAND_KEYS.get(event)
+        if menu is EditorAction.TOOLS or menu is EditorAction.ADVICE_POSITION:
             if not bounds.compact:
-                self._open_inline_tools()
+                self._open_inline_menu(menu, layout)
                 return "resize"
             return "idle"
         if event is None or not event.startswith("pointer\t"):
@@ -1071,12 +1100,17 @@ class _EditorChrome:
             return "key\tunknown"
         absolute_x, absolute_y = int(parts[2]), int(parts[3])
         target = self._at(self._advice_hits, absolute_x, absolute_y)
-        if not bounds.compact and target == EditorAction.TOOLS.value:
+        if not bounds.compact and target in (EditorAction.TOOLS.value, EditorAction.ADVICE_POSITION.value):
+            if self._shown_advice is not None:
+                self._shown_advice.pressed = None
             if parts[1] == "0" and parts[4] == "M":
-                self._pressed = (target, self._host.terminal_size())
-            elif parts[1] == "0" and parts[4] == "m" and self._pressed == (target, self._host.terminal_size()):
-                self._open_inline_tools()
+                self._pressed = (target, layout.physical)
+            elif parts[1] == "0" and parts[4] == "m" and self._pressed == (target, layout.physical):
+                self._open_inline_menu(EditorAction(target), layout)
                 return "resize"
+            else:
+                self._pressed = None
+            self._pointer_shape("hand2")
             return "idle"
         self._pressed = None
         if parts[1] in {"32", "33", "34", "35"}:
@@ -1086,11 +1120,14 @@ class _EditorChrome:
             parts[2:4] = "0", "0"
         return "\t".join(parts)
 
-    def _open_inline_tools(self) -> None:
+    def _open_inline_menu(self, menu: EditorAction, layout: _EditorLayout) -> None:
         self._reset_pointer()
         self._inline_menu = True
         try:
-            self._apply_dock_action(self._navigate(EditorAction.TOOLS))
+            if menu is EditorAction.ADVICE_POSITION:
+                self._choose_advice_position(layout)
+            elif self._navigate(EditorAction.TOOLS) is EditorAction.RESIZE_ADVICE:
+                self._start_advice_resize()
         finally:
             self._inline_menu = False
 
@@ -1146,9 +1183,6 @@ class _EditorChrome:
                     action = self._navigate(action)
                 finally:
                     self._set_advice_visible(False)
-                if self._apply_dock_action(action):
-                    self._set_advice_visible(True)
-                    return "resize"
                 if isinstance(action, DocumentSelection) and action.mode == self._state.document.mode and (
                     action.path is None or action.path == self._state.document.path
                 ):
@@ -1462,8 +1496,6 @@ class WritingEditorView:
                             base_tools_count = len(actions)
                             if chrome._inline_menu:
                                 actions = [(action, label, False) for action, label, _ in actions]
-                            current = len(actions) + tuple(_ADVICE_DOCK_ACTIONS.values()).index(self._advice_placement.dock)
-                            actions += [(action, _action_label(action, False, True), True) for action in _ADVICE_DOCK_ACTIONS]
                             actions.append((EditorAction.RESIZE_ADVICE, "Resize Advice",
                                             chrome._advice_open and not chrome._focused))
                         choices = _menu_buttons(actions)
