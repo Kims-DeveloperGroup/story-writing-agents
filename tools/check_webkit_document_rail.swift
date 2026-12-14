@@ -192,8 +192,12 @@ if (scenario === "overflow") {
   observations["rail.verticalScroll"] = list.scrollTop > 0;
   observations["rail.noHorizontalOverflow"] = list.scrollWidth === list.clientWidth;
   const long = '[title="' + longChapter + '"].rail-row';
-  observations["row.longWraps"] = bounds(long).height > bounds(first).height;
-  observations["row.longFits"] = bounds(long).width === bounds(first).width;
+  const longBox = bounds(long);
+  const group = bounds("#manuscript-choices");
+  const visibleLeft = list.getBoundingClientRect().left + list.clientLeft;
+  observations["row.longWraps"] = longBox.height > bounds(first).height;
+  observations["row.longFits"] = longBox.left >= Math.max(group.left, visibleLeft) &&
+    longBox.right <= Math.min(group.right, visibleLeft + list.clientWidth);
   return observations;
 }
 const file = "#editor-file";
