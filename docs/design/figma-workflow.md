@@ -256,11 +256,30 @@ The **WebKit visual validation** workflow first plans against the pinned PR merg
 Shared desktop inputs select the full registered pilot; unclassified desktop assets select
 the pilot and appear as unmapped. Unrelated changes do not schedule macOS. Impacted runs
 publish the exact plan and native measurements; deliberate scratch-page drift verifies the
-probe on tooling changes. The pilot is observational and does not change the required
-Acceptance gate. For a refreshed merge tree, dispatch the workflow on `main` for the PR;
-the dispatched run uses tools from that trusted revision. On a rerun, run all jobs so planning
-and measurement share one attempt. Record executable results with the
-final base, HEAD, merge tree, and relevant design revision, not an earlier successful run.
+probe on tooling changes. The protected **Acceptance gate** verifies the current base, HEAD,
+merge tree and exact expected cases against the same successful Actions attempt. It accepts
+neither an expired or missing artifact nor a report for another candidate. This does not replace
+independent design QA, the ordinary package checks or the final pre-merge preflight.
+
+When the visual workflow or its producers change, or when a newer `main` requires a fresh
+merge snapshot, dispatch the workflow from `main` for the same-repository PR:
+
+```sh
+gh workflow run visual-validation.yml --ref main -f pr_number=123
+```
+
+The dispatched run uses tools from the trusted base and only renders the candidate assets.
+If the trusted producer cannot measure the new contract, do not add an exception: split the
+producer change from adoption of the new expectations so the old producer remains compatible
+until the new one is integrated. Rerun all jobs rather than only the failed job so both
+artifacts share one attempt.
+
+For a changed baseline, link the maintainer's PR comment under
+`Visual contract approval: <comment URL>`. The comment records the independently verified
+design decision and an exact line `Visual contract approved: <HEAD> <contract SHA-256>`.
+Keep previously registered observations with the same case ID. The preflight on the current
+PR rechecks the result immediately before merge; a status published before a base advance
+is not evidence for the new merge tree.
 
 | Scenario | Expected decision / evidence |
 | --- | --- |
