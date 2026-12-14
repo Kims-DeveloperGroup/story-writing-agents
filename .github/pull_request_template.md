@@ -21,6 +21,21 @@ top-level headings and their meaning, and the labeled explanations within each c
 
 {{Briefly explain the problem, the background a new reader needs, and the delivered outcome.}}
 
+### Design conformance
+
+<!-- Keep this subsection for a delivery governed by the Issue specification baseline.
+For a mechanical change without a specification, omit this subsection and explain
+the omission under Limitations and follow-ups. -->
+
+Specification baseline: {{Use the same GitHub permalink as the owning Issue}}
+
+Specification mapping: SPEC-1 AC-1
+
+{{Copy all specification-to-criterion mapping pairs from the Issue using their real
+IDs. Link applicable implementation and canonical document updates, or link the already
+current documents. Explain any difference from the accepted design, affected criteria,
+decision and current verification. Report unresolved discrepancies with their impact.}}
+
 ## Before and after
 
 **Action:** {{A concrete user or contributor action, with relevant input or conditions.}}
@@ -59,7 +74,7 @@ affected items when inputs change. For other required design work, link the appl
 structural and visual evidence.
 See docs/design/figma-workflow.md. -->
 
-{{Results mapped to scenarios/criteria, with exact runtime IDs or named static checks.}}
+{{Results mapped to the applicable specification and criterion IDs, with exact runtime IDs or named static checks.}}
 
 **Review selection:** {{One of copilot-lite, copilot-balanced, codex; matching selector label.}}
 

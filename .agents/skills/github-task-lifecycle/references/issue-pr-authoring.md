@@ -35,7 +35,8 @@ An Issue connects a current limitation to a useful outcome, concrete actions and
 issue-specific acceptance criteria, and an executable implementation plan. Common quality
 rules are necessary context but do not establish what this delivery changes or how its
 completion will be judged. Surface important issue-specific decisions in Implementation
-summary and retain their full detail in Implementation plan.
+summary and preserve their rationale and source in Design and specifications.
+Implementation plan describes how the acceptance criteria will be delivered.
 
 Each material plan step identifies the affected component, intended responsibility or
 behavior change, relevant preserved boundary, and the scenario or criterion it enables.
@@ -86,6 +87,31 @@ their intended responsibilities and interactions, material interface or state-ow
 changes, ordering constraints, relevant failure cases, and verification mapped to criteria.
 An inspect/move/test/merge checklist is only a workflow outline. It is not an adequate
 substitute for these issue-specific decisions.
+
+### Design and specification records
+
+Follow the [design and specification policy](../../../../GITHUB_WORKFLOW.md#design-and-specification-baseline).
+Before writing a substantive implementation plan, resolve what to reuse and what needs
+a decision. Link a current repository document by commit and section or record the
+new or changed design in the Issue. Keep the accepted Issue snapshot unchanged and
+record a new version when a material decision changes. Include the actual design,
+specification and conditional UI criteria in the snapshot or its pinned references.
+
+In the Issue's Design and specifications and the PR's Design conformance, use
+unformatted lines with the same baseline URL and mapping pairs. A record for the
+terminal Advice resize interaction could map `SPEC-1` (Escape restores the size
+from before the adjustment) to `AC-1` (observed size before adjustment and after
+Escape agree). The Issue plan would cite the spec where it describes size state and
+cancellation. PR Verification would link the current-head renderer or interaction
+evidence under AC-1. The case is illustrative.
+
+Use one mapping per line, such as `Specification mapping: SPEC-1 AC-1`. Give each
+required AC a mapping and add multiple pairs when a criterion covers multiple specs.
+Copy that full set to the PR, including any criteria left open for partial delivery.
+Use Verification for existing acceptance checkboxes and evidence. Record accepted
+deviations and document updates in Design conformance. For a mechanical change with
+no material design decision, omit both design subsections with a brief rationale in
+the existing scope or limits section.
 
 ### Initial uncertainty and existing readiness
 
@@ -347,8 +373,9 @@ Write the Issue as follows:
    alone is not a scenario.
 
 3. Keep Implementation summary brief but specific. State the major mechanism or
-   responsibility change and surface any important preserved boundary. Put the complete
-   design and executable steps in Implementation plan.
+   responsibility change and surface any important preserved boundary. Establish the design
+   and specification baseline before deriving criteria and executable steps. Keep the steps
+   in Implementation plan and cite the specification IDs they deliver.
 
 4. Write issue-specific, independently assessable acceptance criteria. Connect them to
    the scenarios and relevant success, failure, recovery, compatibility, or boundary
@@ -489,6 +516,8 @@ For an Issue, verify that:
 - The opening identifies the current limitation, useful outcome, and specific delivery.
 - Use cases contain concrete actions and expected results, not only preservation rules.
 - Issue-specific criteria cover the material outcomes and can be assessed independently.
+- The design baseline and criterion mapping are complete where applicable. PRs cite
+  the same baseline and map each result or gap to the affected criterion.
 - The detailed plan names affected components and intended changes, and connects them
   to scenarios or criteria. Workflow procedure alone is insufficient.
 - Verification maps to appropriate existing cases/selectors or specific static checks;

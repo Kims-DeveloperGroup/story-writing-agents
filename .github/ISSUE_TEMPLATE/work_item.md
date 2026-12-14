@@ -49,6 +49,24 @@ and diff review. Distinguish planned verification from observed results.
 
 {{Name concrete scenarios. For each, state the relevant starting conditions, a realistic user or contributor action, and the expected observable result. Include a material failure or recovery case when relevant. Label constructed examples as illustrative. For a refactor, show a representative maintenance or verification action and state the behavior or boundary that must remain unchanged.}}
 
+### Design and specifications
+
+<!-- For substantive work, keep this subsection and read the design and specification
+baseline procedure in GITHUB_WORKFLOW.md. For a mechanical change with no material
+design decision, omit this subsection and explain why in Boundaries and dependencies. -->
+
+{{State the applicable technical design, behavior specification and UI design.
+Identify reused or changed sections, important decisions, and any material open
+question and its owner. Preserve the accepted text in a linked Issue snapshot when
+planning new or changed documents. Link exact versions, including any Figma reference.}}
+
+Specification baseline: {{GitHub permalink to a commit-pinned document or this Issue's accepted snapshot}}
+
+Specification mapping: SPEC-1 AC-1
+
+{{Repeat one mapping line per pair. Replace the example IDs and map all required
+criteria. Link each local SPEC ID to its source or give its text here and in the snapshot.}}
+
 ## Implementation summary
 
 <!-- Record Design impact: required|not_required and the reason. For required work,
@@ -83,13 +101,13 @@ environment. Use the same IDs in the design/UI PR and Evidence. -->
 
 {{Link the owning context or parent and relevant native records. Identify the accepted base and the inspected source revision used for factual design claims. Describe relevant dependencies without duplicating their authoritative native metadata.}}
 
-{{Map scenarios and acceptance criteria to planned verification. Name inspected existing test IDs or selectors where relevant, or the specific static checks for non-runtime work. Explain material selection or expansion conditions. Identify the Evidence destination. Do not imply a planned, historical, unexecuted, or stale check has passed.}}
+{{Map the applicable specification IDs, scenarios and acceptance criteria to planned verification. Name inspected existing test IDs or selectors where relevant, or the specific static checks for non-runtime work. Explain material selection or expansion conditions. Identify the Evidence destination. Do not imply a planned, historical, unexecuted, or stale check has passed.}}
 
 {{Reference canonical common policies instead of copying their complete contents. If a numeric constraint or historical measurement is necessary here, state its unit, scope, source revision, and whether it is an applicable constraint or a baseline observation. Omit unrelated metrics and policy detail.}}
 
 ## Implementation plan
 
-1. {{Name an affected component and its current responsibility. Describe the intended change, resulting responsibility or interface, material preserved boundary, and the scenario or criterion it enables.}}
+1. {{Name an affected component and its current responsibility. Describe the intended change, resulting responsibility or interface, material preserved boundary, and the specification and criterion it enables.}}
 2. {{Describe the next necessary component change or integration step, its ordering reason, and any relevant failure or recovery handling. Mark proposed paths or APIs as proposals until established.}}
 3. {{Map the implemented changes to the planned verification and necessary documentation or index updates. Retain detailed scenarios, mappings, examples, and constraints that are necessary to implement and review the work.}}
 

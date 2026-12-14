@@ -7,6 +7,7 @@ Story v3 provides direct local Markdown editing, explicit Codex advice, selected
 - [Repository and Git session internals](reference/git-adapter.md)
 - [Story v3 Interactive CLI design system](design/interactive-cli-v3.md)
 - [Figma workflow](design/figma-workflow.md)
+- [Technical design and specifications](specifications/INDEX.md)
 
 The following references describe the v2 architecture and stored records.
 

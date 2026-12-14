@@ -53,6 +53,9 @@ This adds no lifecycle authority or extra approval stage.
 3. Manually use GitHub **Squash and merge**. Include the owning Issue number in the squash
    commit. Never bypass protection or treat historical/stale checks as a current pass.
 4. Verify the merged SHA on the target, Development links, and remote branch disposition.
+   When applicable, confirm the merged code, documented specification, and accepted criteria
+   agree, and link the permanent document revision under the
+   [baseline policy](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline).
    Only a completing delivery with every remaining owning-Issue criterion satisfied may
    close that Issue and move its Project item to `Done`; verify the resulting closure and
    milestone disposition. Record completion evidence and rerun the Issue preflight against

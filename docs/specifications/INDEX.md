@@ -1,0 +1,16 @@
+# Technical design and specifications
+
+Use the [planning policy](../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
+to find or prepare the baseline for a delivery. Reuse a current design or reference
+document when it already owns the subject. Keep new, durable specifications here by
+feature or subsystem and register them in this index. The
+[documentation index](../INDEX.md) also lists existing design and reference documents.
+
+- [Design and specification template](template.md)
+- [Story v3 interaction design](../design/interactive-cli-v3.md)
+- [Active Story CLI reference](../reference/cli.md)
+- [Figma design workflow](../design/figma-workflow.md)
+
+Use a Git permalink to cite a particular version. Keep the documentation index and
+canonical document paths navigable as current references. Distinguish implemented
+behavior, accepted future behavior, proposals, and superseded decisions.

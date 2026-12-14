@@ -35,7 +35,11 @@ This adds no lifecycle authority or extra approval stage.
 2. Record the planning gate with its reason. While pending, write only authorized Issue/Project
    planning records; a blocked gate is read-only. Search open and closed Issues before creating
    anything. Reuse the owning Issue and successful record IDs instead of duplicating them.
-3. Write the detailed plan in the owning Issue's existing `## Implementation plan` section.
+3. Establish the [design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
+   in the owning Issue, then derive acceptance criteria and verification. Reuse pinned
+   material where applicable and record new or changed specifications before planning their
+   implementation. Resolve material design decisions under the existing Ready criteria.
+   Write the detailed plan in the owning Issue's existing `## Implementation plan` section.
    Name affected components, intended behavior and interface changes, implementation order,
    relevant failure cases, and verification mapped to acceptance criteria. Keep
    `## Implementation summary` brief and the template's verification section current.
@@ -59,7 +63,7 @@ This adds no lifecycle authority or extra approval stage.
 
 Start with whether planning is ready or blocked, the agreed outcome, and the next
 owner/action. Report the owning Issue and Project item, the detailed plan's Issue-section
-link, accepted base, verified scope/criteria, readiness metadata and dependencies, gate
+link, applicable specification baseline, accepted base, scope/criteria, and readiness metadata, gate
 result, and any exceptions or blockers. Stop before branch/worktree creation or
 implementation. A standalone invocation does not advance to `$project-implement`; the full
 coordinator may continue under its existing authority. Workflow planning authority never

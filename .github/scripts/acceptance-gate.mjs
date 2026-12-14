@@ -63,6 +63,63 @@ export function delivery(body) {
   };
 }
 
+const baselinePrefix = 'Specification baseline:';
+const mappingPrefix = 'Specification mapping:';
+const mappingPattern = new RegExp('^' + mappingPrefix + '\\s+(SPEC-[1-9]\\d*)\\s+(' + criterionId + ')$');
+
+function specificationRecords(lines, heading, name, issue, required, problems) {
+  const headings = lines.filter(line => line.trim() === '### ' + heading);
+  if (headings.length !== 1) problems.push(name + ': record one ' + heading + ' section');
+  const start = lines.indexOf(headings[0]);
+  const end = lines.findIndex((line, index) => index > start && /^ {0,3}### /.test(line));
+  const scope = start < 0 ? [] : lines.slice(start + 1, end < 0 ? undefined : end);
+  const baseline = singleValue(scope, baselinePrefix);
+  const validBlob = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[a-f0-9]{40}\/[^\s<>?#]+(?:#[^\s<>]+)?$/.test(baseline || '');
+  const commentPrefix = issue.html_url + '#issuecomment-';
+  const validComment = issue.html_url && baseline?.startsWith(commentPrefix) &&
+    /^[1-9]\d*$/.test(baseline.slice(commentPrefix.length));
+  if (!validBlob && !validComment) problems.push(name + ': record one specification baseline permalink');
+  const pairs = new Set();
+  const covered = new Set();
+  for (const line of scope.filter(line => line.startsWith(mappingPrefix))) {
+    const match = mappingPattern.exec(line.trimEnd());
+    if (!match) {
+      problems.push(name + ': invalid specification mapping');
+      continue;
+    }
+    const [, spec, criterion] = match;
+    const pair = spec + ' ' + criterion;
+    if (pairs.has(pair)) problems.push(name + ': duplicate specification mapping ' + pair);
+    pairs.add(pair);
+    if (!required.has(criterion)) problems.push(name + ': unknown mapped criterion ' + criterion);
+    covered.add(criterion);
+  }
+  for (const id of required.keys()) {
+    if (!covered.has(id)) problems.push(name + ': missing specification mapping for ' + id);
+  }
+  return { baseline, pairs };
+}
+
+function checkSpecifications(pr, issue, required, problems) {
+  const issueLines = section(issue.body, 'Use cases and expected results');
+  const prLines = section(pr.body, 'What changed');
+  const issueHeading = 'Design and specifications';
+  const prHeading = 'Design conformance';
+  const present = [...markdownLines(issue.body), ...markdownLines(pr.body)].some(line => {
+    const value = line.trim();
+    return value === '### ' + issueHeading || value === '### ' + prHeading ||
+      value.startsWith(baselinePrefix) || value.startsWith(mappingPrefix);
+  });
+  if (!present) return;
+
+  const planned = specificationRecords(issueLines, issueHeading, 'Issue design', issue, required, problems);
+  const delivered = specificationRecords(prLines, prHeading, 'PR design', issue, required, problems);
+  if (planned.baseline !== delivered.baseline) problems.push('PR design: specification baseline differs from Issue');
+  if (planned.pairs.size !== delivered.pairs.size || [...planned.pairs].some(pair => !delivered.pairs.has(pair))) {
+    problems.push('PR design: specification mappings differ from Issue');
+  }
+}
+
 export function checkPullRequest(pr, issue, commitMessages = []) {
   const problems = [];
   const { number, mode } = delivery(pr.body);
@@ -77,6 +134,7 @@ export function checkPullRequest(pr, issue, commitMessages = []) {
     problems.push('Remove automatic Issue closing references from the PR body and commits');
   }
   const required = criteria(section(issue.body, 'Acceptance criteria'), 'Issue #' + number, problems);
+  checkSpecifications(pr, issue, required, problems);
   const verification = section(pr.body, 'Verification');
   const recordedHead = singleValue(verification, 'Candidate head:')?.replace(/^\x60|\x60$/g, '');
   if (recordedHead !== pr.head.sha) problems.push('Verification: record the current candidate head ' + pr.head.sha);

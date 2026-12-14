@@ -23,6 +23,8 @@ planning stays read-only without planning-write authority. No skill overrides Co
 
 ## Plan and link
 
+Establish the applicable [design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
+before deriving the plan, and verify its readiness under the same policy.
 The detailed plan belongs in the owning Issue's `## Implementation plan` section. Follow the
 canonical [planning and implementation boundary](../../../GITHUB_WORKFLOW.md#planning-and-implementation-boundary);
 keep the summary brief, verify readiness before implementation, and preserve appropriate
@@ -55,6 +57,7 @@ Follow [COMMIT_POLICY.md](../../../COMMIT_POLICY.md) and, when applicable,
 [DEPENDENCY_POLICY.md](../../../DEPENDENCY_POLICY.md). Do not reset, clean, rebase, force-push,
 or overwrite unrelated changes.
 
+Record the applicable specification baseline and conformance before requesting review.
 Create a draft PR when useful and mark it ready only after its description, scope, affected
 verification, docs, diff, base, and Development/Project links are current. Use `Refs #N`
 and the matching `Delivery` under the [acceptance gate](../../../GITHUB_WORKFLOW.md#acceptance-gate).
