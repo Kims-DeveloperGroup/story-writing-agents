@@ -39,7 +39,10 @@ This adds no lifecycle authority or extra approval stage.
    preserve numbered review history. Missing prerequisites stop dependent writes and identify
    the required owner/action; this stage does not automatically execute planning or initial
    implementation. Preserve unrelated work and reject scope expansion without its decision.
-2. Create or update the PR from the raw template. Verify the base and native Development and
+2. Create or update the PR from the raw template. Compare the diff and evidence to the
+   [accepted design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
+   and link affected documentation, deviations, and current verification when applicable.
+   Verify the base and native Development and
    Project links. Use `Refs #N` and the matching `Delivery` under the
    [acceptance gate](../../../GITHUB_WORKFLOW.md#acceptance-gate).
    Draft PRs may hold incomplete work; mark ready only when scope, description, affected
@@ -76,7 +79,9 @@ This adds no lifecycle authority or extra approval stage.
    accept only confirmed High/Critical defects, missing or incorrect agreed requirements,
    and material defects. Medium findings never block completion. Use canonical severity,
    disposition, evidence, reply, and thread-resolution rules; never resolve unfinished work.
-3. Preserve numbered rounds across pushes, base changes, reopening, and provider switches.
+3. Revalidate affected specification and criterion evidence when the accepted baseline or
+   corresponding implementation changes. Preserve numbered rounds across pushes, base
+   changes, reopening, and provider switches.
    Do not request after every push. Reconcile outstanding or uncertain requests before another
    request; further rounds need material uncertainty and evidence. Never routinely request
    both providers or switch to evade a finding. Continue independent work while review/CI runs.

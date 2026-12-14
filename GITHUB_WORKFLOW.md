@@ -61,6 +61,10 @@ sub-Issues and `blocked by`; never replace them with prose links.
 
 ## Planning and Implementation Boundary
 
+Establish the applicable [design and specification baseline](#design-and-specification-baseline)
+before writing the implementation plan. Apply the same baseline on each planning entry
+point, including direct implementation.
+
 The durable detailed implementation plan belongs in the owning Issue's existing
 `## Implementation plan` section, using the raw Issue template. It records affected
 components, intended behavior and interface changes, implementation order, relevant failure
@@ -75,7 +79,7 @@ Issue's detailed plan.
 
 Planning inspects behavior and resolves scope, constraints, criteria, and readiness. Authorized
 planning writes are limited to Issue/Project records and native relationships. Planning ends
-when the detailed plan and metadata are complete, dependencies are unblocked, the executable
+when the applicable baseline, detailed plan, and metadata are complete, dependencies are unblocked, the executable
 Issue is `Ready`, and the gate passes. Implementation starts with linked branch/worktree
 creation or verified reuse, followed by `In progress` and tracked-file changes. Resumed work
 revalidates equivalent readiness and preserves its appropriate current status.
@@ -85,6 +89,55 @@ itself and automatically continues after readiness, without loading `$project-pl
 for a separate plan approval. Neither path may bypass a blocked dependency or missing material
 scope decision. The other standalone stages validate their prerequisites and report missing
 owner/actions instead of automatically executing earlier stages.
+
+### Design and specification baseline
+
+Requirements and use cases define the delivery's purpose. Technical design defines
+responsibilities, interfaces, constraints, and decisions. The detailed specification
+defines observable behavior, including applicable failure, recovery, and compatibility
+cases. UI design adds interaction and presentation references under the
+[Figma workflow](docs/design/figma-workflow.md). Use the applicable parts of the
+[document template](docs/specifications/template.md) and scale detail to the work.
+
+1. Root identifies what can be reused and what needs to change. Reuse the owning
+   document at a Git commit permalink. A new or changed design is drafted in the
+   Issue before the plan is written. Record accepted planning text in a new comment
+   on the owning Issue and link to it as a snapshot. Reference any relevant pinned Git
+   documents and agreed Figma nodes and revisions inside that record. Keep material
+   open questions, impacts, and owners visible until resolved in the existing Ready
+   process. A placeholder or proposed path alone supplies no baseline.
+2. Derive the Issue's acceptance criteria and the detailed implementation plan from
+   that baseline. Record stable local specification IDs, link them to source sections,
+   and map the required Issue criteria and verification. When a bounded change
+   preserves an existing contract, a small specification or existing reference is
+   enough. For a mechanical change with no material behavior, contract, or design
+   decision, explain the omission in Issue boundaries and the PR limitations.
+3. Apply the accepted baseline and check the affected plan before editing. In
+   implementation, update the owning long-lived document before implementing its
+   contract and include it in the same delivery. Add durable new specifications to
+   the [specifications index](docs/specifications/INDEX.md). The planning snapshot
+   stays available for review after the current documentation moves forward.
+4. In PR review, compare the current diff and observed results with the accepted
+   baseline. Link the relevant implementation, updated documents, and evidence. For a
+   material design change, publish a new Issue snapshot with the old link, reason,
+   affected IDs, and decision. Update both records, the affected plan and criteria, and
+   reopen affected checkboxes until current verification supports them. Preserve earlier
+   results with their original scope. Scope expansion repeats the planning gate.
+   Refactors within an accepted contract and editorial fixes need only the applicable
+   plan or document edits. Use the existing review rules to decide whether a new
+   review round is warranted.
+5. At completion, confirm that delivered behavior, reviewed criteria and the final
+   baseline agree. Link current documentation at the merged commit for any changed
+   lasting contract. Partial delivery records the remaining criteria and their owners.
+
+For substantive new work and material replanning, use the Issue and PR design
+subsections in the raw templates. Both records use the same visible
+`Specification baseline: URL` and one `Specification mapping: SPEC-N AC-N`
+line per applicable specification and criterion pair. The baseline is a GitHub
+blob link pinned to a full commit SHA or a comment permalink on the owning Issue.
+Use the Issue comment to collect references when several documents apply. Keep
+accepted planning snapshots intact and supersede them with a new record. Existing
+records can retain their original format unless they adopt the design subsections.
 
 ### Test impact review
 
@@ -477,6 +530,13 @@ same IDs and records `Candidate head: FULL_SHA`. Each checked PR item needs a Gi
 evidence link. Cite previously integrated evidence with a description beginning
 `Prior evidence:`. Apply the [design QA requirements](docs/design/figma-workflow.md#independent-design-qa-and-pr-checklist)
 when design impact is required, and record `Independent design QA: URL`.
+
+When either record includes the design subsection or specification fields, the
+gate checks that the baseline permalink and mapping pairs match, each required Issue
+criterion is mapped, and mappings are valid and unique. Root checks link access,
+actual content, and evidence applicability at the current head during review and
+the final preflight. During rollout, the candidate tests and its local preflight
+cover the new rule until it is deployed on the default branch.
 
 - Complete delivery requires every Issue and PR criterion checked and each linked native
   sub-Issue completed.

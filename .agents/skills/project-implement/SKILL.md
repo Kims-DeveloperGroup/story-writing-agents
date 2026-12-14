@@ -37,7 +37,9 @@ This adds no lifecycle authority or extra approval stage.
 
 1. Accept a clear objective or existing owning Issue; inspect the repository and current work.
    Record the planning gate and search open and closed Issues before creating anything.
-2. Reuse and validate the owning Issue's detailed `## Implementation plan`. If missing or
+2. Establish or revalidate the [design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
+   before deriving or checking the plan, including when invoked directly.
+   Reuse and validate the owning Issue's detailed `## Implementation plan`. If missing or
    incomplete, prepare it directly using the raw Issue template and the canonical
    [planning and implementation boundary](../../../GITHUB_WORKFLOW.md#planning-and-implementation-boundary).
    Cover affected components, intended behavior/interfaces, order, relevant failure cases,
@@ -63,7 +65,8 @@ This adds no lifecycle authority or extra approval stage.
 2. Verify path, repository, native Development link, branch, base/HEAD ancestry, and porcelain
    before editing. Preserve unrelated changes and other worktrees. Move the item to
    `In progress`; this is the implementation phase, after planning readiness.
-3. Implement only accepted scope. Use `runtime_implementer`, `test_engineer`, or the
+3. Record necessary long-lived design or specification updates against the accepted baseline
+   before implementing the corresponding changes. Implement only accepted scope. Use `runtime_implementer`, `test_engineer`, or the
    selectively assigned `designer` only under AGENTS routing; those agents never receive this skill's GitHub or lifecycle authority.
 4. Runtime code and runtime agent definition (`config/agents/`) changes require affected
    runtime tests through the canonical runner, with exact selectors and JSON evidence.

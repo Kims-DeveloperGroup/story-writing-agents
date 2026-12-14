@@ -66,6 +66,56 @@ test('design QA is required and hidden or duplicate rows do not pass', () => {
   assert.match(checkPullRequest(pr, issue).join('\n'), /duplicate criterion A1/);
 });
 
+function specifiedRecords() {
+  const { issue, pr } = records();
+  const baseline = 'https://github.com/' + repository + '/issues/49#issuecomment-10';
+  const mapping = 'Specification mapping: SPEC-1 A1\nSpecification mapping: SPEC-2 A2';
+  const fields = 'Specification baseline: ' + baseline + '\n' + mapping + '\n';
+  issue.html_url = 'https://github.com/' + repository + '/issues/49';
+  issue.body = '## Use cases and expected results\n### Design and specifications\n' + fields + issue.body;
+  pr.body = '## What changed\n### Design conformance\n' + fields + pr.body;
+  return { issue, pr, baseline };
+}
+
+test('specification records accept matching Issue snapshots and commit-pinned documents', () => {
+  const { issue, pr, baseline } = specifiedRecords();
+  assert.deepEqual(checkPullRequest(pr, issue), []);
+  const document = 'https://github.com/' + repository + '/blob/' + head + '/docs/design/editor.md#focus';
+  issue.body = issue.body.replace(baseline, document);
+  pr.body = pr.body.replace(baseline, document);
+  assert.deepEqual(checkPullRequest(pr, issue), []);
+});
+
+test('specifications reject missing, hidden, mutable or unrelated baseline references', () => {
+  const { issue, pr, baseline } = specifiedRecords();
+  const badBodies = [
+    pr.body.replace(/^Specification baseline: .+\n/m, ''),
+    pr.body.replace(/^Specification baseline: .+/m, '<!-- $& -->'),
+    pr.body.replace(baseline, 'https://github.com/' + repository + '/blob/main/docs/design/editor.md'),
+    pr.body.replace(baseline, baseline.replace('/issues/49', '/issues/48')),
+    pr.body.replace(/^Specification baseline: .+$/m, '$&\n$&'),
+    records().pr.body,
+  ];
+  for (const body of badBodies) {
+    assert.match(checkPullRequest({ ...pr, body }, issue).join('\n'), /PR design: record one specification baseline permalink/);
+  }
+  assert.match(checkPullRequest(pr, records().issue).join('\n'), /Issue design: record one specification baseline permalink/);
+  assert.match(checkPullRequest({ ...pr, body: pr.body.replace('comment-10', 'comment-11') }, issue).join('\n'),
+    /specification baseline differs/);
+});
+
+test('specifications reject missing, unknown, duplicate and differing mappings', () => {
+  const { issue, pr } = specifiedRecords();
+  const original = 'Specification mapping: SPEC-2 A2';
+  const problems = replacement => checkPullRequest({ ...pr, body: pr.body.replace(original, replacement) }, issue).join('\n');
+  assert.match(problems(''), /missing specification mapping for A2/);
+  assert.match(problems('Specification mapping: SPEC-2 A3'), /unknown mapped criterion A3/);
+  assert.match(problems(original + '\n' + original), /duplicate specification mapping/);
+  assert.match(problems('Specification mapping: SPEC-3 A2'), /specification mappings differ/);
+  assert.match(problems('Specification mapping: SPEC-02 A2'), /invalid specification mapping/);
+  assert.match(problems('### Another section\n' + original), /missing specification mapping for A2/);
+});
+
 test('parent completion needs a record and every required child completed with checked criteria', () => {
   const { issue } = records();
   const child = { number: 51, state: 'closed', state_reason: 'completed',
