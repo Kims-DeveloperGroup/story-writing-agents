@@ -1,0 +1,147 @@
+name: WebKit visual validation
+run-name: WebKit visual validation · PR ${{ github.event.pull_request.number || inputs.pr_number }}
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open same-repository PR to measure against current main
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: webkit-visual-${{ github.event.pull_request.number || inputs.pr_number }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan WebKit visual validation
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.source.outputs.base }}
+      head: ${{ steps.source.outputs.head }}
+      checkout: ${{ steps.source.outputs.checkout }}
+      affected: ${{ steps.plan.outputs.affected }}
+    steps:
+      - name: Resolve pinned source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr_number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          checkout="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+            read -r BASE HEAD_SHA checkout < <(
+              gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+                jq -er --arg repo "$GITHUB_REPOSITORY" --arg base "$GITHUB_SHA" '
+                  select(.state == "open" and .mergeable == true and
+                    .base.ref == "main" and .base.sha == $base and
+                    .base.repo.full_name == $repo and .head.repo.full_name == $repo)
+                  | [.base.sha, .head.sha, .merge_commit_sha] | join(" ")')
+          fi
+          for sha in "$BASE" "$HEAD_SHA" "$checkout"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
+          printf 'base=%s\nhead=%s\ncheckout=%s\n' "$BASE" "$HEAD_SHA" "$checkout" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.checkout }}
+          fetch-depth: 0
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Select affected contracts
+        id: plan
+        working-directory: candidate
+        env:
+          BASE: ${{ steps.source.outputs.base }}
+          HEAD_SHA: ${{ steps.source.outputs.head }}
+          CHECKOUT: ${{ steps.source.outputs.checkout }}
+        run: |
+          set -euo pipefail
+          tooling="$GITHUB_WORKSPACE/candidate"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then tooling="$GITHUB_WORKSPACE/trusted"; fi
+          node --test "$tooling/.github/scripts/visual-contracts.test.mjs"
+          node "$tooling/.github/scripts/visual-contracts.mjs" plan "$BASE" "$HEAD_SHA" "$CHECKOUT" "$RUNNER_TEMP/plan.json"
+          jq -r '"affected=" + ((.cases | length > 0) | tostring)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+          jq -c '{paths,unmapped,cases:[.cases[].id]}' "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webkit-visual-plan-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+
+  measure:
+    name: Measure WebKit visual contracts
+    needs: plan
+    if: needs.plan.outputs.affected == 'true'
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.checkout }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: webkit-visual-plan-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/webkit-visual
+      - name: Run native WebKit measurements
+        env:
+          CHECKOUT: ${{ needs.plan.outputs.checkout }}
+        run: |
+          set -euo pipefail
+          tooling="$GITHUB_WORKSPACE/candidate"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then tooling="$GITHUB_WORKSPACE/trusted"; fi
+          assets="$GITHUB_WORKSPACE/candidate/src/story_writing_agents/desktop_assets"
+          report="$RUNNER_TEMP/webkit-visual"
+          test "$(git -C candidate rev-parse HEAD)" = "$CHECKOUT"
+          swift "$tooling/tools/check_webkit_document_rail.swift" "$assets/index.html" "$report/plan.json" "$report/measurements.json"
+          node "$tooling/.github/scripts/visual-contracts.mjs" check "$report/plan.json" "$report/measurements.json"
+      - name: Verify deliberate rail and menu drift is detected
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/webkit-visual"
+          if ! jq -e 'any(.paths[]; . == ".github/workflows/visual-validation.yml" or . == "tools/check_webkit_document_rail.swift" or . == ".github/scripts/visual-contracts.mjs")' "$report/plan.json" >/dev/null; then
+            exit 0
+          fi
+          scratch=$(mktemp -d)
+          cp -R candidate/src/story_writing_agents/desktop_assets "$scratch/assets"
+          printf '\n.document-rail .rail-row { min-height: 34px; padding-block: 6px; }\n#editor-dropdown { border-width: 3px; }\n' >> "$scratch/assets/editor.css"
+          outcome=0
+          swift candidate/tools/check_webkit_document_rail.swift "$scratch/assets/index.html" "$report/plan.json" "$scratch/negative.json" || outcome=$?
+          test "$outcome" -eq 1
+          jq -e 'any(.cases[]; .id == "webkit.rail.light" and .actual["row.core.height"] == 34) and
+            any(.cases[]; .id == "webkit.menu.file" and .actual["popup.borderWidth"] == "3px")' "$scratch/negative.json"
+          echo 'Deliberate 34px rail row and 3px menu border were detected.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-visual-measurements-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/webkit-visual/measurements.json
+          if-no-files-found: error

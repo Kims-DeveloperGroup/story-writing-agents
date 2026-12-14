@@ -229,19 +229,38 @@ their original scope.
 
 ## Verification scenarios
 
-For the WebKit editor document rail, run the native rendering check from the repository root on
+For the WebKit editor document rail and menus, run the native rendering check from the repository root on
 macOS with the Command Line Tools installed:
 
 ```sh
 swift tools/check_webkit_document_rail.swift src/story_writing_agents/desktop_assets/index.html
 ```
 
-The check loads the app page with a read-only fixture bridge. It compares computed geometry and
-styles at 1360×904 in light and dark, then checks document scrolling and the compact Documents
-menu at smaller viewport sizes. The geometry comes from the
-[approved WebKit menu reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=558-32932),
-not from production CSS. If the approved reference changes, review the expected values against
-that revision before updating the check. This check supplements independent visual QA.
+The check loads the app page through a read-only fixture bridge and reads
+[`visual-contracts.json`](visual-contracts.json) for expected measurements, not production CSS.
+The pilot covers the default rail and toolbar at 1360×904 in both themes, the saved-document
+File menu in light, and narrower fixtures for scrolling and the compact Documents menu.
+Each case names its archived Figma revision and node and links its approval evidence.
+For the dark rail, compare rail-relative geometry when the reference has a shorter header.
+Do not use fixture-dependent popup height, glyph rasterization, or shadow pixels as parity
+requirements. This check supplements independent visual QA.
+
+When planning a change that can affect the registered UI, carry the case IDs in the owning
+Issue's acceptance criteria and the existing agent packets. The designer confirms reference
+values and their comparison conditions. The implementer identifies changed render inputs and
+shared consumers; the test engineer confirms the affected case selection and measurement evidence.
+For a changed expectation, record the approved design decision independently of the produced
+measurement. Retain the other renderer and unregistered states as explicit coverage gaps.
+
+The **WebKit visual validation** workflow first plans against the pinned PR merge tree.
+Shared desktop inputs select the full registered pilot; unclassified desktop assets select
+the pilot and appear as unmapped. Unrelated changes do not schedule macOS. Impacted runs
+publish the exact plan and native measurements; deliberate scratch-page drift verifies the
+probe on tooling changes. The pilot is observational and does not change the required
+Acceptance gate. For a refreshed merge tree, dispatch the workflow on `main` for the PR;
+the dispatched run uses tools from that trusted revision. On a rerun, run all jobs so planning
+and measurement share one attempt. Record executable results with the
+final base, HEAD, merge tree, and relevant design revision, not an earlier successful run.
 
 | Scenario | Expected decision / evidence |
 | --- | --- |
