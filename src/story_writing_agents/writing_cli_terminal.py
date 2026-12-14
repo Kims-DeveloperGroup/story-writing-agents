@@ -42,9 +42,7 @@ from .writing_commands import (
     DecisionChoice,
     AuthoringTarget,
     CreateManuscript,
-    DeleteManuscript,
     OpenDocument,
-    RenameManuscript,
     SaveDocument,
     WritingArguments,
 )
@@ -110,32 +108,6 @@ class _Terminal:
     async def run_advice(self, operation: Awaitable[AdviceMessage], agent: str) -> AdviceMessage:
         self._progress.begin((AdvisoryProgressRequest(agent, "writing-advice", "Review writing conditions"),))
         return cast(AdviceMessage, await self._progress.run(operation))
-
-
-def _apply_file_action(
-    ui: _Terminal, session: WritingSession, runner: Runner, action: str, arguments: list[str], *,
-    theme: MenuTheme | None,
-) -> None:
-    count = 2 if action == "rename" else 1
-    if len(arguments) != count:
-        raise ValueError("Choose the saved manuscript and its destination.")
-    path = arguments[0]
-    if session.has_unsaved_changes(path):
-        raise ValueError("Save the manuscript before renaming or deleting it.")
-    revision = session.load_document(path).sha256
-    if revision is None:
-        raise ValueError("Choose an existing saved manuscript.")
-    if action == "delete":
-        confirmed = ui.confirm(
-            "Delete manuscript?", f"Manuscript · {path}", "Delete manuscript", "d", theme=theme,
-        )
-        if not confirmed:
-            return
-        command = DeleteManuscript(path, revision, True)
-    else:
-        command = RenameManuscript(path, arguments[1], revision)
-    outcome = _submit(ui, session, runner, command, theme=theme)
-    ui.show(outcome.result.message or outcome.result.status.value.capitalize())
 
 
 def _submit(
@@ -618,7 +590,7 @@ class _WritingMenu:
     def _run_lobby(self) -> bool | Path:
         notice = None
         first = 0
-        while self.session is None:
+        while True:
             try:
                 sessions = self._lobby_sessions()
                 selection = run_lobby(
@@ -635,42 +607,11 @@ class _WritingMenu:
                 result = self._dispatch_lobby(selection, sessions)
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
-                if self.session is not None:
-                    self.ui.show(notice)
                 continue
             if result:
                 return result
-        return False
 
-    def _choose_manuscript(self, session: WritingSession, title: str) -> str | None:
-        paths = run_writing_wait(
-            self.ui.terminal, self._theme, "Loading documents…", session.session_id, session.manuscripts,
-            retained=self._retained,
-        )
-        if not paths:
-            self.ui.show("No saved manuscripts. Use New manuscript to create a draft.")
-            return None
-        return self.ui.choose(title, tuple(Choice(path, path) for path in paths), theme=self._theme)
-
-    def _open_document(self, session: WritingSession) -> bool | Path:
-        selected = self.ui.choose(
-            "Writing mode",
-            tuple(Choice(mode.value, mode.name.replace("_", " ").capitalize()) for mode in AuthoringTarget),
-            theme=self._theme,
-        )
-        if selected is None:
-            return False
-        mode = AuthoringTarget(selected)
-        path = None
-        if mode is AuthoringTarget.MANUSCRIPT:
-            path = self._choose_manuscript(session, "Choose manuscript")
-            if path is None:
-                return False
-        return self._edit_document(session, OpenDocument(mode, path))
-
-    def _edit_document(
-        self, session: WritingSession, document: OpenDocument = OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
-    ) -> bool | Path:
+    def _edit_document(self, session: WritingSession) -> bool | Path:
         transition: tuple[str, bool | Path | str] | None = None
 
         def navigate(action: str) -> bool | MenuTheme:
@@ -701,26 +642,26 @@ class _WritingMenu:
                         transition = ("session", selected)
                         return True
                 case "pause":
-                    transition = ("pause", False)
                     return True
             return self._theme
 
-        while True:
-            session.editor(
-                self.ui.terminal, document, theme=self._theme, navigate=navigate, advice_auth=self._show_auth,
-                retained=self._retained,
-            )
-            match transition:
-                case ("session", str(name)):
-                    session = self._attach(name)
-                    document = OpenDocument(AuthoringTarget.GLOBAL_OUTLINE)
-                    transition = None
-                case ("workspace", bool() | Path() as destination):
-                    return destination
-                case _:
-                    if transition is not None and transition[0] == "pause":
-                        self._replace_session(None)
-                    return False
+        try:
+            while True:
+                session.editor(
+                    self.ui.terminal, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE),
+                    theme=self._theme, navigate=navigate, advice_auth=self._show_auth,
+                    retained=self._retained,
+                )
+                match transition:
+                    case ("session", str(name)):
+                        session = self._attach(name)
+                        transition = None
+                    case ("workspace", bool() | Path() as destination):
+                        return destination
+                    case _:
+                        return False
+        finally:
+            self._replace_session(None)
 
     def _choose_commit_status_session(self, *, lobby: bool = False) -> None:
         sessions = WritingSession.list(self.root).sessions
@@ -748,81 +689,6 @@ class _WritingMenu:
             lines.append("This Commit still requires recovery.")
         self._show_workspace_report("Commit status", tuple(lines), lobby=lobby)
 
-    def _show_writing_tools(self, session: WritingSession, runner: Runner) -> bool | Path:
-        choice = self.ui.choose(
-            "Writing tools",
-            (
-                Choice("edit", "Open document"), Choice("new", "New manuscript"),
-                Choice("rename", "Rename manuscript"), Choice("delete", "Delete manuscript"),
-                Choice("commit", "Selected Commit"), Choice("recovery", "Inspect Commit status"),
-            ),
-            theme=self._theme,
-        )
-        match choice:
-            case "edit":
-                return self._open_document(session)
-            case "recovery":
-                self._show_commit_status(session.session_id)
-            case "commit":
-                session.commit(self.ui.terminal, theme=self._theme)
-            case "new":
-                path = self.ui.ask("New manuscript path")
-                if path:
-                    created = _submit(self.ui, session, runner, CreateManuscript(path), theme=self._theme)
-                    if created.result.status is CommandStatus.COMPLETED:
-                        return self._edit_document(session, OpenDocument(AuthoringTarget.MANUSCRIPT, path))
-                    else:
-                        self.ui.show(created.result.message or created.result.status.value.capitalize())
-            case "rename" | "delete":
-                path = self._choose_manuscript(session, f"{choice.capitalize()} manuscript")
-                if path is None:
-                    return False
-                paths = [path]
-                if choice == "rename":
-                    target = self.ui.ask("New manuscript path")
-                    if not target:
-                        return False
-                    paths.append(target)
-                _apply_file_action(self.ui, session, runner, choice, paths, theme=self._theme)
-        return False
-
-    def _show_session_actions(self, runner: Runner) -> bool | Path:
-        session = self.session
-        if session is None:
-            return False
-        selection = self.ui.choose(
-            f"Writing session · {session.session_id}",
-            (
-                Choice("documents", "Documents"),
-                Choice("writing", "Writing tools"),
-                Choice("commit", "Review saved changes"),
-                Choice("settings", "Settings"),
-                Choice("workspace", "Workspace"),
-                Choice("help", "Help"),
-                Choice("pause", "Pause session"),
-                Choice("quit", "Quit Story"),
-            ),
-            theme=self._theme,
-        )
-        match selection:
-            case "documents":
-                return self._open_document(session)
-            case "writing":
-                return self._show_writing_tools(session, runner)
-            case "commit":
-                session.commit(self.ui.terminal, theme=self._theme)
-            case "settings":
-                self._show_live_settings(self._lobby_sessions(), 0)
-            case "workspace":
-                return self._show_workspace_tools(lobby=True)
-            case "help":
-                return self._show_help(self._lobby_sessions())
-            case "quit":
-                return self._confirm_quit()
-            case None | "pause":
-                self._replace_session(None)
-        return False
-
     def run(self, selected: str | None) -> int | Path:
         try:
             if selected is not None:
@@ -831,16 +697,15 @@ class _WritingMenu:
                     return entered
                 if entered:
                     return 0
-            with Runner() as runner:
-                while True:
-                    try:
-                        result = self._run_lobby() if self.session is None else self._show_session_actions(runner)
-                        if isinstance(result, Path):
-                            return result
-                        if result:
-                            return 0
-                    except (StoryWritingAgentsError, OSError, ValueError) as error:
-                        self.ui.show(str(error))
+            while True:
+                try:
+                    result = self._run_lobby()
+                    if isinstance(result, Path):
+                        return result
+                    if result:
+                        return 0
+                except (StoryWritingAgentsError, OSError, ValueError) as error:
+                    self.ui.show(str(error))
         finally:
             if self.session is not None:
                 self.session.close()

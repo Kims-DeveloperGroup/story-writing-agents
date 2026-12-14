@@ -709,7 +709,7 @@ function createAdviceDock(root, toolbar, compact) {
   };
 }
 
-function createStoryEditor({ request, button, report, pauseSession, showSettings, showWorkspace }) {
+function createStoryEditor({ request, button, report, pauseSession, returnToLobby, showSettings, showWorkspace }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const toolbar = root.querySelector(".editor-toolbar");
@@ -768,7 +768,7 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
     hasDrafts: () => unsavedDrafts().length > 0,
-    openDocument, applyDocument, save, pause: pauseSession, returnToSession, formatDocumentName, captureFocus, report
+    openDocument, applyDocument, save, pause: pauseSession, returnToLobby, formatDocumentName, captureFocus, report
   });
   const advice = createAdvicePanel({
     element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
@@ -1062,12 +1062,6 @@ function createStoryEditor({ request, button, report, pauseSession, showSettings
       pending = false;
       renderStatus();
     }
-  }
-
-  function returnToSession() {
-    rememberDraft();
-    applyDocument(null);
-    flows.documents();
   }
 
   function adviceVisible() {
