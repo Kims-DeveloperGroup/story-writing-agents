@@ -229,6 +229,20 @@ their original scope.
 
 ## Verification scenarios
 
+For the WebKit editor document rail, run the native rendering check from the repository root on
+macOS with the Command Line Tools installed:
+
+```sh
+swift tools/check_webkit_document_rail.swift src/story_writing_agents/desktop_assets/index.html
+```
+
+The check loads the app page with a read-only fixture bridge. It compares computed geometry and
+styles at 1360×904 in light and dark, then checks document scrolling and the compact Documents
+menu at smaller viewport sizes. The geometry comes from the
+[approved WebKit menu reference](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=558-32932),
+not from production CSS. If the approved reference changes, review the expected values against
+that revision before updating the check. This check supplements independent visual QA.
+
 | Scenario | Expected decision / evidence |
 | --- | --- |
 | Backend fix or identical-output renderer refactor | `not_required`; no Figma discovery or designer call. |
