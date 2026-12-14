@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .agents import ROSTER
+from .agents import AGENT_SPECS, ROSTER
 from .config import ConfigManager
 from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_auth import ProviderAuthService
@@ -126,7 +126,8 @@ class AdviceSettings:
             option = self._options(agent)
             uses_codex = profile.provider == "codex"
             choices.append({
-                "agent": agent, "provider": profile.provider, "model": profile.model, "effort": profile.effort,
+                "agent": agent, "label": AGENT_SPECS[agent].display_name, "provider": profile.provider,
+                "model": profile.model, "effort": profile.effort,
                 "providerOverride": option.provider,
                 "modelOverride": option.model if uses_codex else None,
                 "effortOverride": option.effort if uses_codex and option.effort_model == profile.model else None,

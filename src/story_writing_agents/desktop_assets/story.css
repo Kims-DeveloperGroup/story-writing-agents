@@ -171,10 +171,26 @@ dialog {
 }
 dialog::backdrop { background: var(--scrim); }
 dialog h2 { font-size: 23px; line-height: 30px; }
-#settings { height: 500px; padding: 23px 27px 20px; overflow: auto; }
+#settings { height: 580px; padding: 22px 27px 20px; overflow: auto; }
+#settings:has(#agent-settings-status:not([hidden])) { height: 604px; }
 .settings-intro { margin-top: 12px; color: var(--muted); }
 .setting { display: grid; gap: 8px; }
-.setting-model { margin-top: 27px; }
+.agent-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
+.agent-settings select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 14px / 20px Inter, system-ui, sans-serif;
+  text-overflow: ellipsis;
+}
+.agent-settings select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.agent-settings select:disabled { color: var(--muted); opacity: .65; }
+#agent-settings-status { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
 .setting-language { margin-top: 21px; }
 .setting .eyebrow { color: var(--subtle); }
 .selector { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
@@ -263,6 +279,11 @@ dialog h2 { font-size: 23px; line-height: 30px; }
   .topbar nav button:nth-child(n) { width: auto; margin-left: 0; }
   aside, .sessions { padding-inline: 18px; }
   .session-intro { grid-template-columns: 1fr; }
-  #settings { height: auto; padding: 20px 16px; }
+  #settings, #settings:has(#agent-settings-status:not([hidden])) {
+    height: auto;
+    min-height: min(725px, calc(100vh - 32px));
+    padding: 20px 15px;
+  }
+  .agent-settings { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .settings-theme button { width: 60px; }
 }

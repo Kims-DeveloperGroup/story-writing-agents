@@ -10,7 +10,7 @@ async function readCodexStatus(request, operation, data, current) {
   return current() ? status : undefined;
 }
 
-function createSharedFlows({ byId, button, request, writingHelp }) {
+function createSharedFlows({ byId, button, request, writingHelp, showSettings }) {
   const dialog = byId("shared-dialog");
   const title = byId("shared-title");
   const description = byId("shared-description");
@@ -31,8 +31,7 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
 
   function openSettings(field) {
     close();
-    if (!settings.open) settings.showModal();
-    if (field) byId(field).focus();
+    showSettings(field);
   }
 
   function run(action) {
@@ -97,29 +96,23 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
     return list;
   }
 
-  function preference(field, current) {
-    const model = field === "model";
+  function preference(current) {
     const input = document.createElement("input");
     const label = document.createElement("label");
-    const caption = document.createElement("span");
     label.className = "shared-field";
-    caption.className = "eyebrow";
-    caption.textContent = model ? "Custom model" : "Custom locale";
     input.autocomplete = "off";
     input.spellcheck = false;
     input.maxLength = 256;
-    input.placeholder = model ? "Enter a model ID" : "Custom locale";
-    if (model) label.append(caption);
-    else input.setAttribute("aria-label", "Custom locale");
+    input.placeholder = "Custom locale";
+    input.setAttribute("aria-label", "Custom locale");
     label.append(input);
-    const cancel = () => openSettings(field);
+    const cancel = () => openSettings("language");
     const apply = async value => {
-      await request(field, { value });
+      await request("language", { value });
       cancel();
     };
-    const options = [["Use configured default", () => apply("default")]];
-    if (!model) options.push(["Korean (ko)", () => apply("ko")]);
-    const selected = current == null ? 0 : !model && current.toLowerCase() === "ko" ? 1 : -1;
+    const options = [["Use configured default", () => apply("default")], ["Korean (ko)", () => apply("ko")]];
+    const selected = current == null ? 0 : current.toLowerCase() === "ko" ? 1 : -1;
     const applyInput = () => apply(input.value.trim());
     input.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 &&
@@ -129,11 +122,11 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
       }
     });
     show({
-      view: field,
-      heading: model ? "Codex model override" : "Reply language",
-      intro: model ? "Choose the default or supply a model supported by your Codex CLI." : "Choose a default or enter a supported locale.",
+      view: "language",
+      heading: "Reply language",
+      intro: "Choose a default or enter a supported locale.",
       contents: [choices(options, selected), label],
-      buttons: [["Cancel", cancel, "", "Escape"], [model ? "Use entered model" : "Use entered locale", applyInput, "primary", "F9"]],
+      buttons: [["Cancel", cancel, "", "Escape"], ["Use entered locale", applyInput, "primary", "F9"]],
       cancel
     });
     fields.querySelector("button").focus();
@@ -193,7 +186,7 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
         heading: "Codex connected",
         intro: "Story checked the native Codex sign-in status.",
         contents: [details("Signed in", "Codex is available for advice.", "success")],
-        buttons: [["Settings", () => openSettings()], ["Back to writing", close, "primary", "Escape"]]
+        buttons: [["Settings", () => openSettings(authFromSettings ? "auth" : undefined)], ["Back to writing", close, "primary", "Escape"]]
       });
       return;
     }
@@ -247,4 +240,161 @@ function createSharedFlows({ byId, button, request, writingHelp }) {
   });
 
   return { help, preference, signIn };
+}
+
+function createAgentSettings({ byId, request, getWorkspace }) {
+  const dialog = byId("settings");
+  const agent = byId("settings-agent");
+  const fields = {
+    provider: byId("settings-provider"),
+    model: byId("settings-model"),
+    effort: byId("settings-effort")
+  };
+  const status = byId("agent-settings-status");
+  let workspace;
+  let selected;
+  let snapshot;
+  let pending = false;
+  let error = "";
+  let retry;
+  let revision = 0;
+
+  function currentWorkspace() {
+    const location = getWorkspace();
+    return location?.kind === "writing" ? location.path : null;
+  }
+
+  function isCurrent(read) {
+    return dialog.open && workspace !== null && workspace === currentWorkspace() && revision === read;
+  }
+
+  function setOptions(control, options, selectedValue) {
+    const items = options.map(({ value, label, disabled }) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      option.disabled = Boolean(disabled);
+      return option;
+    });
+    control.replaceChildren(...items);
+    control.value = selectedValue;
+    control.title = control.selectedOptions[0]?.textContent || "";
+  }
+
+  function setChoices(control, choices, override, effective) {
+    const label = !override && effective ? "Configured default (" + effective + ")" : "Configured default";
+    const options = [{ value: "", label }, ...choices];
+    if (override && !choices.some(choice => choice.value === override)) {
+      options.push({ value: override, label: override + " · Unavailable", disabled: true });
+    }
+    setOptions(control, options, override || "");
+  }
+
+  function render() {
+    const agents = snapshot?.agents || [];
+    const profile = agents.find(item => item.agent === selected) || agents[0];
+    selected = profile?.agent || selected;
+    const hasWorkspace = typeof workspace === "string";
+    setOptions(agent, agents.length ? agents.map(item => ({ value: item.agent, label: item.label })) :
+      [{ value: "", label: "Choose an agent" }], profile?.agent || "");
+    agent.disabled = !hasWorkspace || Boolean(error && !profile);
+
+    const codex = profile?.provider === "codex";
+    setChoices(fields.provider, [
+      { value: "codex", label: "Codex" },
+      { value: "antigravity", label: "AGY · Unsupported", disabled: true }
+    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY · Unsupported"));
+    fields.provider.disabled = pending || !profile;
+
+    const models = snapshot?.models || [];
+    const model = models.find(item => item.identity === profile?.model);
+    setChoices(fields.model, models.map(item => ({ value: item.identity, label: item.label })),
+      profile?.modelOverride, model?.label || profile?.model);
+    fields.model.disabled = pending || !codex || !models.length;
+
+    const efforts = model?.efforts || [];
+    setChoices(fields.effort, efforts.map(item => ({ value: item.identity, label: item.label })),
+      profile?.effortOverride, profile?.effort);
+    fields.effort.disabled = pending || !codex || !efforts.length;
+
+    const message = error || (
+      !hasWorkspace ? "Open a v3 writing workspace to change agent settings." :
+      profile && !codex ? "Choose Codex to select a model and reasoning level." :
+      !snapshot || snapshot.catalogState === "loading" ? "Loading Codex models…" :
+      snapshot.catalogState !== "ready" ? "Codex model list unavailable." :
+      !model ? "Choose a listed model to see its reasoning levels." :
+      !efforts.length ? "No reasoning levels are listed for this model." : ""
+    );
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  async function refresh(read, afterEdit = false) {
+    if (!isCurrent(read)) return;
+    try {
+      const result = await request("advice-settings");
+      if (!isCurrent(read)) return;
+      if (afterEdit || !snapshot || snapshot.catalogState !== "loading" || result.catalogState !== "loading") {
+        snapshot = result;
+        render();
+      }
+      if (result.catalogState === "loading") retry = setTimeout(() => refresh(read), 150);
+    } catch (failure) {
+      if (!isCurrent(read)) return;
+      snapshot = undefined;
+      error = failure.message;
+      render();
+    }
+  }
+
+  function sync() {
+    const next = dialog.open ? currentWorkspace() : undefined;
+    if (next === workspace) return;
+    clearTimeout(retry);
+    const read = ++revision;
+    workspace = next;
+    snapshot = undefined;
+    pending = false;
+    error = "";
+    if (!dialog.open) return;
+    render();
+    if (workspace !== null) refresh(read);
+  }
+
+  agent.addEventListener("change", () => {
+    selected = agent.value;
+    render();
+  });
+  for (const [field, control] of Object.entries(fields)) {
+    control.addEventListener("change", async () => {
+      if (!isCurrent(revision) || !snapshot) return;
+      if (pending) {
+        render();
+        return;
+      }
+      clearTimeout(retry);
+      const read = ++revision;
+      const value = control.value || null;
+      const targetAgent = selected;
+      const hadFocus = document.activeElement === control;
+      pending = true;
+      error = "";
+      for (const setting of Object.values(fields)) setting.disabled = true;
+      try {
+        await request("advice-setting", { agent: targetAgent, field, value });
+      } catch (failure) {
+        if (isCurrent(read)) error = failure.message;
+      }
+      if (!isCurrent(read)) return;
+      // Refresh the saved values even if the write failed after validation.
+      await refresh(read, true);
+      if (!isCurrent(read)) return;
+      pending = false;
+      render();
+      const lostFocus = document.activeElement === document.body || document.activeElement === dialog;
+      if (hadFocus && lostFocus && selected === targetAgent && !control.disabled) control.focus();
+    });
+  }
+  dialog.addEventListener("close", sync);
+  return { sync };
 }

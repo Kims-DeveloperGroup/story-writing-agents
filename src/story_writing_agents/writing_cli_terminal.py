@@ -79,11 +79,13 @@ class _Terminal:
 
     def choose(
         self, title: str, choices: tuple[Choice, ...], *,
-        theme: MenuTheme, selected_id: str | None = None, space_select: bool = False,
+        theme: MenuTheme, selected_id: str | None = None, highlighted_id: str | None = None,
+        space_select: bool = False,
         shortcuts: Mapping[str, str] | None = None,
     ) -> str | None:
         outcome = self._choice_menu.read(
-            title, choices, theme=theme, selected_id=selected_id, space_select=space_select,
+            title, choices, theme=theme, selected_id=selected_id, highlighted_id=highlighted_id,
+            space_select=space_select,
             show_shortcuts=True, shortcuts=shortcuts,
         )
         if outcome.kind is ControlOutcomeKind.INTERRUPT:
@@ -320,32 +322,98 @@ class _WritingMenu:
         self._theme = theme
         return f"Appearance · {theme.value.title()}"
 
-    def _show_advice_preference(self, field: str) -> None:
-        model = field == "model"
-        choices = (Choice("default", "Use configured default"),)
-        if not model:
-            choices += (Choice("ko", "Korean (ko)"),)
+    def _show_reply_language(self) -> None:
         action = self.ui.choose(
-            "Codex model override" if model else "Reply language",
-            (*choices, Choice("override", "Custom model" if model else "Custom locale"), Choice("cancel", "Cancel")),
+            "Reply language",
+            (Choice("default", "Use configured default"), Choice("ko", "Korean (ko)"),
+             Choice("override", "Custom locale"), Choice("cancel", "Cancel")),
             theme=self._theme,
         )
         if action in ("default", "ko"):
-            self._apply_settings([field, action])
+            self._apply_settings(["language", action])
         elif action == "override":
-            value = self.ui.ask("Enter a model ID" if model else "Custom locale")
+            value = self.ui.ask("Custom locale")
             if value:
-                self._apply_settings([field, value])
+                self._apply_settings(["language", value])
 
-    def _show_live_settings(self, sessions: tuple[LobbySession, ...], first: int, *, allow_auth: bool = True) -> None:
+    def _show_agent_settings(self) -> None:
+        agents = {profile["agent"]: profile["label"] for profile in self.settings.agent_choices(self.root)}
+        selected = None
+        while True:
+            agent = self.ui.choose(
+                "Agent settings",
+                (*tuple(Choice(identity, label) for identity, label in agents.items()), Choice("back", "Back")),
+                theme=self._theme, highlighted_id=selected,
+            )
+            if agent in (None, "back"):
+                return
+            self._show_agent_fields(agent, agents[agent])
+            selected = agent
+
+    def _show_agent_fields(self, agent: str, label: str) -> None:
+        selected = None
+        while True:
+            profile = next(choice for choice in self.settings.agent_choices(self.root) if choice["agent"] == agent)
+            codex = profile["provider"] == "codex"
+            field = self.ui.choose(
+                label,
+                (
+                    Choice("provider", "Provider · " + ("Codex" if codex else "AGY · Unsupported")),
+                    Choice("model", "Model · " + (profile["model"] or "Configured default"), enabled=codex),
+                    Choice("effort", "Reasoning level · " + (profile["effort"] or "Configured default"), enabled=codex),
+                    Choice("back", "Back"),
+                ),
+                theme=self._theme, highlighted_id=selected,
+            )
+            if field in (None, "back"):
+                return
+            self._show_agent_values(agent, field, profile)
+            selected = field
+
+    def _show_agent_values(self, agent: str, field: str, profile: dict[str, str | None]) -> None:
+        discovery = self.catalog.snapshot()
+        catalog = discovery.catalog if discovery is not None else None
+        empty = None
+        match field:
+            case "provider":
+                title = "Provider"
+                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY · Unsupported", enabled=False))
+            case "model":
+                title = "Model"
+                options = tuple(Choice(f"value:{model.identity}", model.label) for model in catalog.models) if catalog else ()
+            case "effort":
+                title = "Reasoning level"
+                model = catalog.model_for(profile["model"]) if catalog is not None else None
+                options = tuple(Choice(f"value:{effort.identity}", effort.label) for effort in model.efforts) if model else ()
+                if not options and catalog is not None:
+                    empty = "No levels for this model" if model else "Choose a listed model"
+            case _:
+                raise ValueError("Choose an advice setting.")
+        if not options:
+            empty = empty or ("Loading Codex models…" if discovery is None else "Codex model list unavailable")
+        choices = (Choice("default", "Configured default"), *options)
+        if empty:
+            choices += (Choice("unavailable", empty, enabled=False),)
+        current = profile[f"{field}Override"]
+        selected = "default" if current is None else f"value:{current}"
+        if not any(item.enabled and item.identity == selected for item in choices):
+            selected = None
+        action = self.ui.choose(
+            title, (*choices, Choice("back", "Back")), theme=self._theme, selected_id=selected,
+        )
+        if action not in (None, "back"):
+            value = None if action == "default" else action.removeprefix("value:")
+            self._replace_advice_settings(self.settings.update_agent(self.root, agent, field, value, discovery))
+
+    def _show_live_settings(
+        self, sessions: tuple[LobbySession, ...], first: int, *, allow_auth: bool = True, allow_agents: bool = True,
+    ) -> None:
         notice = focus = None
         while True:
-            model = self.settings.model_override or self.settings.launch_model or "Default"
             language = self.settings.language_override or "Default"
             action = run_lobby_settings(
                 self.ui.terminal, root=self.root, sessions=sessions, theme=self._theme,
                 settings=LobbySettings(
-                    model,
                     "Korean (ko)" if language.lower() == "ko" else language,
                     not self.ui.terminal.progress_frame_collapsed,
                 ),
@@ -361,8 +429,13 @@ class _WritingMenu:
                             notice = self._set_appearance(MenuTheme(action))
                     case "progress":
                         self.ui.terminal.toggle_progress_frame()
-                    case "model" | "language":
-                        self._show_advice_preference(action)
+                    case "agents":
+                        if allow_agents:
+                            self._show_agent_settings()
+                        else:
+                            notice = "Open a v3 writing workspace for agent settings."
+                    case "language":
+                        self._show_reply_language()
                     case "auth":
                         if allow_auth:
                             self._show_auth()
@@ -707,7 +780,7 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
         nonlocal settings
         location = previous_workspace or root
         menu = _WritingMenu(location, ui, settings, preference=appearance_path(), theme=current, catalog=catalog)
-        menu._show_live_settings((), 0, allow_auth=workspace_format(location) == 3)
+        menu._show_live_settings((), 0, allow_auth=workspace_format(location) == 3, allow_agents=False)
         settings = menu.settings
         return menu._theme
 

@@ -90,9 +90,16 @@ macOS Terminal uses **View → Allow Mouse Reporting**. The iTerm2 profile's
 the keyboard when mouse reporting is off. [Terminal on Mac](https://support.apple.com/guide/terminal/trmlc69728a5/mac)
 · [iTerm2 Terminal preferences](https://iterm2.com/documentation-preferences-profiles-terminal.html)
 
-Open **Settings** to select **Light** or **Dark**, choose the Codex model and reply
-language, toggle shell advice progress, or check Codex sign-in. **Done** returns to
-the current view. Story remembers the appearance in its local preferences and uses
+Open **Settings** to select **Light** or **Dark**, choose the reply language,
+toggle shell advice progress, or check Codex sign-in. In the graphical Settings,
+choose an agent to see its provider, model, and reasoning level. In Terminal, open
+**Agent settings** and navigate the selection lists with the arrow keys, Enter,
+and Esc. Codex model and reasoning choices use the catalog loaded at startup.
+Choose a model to see its supported reasoning levels. Use the default entry to
+clear an override. Antigravity appears as unsupported. Agent settings last until
+Story closes. **Done** returns to the current view.
+
+Story remembers the appearance in its local preferences and uses
 Light when the saved value is missing or invalid. With `NO_COLOR`, focus and
 selection are shown through markers and labels. The terminal Markdown editor
 requests a blinking vertical caret, or a steady vertical caret when

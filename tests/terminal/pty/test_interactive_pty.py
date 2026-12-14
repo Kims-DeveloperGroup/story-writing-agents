@@ -194,7 +194,15 @@ if argv == ["debug", "models", "--bundled"]:
                         ],
                         "default_reasoning_level": "future_2",
                     }
-                ]
+                ] + ([
+                    {
+                        "slug": f"gpt-fixture-{index:02d}",
+                        "display_name": f"GPT Fixture {index:02d}",
+                        "visibility": "list",
+                        "supported_reasoning_levels": [],
+                    }
+                    for index in range(1, 13)
+                ] if catalog_log else [])
             },
             ensure_ascii=False,
         )
@@ -2492,13 +2500,46 @@ raise SystemExit(main())
         _, narrow_select, narrow_click, _ = self._v3_pty_controls(process, columns=35, height=12)
         self.assertIn("[Quit Story]", narrow_select(b"\t", "[Settings] <3>"))
         compact_settings = narrow_select(b"3", "[Sign-in] <5>")
-        for label in ("CODEX MODEL", "REPLY LANGUAGE", "Shell advice progress"):
+        for label in ("[Agent settings]", "REPLY LANGUAGE", "Shell advice progress"):
             self.assertIn(label, compact_settings)
         narrow_click("[Done] <Esc>", lobby)
         name_resize_mark = process.output_mark()
         process.resize(38, 12)
-        name_wait, _, name_click, name_rows = self._v3_pty_controls(process, columns=38, height=12)
+        name_wait, name_select, name_click, name_rows = self._v3_pty_controls(process, columns=38, height=12)
         name_wait("Tab/Arrows · Enter · Esc", after=name_resize_mark)
+        name_click("[Settings]", "[Agent settings]")
+        name_click("[Agent settings]", "[Lead Orchestrator]")
+        name_select(b"\r", "[Model · Configured default]")
+
+        def compact_model_options() -> str:
+            frame = name_rows()
+            return "\n".join(frame[1:]) if frame[0].strip() == "Model" else ""
+
+        next_model_page = "[Next] <PgDn>"
+        model_key = b"\x1b[B\r"
+        catalog_deadline = time.monotonic() + _PROCESS_DEADLINE_SECONDS
+        while True:
+            remaining = catalog_deadline - time.monotonic()
+            self.assertGreater(remaining, 0, "The startup catalog did not become ready.")
+            model_mark = process.output_mark()
+            process.send_bytes(model_key)
+            process.wait_for_text(
+                "Model", after=model_mark, timeout=remaining,
+                readiness=lambda: "[Back]" in (page := compact_model_options()) or next_model_page in page,
+            )
+            page = compact_model_options()
+            if next_model_page in page:
+                break
+            self.assertRegex(page, r"Loading Codex .* \(unavailable\)")
+            self.assertNotIn("[GPT PTY]", page)
+            name_select(b"\x1b", "> [Model · Configured default]")
+            model_key = b"\r"
+        name_select(b"\x1b[6~", "[Prev] <PgUp>")
+        self.assertIn("[GPT Fixture 08]", "\n".join(name_rows()))
+        name_select(b"\x1b", "> [Model · Configured default]")
+        name_select(b"\x1b", "> [Lead Orchestrator]")
+        name_select(b"\x1b", "[Agent settings]")
+        name_click("[Done] <Esc>", lobby)
         assert_inline(name_click("+ New session", "[Cancel] <Esc>"), lobby, name_rows)
         name_input_mark = process.output_mark()
         process.send_text("취소할 이름")
@@ -2515,17 +2556,42 @@ raise SystemExit(main())
         select(b"\x1b", "Browse v2 archive")
         self.assertFalse(new_root.exists())
 
-        click("[Settings]", "[Done] <Esc>")
+        settings_mark = process.output_mark()
+        process.resize(100, 30)
+        settings_wait, settings_select, settings_click, settings_rows = self._v3_pty_controls(process, columns=100, height=30)
+        settings_wait("Browse v2 archive", after=settings_mark)
+        settings_click("[Settings]", "[Done] <Esc>")
         self.assertEqual(preference.read_bytes(), b"dark\ninvalid")
-        click("[ ] Dark ", "Appearance · Dark")
-        click("[x] Keep shell advice progress <Space>", "[ ] Keep shell advice progress <Space>")
-        select(b" ", "[x] Keep shell advice progress <Space>")
-        select(b"\x1b[Z\x1b[Z\r", "Codex model override")
-        click("[Custom model]", "Enter a model ID")
-        select(b"gpt-5.2\r", "[gpt-5.2]")
-        select(b"\x1b", "Browse v2 archive")
-        click("[Codex sign-in status]", "Codex connected")
-        select(b"\x1b", "Browse v2 archive")
+        settings_click("[ ] Dark ", "Appearance · Dark")
+        settings_click("[x] Keep shell advice progress <Space>", "[ ] Keep shell advice progress <Space>")
+        settings_select(b" ", "[x] Keep shell advice progress <Space>")
+        settings_click("[Agent settings]", "[Lead Orchestrator]")
+        settings_select(b"\x1b[B\r", "[Provider · Codex]")
+        self.assertEqual(settings_rows()[0].strip(), "Plot & Structure Architect")
+        settings_select(b"\r", "AGY · Unsupported (unavailable)")
+        settings_select(b"\x1b[B", "> [ ] [Codex]")
+        settings_select(b"\x1b", "> [Provider · Codex]")
+        settings_select(b"\x1b[B\r", "[GPT PTY]")
+        settings_select(b"\x1b[B\r", "[Model · gpt-pty]")
+        settings_select(b"\x1b[B\r", "[low]")
+        settings_select(b"\x1b[B\r", "[Reasoning level · low]")
+        settings_select(b"\x1b", "> [Plot & Structure Architect]")
+        settings_select(b"\x1b[B\r", "[Reasoning level · Configured default]")
+        self.assertEqual(settings_rows()[0].strip(), "Character & World Custodian")
+        self.assertIn("[Model · Configured default]", "\n".join(settings_rows()))
+        settings_select(b"\x1b", "> [Character & World Custodian]")
+        settings_select(b"\x1b[A\r", "[Reasoning level · low]")
+        settings_click("[Model · gpt-pty]", "> [x] [GPT PTY]")
+        settings_select(b"\x1b[A\r", "[Reasoning level · Configured default]")
+        self.assertIn("[Model · Configured default]", "\n".join(settings_rows()))
+        settings_select(b"\x1b", "> [Plot & Structure Architect]")
+        settings_select(b"\x1b", "[Agent settings]")
+        settings_select(b"\x1b", "Browse v2 archive")
+        settings_click("[Codex sign-in status]", "Codex connected")
+        settings_select(b"\x1b", "Browse v2 archive")
+        settings_exit_mark = process.output_mark()
+        process.resize(112)
+        wait("Browse v2 archive", after=settings_exit_mark)
         self.assertEqual(preference.read_bytes(), b"dark\n")
         self.assertEqual(workspace_snapshot(root), before)
         self.assertFalse(set(_ANSI_SGR_BYTES.findall(process.normalized_bytes)) - {b"\x1b[0m"})

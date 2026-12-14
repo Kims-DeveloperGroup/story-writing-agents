@@ -45,7 +45,6 @@ class LobbySelection:
 
 @dataclass(frozen=True, slots=True)
 class LobbySettings:
-    model: str
     language: str
     progress: bool
 
@@ -766,8 +765,7 @@ def _settings_panel(
     if notice:
         frame.text(5, 7, notice, "warning", stop=width - 6)
     frame.text(6, 7, "Advice overrides apply until Story closes.", "muted")
-    frame.text(7, 7, "CODEX MODEL", "muted")
-    frame.button(8, 7, settings.model, "model", edge=width - 6)
+    frame.button(8, 7, "Agent settings", "agents", edge=width - 6)
     frame.text(9, 7, "REPLY LANGUAGE", "muted")
     frame.button(10, 7, settings.language, "language", edge=width - 6)
     _settings_progress(frame, 11, 7, settings.progress)
@@ -787,8 +785,7 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
         return
     frame.text(1, 1, "Advice overrides apply until", "muted")
     frame.text(2, 1, "Story closes.", "muted")
-    frame.text(3, 1, "CODEX MODEL", "muted")
-    frame.button(3, 16, settings.model, "model", edge=frame.width - 1)
+    frame.button(3, 1, "Agent settings", "agents", edge=frame.width - 1)
     frame.text(4, 1, "REPLY LANGUAGE", "muted")
     frame.button(4, 16, settings.language, "language", edge=frame.width - 1)
     _settings_progress(frame, 5, 1, settings.progress)

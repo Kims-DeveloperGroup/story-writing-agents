@@ -133,6 +133,7 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
     const typed = plain && /^[a-z0-9]$/i.test(pressed);
     const active = document.activeElement;
     if (typed && (active?.isContentEditable || active?.matches("input, textarea, select"))) return;
+    if (plain && pressed === "Escape" && active?.matches("#settings select")) return;
     const key = commandSave ? "Control+S" :
       event.ctrlKey && !event.metaKey ? "Control+" + letter :
       plain ? pressed.toUpperCase() : "";
