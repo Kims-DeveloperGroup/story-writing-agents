@@ -17,6 +17,7 @@ function records({ design = false, mode = 'complete', verification = results, is
   return {
     pr: {
       number: 50,
+      changed_files: 0,
       state: 'open',
       draft: false,
       base: { ref: 'main', sha: 'b'.repeat(40) },
@@ -103,6 +104,8 @@ else if (target === 'graphql') reply = { data: { repository: {
 } } };
 else if (target.endsWith('/sub_issues?per_page=100')) reply = [[]];
 else if (target.endsWith('/pulls/50/commits?per_page=100')) reply = [[{ commit: { message: 'Deliver #49' } }]];
+else if (target.endsWith('/pulls/50/files?per_page=100')) reply = [f.files || []];
+else if (target.endsWith('/git/ref/heads/main')) reply = { object: { sha: f.pr.base.sha } };
 else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [[f.pr]];
 else if (target.endsWith('/pulls/50')) reply = f.pr;
 else if (target.endsWith('/compare/' + 'd'.repeat(40) + '...main?per_page=1')) reply = { behind_by: 0 };
@@ -130,6 +133,23 @@ test('publisher invalidates the same head when the Issue body changes mid-check'
   assert.match(run.stdout, /inputs changed/);
   assert.deepEqual(calls.filter(call => call.target.endsWith('/statuses/' + head)).map(call => call.data.state),
     ['pending', 'failure']);
+});
+
+test('current PR and publisher both require visual evidence for desktop changes', t => {
+  const model = records();
+  model.pr.changed_files = 1;
+  model.pr.base.repo = { id: 42 };
+  model.pr.head.repo.id = 42;
+  const verify = cliFixture(t, model, {
+    files: [{ filename: 'src/story_writing_agents/desktop_assets/editor.css' }],
+  });
+  const direct = verify('pr', 50);
+  assert.equal(direct.run.status, 1, direct.run.stderr);
+  assert.match(direct.run.stdout, /WebKit visual validation: Current visual merge checkout is unavailable/);
+  const published = verify('publish', 50);
+  assert.equal(published.run.status, 0, published.run.stderr);
+  assert.deepEqual(published.calls.filter(call => call.target.endsWith('/statuses/' + head))
+    .map(call => call.data.state), ['pending', 'failure']);
 });
 
 test('closure audit reopens a completed Issue with a missing criterion and explains the decision', t => {
