@@ -132,13 +132,14 @@ jobs:
           fi
           scratch=$(mktemp -d)
           cp -R candidate/src/story_writing_agents/desktop_assets "$scratch/assets"
-          printf '\n.document-rail .rail-row { min-height: 34px; padding-block: 6px; }\n#editor-dropdown { border-width: 3px; }\n' >> "$scratch/assets/editor.css"
+          printf '\n.document-rail .rail-row { min-height: 34px; padding-block: 6px; }\n#editor-documents { min-height: 34px; }\n#editor-dropdown { border-width: 3px; }\n' >> "$scratch/assets/editor.css"
           outcome=0
           swift candidate/tools/check_webkit_document_rail.swift "$scratch/assets/index.html" "$report/plan.json" "$scratch/negative.json" || outcome=$?
           test "$outcome" -eq 1
-          jq -e 'any(.cases[]; .id == "webkit.rail.light" and .actual["row.core.height"] == 34) and
+          jq -e 'any(.cases[]; .id == "webkit.rail.light" and .actual["row.core.height"] == 34 and
+            .actual["menu.documentsHeight"] == 34) and
             any(.cases[]; .id == "webkit.menu.file" and .actual["popup.borderWidth"] == "3px")' "$scratch/negative.json"
-          echo 'Deliberate 34px rail row and 3px menu border were detected.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Deliberate 34px rail row, 34px Documents trigger, and 3px menu border were detected.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

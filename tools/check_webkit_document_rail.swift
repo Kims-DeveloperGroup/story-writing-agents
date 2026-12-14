@@ -202,7 +202,9 @@ if (scenario === "overflow") {
 }
 const file = "#editor-file";
 observations["menu.order"] = [...document.querySelectorAll(".editor-menubar > button")].map(button => button.id).join(",");
-observations["menu.buttonHeight"] = bounds(file).height;
+for (const action of ["file", "documents", "tools", "save"]) {
+  observations["menu." + action + "Height"] = bounds("#editor-" + action).height;
+}
 observations["menu.saveOnRight"] = bounds("#editor-save").left >= bounds("#editor-tools").right;
 if (scenario === "menu") {
   select(file).click();
