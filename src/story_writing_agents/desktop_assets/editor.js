@@ -472,7 +472,9 @@ function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, run
     popup.style.left = left + "px";
     popup.style.top = (placeAbove ? anchor.top - popup.offsetHeight - 4 : anchor.bottom + 4) + "px";
   }
-  new ResizeObserver(position).observe(toolbar);
+  const alignment = new ResizeObserver(position);
+  alignment.observe(toolbar);
+  alignment.observe(positionTrigger.parentElement);
   window.addEventListener("resize", position);
   document.addEventListener("scroll", event => {
     if (current === positionTrigger && event.target !== positionPopup) position();

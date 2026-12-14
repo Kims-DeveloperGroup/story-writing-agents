@@ -51,7 +51,10 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
     const positionMenu = document.querySelector("#writing-editor:not([hidden]) #editor-advice-position-menu:not([hidden])");
     const scope = modalScope() || menu?.closest(".editor-toolbar") || positionMenu || document;
     if (scope.id === "operation-wait") return;
-    const buttons = [...scope.querySelectorAll("button")].filter(button =>
+    const candidates = [...scope.querySelectorAll("button")];
+    // F7 remains an Advice header action while its position menu is open.
+    if (scope === positionMenu) candidates.push(document.getElementById("editor-hide-advice"));
+    const buttons = candidates.filter(button =>
       button.id !== "editor-advice-position" &&
       visible(button, button.id === "editor-save" || Boolean(button.closest("#editor-advice")))
     );
