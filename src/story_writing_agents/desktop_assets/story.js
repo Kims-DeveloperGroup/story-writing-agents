@@ -26,7 +26,7 @@ let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
   request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
-  showSettings, showWorkspace: () => workspaceFlows.menu()
+  returnToLobby: () => workspaceFlows.returnToLobby(), showSettings, showWorkspace: () => workspaceFlows.menu()
 });
 const workspaceFlows = createWorkspaceFlows({
   request, button, getState: () => current, editor: writingEditor, report: notice,

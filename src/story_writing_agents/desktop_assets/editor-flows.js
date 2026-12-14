@@ -1,7 +1,7 @@
 "use strict";
 
 function createEditorFlows({
-  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToSession,
+  request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToLobby,
   formatDocumentName, captureFocus, report
 }) {
   const dialog = element("editor-dialog");
@@ -228,18 +228,8 @@ function createEditorFlows({
   }
 
   function closeEditor() {
-    if (!isDirty()) return returnToSession();
-    show({
-      title: "Leave the editor?",
-      view: "leave",
-      description: "Unsaved changes stay in memory while the session is attached.",
-      fields: [node("p", "Unsaved edits", "writing-status leave-status")],
-      controls: [
-        ["Keep editing", close],
-        ["Save and return", () => save(returnToSession)],
-        ["Return to session", returnToSession, "primary"]
-      ]
-    });
+    close();
+    return returnToLobby();
   }
 
   function revisionConflict(expected, current, compare) {
@@ -447,7 +437,7 @@ function createEditorFlows({
     if (manuscript && document.sha256 && !isDirty()) {
       options.push(null, ["Rename manuscript…", () => rename(document)], ["Delete manuscript…", () => remove(document)]);
     }
-    options.push(null, ["Review saved changes…", commits], null, ["Pause session", pauseSession], ["Close editor…", closeEditor, "Control+Q"]);
+    options.push(null, ["Review saved changes…", commits], null, ["Pause session", pauseSession], ["Close editor", closeEditor, "Control+Q"]);
     return options;
   }
 

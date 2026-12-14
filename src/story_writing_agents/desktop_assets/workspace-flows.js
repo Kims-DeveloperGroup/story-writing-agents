@@ -346,6 +346,13 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
     return editor.commitStatus(selected);
   }
 
+  function returnToLobby() {
+    return navigate(async () => {
+      await request("back");
+      close();
+    });
+  }
+
   function pause() {
     const { session } = getState();
     if (!session) return close();
@@ -353,10 +360,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
       view: "pause", title: "Pause this writing session?",
       description: "Your saved files stay in " + session + ". Leaving the session releases the attachment.",
       content: [panel("Check unsaved edits before pausing", "Return to the editor to save anything you want to keep.", "workspace-warning")],
-      controls: [["Return to editor", close, "", 145], ["Pause session", () => navigate(async () => {
-        await request("back");
-        close();
-      }), "primary", 162]]
+      controls: [["Return to editor", close, "", 145], ["Pause session", returnToLobby, "primary", 162]]
     });
   }
 
@@ -374,7 +378,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report, onClo
   }
 
   return {
-    menu, chooseWorkspace, openWorkspace, inspect, newSession, openSession, pause, sessionChoices,
+    menu, chooseWorkspace, openWorkspace, inspect, newSession, openSession, pause, returnToLobby, sessionChoices,
     update(state) {
       if (state.session) {
         recentWorkspace = state.workspace.path;

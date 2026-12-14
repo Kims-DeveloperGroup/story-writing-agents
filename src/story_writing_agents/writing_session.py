@@ -291,7 +291,9 @@ class WritingSession:
             )
 
         def open_commit() -> None:
-            self.commit(terminal, theme=theme)
+            result = self.commit(terminal, theme=theme)
+            if result is not None and result.status is CommandStatus.COMPLETED:
+                self._ensure_binding()
 
         def navigate_editor(action: str) -> bool | MenuTheme:
             nonlocal theme
