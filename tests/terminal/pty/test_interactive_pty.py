@@ -2279,6 +2279,85 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         compact_select(b"\x1b", "Show advice")
         process.resize(112)
 
+    def _exercise_advice_docking(self, process: PtyCliProcess, document: Path) -> None:
+        """Move and resize an open Advice form while its two drafts stay live."""
+        mark = process.output_mark()
+        process.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+        wait("UTF-8", after=mark)
+        saved = document.read_bytes()
+        manuscript = "DOCK-MANUSCRIPT "
+        question = "dock question?"
+        select(b"\x01" + manuscript.encode(), manuscript.rstrip())
+        select(b"\x1bOS", "Ask a specialist")
+        select(question.encode(), question)
+        select(b"\x1b[17~", "0 selected")
+        select(b"1", "1 selected")
+        select(b"\x1b[20~", question)
+
+        def tools(label: str) -> None:
+            select(b"\x12", label)
+            click(label)
+
+        def drag(start: tuple[int, int], end: tuple[int, int]) -> None:
+            process.send_bytes(_mouse_report(0, *start) + _mouse_report(32, *end) + _mouse_report(0, *end, "m"))
+
+        def left_at(column: int) -> bool:
+            frame = rows()
+            divider = column - 1
+            return (frame[9][divider] == "│" and any(question in row[25:divider] for row in frame)
+                    and any(manuscript in row[column:] for row in frame))
+
+        def bottom_at(row: int) -> bool:
+            frame = rows()
+            return (frame[row - 1][30] == "─" and any(question in line[25:] for line in frame[row:])
+                    and any(manuscript in line[25:] for line in frame[:row - 1]))
+
+        tools("Advice Left")
+        process.wait_for_text("", readiness=lambda: left_at(51))
+        drag((51, 10), (55, 10))
+        process.wait_for_text("", readiness=lambda: left_at(55))
+        tools("Advice Bottom")
+        process.wait_for_text("", readiness=lambda: bottom_at(18))
+        tools("Resize Advice")
+        wait("↑/↓ height")
+        process.send_bytes(b"\x1b[A" * 3 + b"\r")
+        process.wait_for_text("", readiness=lambda: bottom_at(15))
+        drag((31, 15), (31, 7))
+        process.wait_for_text("", readiness=lambda: bottom_at(13))
+        drag((31, 13), (31, 15))
+        process.wait_for_text("", readiness=lambda: bottom_at(15))
+
+        mark = process.output_mark()
+        process.resize(38, 12)
+        compact_wait, compact_select, _, compact_rows = self._v3_pty_controls(process, columns=38, height=12)
+        compact_wait(question, after=mark)
+        self.assertTrue(compact_rows()[2].startswith("┌─"))
+        compact_select(b"\x1b[17~", "1 selected")
+        compact_select(b"\x1b", question)
+        mark = process.output_mark()
+        process.resize(100, 30)
+        wait(question, after=mark)
+        process.wait_for_text("", readiness=lambda: bottom_at(15))
+        select(b"\x1b[18~", "Show advice")
+        self.assertNotIn(question, "\n".join(rows()))
+        process.send_bytes(b"\x1b[18~")
+        process.wait_for_text("", readiness=lambda: bottom_at(15))
+        tools("Advice Left")
+        process.wait_for_text("", readiness=lambda: left_at(55))
+        tools("Advice Right")
+        process.wait_for_text("", readiness=lambda: any(question in line[70:] for line in rows()))
+        self.assertEqual(document.read_bytes(), saved)
+        select(b"\x1b", "<F4>")
+        tools("Advice Left")
+        process.wait_for_text("", readiness=lambda: re.search(r"Codex +Not checked", rows()[27][25:54]))
+        tools("Advice Bottom")
+        process.wait_for_text("", readiness=lambda: "Plot Architect" in rows()[18][25:49]
+                              and "<F3>" in rows()[19][25:49])
+        tools("Advice Right")
+        select(b"\x7f" * len(manuscript), "Saved")
+        process.resize(112)
+
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
         from story_writing_agents.writing_session import WritingSession
@@ -2613,6 +2692,7 @@ raise SystemExit(main())
         assert_direct_outline(wait(editor_ready, after=mark))
         self.assertNotIn("Opening document", "\n".join(rows()))
         self._exercise_document_rail(process, first_path, last_path, gate)
+        self._exercise_advice_docking(process, document)
         with workspace_git_identity(), WritingSession.create(root, "notes"):
             pass
         select(b"\x12", "Writing session")

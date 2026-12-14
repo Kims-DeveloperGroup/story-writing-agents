@@ -160,7 +160,7 @@ class InlineAdvice:
             bounds = self._host.advice_bounds()
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             h, w = bounds.height, bounds.width
-            compact, tall = bounds.compact, not bounds.compact and h >= 24
+            compact, tall = bounds.short, not bounds.short and h >= 24
             start = panel.heading("More" if title == "More Advice" else title)
             footer_h, submit_y, back_y = _footer(bounds)
             if tall and (title == "Specialist" or marked is not None):
@@ -293,12 +293,12 @@ class InlineAdvice:
         while True:
             bounds = self._host.advice_bounds()
             panel = AdvicePanel(bounds, focus)
-            compact, tall = bounds.compact, not bounds.compact and bounds.height >= 24
+            compact, tall = bounds.short, not bounds.short and bounds.height >= 24
             details = panel.heading(title)
             footer_h, submit_y, back_y = _footer(bounds)
-            if not compact and self._specialist:
+            if not bounds.compact and self._specialist:
                 panel.line(details, self._specialist(), col=1, role="accent")
-            field_y = 2 if compact else details + (3 if tall else 2)
+            field_y = 3 if bounds.bottom else 2 if compact else details + (3 if tall else 2)
             field_h = 3 if tall else 1
             panel.line(field_y - 1, (field or "Input") if compact else (field or "Input").upper(),
                        col=int(not compact), role="muted" if compact else "caption")
@@ -321,7 +321,10 @@ class InlineAdvice:
                 if row < field_h and 0 <= field_y + row < bounds.height:
                     panel.cursor = field_y + row, left + inset + min(width - 1, col)
             if action is not None:
-                action_y = 4 if compact else 14 if tall else max(field_y + field_h, submit_y - 4)
+                if bounds.bottom:
+                    action_y = field_y + field_h
+                else:
+                    action_y = 4 if compact else 14 if tall else max(field_y + field_h, submit_y - 4)
                 action_h = 3 if tall else 1
                 panel.button(action_y, action.label, "assist", action.key,
                              height=action_h, label_row=1 if tall else 0, key_row=2 if tall else 0)
@@ -357,7 +360,7 @@ class InlineAdvice:
         implicit_focus = True
         while True:
             bounds = self._host.advice_bounds()
-            compact, tall = bounds.compact, not bounds.compact and bounds.height >= 24
+            compact, tall = bounds.short, not bounds.short and bounds.height >= 24
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             top = panel.heading("Review saved")
             footer_h, submit_y, back_y = _footer(bounds)
@@ -365,7 +368,7 @@ class InlineAdvice:
             filename = path.rsplit("/", 1)[-1]
             source = filename.removesuffix(".md").replace("_", " ").replace("-", " ")
             source = source[:1].upper() + source[1:]
-            expanded = compact and bounds.height >= 10
+            expanded = bounds.bottom or compact and bounds.height >= 10
             if expanded:
                 panel.line(2, "Saved source · " + source, role="muted")
                 panel.line(4, "Selected line range" if ranged else "Entire saved file", role="ink")
@@ -416,7 +419,7 @@ class InlineAdvice:
                     panel.button(refs_y, "Choose references", "refs", "F6", height=2, label_row=0, key_row=1)
                 else:
                     panel.button(refs_y, "Choose references", "refs", "F6", height=slot, label_row=0, key_row=slot - 1)
-            confirm = self._confirm_scope and not compact
+            confirm = self._confirm_scope and not bounds.compact
             panel.button(submit_y, "Continue" if confirm else "Review saved", "review", "F9",
                          enabled=not ranged or valid, height=footer_h, primary=True)
             panel.button(back_y, "Cancel" if compact else "Back", "back", "Esc", height=footer_h)
@@ -456,8 +459,8 @@ class InlineAdvice:
             top = panel.heading("Review saved")
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not bounds.compact)
-            start = top if bounds.compact else top + 1
-            step = 1 if bounds.compact else 2
+            start = top if bounds.short else top + 1
+            step = 1 if bounds.short else 2
             panel.line(start, "Saved revision", col=col, role="accent" if bounds.compact else "heading")
             panel.line(start + step, scope, col=col, role="ink" if bounds.compact else "muted")
             panel.line(start + step * 2, source, col=col)

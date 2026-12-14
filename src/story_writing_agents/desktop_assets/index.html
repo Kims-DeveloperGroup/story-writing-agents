@@ -109,41 +109,44 @@
         </div>
       </div>
     </section>
-    <aside class="advice-rail" id="editor-advice" aria-label="Advice">
-      <div class="advice-heading">
-        <h2>Advice</h2>
-        <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
-      </div>
-      <h3 class="eyebrow advice-specialist-label">Specialist</h3>
-      <button class="selector" id="editor-specialist-picker" aria-controls="advice-panel" aria-keyshortcuts="F3">
-        <span id="editor-specialist">Execution Specialist</span><span class="chevron" aria-hidden="true">⌄</span>
-      </button>
-      <div class="advice-actions">
-        <button id="editor-ask" aria-controls="advice-panel" aria-keyshortcuts="F4">Ask</button>
-        <button class="primary" id="editor-review" aria-controls="advice-panel" aria-keyshortcuts="F5" disabled>Review saved</button>
-      </div>
-      <button id="editor-reference-picker" aria-describedby="editor-references" aria-controls="advice-panel" aria-keyshortcuts="F6">Choose references</button>
-      <p id="editor-references">No references selected</p>
-      <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">More</button>
-      <div class="advice-history">
-        <h3 class="eyebrow">Advice history</h3>
-        <div id="advice-history-results" aria-live="polite">
-          <p>No advice in this editor yet.</p>
-          <p>Questions use saved references. Reviews use the selected saved document or line range.</p>
+    <div class="editor-advice-dock">
+      <div class="advice-resize" role="separator" tabindex="0" aria-label="Resize Advice width" aria-controls="editor-advice" aria-orientation="vertical"></div>
+      <aside class="advice-rail" id="editor-advice" aria-label="Advice">
+        <div class="advice-heading">
+          <h2>Advice</h2>
+          <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
         </div>
-      </div>
-      <div class="advice-provider">
-        <div><small>Provider</small><strong>Codex</strong></div>
-      </div>
-      <section id="advice-panel" aria-labelledby="advice-panel-title" hidden>
-        <div class="advice-panel-scroll">
-          <h3 id="advice-panel-title"></h3>
-          <div id="advice-panel-fields"></div>
-          <p class="error" id="advice-panel-error" role="alert" hidden></p>
+        <h3 class="eyebrow advice-specialist-label">Specialist</h3>
+        <button class="selector" id="editor-specialist-picker" aria-controls="advice-panel" aria-keyshortcuts="F3">
+          <span id="editor-specialist">Execution Specialist</span><span class="chevron" aria-hidden="true">⌄</span>
+        </button>
+        <div class="advice-actions">
+          <button id="editor-ask" aria-controls="advice-panel" aria-keyshortcuts="F4">Ask</button>
+          <button class="primary" id="editor-review" aria-controls="advice-panel" aria-keyshortcuts="F5" disabled>Review saved</button>
         </div>
-        <div id="advice-panel-actions"></div>
-      </section>
-    </aside>
+        <button id="editor-reference-picker" aria-describedby="editor-references" aria-controls="advice-panel" aria-keyshortcuts="F6">Choose references</button>
+        <p id="editor-references">No references selected</p>
+        <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">More</button>
+        <div class="advice-history">
+          <h3 class="eyebrow">Advice history</h3>
+          <div id="advice-history-results" aria-live="polite">
+            <p>No advice in this editor yet.</p>
+            <p>Questions use saved references. Reviews use the selected saved document or line range.</p>
+          </div>
+        </div>
+        <div class="advice-provider">
+          <div><small>Provider</small><strong>Codex</strong></div>
+        </div>
+        <section id="advice-panel" aria-labelledby="advice-panel-title" hidden>
+          <div class="advice-panel-scroll">
+            <h3 id="advice-panel-title"></h3>
+            <div id="advice-panel-fields"></div>
+            <p class="error" id="advice-panel-error" role="alert" hidden></p>
+          </div>
+          <div id="advice-panel-actions"></div>
+        </section>
+      </aside>
+    </div>
   </main>
   <main id="commit-workspace" hidden>
     <div class="commit-intro">

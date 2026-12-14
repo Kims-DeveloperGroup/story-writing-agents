@@ -10,12 +10,14 @@ body:has(#writing-editor:not([hidden])) .topbar nav { display: none; }
 #writing-editor {
   --document-width: 236px;
   --advice-width: 343px;
+  --advice-height: 300px;
   --manuscript-width: 640px;
   --manuscript-lead-gap: -5px;
   --manuscript-paragraph-gap: -8px;
   flex: 1 1 0;
   grid-template-columns: var(--document-width) minmax(0, 1fr) var(--advice-width);
   grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-areas: "tools tools tools" "documents paper advice";
   min-height: 0;
   overflow: hidden;
   position: relative;
@@ -24,12 +26,23 @@ body:has(#writing-editor:not([hidden])) .topbar nav { display: none; }
 #writing-editor[data-layout="focus"] {
   --manuscript-width: 630px;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "tools" "paper";
 }
 #writing-editor[data-layout="wide"] {
   --manuscript-width: 643px;
   --manuscript-lead-gap: 14px;
   --manuscript-paragraph-gap: 13px;
   grid-template-columns: var(--document-width) minmax(0, 1fr);
+  grid-template-areas: "tools tools" "documents paper";
+}
+#writing-editor:not([data-layout="focus"], [data-layout="wide"])[data-advice-position="left"] {
+  grid-template-columns: var(--document-width) var(--advice-width) minmax(0, 1fr);
+  grid-template-areas: "tools tools tools" "documents advice paper";
+}
+#writing-editor:not([data-layout="focus"], [data-layout="wide"])[data-advice-position="bottom"] {
+  grid-template-columns: var(--document-width) minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr) var(--advice-height);
+  grid-template-areas: "tools tools" "documents paper" "documents advice";
 }
 body:has(#editor-dialog[open]:is(
   [data-view="edit"], [data-view="edit-selection"], [data-view="edit-receipt"],
@@ -41,11 +54,10 @@ body:has(#editor-dialog[open]:is(
   --manuscript-lead-gap: 16px;
   --manuscript-paragraph-gap: 13px;
 }
-#writing-editor[data-layout="focus"] :is(.document-rail, .advice-rail),
-#writing-editor[data-layout="wide"] .advice-rail { display: none; }
+#writing-editor[data-layout="focus"] .document-rail { display: none; }
 
 .document-rail, .advice-rail { display: flex; flex-direction: column; min-width: 0; }
-.document-rail { padding: 24px 16px 15px 17px; }
+.document-rail { grid-area: documents; min-height: 0; padding: 24px 16px 15px 17px; }
 .document-nav { overflow: auto; min-height: 0; }
 .document-rail .eyebrow, .advice-rail .eyebrow { color: var(--subtle); }
 .document-nav > .eyebrow { margin: 0 4px 7px; }
@@ -70,9 +82,9 @@ body:has(#editor-dialog[open]:is(
 }
 .manuscript-heading .eyebrow { margin: 0; }
 .part-heading { margin: 25px 7px 5px; color: var(--muted); font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
-.writing-panel { display: flex; min-height: 0; min-width: 0; flex-direction: column; }
+.writing-panel { grid-area: paper; display: flex; min-height: 0; min-width: 0; flex-direction: column; }
 .editor-toolbar {
-  grid-column: 1 / -1;
+  grid-area: tools;
   position: relative;
   z-index: 2;
   display: flex;
@@ -214,13 +226,45 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
 .writer-empty { margin: 52px max(24px, 7%); }
 .writer-empty p { margin: 12px 0 18px; color: var(--muted); }
 
+.editor-advice-dock {
+  grid-area: advice;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
 .advice-rail {
+  flex: 1;
   background: var(--surface);
   border-left: 1px solid var(--line);
-  border-right: 0;
   padding: 15px 22px 39px 21px;
   overflow: auto;
 }
+[data-advice-position="left"] .advice-rail { border-left: 0; border-right: 1px solid var(--line); }
+[data-advice-position="bottom"] .advice-rail { border-left: 0; border-top: 1px solid var(--line); }
+.advice-resize {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 -6px;
+  width: 12px;
+  display: grid;
+  place-items: center;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+.advice-resize::before { content: ""; width: 4px; height: 36px; border-radius: 2px; background: var(--subtle); }
+.advice-resize:is(:hover, :focus-visible, :active)::before { background: var(--accent); }
+.advice-resize:focus-visible::before { outline: 2px solid var(--focus); outline-offset: 2px; }
+[data-advice-position="left"] .advice-resize { inset: 0 -6px 0 auto; }
+[data-advice-position="bottom"] .advice-resize {
+  inset: -6px 0 auto;
+  width: auto;
+  height: 12px;
+  cursor: row-resize;
+}
+[data-advice-position="bottom"] .advice-resize::before { width: 36px; height: 4px; }
+[data-advice-position="bottom"] .writing-paper { margin-inline: auto; }
 .advice-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 27px; }
 .advice-heading h2 { font-size: 23px; line-height: 30px; }
 .advice-heading button { flex: none; padding-inline: 8px; }
@@ -313,24 +357,28 @@ body:has(#editor-dialog[open][data-view="conflict"]) .writing-panel:has(.writing
   overflow-wrap: anywhere;
 }
 @media (max-width: 1120px) {
-  #writing-editor { --document-width: 208px; --advice-width: 272px; }
+  #writing-editor { --document-width: 208px; }
   .advice-actions { grid-template-columns: 1fr; }
   .writing-paper { margin-inline: 28px 0; }
 }
 @media (max-width: 900px) {
-  #writing-editor { grid-template-columns: minmax(0, 1fr); }
+  #writing-editor, #writing-editor[data-layout="wide"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "tools" "paper";
+  }
   #writing-editor .writing-revision-slot { margin-inline: 24px; }
-  #writing-editor[data-layout="wide"] { grid-template-columns: minmax(0, 1fr); }
   #writing-editor .document-rail { display: none; }
-  #writing-editor .advice-rail { display: none; }
-  #writing-editor[data-advice="open"]:not([data-layout="focus"]) .advice-rail {
-    position: absolute;
-    z-index: 1;
-    top: var(--editor-toolbar-height, 44px);
-    right: 0;
-    bottom: 0;
-    display: flex;
-    width: min(343px, 100%);
+  #writing-editor[data-advice="open"]:not([data-layout="focus"])[data-advice-position="right"] {
+    grid-template-columns: minmax(0, 1fr) var(--advice-width);
+    grid-template-areas: "tools tools" "paper advice";
+  }
+  #writing-editor:not([data-layout="focus"], [data-layout="wide"])[data-advice-position="left"] {
+    grid-template-columns: var(--advice-width) minmax(0, 1fr);
+    grid-template-areas: "tools tools" "advice paper";
+  }
+  #writing-editor:not([data-layout="focus"], [data-layout="wide"])[data-advice-position="bottom"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "tools" "paper" "advice";
   }
   .writing-paper { margin-inline: 24px 0; }
 }
@@ -725,14 +773,25 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
 #editor-advice[data-view="advice-warning"] #advice-panel-actions button:first-child::after { width: 32px; }
 #editor-advice button[data-story-shortcut]::after { font-size: 12px; border-radius: 6px; }
 #editor-advice #advice-history-results .advice-option + .advice-option { margin-top: 7px; }
-@media (max-width: 1120px) and (min-width: 901px) {
-  #writing-editor { --advice-width: 310px; }
+@media (min-width: 561px) {
+  [data-advice-position="bottom"] #editor-advice[data-view="ask"] .advice-panel-scroll {
+    display: grid;
+    grid-template-columns: min(190px, 35%) minmax(0, 1fr);
+    gap: 7px 20px;
+    align-content: start;
+  }
+  [data-advice-position="bottom"] #editor-advice[data-view="ask"] #advice-panel-fields { display: contents; }
+  [data-advice-position="bottom"] #editor-advice[data-view="ask"] #advice-panel-title { margin-bottom: 13px; }
+  [data-advice-position="bottom"] #editor-advice[data-view="ask"] .advice-field {
+    grid-column: 2;
+    grid-row: 1 / span 4;
+  }
+  [data-advice-position="bottom"] #editor-advice[data-view="ask"] .advice-panel-scroll > .error { grid-column: 1 / -1; }
+  [data-advice-position="bottom"] #advice-panel-actions { justify-content: flex-end; }
+  [data-advice-position="bottom"] #advice-panel-actions .primary { flex: 0 1 187px; }
 }
 @media (max-width: 900px) {
   #editor-advice[data-view] { padding-bottom: 14px; }
-  #writing-editor { --compact-advice-width: min(343px, 63vw); }
-  #writing-editor[data-advice="open"]:not([data-layout="focus"]) .advice-rail { width: var(--compact-advice-width); }
-  #writing-editor[data-advice="open"]:not([data-layout="focus"]) .writing-scroll { margin-inline-end: var(--compact-advice-width); }
   #writing-editor[data-advice="open"] .writing-paper { margin-inline: min(24px, 4vw); padding-inline: 0; }
   #writing-editor[data-advice="open"] .manuscript-title { min-width: 0; }
   #writing-editor[data-advice="open"] #current-document-path { overflow-wrap: anywhere; }

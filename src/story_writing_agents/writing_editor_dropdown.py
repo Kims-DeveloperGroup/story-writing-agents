@@ -118,14 +118,12 @@ def read_dropdown(
     current: int | None = None,
     initial: int | None = None,
     submenu: bool = False,
+    visible_count: Callable[[tuple[int, int]], int] | None = None,
 ) -> str | int | None:
     """Return a selected row, the next heading, or None on dismissal."""
-    enabled = [index for index, (_, active, _) in enumerate(options) if active]
-    if not enabled:
-        return None
-    focus = initial if initial in enabled else enabled[0]
+    focus = initial
     labels = [sanitize_terminal_text(label).replace("\n", " ") for label, _, _ in options]
-    widest = max(_width(label) + len(key or "1") + 9 for label, _, key in options) + int(current is not None)
+    widths = [_width(label) + len(key or "1") + 9 for label, _, key in options]
     menu_keys = ActionShortcuts[str]()
     for name, control, function in zip(MENU_NAMES, _CONTROL_KEYS, _FUNCTION_KEYS):
         menu_keys.bind(name, control)
@@ -136,6 +134,14 @@ def read_dropdown(
     while True:
         size = host.terminal_size()
         columns, height = size
+        count = visible_count(size) if visible_count is not None else len(options)
+        enabled = [index for index, (_, active, _) in enumerate(options[:count]) if active]
+        if not enabled:
+            return None
+        if focus not in enabled:
+            focus = enabled[0]
+        show_current = current is not None and current < count
+        widest = max(widths[:count]) + int(show_current)
         headings = menu_headings(columns, menu)
         row = menu_row(size)
         top = row + (2 if menu_has_frame(size) else 1)
@@ -144,25 +150,25 @@ def read_dropdown(
         left = max(0, min(heading.column - 1 if heading else 0, columns - 1 - width))
         interior = max(1, width - 2)
         capacity = max(1, min(ActionShortcuts.capacity, height - top - 3))
-        if columns <= 40 and len(options) > capacity:
+        if columns <= 40 and count > capacity:
             capacity = min(capacity, 5)
         start = focus // capacity * capacity
-        stop = min(len(options), start + capacity)
+        stop = min(count, start + capacity)
         bindings = ActionShortcuts[str]()
         rows = ["┌" + "─" * interior + "┐"]
         for index in range(start, stop):
             label, active, key = options[index]
             badge = bindings.bind(str(index), key) if active else None
             marker = ">" if index == focus else " "
-            marked = ("*" if index == current else " ") if current is not None else ""
+            marked = ("*" if index == current else " ") if show_current else ""
             suffix = " <" + badge + ">" if badge else ""
             label_width = max(1, interior - 4 - len(marked) - len(suffix))
             line = " " + marker + marked + " " + _fit(label, label_width) + suffix + " "
             rows.append("│" + _fit(line, interior) + "│")
-        pages = (len(options) + capacity - 1) // capacity
+        pages = (count + capacity - 1) // capacity
         footer = "Esc back" if submenu else "Esc close"
         if pages > 1:
-            nav = "/".join(key for key, show in (("PgUp", start > 0), ("PgDn", stop < len(options))) if show)
+            nav = "/".join(key for key, show in (("PgUp", start > 0), ("PgDn", stop < count)) if show)
             footer = nav + "  " + str(start // capacity + 1) + "/" + str(pages)
         rows += ["│" + _fit(" " + footer, interior) + "│", "└" + "─" * interior + "┘"]
         bounds = MenuBounds(left, top, width, len(rows))
@@ -205,7 +211,7 @@ def read_dropdown(
                 continue
             x, y = int(pieces[2]) - 1, int(pieces[3]) - 1
             if pieces[1] in {"32", "33", "34", "35"} and pieces[4] == "M":
-                pointer = _pointer_target(x, y, row, bounds, headings, enabled, start, stop, len(options))
+                pointer = _pointer_target(x, y, row, bounds, headings, enabled, start, stop, count)
                 if pieces[1] != "32" or pointer != pressed:
                     pressed = None
                 continue
@@ -213,7 +219,7 @@ def read_dropdown(
                 pressed = None
                 event = "key\tup" if pieces[1] == "64" else "key\tdown"
             elif pieces[1] == "0" and pieces[4] in {"M", "m"}:
-                pointer = _pointer_target(x, y, row, bounds, headings, enabled, start, stop, len(options))
+                pointer = _pointer_target(x, y, row, bounds, headings, enabled, start, stop, count)
                 if pieces[4] == "M":
                     pressed = pointer
                     continue
