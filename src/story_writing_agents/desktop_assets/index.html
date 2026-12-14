@@ -192,10 +192,25 @@
   <dialog id="settings" aria-labelledby="settings-title">
     <h2 id="settings-title">Settings</h2>
     <p class="settings-intro">Advice overrides apply until Story closes.</p>
-    <div class="setting setting-model">
-      <label id="model-label" class="eyebrow">Codex model</label>
-      <button class="selector" id="model" aria-labelledby="model-label model-value" aria-haspopup="dialog"><span id="model-value">Default</span><span class="chevron" aria-hidden="true">⌄</span></button>
+    <div class="agent-settings">
+      <div class="setting">
+        <label for="settings-agent" class="eyebrow">Agent</label>
+        <select id="settings-agent" disabled><option value="">Choose an agent</option></select>
+      </div>
+      <div class="setting">
+        <label for="settings-provider" class="eyebrow">Provider</label>
+        <select id="settings-provider" disabled><option value="">Configured default</option></select>
+      </div>
+      <div class="setting">
+        <label for="settings-model" class="eyebrow">Model</label>
+        <select id="settings-model" aria-describedby="agent-settings-status" disabled><option value="">Configured default</option></select>
+      </div>
+      <div class="setting">
+        <label for="settings-effort" class="eyebrow">Reasoning level</label>
+        <select id="settings-effort" aria-describedby="agent-settings-status" disabled><option value="">Configured default</option></select>
+      </div>
     </div>
+    <p id="agent-settings-status" role="status" hidden></p>
     <div class="setting setting-language">
       <label id="language-label" class="eyebrow">Reply language</label>
       <button class="selector" id="language" aria-labelledby="language-label language-value" aria-haspopup="dialog"><span id="language-value">Default</span><span class="chevron" aria-hidden="true">⌄</span></button>

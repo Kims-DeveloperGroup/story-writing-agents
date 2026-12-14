@@ -34,7 +34,8 @@ const archive = createStoryArchive({
   request, button, report: notice,
   showHelp, showSettings, chooseWorkspace: workspaceFlows.chooseWorkspace, openWorkspace: workspaceFlows.openWorkspace
 });
-const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help });
+const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help, showSettings });
+const agentSettings = createAgentSettings({ byId, request, getWorkspace: () => current?.workspace });
 installStoryShortcuts({ canActivate: writingEditor.canActivate, activateEditorShortcut: writingEditor.activateShortcut });
 
 window.storyReceive = message => {
@@ -42,7 +43,9 @@ window.storyReceive = message => {
   if (!call) return;
   calls.delete(message.id);
   try {
-    if (message.state && (!call.documentRead || latestDocumentRead === message.id)) render(message.state);
+    if (message.state && !call.scopedSettings && (!call.documentRead || latestDocumentRead === message.id)) {
+      render(message.state);
+    }
     if (message.ok) call.resolve(message.result);
     else call.reject(new Error(message.error || "Story could not complete the action."));
   } catch (error) {
@@ -79,7 +82,8 @@ function request(action, data = {}, waiting) {
     const id = ++sequence;
     const documentRead = action === "editor-open";
     if (documentRead) latestDocumentRead = id;
-    calls.set(id, { resolve, reject, documentRead });
+    const scopedSettings = action === "advice-settings" || action === "advice-setting";
+    calls.set(id, { resolve, reject, documentRead, scopedSettings });
     try {
       const title = waiting?.title || (Object.hasOwn(waitingLabels, action) ? waitingLabels[action] : undefined);
       if (title) {
@@ -186,12 +190,11 @@ function render(state) {
     empty.textContent = "No writing sessions yet.";
     list.replaceChildren(...(initialized ? [empty] : []));
   }
-  for (const field of ["model", "language"]) {
-    const target = byId(field + "-value");
-    const value = state[field + "Override"] ?? "default";
-    target.textContent = value === "default" ? "Default" : field === "language" && value.toLowerCase() === "ko" ? "Korean (ko)" : value;
-    target.title = state[field];
-  }
+  const language = byId("language-value");
+  const value = state.languageOverride ?? "default";
+  language.textContent = value === "default" ? "Default" : value.toLowerCase() === "ko" ? "Korean (ko)" : value;
+  language.title = state.language;
+  agentSettings.sync();
   byId("progress").setAttribute("aria-checked", String(state.progress));
   for (const choice of document.querySelectorAll("[data-theme-value]")) {
     choice.setAttribute("aria-pressed", String(choice.dataset.themeValue === state.theme));
@@ -238,11 +241,15 @@ async function runPrompt(run) {
 function showHelp() {
   if (current) shared.help();
 }
-function showSettings() {
-  if (current && !settings.open) settings.showModal();
+function showSettings(field) {
+  if (!current) return;
+  if (!settings.open) settings.showModal();
+  agentSettings.sync();
+  if (field) byId(field).focus();
+  else if (current.workspace.kind === "writing") byId("settings-agent").focus();
 }
 
-byId("settings-toggle").addEventListener("click", showSettings);
+byId("settings-toggle").addEventListener("click", () => showSettings());
 byId("new-session").addEventListener("click", () => {
   if (!current) return;
   if (current.session) workspaceFlows.pause();
@@ -256,8 +263,7 @@ byId("lobby-commit-status").addEventListener("click", () => workspaceFlows.commi
 byId("quit-story").addEventListener("click", workspaceFlows.quit);
 byId("archive").addEventListener("click", () => workspaceFlows.chooseWorkspace(true));
 byId("help").addEventListener("click", showHelp);
-byId("model").addEventListener("click", () => shared.preference("model", current?.modelOverride));
-byId("language").addEventListener("click", () => shared.preference("language", current?.languageOverride));
+byId("language").addEventListener("click", () => shared.preference(current?.languageOverride));
 byId("progress").addEventListener("click", () => action("progress", { value: !current.progress }));
 byId("auth").addEventListener("click", shared.signIn);
 for (const choice of document.querySelectorAll("[data-theme-value]")) {
