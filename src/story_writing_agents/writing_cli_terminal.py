@@ -32,6 +32,7 @@ from .workspace.schema import validate_workspace_identifier
 from .workspace.session_resources import require_ready_session_resources
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
+from .writing_advice_catalog import WritingAdviceCatalog
 from .writing_archive import archive_markdown_paths, prepare_archive_copy, read_archive_markdown
 from .writing_archive_terminal import run_archive_terminal
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
@@ -251,11 +252,12 @@ def _copy_from_archive(
 class _WritingMenu:
     def __init__(
         self, root: Path, ui: _Terminal, settings: AdviceSettings, *,
-        preference: Path, theme: MenuTheme,
+        preference: Path, theme: MenuTheme, catalog: WritingAdviceCatalog,
     ) -> None:
         self.root = root
         self.ui = ui
         self.settings = settings
+        self.catalog = catalog
         self._appearance_path = preference
         self._theme = theme
         self._retained = WritingWaitScreen(root.name)
@@ -297,18 +299,17 @@ class _WritingMenu:
                 return self.session
         opening = WritingSession.create if create else WritingSession
         session = opening(
-            self.root, name, profiles=self.settings.profiles(),
-            codex_model_override=self.settings.model_override, language_by_agent=self.settings.languages(),
+            self.root, name, profiles=self.settings.profiles(self.root), language_by_agent=self.settings.languages(),
         )
         self._replace_session(session)
         return session
 
     def _apply_settings(self, args: list[str]) -> None:
-        settings = self.settings.update(args)
+        self._replace_advice_settings(self.settings.update(args))
+
+    def _replace_advice_settings(self, settings: AdviceSettings) -> None:
         if settings != self.settings and self.session is not None:
-            self.session.update_advice_settings(
-                settings.profiles(), settings.languages(), codex_model_override=settings.model_override,
-            )
+            self.session.update_advice_settings(settings.profiles(self.root), settings.languages())
         self.settings = settings
 
     def _set_appearance(self, theme: MenuTheme) -> str:
@@ -705,12 +706,12 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
     def archive_settings(current: MenuTheme) -> MenuTheme:
         nonlocal settings
         location = previous_workspace or root
-        menu = _WritingMenu(location, ui, settings, preference=appearance_path(), theme=current)
+        menu = _WritingMenu(location, ui, settings, preference=appearance_path(), theme=current, catalog=catalog)
         menu._show_live_settings((), 0, allow_auth=workspace_format(location) == 3)
         settings = menu.settings
         return menu._theme
 
-    with InteractiveInputLifecycle(terminal).session():
+    with WritingAdviceCatalog(root) as catalog, InteractiveInputLifecycle(terminal).session():
         while True:
             version = workspace_format(root)
             preference = appearance_path()
@@ -742,7 +743,9 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                 previous_workspace = workspace.main_root
                 if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
                     raise WorkspaceFormatError("The workspace belongs to a different writing session.")
-                menu = _WritingMenu(workspace.main_root, ui, settings, preference=preference, theme=theme)
+                menu = _WritingMenu(
+                    workspace.main_root, ui, settings, preference=preference, theme=theme, catalog=catalog,
+                )
                 result = menu.run(selected or workspace.session_id)
                 settings = menu.settings
             if not isinstance(result, Path):

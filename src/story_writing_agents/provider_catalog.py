@@ -20,6 +20,7 @@ CATALOG_DISCOVERY_TIMEOUT_SECONDS = 5.0
 CATALOG_PROCESS_STOP_TIMEOUT_SECONDS = 2.0
 CATALOG_READER_JOIN_TIMEOUT_SECONDS = 2.0
 CATALOG_MAX_STDOUT_BYTES = 1024 * 1024
+_CODEX_VERSION_MAX_STDOUT_BYTES = 256
 CATALOG_MAX_MODELS = 512
 CATALOG_MAX_EFFORTS_PER_MODEL = 32
 CATALOG_MAX_IDENTITY_BYTES = 256
@@ -169,6 +170,7 @@ class ProviderCatalogDiscovery:
 class _ProviderCatalogSpec:
     provider: str
     command: tuple[str, ...]
+    max_stdout_bytes: int = CATALOG_MAX_STDOUT_BYTES
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,12 +193,12 @@ _ProcessControl = tuple[BaseException, TracebackType | None]
 class ProviderCatalogService:
     """Own synchronous bounded subprocess resources for fresh catalog discovery.
 
-    Construction validates command and workspace facts only. Each ``discover``
-    call launches exactly one provider command and retains neither its output nor
-    parsed catalog after returning.
+    Construction validates command and workspace facts only. Discovery can check a
+    required Codex version before running its catalog command. The service retains
+    neither child output nor the parsed catalog after returning.
     """
 
-    __slots__ = ("_process_factory", "_specs", "_workspace_root")
+    __slots__ = ("_cancel", "_codex_version", "_process_factory", "_specs", "_workspace_root")
 
     def __init__(
         self,
@@ -204,6 +206,8 @@ class ProviderCatalogService:
         *,
         codex_executable: str = "codex",
         antigravity_executable: str = "agy",
+        required_codex_version: str | None = None,
+        cancel: threading.Event | None = None,
         _process_factory: ProcessFactory = subprocess.Popen,
     ) -> None:
         if not isinstance(workspace_root, Path):
@@ -214,6 +218,12 @@ class ProviderCatalogService:
         _require_executable(antigravity_executable)
         if not callable(_process_factory):
             raise TypeError("_process_factory must be callable")
+        if required_codex_version is not None and (
+            type(required_codex_version) is not str or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", required_codex_version) is None
+        ):
+            raise ValueError("required Codex version must be a release version")
+        self._cancel = cancel
+        self._codex_version = required_codex_version
         self._workspace_root = workspace_root
         self._process_factory = _process_factory
         self._specs = {
@@ -228,10 +238,20 @@ class ProviderCatalogService:
         }
 
     def discover(self, provider: str) -> ProviderCatalogDiscovery:
-        """Run one fresh bounded command and return only a sanitized projection."""
+        """Run a fresh bounded discovery and return only a sanitized projection."""
 
         _require_provider(provider)
-        captured = self._capture(self._specs[provider])
+        spec = self._specs[provider]
+        if provider == "codex" and self._codex_version is not None:
+            version = self._capture(_ProviderCatalogSpec(
+                "codex", (spec.command[0], "--version"), _CODEX_VERSION_MAX_STDOUT_BYTES,
+            ))
+            if version.state is not ProviderCatalogState.READY:
+                return ProviderCatalogDiscovery(provider, version.state)
+            expected = f"codex-cli {self._codex_version}".encode("ascii")
+            if version.stdout not in (expected, expected + b"\n", expected + b"\r\n"):
+                return ProviderCatalogDiscovery(provider, ProviderCatalogState.UNAVAILABLE)
+        captured = self._capture(spec)
         if captured.state is not ProviderCatalogState.READY:
             return ProviderCatalogDiscovery(provider, captured.state)
         assert captured.stdout is not None
@@ -267,6 +287,8 @@ class ProviderCatalogService:
         )
 
     def _capture(self, spec: _ProviderCatalogSpec) -> _CapturedOutput:
+        if self._cancel is not None and self._cancel.is_set():
+            return _CapturedOutput(ProviderCatalogState.UNAVAILABLE)
         deadline = time.monotonic() + CATALOG_DISCOVERY_TIMEOUT_SECONDS
         try:
             process = self._process_factory(
@@ -303,7 +325,7 @@ class ProviderCatalogService:
                     if type(chunk) is not bytes:
                         reader_failed.set()
                         return
-                    remaining = CATALOG_MAX_STDOUT_BYTES - len(retained)
+                    remaining = spec.max_stdout_bytes - len(retained)
                     if remaining > 0:
                         retained.extend(chunk[:remaining])
                     if len(chunk) > remaining:
@@ -337,6 +359,9 @@ class ProviderCatalogService:
 
         try:
             while outcome is None and returncode is None:
+                if self._cancel is not None and self._cancel.is_set():
+                    outcome = ProviderCatalogState.UNAVAILABLE
+                    break
                 if oversized.is_set():
                     outcome = ProviderCatalogState.OVERSIZED
                     break

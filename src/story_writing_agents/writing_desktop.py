@@ -15,6 +15,7 @@ from .errors import StoryWritingAgentsError
 from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX
 from .interactive_terminal import MenuTheme
 from .workspace.schema import validate_workspace_identifier
+from .writing_advice_catalog import WritingAdviceCatalog
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_settings import AdviceSettings
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
@@ -49,6 +50,8 @@ _ACTION_FIELDS = {
     "theme": {"value"},
     "model": {"value"},
     "language": {"value"},
+    "advice-settings": set(),
+    "advice-setting": {"agent", "field", "value"},
     "progress": {"value"},
     **_AUTH_ACTION_FIELDS,
     "workspace-probe": {"path"},
@@ -75,6 +78,7 @@ class _DesktopLobby:
         self._last_sessions: list[dict[str, object]] = []
         self._startup_notice: str | None = None
         self._advice = AdviceSettings(codex_model)
+        self._catalog = WritingAdviceCatalog(self.root)
         self._progress = True
         self._appearance = appearance_path()
         stored = load_appearance(self._appearance)
@@ -98,6 +102,7 @@ class _DesktopLobby:
         try:
             self._detach()
         finally:
+            self._catalog.close()
             self._auth.close()
 
     def _detach(self) -> None:
@@ -129,8 +134,7 @@ class _DesktopLobby:
         owner = WritingSession.create if create else WritingSession
         return owner(
             root, name,
-            profiles=self._advice.profiles(),
-            codex_model_override=self._advice.model_override,
+            profiles=self._advice.profiles(root),
             language_by_agent=self._advice.languages(),
         )
 
@@ -188,13 +192,23 @@ class _DesktopLobby:
             "settlement_required": result is not None and result.settlement_required,
         }
 
-    def _set_advice(self, action: str, value: str) -> None:
-        updated = self._advice.update([action, value])
-        if self._session is not None:
-            self._session.update_advice_settings(
-                updated.profiles(), updated.languages(), codex_model_override=updated.model_override,
-            )
+    def _apply_advice(self, updated: AdviceSettings) -> None:
+        if updated != self._advice and self._session is not None:
+            self._session.update_advice_settings(updated.profiles(self.root), updated.languages())
         self._advice = updated
+
+    def _advice_settings(self) -> dict[str, object]:
+        root = self._locations.active.writing_root()
+        discovery = self._catalog.snapshot()
+        catalog = discovery.catalog if discovery is not None else None
+        return {
+            "agents": self._advice.agent_choices(root),
+            "catalogState": discovery.state.value if discovery is not None else "loading",
+            "models": [{
+                "identity": model.identity, "label": model.label, "defaultEffort": model.default_effort,
+                "efforts": [{"identity": effort.identity, "label": effort.label} for effort in model.efforts],
+            } for model in catalog.models] if catalog is not None else [],
+        }
 
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object] | None:
         if action in _AUTH_ACTION_FIELDS:
@@ -235,7 +249,16 @@ class _DesktopLobby:
                 save_appearance(self._appearance, theme)
                 self._theme, self._appearance_notice = theme, None
             case "model" | "language":
-                self._set_advice(action, _short_text(data["value"]))
+                self._apply_advice(self._advice.update([action, _short_text(data["value"])]))
+            case "advice-settings":
+                return self._advice_settings()
+            case "advice-setting":
+                root = location.writing_root()
+                value = data["value"]
+                self._apply_advice(self._advice.update_agent(
+                    root, _short_text(data["agent"]), _short_text(data["field"]),
+                    None if value is None else _short_text(value), self._catalog.snapshot(),
+                ))
             case "progress":
                 value = data["value"]
                 if type(value) is not bool:

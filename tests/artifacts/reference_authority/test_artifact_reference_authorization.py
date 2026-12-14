@@ -936,6 +936,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         model_call_id: str = "model-call",
         response_id: str | None = "followup-response",
         process=None, connection: _AppServer | None = None, sequence: int = 1,
+        effort: str | None = None,
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
@@ -986,10 +987,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         prompt = "Review outline." if connection is None else read.request.read_id
         result = await server.turn(
             _CODEX_THREAD, prompt, schema, invocation, executor, use_current_environment=connection is not None,
+            effort=effort,
         )
         self.assertEqual(result, answer)
         sent = json.loads(process.stdin.write.call_args.args[0])
         self.assertEqual((sent["method"], sent["params"]["outputSchema"]), ("turn/start", schema))
+        if effort is None:
+            self.assertNotIn("effort", sent["params"])
+        else:
+            self.assertEqual(sent["params"]["effort"], effort)
         if connection is not None:
             self.assertEqual(sent["params"]["environments"][0]["cwd"], executor.cwd)
             self.assertEqual(sent["params"]["input"], [{"type": "text", "text": read.request.read_id}])
@@ -1135,7 +1141,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     }})
                     await self._read_advisory_stdio(
                         current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
-                        process=process, connection=connection, sequence=sequence,
+                        process=process, connection=connection, sequence=sequence, effort="high",
                     )
                     current._record_native_outcome(success=True)
                     with self.assertRaisesRegex(RuntimeError, "still provisional"):
@@ -1197,7 +1203,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             EXECUTION_SPECIALIST, target, hashlib.sha256(self.manuscript_bytes).hexdigest(),
             (ArtifactReference(_MANUSCRIPT_PATH),),
         )
-        bindings = {EXECUTION_SPECIALIST: AdviceProviderBinding("codex", Path("/fixture/codex"))}
+        bindings = {
+            EXECUTION_SPECIALIST: AdviceProviderBinding("codex", Path("/fixture/codex"), model="gpt-example", effort="medium"),
+        }
         service = WritingAdviceService(self.repository, bindings=bindings)
         observed_reads = ()
 
@@ -1205,6 +1213,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             nonlocal observed_reads
             self.assertNotIn("Private pacing fixture", user_request)
             self.assertNotIn("gamma", user_request)
+            self.assertEqual((options["model"], options["effort"]), ("gpt-example", "medium"))
             scopes = (target, ArtifactReference(core))
             self.assertEqual(tuple(proof.source.reference for proof in invocation.source_proofs), scopes)
             self.assertEqual(set(options["output_schema"]["required"]), {"response_text", "cited_read_ids"})

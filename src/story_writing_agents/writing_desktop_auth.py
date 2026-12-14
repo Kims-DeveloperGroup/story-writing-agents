@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import shutil
-import stat
 import subprocess
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -20,33 +17,10 @@ from .provider_auth import (
     ProviderAuthState,
 )
 
+from .writing_codex_path import LocalPathIdentity, find_codex_executable as _find_codex
+
 _LOGIN_TIMEOUT_SECONDS = 300.0
 _LOGIN_EXIT_POLL_SECONDS = 0.1
-
-
-@dataclass(frozen=True)
-class _PathIdentity:
-    path: Path
-    device: int
-    inode: int
-
-    @classmethod
-    def capture(cls, path: Path, *, directory: bool) -> _PathIdentity:
-        resolved = path.resolve(strict=True)
-        status = resolved.stat()
-        check_type = stat.S_ISDIR if directory else stat.S_ISREG
-        if not check_type(status.st_mode):
-            raise ValueError("Invalid Codex sign-in path.")
-        return cls(resolved, status.st_dev, status.st_ino)
-
-    def current(self) -> bool:
-        try:
-            if self.path.resolve(strict=True) != self.path:
-                return False
-            status = self.path.lstat()
-            return (status.st_dev, status.st_ino) == (self.device, self.inode)
-        except (OSError, RuntimeError, ValueError):
-            return False
 
 
 @dataclass(frozen=True)
@@ -67,7 +41,7 @@ class DesktopCodexAuth:
 
     def __init__(self) -> None:
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-codex-auth")
-        self._scope: _PathIdentity | None = None
+        self._scope: LocalPathIdentity | None = None
         self._excluded: set[Path] = set()
         self._job: _Job | None = None
         self._finished_token: str | None = None
@@ -80,7 +54,7 @@ class DesktopCodexAuth:
         self._excluded.update(excluded)
         if root is not None:
             try:
-                self._scope = _PathIdentity.capture(root, directory=True)
+                self._scope = LocalPathIdentity.capture(root, directory=True)
                 self._excluded.add(self._scope.path)
             except (OSError, RuntimeError, ValueError):
                 pass
@@ -121,7 +95,7 @@ class DesktopCodexAuth:
             self._schedule(scope, action, job)
         return self._projection()
 
-    def _schedule(self, scope: _PathIdentity, action: str, job: _Job | None) -> None:
+    def _schedule(self, scope: LocalPathIdentity, action: str, job: _Job | None) -> None:
         login = action == "auth-start"
         if action not in ("auth-refresh", "auth-start"):
             return
@@ -147,45 +121,8 @@ class DesktopCodexAuth:
         return {"status": state, "lines": [f"Codex authentication · {state}"], "pending": None}
 
 
-def _directory_key(path: Path) -> tuple[int, int]:
-    status = path.stat()
-    return status.st_dev, status.st_ino
-
-
-def _find_codex(excluded: tuple[Path, ...]) -> _PathIdentity | None:
-    # A checkout may contain a launcher named codex. Compare its physical
-    # ancestors too, since APFS may accept a different spelling of a path.
-    excluded_ids = set()
-    for path in excluded:
-        try:
-            excluded_ids.add(_directory_key(path))
-        except OSError:
-            continue
-
-    def in_workspace(path: Path) -> bool:
-        return any(path.is_relative_to(root) for root in excluded) or any(
-            _directory_key(ancestor) in excluded_ids for ancestor in (path, *path.parents)
-        )
-
-    for entry in os.get_exec_path():
-        directory = Path(entry)
-        if not directory.is_absolute():
-            continue
-        try:
-            if in_workspace(directory.resolve(strict=True)):
-                continue
-            candidate = shutil.which("codex", path=entry)
-            if candidate is not None:
-                executable = _PathIdentity.capture(Path(candidate), directory=False)
-                if not in_workspace(executable.path):
-                    return executable
-        except (OSError, RuntimeError, ValueError):
-            continue
-    return None
-
-
 def _auth_worker(
-    scope: _PathIdentity, excluded: tuple[Path, ...], stop: Event, retired: Event, *, login: bool,
+    scope: LocalPathIdentity, excluded: tuple[Path, ...], stop: Event, retired: Event, *, login: bool,
 ) -> ProviderAuthState:
     try:
         if stop.is_set() or not scope.current():
@@ -217,7 +154,7 @@ def _auth_worker(
 
 
 def _probe(
-    service: ProviderAuthService, scope: _PathIdentity, executable: _PathIdentity,
+    service: ProviderAuthService, scope: LocalPathIdentity, executable: LocalPathIdentity,
 ) -> ProviderAuthState:
     if not scope.current() or not executable.current():
         return ProviderAuthState.INDETERMINATE
@@ -226,7 +163,7 @@ def _probe(
 
 def _wait_login(
     process: subprocess.Popen[bytes], service: ProviderAuthService,
-    scope: _PathIdentity, executable: _PathIdentity, stop: Event,
+    scope: LocalPathIdentity, executable: LocalPathIdentity, stop: Event,
 ) -> None:
     deadline = monotonic() + _LOGIN_TIMEOUT_SECONDS
     next_probe = monotonic() + AUTH_LOGIN_STATUS_POLL_SECONDS

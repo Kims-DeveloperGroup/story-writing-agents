@@ -108,6 +108,7 @@ class WritingAdvisoryHost:
                 model=profile.model,
                 timeout_seconds=timeout_seconds,
                 language=language_by_agent.get(agent_id),
+                effort=profile.effort,
             )
             for agent_id, profile in profiles.items()
         }

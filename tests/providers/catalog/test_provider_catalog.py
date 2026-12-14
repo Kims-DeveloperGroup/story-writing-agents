@@ -533,6 +533,22 @@ class ProviderCatalogServiceTests(unittest.TestCase):
         self.assertTrue(all(stream.closed for stream in streams))
         self.assertEqual(tuple(self.workspace_root.iterdir()), before)
 
+        version_command = ("codex-private", "--version")
+        model_command = ("codex-private", "debug", "models", "--bundled")
+        for reported, state, commands in (
+            (b"codex-cli 0.172.0\n", ProviderCatalogState.READY, [version_command, model_command]),
+            (b"codex-cli 0.172.1\n", ProviderCatalogState.UNAVAILABLE, [version_command]),
+        ):
+            factory = _ProcessFactory(
+                _FakeProcess(_ChunkStream(reported, b"")), _FakeProcess(_ChunkStream(codex_payload, b"")),
+            )
+            discovery = ProviderCatalogService(
+                self.workspace_root, codex_executable="codex-private", required_codex_version="0.172.0",
+                _process_factory=factory,
+            ).discover("codex")
+            self.assertIs(discovery.state, state)
+            self.assertEqual([call[0][0] for call in factory.calls], commands)
+
     def test_unavailable_failed_nonzero_malformed_and_empty_states_are_redacted(
         self,
     ) -> None:
@@ -594,6 +610,22 @@ class ProviderCatalogServiceTests(unittest.TestCase):
         self.assertFalse(
             any(thread.name == "codex-catalog-reader" for thread in threading.enumerate())
         )
+
+        cancel = threading.Event()
+        cancelled_stream = _ChunkStream(b"")
+        cancelled_process = _FakeProcess(cancelled_stream, wait_outcomes=(0,), poll_outcomes=(None,))
+
+        def start(*_args, **_kwargs):
+            cancel.set()
+            return cancelled_process
+
+        launch = mock.Mock(side_effect=start)
+        service = ProviderCatalogService(self.workspace_root, cancel=cancel, _process_factory=launch)
+        self.assertIs(service.discover("codex").state, ProviderCatalogState.UNAVAILABLE)
+        self.assertEqual(cancelled_process.events, process.events)
+        self.assertTrue(cancelled_stream.closed)
+        self.assertIs(service.discover("codex").state, ProviderCatalogState.UNAVAILABLE)
+        launch.assert_called_once()
 
     def test_timeout_escalates_to_kill_and_reaps_with_exact_bounded_waits(self) -> None:
         stream = _ChunkStream(b"")

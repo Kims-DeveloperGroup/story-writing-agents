@@ -166,7 +166,15 @@ signal.signal(signal.SIGINT, signal.SIG_IGN)
 signal.signal(signal.SIGTERM, terminate)
 
 argv = sys.argv[1:]
+catalog_log = os.environ.get("STORY_TEST_WRITING_CATALOG_LOG")
+if argv == ["--version"]:
+    if catalog_log:
+        append_record("version", path=Path(catalog_log))
+    print("codex-cli 0.172.0")
+    raise SystemExit(0)
 if argv == ["debug", "models", "--bundled"]:
+    if catalog_log:
+        append_record("codex", path=Path(catalog_log))
     delay_settings_option_read()
     sys.stdout.write(
         json.dumps(
@@ -2387,6 +2395,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         root = self.temporary_root / "v3-writing"
         config = self.temporary_root / "v3-appearance-config"
         gate = self.temporary_root / "writing-transition"
+        catalog_log = self.temporary_root / "writing-catalog.jsonl"
         preference = config / "story-writing-agents" / "appearance"
         lobby = "Workspace lobby"
         editor_ready = "<Ctrl+S>"
@@ -2418,7 +2427,8 @@ raise SystemExit(main())
             return self._spawn_command(
                 (*command, *arguments), cwd=root,
                 environment_overrides={"TERM": "xterm-256color", "COLORTERM": "", "XDG_CONFIG_HOME": str(config),
-                                       "STORY_TEST_WRITING_WAIT_GATE": str(gate)},
+                                       "STORY_TEST_WRITING_WAIT_GATE": str(gate),
+                                       "STORY_TEST_WRITING_CATALOG_LOG": str(catalog_log)},
                 terminal_columns=112, decorative_color=decorative_color, reduced_motion=reduced_motion,
             )
 
@@ -2465,6 +2475,7 @@ raise SystemExit(main())
                       "[Open workspace]", "[Initialize workspace]", "[Codex sign-in status]", "[Inspect Commit status]", "[Quit Story]"):
             self.assertIn(label, first_frame)
         self.assertNotRegex(first_frame, r"story\[lobby\]>|\[Workspace\]")
+        process.wait_for_text("", readiness=catalog_log.is_file)
         self.assertIn("The saved appearance setting is invalid or unreadable. Using Light.", first_frame)
         before = workspace_snapshot(root)
 
@@ -2738,6 +2749,7 @@ raise SystemExit(main())
             click("[Quit Story]", "Save any drafts")
         click("[Quit Story]", hold=0.65)
         self._assert_v3_pty_restored(process)
+        self.assertEqual(catalog_log.read_text(encoding="utf-8").splitlines(), ['"version"', '"codex"'])
         caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"
         self.assertRegex(b"".join(re.findall(caret_controls, process.raw_bytes)), rb"\A(?:\x1b\[5 q\x1b\[0 q)+\Z")
 
@@ -2817,6 +2829,7 @@ raise SystemExit(main())
         compact_select(b"\t", "> [Quit Story]")
         process.send_bytes(b"\r")
         self._assert_v3_pty_restored(process)
+        self.assertEqual(catalog_log.read_text(encoding="utf-8").splitlines(), ['"version"', '"codex"'] * 2)
         self.assertEqual(
             re.findall(caret_controls, process.raw_bytes),
             [
