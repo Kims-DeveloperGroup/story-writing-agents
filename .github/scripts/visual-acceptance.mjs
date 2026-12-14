@@ -1,0 +1,213 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
+import { buildVisualPlan, classifyVisualPaths, verifyVisualMeasurements } from './visual-contracts.mjs';
+
+export const visualWorkflow = '.github/workflows/visual-validation.yml';
+const workflowName = 'visual-validation.yml';
+const runTitle = /^WebKit visual validation · PR ([1-9]\d*)$/;
+const contractPath = 'docs/design/visual-contracts.json';
+const producerPaths = new Set([
+  visualWorkflow,
+  '.github/scripts/visual-contracts.mjs',
+  '.github/scripts/visual-contracts.test.mjs',
+  'tools/check_webkit_document_rail.swift',
+]);
+const maxArtifactBytes = 128 * 1024;
+const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const positive = value => Number.isSafeInteger(value) && value > 0;
+
+export function visualRunPR(run) {
+  if (run?.path?.split('@')[0] !== visualWorkflow ||
+      !['pull_request', 'workflow_dispatch'].includes(run.event)) return undefined;
+  const number = Number(runTitle.exec(run.display_title)?.[1]);
+  return positive(number) ? number : undefined;
+}
+
+function paginated(api, path, key, countKey = 'total_count') {
+  const pages = api(path, { pages: true });
+  const total = pages[0]?.[countKey];
+  if (!Number.isSafeInteger(total) || total < 0 ||
+      pages.some(page => page[countKey] !== total || !Array.isArray(page[key]))) {
+    throw new Error('Incomplete visual Actions listing');
+  }
+  const rows = pages.flatMap(page => page[key]);
+  if (rows.length !== total) throw new Error('Incomplete visual Actions listing');
+  return rows;
+}
+
+function changedPaths(pr, root, api) {
+  const files = api(`${root}/pulls/${pr.number}/files?per_page=100`, { pages: true });
+  if (!Array.isArray(files) || files.length !== pr.changed_files ||
+      files.some(file => typeof file?.filename !== 'string' ||
+        (file.status === 'renamed' && typeof file.previous_filename !== 'string'))) {
+    throw new Error('Incomplete changed paths; visual impact is unknown');
+  }
+  return files.flatMap(file => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]);
+}
+
+function readContract(ref, root, api) {
+  const data = api(`${root}/contents/${contractPath}?ref=${ref}`);
+  if (data.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string') {
+    throw new Error('Visual contract bytes are unavailable');
+  }
+  return Buffer.from(data.content, 'base64');
+}
+
+function assertMain(pr, root, api) {
+  if (api(`${root}/git/ref/heads/main`).object?.sha !== pr.base.sha) {
+    throw new Error('main moved; refresh the pull request and its visual validation');
+  }
+}
+
+function expectedPlan(pr, paths, root, api) {
+  const base = pr.base.sha;
+  const head = pr.head.sha;
+  const checkout = pr.merge_commit_sha;
+  if (![base, head, checkout].every(sha) || !pr.mergeable ||
+      api(`${root}/git/ref/pull/${pr.number}/merge`).object?.sha !== checkout) {
+    throw new Error('Current visual merge checkout is unavailable');
+  }
+  const merge = api(`${root}/git/commits/${checkout}`);
+  if (merge.sha !== checkout || !isDeepStrictEqual(merge.parents?.map(parent => parent.sha), [base, head])) {
+    throw new Error('Visual merge checkout has different parents');
+  }
+  return buildVisualPlan({ base, head, checkout, tree: merge.tree?.sha, paths, contractBytes: readContract(checkout, root, api) });
+}
+
+function checkBaseline(pr, plan, root, api) {
+  if (!plan.paths.includes(contractPath)) return;
+  const previous = buildVisualPlan({
+    base: plan.base, head: plan.head, checkout: plan.checkout, tree: plan.tree,
+    paths: [contractPath], contractBytes: readContract(plan.base, root, api),
+  });
+  if (previous.contractSha256 === plan.contractSha256) return;
+  for (const original of previous.cases) {
+    const current = plan.cases.find(item => item.id === original.id);
+    if (!current || current.scenario !== original.scenario ||
+        Object.keys(original.expected).some(key => !Object.hasOwn(current.expected, key))) {
+      throw new Error(`Do not remove registered visual coverage for ${original.id}`);
+    }
+  }
+  const lines = (pr.body || '').split(/\r?\n/).filter(line => line.startsWith('Visual contract approval: '));
+  const link = lines[0]?.slice('Visual contract approval: '.length);
+  const prefix = `https://github.com/${root.slice('repos/'.length)}/pull/${pr.number}#issuecomment-`;
+  const commentId = link?.startsWith(prefix) && Number(link.slice(prefix.length));
+  if (lines.length !== 1 || !positive(commentId) || link !== prefix + commentId) {
+    throw new Error('Record a current Visual contract approval comment for the changed baseline');
+  }
+  const comment = api(`${root}/issues/comments/${commentId}`);
+  const marker = `Visual contract approved: ${plan.head} ${plan.contractSha256}`;
+  if (comment.html_url !== link || !comment.issue_url?.endsWith(`/${root}/issues/${pr.number}`) ||
+      !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(comment.author_association) ||
+      !(comment.body || '').split(/\r?\n/).includes(marker)) {
+    throw new Error('Visual contract approval does not match the current head and contract hash');
+  }
+}
+
+function matchesRun(run, pr, workflowId, event) {
+  const dispatched = event === 'workflow_dispatch';
+  const source = dispatched ? pr.base : pr.head;
+  return positive(run?.id) && run.workflow_id === workflowId && run.event === event &&
+    visualRunPR(run) === pr.number && run.head_branch === source.ref &&
+    run.head_sha === source.sha && run.repository?.id === pr.base.repo?.id &&
+    run.head_repository?.id === source.repo?.id &&
+    (dispatched || !run.pull_requests?.length || run.pull_requests.some(pull => pull.number === pr.number));
+}
+
+function newestRun(pr, root, api, trustedOnly) {
+  const workflow = api(`${root}/actions/workflows/${workflowName}`);
+  if (workflow.path !== visualWorkflow || workflow.state !== 'active' || !positive(workflow.id)) {
+    throw new Error('Canonical WebKit visual workflow is unavailable');
+  }
+  const candidates = [];
+  const events = trustedOnly ? ['workflow_dispatch'] : ['pull_request', 'workflow_dispatch'];
+  for (const event of events) {
+    const commit = event === 'workflow_dispatch' ? pr.base.sha : pr.head.sha;
+    const lists = `${root}/actions/workflows/${workflow.id}/runs?event=${event}&head_sha=${commit}&per_page=100`;
+    candidates.push(...paginated(api, lists, 'workflow_runs').filter(run => matchesRun(run, pr, workflow.id, event)));
+  }
+  const latest = candidates.sort((left, right) => right.id - left.id)[0];
+  if (!latest) {
+    throw new Error(trustedOnly ? 'Run WebKit visual validation on main for this PR' : 'Current WebKit visual validation is missing');
+  }
+  const run = api(`${root}/actions/runs/${latest.id}`);
+  if (run.id !== latest.id || !matchesRun(run, pr, workflow.id, latest.event) ||
+      !positive(run.run_attempt) || run.run_attempt !== latest.run_attempt ||
+      run.status !== 'completed' || run.conclusion !== 'success') {
+    throw new Error(`Latest WebKit visual run ${latest.id} has no successful current attempt`);
+  }
+  return run;
+}
+
+function readAttempt(pr, run, root, api, readArtifact) {
+  const endpoint = `${root}/actions/runs/${run.id}`;
+  const jobs = paginated(api, `${endpoint}/attempts/${run.run_attempt}/jobs?per_page=100`, 'jobs');
+  for (const [name, runner] of [
+    ['Plan WebKit visual validation', 'ubuntu-24.04'],
+    ['Measure WebKit visual contracts', 'macos-15'],
+  ]) {
+    const matching = jobs.filter(job => job.name === name);
+    const job = matching[0];
+    if (matching.length !== 1 || job.status !== 'completed' || job.conclusion !== 'success' ||
+        job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha ||
+        !job.labels?.includes(runner)) throw new Error(`Missing successful current visual job: ${name}`);
+  }
+  const artifacts = paginated(api, `${endpoint}/artifacts?per_page=100`, 'artifacts');
+  const sourceRepo = (run.event === 'workflow_dispatch' ? pr.base : pr.head).repo.id;
+  const names = ['plan', 'measurements'];
+  return names.map(kind => {
+    const name = `webkit-visual-${kind}-a${run.run_attempt}`;
+    const matching = artifacts.filter(artifact => artifact.name === name);
+    const artifact = matching[0];
+    const provenance = artifact?.workflow_run;
+    if (matching.length !== 1 || artifact.expired !== false || !positive(artifact.id) ||
+        !positive(artifact.size_in_bytes) || artifact.size_in_bytes > maxArtifactBytes ||
+        provenance?.id !== run.id || provenance.repository_id !== pr.base.repo.id ||
+        provenance.head_repository_id !== sourceRepo || provenance.head_sha !== run.head_sha) {
+      throw new Error(`Missing unique current visual artifact: ${name}`);
+    }
+    return readArtifact(artifact.id, `${kind}.json`);
+  });
+}
+
+export function readVisualArtifact(root, id, entry) {
+  if (!positive(id) || !['plan.json', 'measurements.json'].includes(entry)) throw new Error('Invalid visual artifact');
+  const directory = mkdtempSync(join(tmpdir(), 'story-visual-evidence-'));
+  try {
+    const archive = join(directory, 'evidence.zip');
+    const options = { maxBuffer: maxArtifactBytes, timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'] };
+    writeFileSync(archive, execFileSync('gh', ['api', `${root}/actions/artifacts/${id}/zip`], options));
+    const entries = execFileSync('unzip', ['-Z1', archive], options).toString('utf8').trimEnd();
+    if (entries !== entry) throw new Error(`Visual artifact must contain only ${entry}`);
+    return JSON.parse(execFileSync('unzip', ['-p', archive, entry], options).toString('utf8'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export function checkVisualEvidence(pr, { root, api, readArtifact }) {
+  const impact = classifyVisualPaths(changedPaths(pr, root, api));
+  if (!impact.affected) return;
+  if (pr.base.ref !== 'main' || !positive(pr.base.repo?.id) || !positive(pr.head.repo?.id)) {
+    throw new Error('Visual validation requires an identifiable main candidate');
+  }
+  assertMain(pr, root, api);
+  const expected = expectedPlan(pr, impact.paths, root, api);
+  checkBaseline(pr, expected, root, api);
+  const trustedOnly = impact.paths.some(path => producerPaths.has(path));
+  const run = newestRun(pr, root, api, trustedOnly);
+  const [plan, report] = readAttempt(pr, run, root, api, readArtifact);
+  if (!isDeepStrictEqual(plan, expected)) {
+    throw new Error('WebKit visual plan does not match the current merge tree, contract or cases');
+  }
+  verifyVisualMeasurements(expected, report);
+  const current = newestRun(pr, root, api, trustedOnly);
+  if (current.id !== run.id || current.run_attempt !== run.run_attempt) {
+    throw new Error('Visual run changed during evaluation');
+  }
+  assertMain(pr, root, api);
+}

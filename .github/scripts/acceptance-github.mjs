@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { checkCompletion, checkPullRequest, childProblems, completionReference, delivery, managedIssue } from './acceptance-gate.mjs';
+import { checkVisualEvidence, readVisualArtifact, visualRunPR } from './visual-acceptance.mjs';
 
 const [mode, repository, argument] = process.argv.slice(2);
 const context = 'Acceptance gate';
@@ -102,7 +103,7 @@ function issueFor(pr) {
 
 function snapshot(pr, issue, children) {
   return createHash('sha256').update(JSON.stringify([
-    pr.number, pr.head.sha, pr.base.sha, pr.body, pr.state, pr.draft,
+    pr.number, pr.head.sha, pr.base.sha, pr.merge_commit_sha, pr.body, pr.state, pr.draft,
     issue?.number, issue?.body, issue?.state,
     children.map(child => [child.number, child.state, child.state_reason, child.body]),
   ])).digest('hex');
@@ -112,6 +113,13 @@ function evaluateStable(pr) {
   const issue = issueFor(pr);
   const { problems, children } = evaluatePull(pr, issue);
   const before = snapshot(pr, issue, children);
+  if (pr.state === 'open' && !pr.draft && !problems.length) {
+    try {
+      checkVisualEvidence(pr, { root, api, readArtifact: (id, entry) => readVisualArtifact(root, id, entry) });
+    } catch (error) {
+      problems.push('WebKit visual validation: ' + error.message.replace(/\r?\n/g, '; '));
+    }
+  }
   const current = getPull(pr.number);
   const latestIssue = issueFor(current);
   const latestChildren = latestIssue && delivery(current.body).mode === 'complete' ? childrenOf(latestIssue.number) : [];
@@ -216,11 +224,16 @@ function dispatch() {
     publish(Number(number));
     return;
   }
-  if (process.env.GITHUB_EVENT_NAME === 'issues') {
+  if (['issues', 'push'].includes(process.env.GITHUB_EVENT_NAME)) {
     publishAll(openPulls().map(pr => pr.number));
     return;
   }
   const run = event.workflow_run;
+  const visual = visualRunPR(run);
+  if (visual) {
+    if (run.status === 'completed') publish(visual);
+    return;
+  }
   if (run?.event !== 'pull_request' || !shaPattern.test(run.head_sha || '')) return;
   const prs = new Set((run.pull_requests || []).map(pr => pr.number));
   if (!prs.size) {
