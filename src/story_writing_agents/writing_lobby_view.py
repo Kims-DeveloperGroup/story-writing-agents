@@ -245,13 +245,8 @@ def _pager(
 ) -> None:
     if pages < 2:
         return
-    if compact:
-        if page:
-            frame.button(row + 1, left, "Prev", "previous", "PgUp", edge=edge)
-        if page + 1 < pages:
-            frame.button(row, left, "Next", "next", "PgDn", edge=edge)
-        return
-    frame.text(row, left, f"{page + 1} of {pages}", "muted")
+    if not compact:
+        frame.text(row, left, f"{page + 1} of {pages}", "muted")
     buttons = []
     if page:
         buttons.append(("Prev", "previous", "PgUp"))
@@ -289,8 +284,9 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
         frame.fill(row, 0, width, "paper")
     frame.text(0, 2, "Story  /  Workspace lobby")
     navigation_row = 0 if width >= 86 else 1
-    frame.right_buttons(navigation_row, width - 1, (("Help", "help", "F1"), ("Settings", "settings", None),
-                                                     ("Workspace", "workspace", None)))
+    frame.right_buttons(navigation_row, width - 1, (
+        ("Help", "help", "F1"), ("Settings", "settings", None), ("Quit Story", "quit", None),
+    ))
     if notice:
         frame.text(navigation_row + 1, 2, notice, "warning")
     for row in range(2, height - 2):
@@ -309,7 +305,14 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
         _card(frame, session, 9 + index * 8, left, edge, compact=False)
     _pager(frame, height - 6, left, edge, page, pages, compact=False)
     frame.button(height - 5, left, "Browse v2 archive", "archive", edge=edge)
-    frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Back", "muted")
+    for row, label, action in (
+        (16, "Open workspace", "open-workspace"),
+        (17, "Initialize workspace", "initialize"),
+        (18, "Codex sign-in status", "auth"),
+        (19, "Inspect Commit status", "commit-status"),
+    ):
+        frame.button(row, 2, label, action, edge=split - 1)
+    frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Quit", "muted")
     frame.text(height - 1, 2, "Local workspaces and sessions", "muted")
     frame.text(height - 1, max(35, width - 28), "Codex optional", "muted")
 
@@ -320,23 +323,28 @@ def _compact(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page
     if height < 12 or width < 31:
         frame.text(2, 1, "Resize window or Esc", "warning")
         return
-    frame.text(2, 1, root.name or str(root))
-    frame.text(3, 1, _workspace_path(root, width - 2), "muted")
+    frame.text(1, 1, root.name or str(root))
+    frame.text(2, 1, _workspace_path(root, width - 2), "muted")
     if notice:
-        frame.text(4, 1, notice, "warning")
+        frame.text(3, 1, notice, "warning")
     if sessions:
-        _card(frame, sessions[0], 5, 3, width - 1, compact=True)
+        _card(frame, sessions[0], 4, 3, width - 1, compact=True)
     else:
-        frame.text(5, 1, "No writing sessions yet.", "muted")
-    for row, label, action, key in (
-        (6, "+ New session", "new", None), (7, "Workspace", "workspace", None),
-        (8, "Settings", "settings", None), (9, "Help", "help", "F1"),
+        frame.text(4, 1, "No writing sessions yet.", "muted")
+    full_labels = width >= 37
+    right = 21 if full_labels else 18
+    for row, left_button, right_button in (
+        (5, ("+ New session" if full_labels else "+ New", "new", None), ("Help", "help", "F1")),
+        (6, ("Quit Story", "quit", None), ("Settings" if width >= 32 else "Prefs", "settings", None)),
+        (7, ("Open folder" if full_labels else "Open", "open-workspace", None),
+         ("Inspect" if width >= 31 else "Info", "inspect", None)),
+        (8, ("Initialize", "initialize", None), ("Archive" if width >= 31 else "V2", "archive", None)),
+        (9, ("Commit status" if full_labels else "Commit", "commit-status", None), ("Codex", "auth", None)),
     ):
-        frame.button(row, 1, label, action, key)
-    pager_row, pager_column = (8, 22) if width >= 36 else (9, 16)
-    _pager(frame, pager_row, pager_column, width, page, pages, compact=True)
-    keys = " · ".join(key for key, visible in (("PgUp", page > 0), ("PgDn", page + 1 < pages)) if visible)
-    frame.text(height - 1, 1, f"Tab/Arrows · Enter · {keys + ' · ' if keys else ''}Esc", "muted")
+        frame.button(row, 1, *left_button, edge=right - 1)
+        frame.button(row, right, *right_button)
+    _pager(frame, 10, 1, width, page, pages, compact=True)
+    frame.text(height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
 
 
 def _new_frame(size: tuple[int, int]) -> _Frame:
@@ -681,7 +689,7 @@ def run_lobby(
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if event == "key\tescape":
-                selected = LobbySelection("commands", first=first)
+                selected = LobbySelection("quit", first=first)
                 return
             if host.terminal_size() != painted_size:
                 redraw = True

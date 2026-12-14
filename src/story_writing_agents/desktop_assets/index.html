@@ -26,7 +26,7 @@
     <nav aria-label="Story">
       <button class="quiet" id="help" aria-keyshortcuts="F1">Help</button>
       <button class="quiet" id="settings-toggle">Settings</button>
-      <button id="workspace-tools">Workspace</button>
+      <button id="quit-story">Quit Story</button>
     </nav>
   </header>
   <main id="workspace-lobby">
@@ -36,7 +36,12 @@
       <div class="workspace-details">
         <div class="path" id="workspace-path"></div>
         <p id="workspace-format">Story v3 workspace</p>
-        <button id="inspect">Inspect workspace</button>
+        <div class="workspace-actions">
+          <button id="open-workspace">Open workspace</button>
+          <button id="initialize-workspace">Initialize workspace</button>
+          <button id="inspect">Inspect workspace</button>
+          <button id="lobby-commit-status">Commit status</button>
+        </div>
       </div>
     </aside>
     <section class="sessions" aria-labelledby="screen-title">
@@ -52,14 +57,6 @@
     </section>
   </main>
   <footer id="lobby-footer"><span>Local workspaces and sessions</span><span>Codex is optional for writing</span></footer>
-  <main id="workspace-closed" hidden>
-    <section aria-labelledby="closed-title">
-      <p class="eyebrow">Workspace closed</p>
-      <h2 id="closed-title">Story is closed</h2>
-      <p>Reopen a workspace to start writing.</p>
-      <button class="primary" id="reopen-workspace">Open workspace</button>
-    </section>
-  </main>
   <main id="archive-view" hidden></main>
   <main id="writing-editor" hidden>
     <nav class="editor-toolbar" aria-label="Writing tools">

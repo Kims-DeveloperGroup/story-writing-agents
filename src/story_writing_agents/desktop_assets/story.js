@@ -22,21 +22,16 @@ let sequence = 0;
 let current;
 let submitPrompt;
 let modalBusy = false;
-let closedView = false;
 let activeArchive;
 const writingEditor = createStoryEditor({
   request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
-  returnToLobby: () => workspaceFlows.returnToLobby(), showSettings, showWorkspace: () => workspaceFlows.menu()
+  returnToLobby: () => workspaceFlows.returnToLobby(), quitStory: () => workspaceFlows.quit(), showSettings
 });
 const workspaceFlows = createWorkspaceFlows({
-  request, button, getState: () => current, editor: writingEditor, report: notice,
-  onClosed: closed => {
-    closedView = closed;
-    render(current);
-  }
+  request, button, getState: () => current, editor: writingEditor, report: notice
 });
 const archive = createStoryArchive({
-  request, button, report: notice, showWorkspace: workspaceFlows.menu,
+  request, button, report: notice,
   showHelp, showSettings, chooseWorkspace: workspaceFlows.chooseWorkspace, openWorkspace: workspaceFlows.openWorkspace
 });
 const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help });
@@ -153,20 +148,19 @@ function render(state) {
   byId("workspace-name").textContent = state.workspace.name;
   byId("workspace-path").textContent = state.workspace.path;
   const editing = writingEditor.update(state);
-  const archived = !closedView && state.workspace.kind === "archive";
+  const archived = state.workspace.kind === "archive";
   const initialized = state.workspace.kind === "writing";
-  document.body.classList.toggle("workspace-is-closed", closedView);
   document.body.classList.toggle("archive-active", archived);
-  byId("workspace-closed").hidden = !closedView;
   byId("archive-view").hidden = !archived;
-  byId("workspace-lobby").hidden = editing || archived || closedView;
+  byId("workspace-lobby").hidden = editing || archived;
+  byId("quit-story").hidden = editing;
+  byId("open-workspace").hidden = !initialized;
   byId("lobby-footer").hidden = byId("workspace-lobby").hidden;
   if (activeArchive && (!archived || activeArchive !== state.workspace.path)) archive.close();
   activeArchive = archived ? state.workspace.path : null;
   if (archived) archive.update(state);
-  byId("view-name").textContent = closedView ? "Closed" : archived ? state.workspace.name + " · v2 archive" :
+  byId("view-name").textContent = archived ? state.workspace.name + " · v2 archive" :
     editing ? state.workspace.name : "Workspace lobby";
-  byId("workspace-format").dataset.initialized = String(initialized);
   byId("workspace-format").textContent = initialized ? "Story v3 workspace" : "Select a Story workspace";
   byId("screen-title").textContent = initialized ? "Writing sessions" : "Open a workspace";
   byId("screen-description").textContent = initialized ? "Open a local session to continue writing." :
@@ -255,9 +249,11 @@ byId("new-session").addEventListener("click", () => {
   else if (current.workspace.kind === "writing") workspaceFlows.newSession();
   else workspaceFlows.chooseWorkspace();
 });
-byId("reopen-workspace").addEventListener("click", () => workspaceFlows.chooseWorkspace());
+byId("open-workspace").addEventListener("click", () => workspaceFlows.chooseWorkspace());
+byId("initialize-workspace").addEventListener("click", () => workspaceFlows.initialize());
 byId("inspect").addEventListener("click", () => workspaceFlows.inspect().catch(error => notice(error.message)));
-byId("workspace-tools").addEventListener("click", workspaceFlows.menu);
+byId("lobby-commit-status").addEventListener("click", () => workspaceFlows.commitStatus().catch(error => notice(error.message)));
+byId("quit-story").addEventListener("click", workspaceFlows.quit);
 byId("archive").addEventListener("click", () => workspaceFlows.chooseWorkspace(true));
 byId("help").addEventListener("click", showHelp);
 byId("model").addEventListener("click", () => shared.preference("model", current?.modelOverride));

@@ -103,10 +103,15 @@ and resets any color it applied. The terminal controls how these requests are
 rendered. During a session or document transition or an Advice request, Story
 keeps the current screen visible and shows the operation in a progress dialog.
 
-Use **Workspace** to open or inspect a local workspace, initialize a v3 folder,
-open a read-only v2 archive, or inspect a session's Commit status. Initialization
-asks you to confirm the exact location. Creating, reopening, or switching a writing session puts the cursor in its **Global outline**
-(`core_documents/global_outline.md`). Open **Documents** to edit a different file.
+The lobby has direct buttons to open, initialize, or inspect a workspace,
+browse a read-only v2 archive, and check a session's Commit status. Initialization
+asks you to confirm the exact location. New and reopened writing sessions start in
+**Global outline** (`core_documents/global_outline.md`). Open **Documents** to edit a
+different file.
+
+Choose **Quit Story** from the lobby or the editor's **File** menu to confirm
+quitting. In the terminal lobby, Esc opens the same confirmation. **Close editor**
+returns to the lobby.
 
 The same editor shortcuts work in the graphical window and the terminal while the
 cursor is in the draft. Each button shows its primary key beside its name.

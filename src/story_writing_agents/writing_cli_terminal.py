@@ -370,11 +370,11 @@ class _WritingMenu:
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
 
-    def _show_workspace_tools(self, *, lobby: bool = False) -> bool | Path:
-        action = self.ui.choose(
-            "Workspace tools",
+    def _choose_lobby_action(self) -> str | None:
+        return self.ui.choose(
+            "Workspace lobby",
             (
-                Choice("open", "Open workspace"), Choice("inspect", "Inspect workspace"),
+                Choice("open-workspace", "Open workspace"), Choice("inspect", "Inspect workspace"),
                 Choice("initialize", "Initialize workspace"), Choice("archive", "Open v2 archive"),
                 Choice("auth", "Codex sign-in status"),
                 Choice("commit-status", "Inspect Commit status"),
@@ -382,9 +382,6 @@ class _WritingMenu:
             ),
             theme=self._theme,
         )
-        if action == "quit":
-            return self._confirm_quit()
-        return self._workspace_action(action, lobby=lobby) or False
 
     def _confirm_quit(self) -> bool:
         try:
@@ -394,9 +391,9 @@ class _WritingMenu:
                 "Quit Story?", (Choice("cancel", "Cancel"), Choice("quit", "Quit Story")), theme=self._theme,
             ) == "quit"
 
-    def _workspace_action(self, action: str | None, *, lobby: bool = False) -> Path | None:
+    def _workspace_action(self, action: str) -> Path | None:
         match action:
-            case "open":
+            case "open-workspace":
                 return _choose_workspace(self.ui)
             case "archive":
                 archive = _prompt_path(self.ui, "V2 archive folder")
@@ -404,10 +401,9 @@ class _WritingMenu:
                     raise ValueError("Choose an existing v2 archive workspace.")
                 return archive
             case "inspect":
-                self._show_workspace_report(
+                self._show_lobby_summary(
                     "Inspect workspace",
                     (f"Writing workspace · {self.root}", "Schema · Story v3", *self._session_lines()),
-                    lobby=lobby,
                 )
             case "initialize":
                 root = _prompt_path(self.ui, "New workspace folder")
@@ -417,15 +413,8 @@ class _WritingMenu:
                 if self._show_auth():
                     self._show_live_settings(self._lobby_sessions(), 0)
             case "commit-status":
-                self._choose_commit_status_session(lobby=lobby)
+                self._choose_commit_status_session()
         return None
-
-    def _show_workspace_report(self, title: str, lines: tuple[str, ...], *, lobby: bool) -> None:
-        if lobby:
-            self._show_lobby_summary(title, lines)
-        else:
-            for line in lines:
-                self.ui.show(line)
 
     def _show_lobby_summary(self, title: str, lines: tuple[str, ...], *, back_label: str = "Back to lobby") -> None:
         choices = (Choice("back", back_label),) + tuple(
@@ -530,7 +519,6 @@ class _WritingMenu:
                 "Help and actions",
                 (
                     Choice("editor", "Writing and editor"),
-                    Choice("workspace", "Workspace and sessions"),
                     Choice("settings", "Settings and Codex"),
                     Choice("archive", "Read-only v2 archive"),
                     Choice("back", "Back"),
@@ -540,8 +528,6 @@ class _WritingMenu:
             match selected:
                 case "editor":
                     self._show_lobby_summary("Writing and editor help", _EDITOR_HELP, back_label="Back to help")
-                case "workspace":
-                    return self._show_workspace_tools(lobby=True)
                 case "settings":
                     self._show_live_settings(sessions, first)
                 case "archive":
@@ -569,14 +555,10 @@ class _WritingMenu:
         match selection.action:
             case "quit":
                 return self._confirm_quit()
-            case "workspace" | "commands" | "menu":
-                return self._show_workspace_tools(lobby=True)
-            case "archive":
-                return self._workspace_action("archive") or False
+            case "open-workspace" | "inspect" | "initialize" | "archive" | "auth" | "commit-status":
+                return self._workspace_action(selection.action) or False
             case "settings":
                 self._show_live_settings(sessions, selection.first)
-            case "inspect":
-                return self._workspace_action("inspect", lobby=True) or False
             case "help":
                 return self._show_help(sessions, selection.first)
             case "new":
@@ -593,12 +575,16 @@ class _WritingMenu:
         while True:
             try:
                 sessions = self._lobby_sessions()
-                selection = run_lobby(
-                    self.ui.terminal, root=self.root, sessions=sessions,
-                    theme=self._theme, notice=notice, first=first, retained=self._retained,
-                )
-            except ExternalViewUnavailableError:
-                return self._show_workspace_tools(lobby=True)
+                try:
+                    selection = run_lobby(
+                        self.ui.terminal, root=self.root, sessions=sessions,
+                        theme=self._theme, notice=notice, first=first, retained=self._retained,
+                    )
+                except ExternalViewUnavailableError:
+                    action = self._choose_lobby_action()
+                    if action is None:
+                        return True
+                    selection = LobbySelection(action, first=first)
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 self.ui.show(str(error))
                 return True
@@ -611,8 +597,8 @@ class _WritingMenu:
             if result:
                 return result
 
-    def _edit_document(self, session: WritingSession) -> bool | Path:
-        transition: tuple[str, bool | Path | str] | None = None
+    def _edit_document(self, session: WritingSession) -> bool:
+        transition: str | bool | None = None
 
         def navigate(action: str) -> bool | MenuTheme:
             nonlocal transition
@@ -624,10 +610,9 @@ class _WritingMenu:
                         self._show_live_settings(self._lobby_sessions(), 0)
                 case "help":
                     self._show_lobby_summary("Writing and editor help", _EDITOR_HELP, back_label="Back to writing")
-                case "workspace":
-                    selected = self._show_workspace_tools(lobby=True)
-                    if selected:
-                        transition = ("workspace", selected)
+                case "quit":
+                    if self._confirm_quit():
+                        transition = True
                         return True
                 case "sessions":
                     selected = self.ui.choose(
@@ -639,7 +624,7 @@ class _WritingMenu:
                         theme=self._theme, selected_id=session.session_id,
                     )
                     if selected is not None and selected != session.session_id:
-                        transition = ("session", selected)
+                        transition = selected
                         return True
                 case "pause":
                     return True
@@ -652,21 +637,17 @@ class _WritingMenu:
                     theme=self._theme, navigate=navigate, advice_auth=self._show_auth,
                     retained=self._retained,
                 )
-                match transition:
-                    case ("session", str(name)):
-                        session = self._attach(name)
-                        transition = None
-                    case ("workspace", bool() | Path() as destination):
-                        return destination
-                    case _:
-                        return False
+                if not isinstance(transition, str):
+                    return transition is True
+                session = self._attach(transition)
+                transition = None
         finally:
             self._replace_session(None)
 
-    def _choose_commit_status_session(self, *, lobby: bool = False) -> None:
+    def _choose_commit_status_session(self) -> None:
         sessions = WritingSession.list(self.root).sessions
         if not sessions:
-            self._show_workspace_report("Commit status", ("No writing sessions to inspect.",), lobby=lobby)
+            self._show_lobby_summary("Commit status", ("No writing sessions to inspect.",))
             return
         selected = self.ui.choose(
             "Commit status session",
@@ -674,12 +655,12 @@ class _WritingMenu:
             theme=self._theme,
         )
         if selected is not None:
-            self._show_commit_status(selected, lobby=lobby)
+            self._show_commit_status(selected)
 
-    def _show_commit_status(self, session_id: str, *, lobby: bool = False) -> None:
+    def _show_commit_status(self, session_id: str) -> None:
         result = WritingSession.inspect_commit(self.root, session_id)
         if result is None:
-            self._show_workspace_report("Commit status", ("No pending Commit.",), lobby=lobby)
+            self._show_lobby_summary("Commit status", ("No pending Commit.",))
             return
         state = result.state.value.replace("_", " ").capitalize()
         lines = [f"Commit status · {state}", f"Preview · {result.preview_id}"]
@@ -687,16 +668,12 @@ class _WritingMenu:
             lines.append(f"Commit · {result.commit_id}")
         if result.settlement_required:
             lines.append("This Commit still requires recovery.")
-        self._show_workspace_report("Commit status", tuple(lines), lobby=lobby)
+        self._show_lobby_summary("Commit status", tuple(lines))
 
     def run(self, selected: str | None) -> int | Path:
         try:
-            if selected is not None:
-                entered = self._edit_document(self._attach(selected))
-                if isinstance(entered, Path):
-                    return entered
-                if entered:
-                    return 0
+            if selected is not None and self._edit_document(self._attach(selected)):
+                return 0
             while True:
                 try:
                     result = self._run_lobby()
