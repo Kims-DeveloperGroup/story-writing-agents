@@ -13,6 +13,7 @@ reviewer role, or split one file across owners.
 
 | Role | Use for | Never use for |
 | --- | --- | --- |
+| `requirements_analyst` | Read-only requirements discovery and specification during Project planning. | Technical implementation design, direct user handoff, repository or GitHub writes. |
 | `runtime_implementer` | Production/configuration implementation; modularity decisions and review; module-index updates. | Tests or root-only GitHub operations. |
 | `test_engineer` | Runtime-test design/edit/run/coverage; regression reproduction and diagnosis. | Production edits or documentation ownership. |
 | `designer` | Assigned Figma/UI/design-system work and design documents; read-only design analysis/review. | Production/configuration/test edits, workflow/general docs, GitHub lifecycle operations. |
@@ -66,6 +67,49 @@ Require a concise result:
 Root validates the packet and diff before integration. Retry only a transient delivery failure
 once; never retry a policy, capability, identity, schema, or scope conflict. Preserve possible
 writes and resume the same thread after a safe interruption.
+
+## Requirements discovery handoff
+
+At entry to authorized planning, root checks the request, current behavior, existing
+decisions and the applicable specification. Apply this policy in project-plan,
+the coordinator's Planning stage, and direct implementation's planning preparation.
+A valid accepted specification is reusable. Call the analyst for a new feature
+without one. Select the `requirements_analyst` profile explicitly. For major changes to an existing feature or cross-feature policy,
+root judges impact and unresolved product choices. Skip automatic calls for
+clear fixes, internal refactors, routine docs/configuration and tests. Follow
+the user's explicit call or skip preference during planning. Root resolves
+material requirements even when it skips delegation. Finish delegated discovery
+before planning implementation. Later delivery stages reuse the accepted work.
+
+Use analysis mode and a single role thread per discovery, reusing it as answers
+arrive. Send scope, current behavior, decisions, issue context, applicable
+specification and the project [skill](../requirements-discovery/SKILL.md).
+The analyst owns discovery and drafting throughout. Root relays the next material
+question, alternatives and their impacts to the user, and relays the decision
+back to the analyst. Use the existing packet; place draft/version and RC results
+in findings, and unresolved items in risks and next_action. Use readable Markdown.
+
+The analyst submits the evaluated version and its RC dispositions. Root checks
+that same version against user decisions, consistency, feasibility of planning
+and observable acceptance criteria. Include the RC ID, affected requirement or
+scenario, and material impact with each finding. Batch first-round findings.
+Round 2 checks fixes and
+consequences. Round 3 checks residual issues. Count each root review and reply;
+the count survives draft revisions and resumption. Exclude discovery dialogue
+and analyst self-assessment. Stop reviewing as soon as both accept the same version.
+
+Resolve differences from existing decisions when possible. Leave implementation
+choices to implementation planning and record out-of-scope proposals separately.
+After round 3, root asks the user to decide remaining product disagreements one
+at a time, explaining options, impacts, the disagreement and recommendations.
+The user decision prevails. Both agents check its incorporation in the same
+version, without opening another review round.
+
+Record COMPLETED after agreement or verified incorporation of all user rulings.
+Record NEEDS_INPUT for a material pending decision and SUSPENDED when the user
+stops or defers the work. Preserve the draft reference and version, decisions,
+questions and round count for resumption. Defer dependent plan finalization while a material question
+remains. These states describe collaboration; Project status follows repository policy.
 
 ## Agent response schema review
 

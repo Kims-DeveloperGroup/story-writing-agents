@@ -21,7 +21,7 @@ Subagents cannot load these skills or receive their GitHub/lifecycle authority.
 
 | Invocation | Authorized work | Stop point |
 | --- | --- | --- |
-| [`$project-plan`](.agents/skills/project-plan/SKILL.md) | Issue/Project planning records and native relationships. | Verified planning readiness, before branch/worktree creation or tracked-file edits. |
+| [`$project-plan`](.agents/skills/project-plan/SKILL.md) | Issue/Project planning records and native relationships, plus [specification-only Git work](#planning-specification-publication) after the gate when needed. | Verified Planning completion, including required specification publication. |
 | [`$project-implement`](.agents/skills/project-implement/SKILL.md) | Necessary Issue/Project preparation, linked branch/worktree, implementation, verification, staging, coherent commits, and normal push. | Verified committed/pushed change, before PR creation or external review requests. |
 | [`$project-pr-review`](.agents/skills/project-pr-review/SKILL.md) | PR/review records, managed review requests, scoped local branch/worktree restoration for the existing linked PR branch, in-scope fixes, verification, commits/pushes, and reconciliation. | Verified review closure, before integration. |
 | [`$project-complete`](.agents/skills/project-complete/SKILL.md) | Final integration audit, manual squash merge, closure, Project completion, durable records, and safe cleanup. | Verified completion with preserved residual state reported. |
@@ -77,18 +77,48 @@ policies instead of reproducing their full text in every Issue. A policy referen
 generic sequence of inspect, implement, test, and merge does not replace the owning
 Issue's detailed plan.
 
-Planning inspects behavior and resolves scope, constraints, criteria, and readiness. Authorized
-planning writes are limited to Issue/Project records and native relationships. Planning ends
-when the applicable baseline, detailed plan, and metadata are complete, dependencies are unblocked, the executable
-Issue is `Ready`, and the gate passes. Implementation starts with linked branch/worktree
-creation or verified reuse, followed by `In progress` and tracked-file changes. Resumed work
-revalidates equivalent readiness and preserves its appropriate current status.
+Planning resolves scope, constraints, criteria, and readiness. Apply the
+[requirements discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff)
+at the start of planning. Before the gate passes, write only authorized Issue and
+Project records and native relationships. The applicable baseline, detailed plan,
+metadata, unblocked dependencies, and Ready status for new work support the gate
+decision. Planning completes after the gate passes and applicable specification
+publication is verified.
+
+Implementation verifies and reuses the linked branch/worktree when available,
+creating them under its existing authority otherwise. It sets In progress at
+implementation start. On resumption, preserve the appropriate current status.
 
 `$project-plan` stops at that boundary. `$project-implement` prepares missing planning records
 itself and automatically continues after readiness, without loading `$project-plan` or asking
 for a separate plan approval. Neither path may bypass a blocked dependency or missing material
 scope decision. The other standalone stages validate their prerequisites and report missing
 owner/actions instead of automatically executing earlier stages.
+
+### Planning specification publication
+
+When an accepted feature requirement changes or requires a new durable specification,
+root completes the following work after the planning gate passes:
+
+1. Create or verify the owning Issue's Development-linked branch from the accepted
+   base and a matching worktree. Check repository, branch, ancestry and porcelain.
+2. Create or update the affected feature file under [docs/requirements/](docs/requirements/).
+   Maintain one current Markdown specification per feature. Keep existing IDs and
+   leave deleted IDs retired. Record the accepted content and compare it to the
+   planning snapshot.
+3. Verify the scoped diff, commit only the affected requirements specification, and
+   push normally to that Issue branch. Keep new work Ready during publication.
+4. In the owning Issue, link the pushed full-commit version and applicable requirement
+   IDs. Keep the accepted baseline and mappings in the required format below.
+   Confirm the branch, pushed commit, and Issue link before handing off.
+
+This authority is limited to the feature requirements file and the Git and Issue
+operations above. Cleanly separate existing work in the worktree and staged index
+from the specification commit. Runtime, tests, other repository files, and PR work
+belong to their authorized stages. If there is no specification change, use the
+existing planning handoff without a specification commit. After a partial failure,
+reconcile the remote branch, commit and Issue link; reuse verified state and finish
+the missing operation before marking Planning complete.
 
 ### Design and specification baseline
 
@@ -112,11 +142,12 @@ cases. UI design adds interaction and presentation references under the
    preserves an existing contract, a small specification or existing reference is
    enough. For a mechanical change with no material behavior, contract, or design
    decision, explain the omission in Issue boundaries and the PR limitations.
-3. Apply the accepted baseline and check the affected plan before editing. In
-   implementation, update the owning long-lived document before implementing its
-   contract and include it in the same delivery. Add durable new specifications to
-   the [specifications index](docs/specifications/INDEX.md). The planning snapshot
-   stays available for review after the current documentation moves forward.
+3. Publish changed feature requirements under the
+   [Planning publication rule](#planning-specification-publication). In implementation,
+   confirm the published revision and update applicable long-lived technical design
+   before implementing its contract. Register durable specifications in the
+   [specifications index](docs/specifications/INDEX.md) during implementation.
+   Preserve the planning snapshot for review.
 4. In PR review, compare the current diff and observed results with the accepted
    baseline. Link the relevant implementation, updated documents, and evidence. For a
    material design change, publish a new Issue snapshot with the old link, reason,
