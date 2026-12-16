@@ -36,7 +36,7 @@ root's full-lifecycle authority; no separate stage invocation or approval checkp
 
 | Order | Skill | Required handoff before continuing |
 | --- | --- | --- |
-| 1. Plan | [project-plan](../project-plan/SKILL.md) | Applicable specification baseline, detailed Issue plan, verified readiness, and passed planning gate. |
+| 1. Plan | [project-plan](../project-plan/SKILL.md) | Applicable specification baseline, detailed Issue plan, passed planning gate, and verified specification publication when required. |
 | 2. Implement | [project-implement](../project-implement/SKILL.md) | Verified accepted change, coherent commits, and normal push. |
 | 3. PR/review | [project-pr-review](../project-pr-review/SKILL.md) | Verified review closure and passing current required checks/approvals. |
 | 4. Integrate/close/cleanup | [project-complete](../project-complete/SKILL.md) | Verified integration/closure and safe cleanup, with preserved state reported. |
@@ -46,7 +46,7 @@ of duplicating them. The detailed implementation plan lives in the owning Issue'
 `## Implementation plan` section. A standalone `$project-implement` invocation may prepare
 missing planning prerequisites directly; the coordinator still keeps the four stages explicit.
 
-At each handoff, carry the applicable specification baseline and a concise account
+At each handoff, carry the applicable specification baseline, any published feature requirements and linked work environment, and a concise account
 of the current result, material changes since
 the prior handoff, remaining criteria or blockers, and the next owner/action. Link the
 owning Issue for scope and the relevant Evidence for provenance instead of repeating

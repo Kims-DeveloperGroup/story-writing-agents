@@ -38,7 +38,9 @@ This adds no lifecycle authority or extra approval stage.
 1. Accept a clear objective or existing owning Issue; inspect the repository and current work.
    Record the planning gate and search open and closed Issues before creating anything.
 2. Establish or revalidate the [design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
-   before deriving or checking the plan, including when invoked directly.
+   before deriving or checking the plan, including when invoked directly. Apply the
+   [requirements discovery handoff](../subagent-routing/SKILL.md#requirements-discovery-handoff)
+   during this planning work.
    Reuse and validate the owning Issue's detailed `## Implementation plan`. If missing or
    incomplete, prepare it directly using the raw Issue template and the canonical
    [planning and implementation boundary](../../../GITHUB_WORKFLOW.md#planning-and-implementation-boundary).
@@ -57,11 +59,15 @@ This adds no lifecycle authority or extra approval stage.
    is not an approval checkpoint. Do not infer a metadata or policy exception: material
    ambiguity, scope expansion, missing exceptional authority, or blocked dependencies stops
    dependent writes and requires the missing decision or prerequisite.
+5. Verify or finish applicable [Planning specification publication](../../../GITHUB_WORKFLOW.md#planning-specification-publication)
+   before starting implementation. Reuse the accepted version, branch and worktree
+   when already prepared.
 
 ## Isolate and implement
 
-1. Create `issue-<number>-<slug>` through the Issue Development link from the accepted base,
-   then create one sibling worktree. Reuse verified existing resources when resuming.
+1. Reuse the verified Issue-linked branch and worktree from planning or an earlier
+   implementation attempt. If missing, create `issue-<number>-<slug>` through the Issue
+   Development link from the accepted base and add one sibling worktree.
 2. Verify path, repository, native Development link, branch, base/HEAD ancestry, and porcelain
    before editing. Preserve unrelated changes and other worktrees. Move the item to
    `In progress`; this is the implementation phase, after planning readiness.

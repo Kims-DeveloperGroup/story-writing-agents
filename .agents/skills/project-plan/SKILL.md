@@ -11,9 +11,10 @@ Use when the user explicitly invokes `$project-plan`, or when the root coordinat
 under an active `$project-workflow` invocation. Only the root may load or execute this skill;
 never delegate GitHub operations or lifecycle authority.
 
-Invocation authorizes in-scope Issue/Project planning records and native relationships. It
-ends at planning readiness and does not authorize branch/worktree creation, tracked-file
-edits, commits, pushes, PRs, review requests, integration, or cleanup. A natural language
+Invocation authorizes Issue/Project planning records and native relationships.
+After a passed gate, it also authorizes the narrowly scoped
+[specification publication](../../../GITHUB_WORKFLOW.md#planning-specification-publication).
+The stage ends at verified Planning completion. A natural language
 planning request does not invoke this authority by itself.
 
 Follow [GITHUB_WORKFLOW.md](../../../GITHUB_WORKFLOW.md), especially the
@@ -31,7 +32,8 @@ This adds no lifecycle authority or extra approval stage.
 ## Prepare the plan
 
 1. Inspect current behavior, the user's objective, scope, constraints, acceptance criteria,
-   and verification needs. Ask only when a missing requirement materially changes the result.
+   and verification needs. Follow the [requirements discovery handoff](../subagent-routing/SKILL.md#requirements-discovery-handoff)
+   to obtain or reuse the accepted requirements before the implementation plan.
 2. Record the planning gate with its reason. While pending, write only authorized Issue/Project
    planning records; a blocked gate is read-only. Search open and closed Issues before creating
    anything. Reuse the owning Issue and successful record IDs instead of duplicating them.
@@ -58,13 +60,16 @@ This adds no lifecycle authority or extra approval stage.
 6. Record a passed gate only after the plan and required readiness state are verified,
    accounting for any explicit maintainer-approved mechanical exception. Scope expansion,
    missing material decisions, or unmet dependencies stop dependent writes; report the owner/action.
+7. When the accepted feature specification requires a repository change, apply the
+   [Planning publication rule](../../../GITHUB_WORKFLOW.md#planning-specification-publication)
+   and confirm the pushed revision and Issue link before marking the stage complete.
 
 ## Finish and hand off
 
 Start with whether planning is ready or blocked, the agreed outcome, and the next
 owner/action. Report the owning Issue and Project item, the detailed plan's Issue-section
 link, applicable specification baseline, accepted base, scope/criteria, and readiness metadata, gate
-result, and any exceptions or blockers. Stop before branch/worktree creation or
-implementation. A standalone invocation does not advance to `$project-implement`; the full
+result, any published specification and reused or created work environment, and any
+exceptions or blockers. Stop before implementation. A standalone invocation does not advance to `$project-implement`; the full
 coordinator may continue under its existing authority. Workflow planning authority never
 overrides Codex Plan Mode's read-only restriction.

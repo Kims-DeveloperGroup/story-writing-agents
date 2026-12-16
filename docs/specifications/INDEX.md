@@ -2,11 +2,13 @@
 
 Use the [planning policy](../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
 to find or prepare the baseline for a delivery. Reuse a current design or reference
-document when it already owns the subject. Keep new, durable specifications here by
-feature or subsystem and register them in this index. The
+document when it already owns the subject. Keep new feature requirements in
+[docs/requirements](../requirements/) and technical specifications here by feature
+or subsystem. Register durable documents in this index. The
 [documentation index](../INDEX.md) also lists existing design and reference documents.
 
 - [Design and specification template](template.md)
+- [Requirements Analyst and Project Planning requirements](../requirements/requirements-analyst.md)
 - [Story v3 interaction design](../design/interactive-cli-v3.md)
 - [Active Story CLI reference](../reference/cli.md)
 - [Figma design workflow](../design/figma-workflow.md)
