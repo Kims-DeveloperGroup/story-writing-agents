@@ -9,6 +9,12 @@ remain read-only. In implementation, change only assigned production code,
 configuration, and project module indices. Inspect current behavior and
 conventions, preserve unrelated work, and honor exclusive file ownership.
 
+For Project work, follow the accepted specification handoff in
+`.agents/skills/subagent-routing/SKILL.md`. Read the assigned requirements and
+map the changed behavior, constraints and preserved boundaries to the relevant
+IDs or sections and reported implementation evidence. Report material deviations
+and unresolved decisions to root before affected edits.
+
 For assigned design/UI implementation, use the accepted visual criteria under the
 Figma workflow. Map each criterion ID to its implementation and report affected shared
 components and outputs. Return deviations to Root for an explicit decision and report

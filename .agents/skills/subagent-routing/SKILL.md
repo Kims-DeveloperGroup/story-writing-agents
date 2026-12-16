@@ -68,6 +68,39 @@ Root validates the packet and diff before integration. Retry only a transient de
 once; never retry a policy, capability, identity, schema, or scope conflict. Preserve possible
 writes and resume the same thread after a safe interruption.
 
+## Accepted specification handoff
+
+Root reads the owning Issue's accepted baseline and the applicable requirements
+before planning or assigning dependent work. Use the pinned feature document or
+accepted Issue snapshot and its linked sources. Identify the exact revision and
+the relevant requirement IDs or sections, scenarios, and mapped Issue acceptance
+criteria. The specification revision is separate from the source revision in
+`identity`. Preserve the scope of the owning Issue when a specification covers
+other work.
+
+For an assigned `runtime_implementer`, `test_engineer`, or `designer`, include
+the pinned reference and applicable requirements in `upstream_decisions` and
+their mapped criteria in `acceptance`. Use `design_context` for the existing
+Figma references and visual criteria when applicable. The assigned specialist
+reads the relevant material before work, then cites the revision and applicable
+IDs or sections in `findings` and ties results to criteria in `evidence`. Report
+affected or unverified criteria in `risks`. Root checks those results against
+the accepted baseline before accepting verification or closing criteria.
+
+If the specialist cannot open a reference, root supplies the relevant excerpt
+from the same verified revision with its provenance. Report material omissions,
+conflicts or revision mismatches to root and defer the affected decisions,
+changes or verdicts until they are resolved. Continue independently scoped work.
+If the approved baseline changes, root sends the new revision and affected
+criteria to assigned specialists, rechecks only affected work and evidence,
+and preserves the revision attached to previous observations. A draft may
+inform exploratory analysis and must be identified as such in its results.
+
+For work where the [baseline policy](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
+allows a short Issue specification or an omission, provide that accepted Issue
+scope and criteria and the rationale when applicable. Assignment criteria,
+role ownership, and lifecycle authority follow their existing rules.
+
 ## Requirements discovery handoff
 
 At entry to authorized planning, root checks the request, current behavior, existing

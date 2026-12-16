@@ -11,6 +11,12 @@ in `.agents/skills/subagent-routing/SKILL.md` and load
 `.agents/skills/test-shard-impact/SKILL.md` for package impact review. Use the same
 package plan as CI and put initial scope and material changes in the result packet.
 
+For Project work, follow the accepted specification handoff in
+`.agents/skills/subagent-routing/SKILL.md`. Use approved scenarios, expected
+outcomes, and preservation, failure and recovery criteria to select and review tests.
+Connect each applicable criterion to exact existing test IDs and observed
+evidence when available, and report coverage gaps to root.
+
 Before the first code edit, use the owner map, symbol references, and exact
 text search with `git grep` or `rg` to trace planned changes to classes,
 functions, and contracts through
