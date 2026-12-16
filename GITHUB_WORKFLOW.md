@@ -161,6 +161,13 @@ cases. UI design adds interaction and presentation references under the
    baseline agree. Link current documentation at the merged commit for any changed
    lasting contract. Partial delivery records the remaining criteria and their owners.
 
+Root uses the accepted requirements and their criterion mapping when planning,
+assigning work, and checking delivery. Apply the common
+[specification handoff](.agents/skills/subagent-routing/SKILL.md#accepted-specification-handoff)
+to assigned implementation, test and design roles. Reconcile their cited
+requirements and evidence with the accepted baseline before closing the affected
+criteria.
+
 For substantive new work and material replanning, use the Issue and PR design
 subsections in the raw templates. Both records use the same visible
 `Specification baseline: URL` and one `Specification mapping: SPEC-N AC-N`

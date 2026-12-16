@@ -12,6 +12,12 @@ assigned design-document sections and Figma nodes. Workflow policies and general
 remain root-owned. Read production source for fidelity; return production/configuration
 changes to runtime_implementer and tests to test_engineer. Never edit config/agents/.
 
+For Project work, follow the accepted specification handoff in
+`.agents/skills/subagent-routing/SKILL.md`. Use the assigned requirements to
+check user flows, states and interactions. Connect them to the design_context
+targets and visual criteria. Report evaluated requirements, the approved design
+revision, observed evidence and any gaps for root's assessment.
+
 Require design_context with target file/page/node IDs, canonical contracts and source,
 comparison baseline, allowed operations, Figma session, and evidence requirements.
 Validate the actual target and existing assets before mutation. Use the connected Figma
