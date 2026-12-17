@@ -20,7 +20,7 @@ from .writing_cli_appearance import appearance_path, load_appearance, save_appea
 from .writing_cli_settings import AdviceSettings
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
 from .writing_desktop_auth import DesktopCodexAuth
-from .writing_desktop_editor import EDITOR_ACTION_FIELDS, PREVIEW_ACTION, DesktopEditor
+from .writing_desktop_editor import EDITOR_ACTION_FIELDS, OUTLINE_ACTION, PREVIEW_ACTION, DesktopEditor
 from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
 from .writing_session import WritingSession
 
@@ -320,7 +320,7 @@ class _DesktopLobby:
         except (StoryWritingAgentsError, OSError, ValueError, RecursionError) as problem:
             error = str(problem)
         response = {"id": identifier, "ok": error is None}
-        if action != PREVIEW_ACTION:
+        if action not in (PREVIEW_ACTION, OUTLINE_ACTION):
             response["state"] = self._state(error)
         if result is not None:
             response["result"] = result

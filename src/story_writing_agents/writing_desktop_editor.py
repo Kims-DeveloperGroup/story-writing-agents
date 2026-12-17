@@ -36,6 +36,7 @@ from .writing_commands import (
     SaveDocument,
     WritingArguments,
 )
+from .writing_desktop_outline import OUTLINE_ACTION, OUTLINE_ACTION_FIELDS, DesktopOutline
 from .writing_session import WritingSession
 
 PREVIEW_ACTION = "editor-render"
@@ -45,6 +46,7 @@ _REVIEW_FIELDS = {"agent_id", "path", "expected_sha256", "sources", "line_range"
 
 EDITOR_ACTION_FIELDS = {
     PREVIEW_ACTION: {"text"},
+    OUTLINE_ACTION: OUTLINE_ACTION_FIELDS,
     "editor-open": {"mode", "path"},
     "editor-save": {"path", "expected_sha256", "buffer"},
     "editor-new": {"path"},
@@ -75,10 +77,12 @@ class DesktopEditor:
     def __init__(self, session: WritingSession) -> None:
         self._session = session
         self._runner = Runner()
+        self._outline = DesktopOutline(session.open_outline_help)
         self._pending: tuple[str, WritingArguments] | None = None
 
     def close(self) -> None:
         self._pending = None
+        self._outline.close()
         self._runner.close()
 
     def dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
@@ -90,6 +94,8 @@ class DesktopEditor:
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
         if action == PREVIEW_ACTION:
             return {"html": _render_preview(_text(data["text"]))}
+        if action == OUTLINE_ACTION:
+            return self._outline.dispatch(data)
         match action:
             case "editor-open":
                 return self._submit(OpenDocument(_mode(data["mode"]), _optional_text(data["path"])))

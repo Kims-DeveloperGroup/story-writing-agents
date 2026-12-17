@@ -34,9 +34,12 @@ from .writing_editor_dropdown import (
 from .writing_lobby_view import (
     WritingWaitScreen, paint_writing_wait, run_writing_wait, run_writing_wait_on_host,
 )
+from .writing_outline_terminal import run_outline_help
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import Advice, EditorSession, EditorTerminal
+
+    from .writing_outline import OutlineHelp
 
 
 _WaitResult = TypeVar("_WaitResult")
@@ -64,6 +67,7 @@ class EditorAction(StrEnum):
     DOCUMENT = "document"
     BROWSE = "browse documents"
     TOOLS = "tools"
+    OUTLINE_HELP = "outline help"
     SOURCE = "source"
     EDIT = "edit"
     NEW = "new"
@@ -1456,6 +1460,7 @@ class WritingEditorView:
         has_conversations: bool = False,
         authorize_suspended_close: Callable[[], bool] | None = None,
         dirty_paths: frozenset[str] = frozenset(),
+        has_outline_help: bool = False,
     ) -> EditorAction | DocumentSelection | None:
         action = None
 
@@ -1494,6 +1499,8 @@ class WritingEditorView:
                         )
                         current = None
                         if name == "Tools":
+                            if has_outline_help:
+                                actions.append((EditorAction.OUTLINE_HELP, "Get outline help", True))
                             base_tools_count = len(actions)
                             if chrome._inline_menu:
                                 actions = [(action, label, False) for action, label, _ in actions]
@@ -1585,6 +1592,21 @@ class WritingEditorView:
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True, pointer_motion=True)
         return action
+
+
+    def outline_help(self, help_: OutlineHelp, current_buffer: Callable[[], str]) -> str | None:
+        """Run the temporary outline view in one native Terminal borrow."""
+        replacement = None
+
+        def visit(host: EditorTerminal) -> None:
+            nonlocal replacement
+            set_caret = getattr(host, "set_editor_caret", None)
+            if callable(set_caret):
+                set_caret(_EDITOR_CARET_COLORS[self._theme])
+            replacement = run_outline_help(host, self._theme, help_, current_buffer)
+
+        self._terminal.open(visit, editor_keys=True, pointer_events=True)
+        return replacement
 
 
     def choose(

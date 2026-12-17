@@ -3403,6 +3403,9 @@ class CliTests(unittest.TestCase):
             self.assertEqual((following["id"], following["ok"], following["state"]["session"]), ("follow", True, "proof"))
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
 
+            self._assert_graphical_outline_help(request, exchange, frame, path)
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+
             preview = request("commit-preview", paths=[path], message="Save the outline")
             self.assertEqual([item["path"] for item in preview["paths"]], [path])
             self.assertEqual(preview["paths"][0]["after_sha256"], saved_sha)
@@ -3424,6 +3427,136 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
+
+    def _assert_graphical_outline_help(self, request, exchange, frame, path: str) -> None:
+        import asyncio
+        from threading import Event
+        from time import monotonic, sleep
+
+        ready, release = Event(), Event()
+        answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
+        replacement = "밤이 되기 직전의 풍경을 보았습니다."
+        direction = "공원 개방 시간을 늘리자는 논평입니다."
+
+        async def plot(turn, **_):
+            if turn.phase == "guide":
+                payload = turn.payload
+                return {
+                    "message": "하나의 단서를 살펴봅니다.",
+                    "question": "다음에는 어떤 장면을 보았나요?",
+                    "focus": None, "detail": None,
+                    "assessment": {
+                        key: {"satisfied": False, "evidence": None, "reason": "더 작성할 부분입니다."}
+                        for key in payload["required"]
+                    },
+                    "suggested_preset": None if payload["preset"] else {"preset": "essay", "reason": "관찰입니다."},
+                    "switch": {
+                        "preset": "commentary", "reason": "주장을 전개합니다.", "evidence": direction,
+                        "purpose_changed": True, "current_unsuitable": True, "alternative_better": True,
+                    } if payload["preset"] == "essay" and direction in str(payload["answers"][-1:]) else None,
+                }
+            if turn.phase == "placement":
+                self.assertEqual(turn.payload["answers"], {"a1": answer})
+                ready.set()
+                if not await asyncio.to_thread(release.wait, 10):
+                    raise TimeoutError("The outline placement gate was not released.")
+                return {"placements": {"a1": {"section": "experience", "detail": None}}}
+            if turn.phase == "edit":
+                selected = next(key for key, row in turn.payload["source"].items() if answer in row["text"])
+                return {"message": "표현을 구체화했습니다.", "edit": {"source_id": selected, "replacement": replacement}}
+            self.assertEqual(turn.phase, "transform")
+            section = "experience" if turn.payload["target"] == "essay" else "evidence"
+            return {"units": {
+                key: {"action": "place", "section": section, "detail": None, "replacement": None, "merge_into": None}
+                for key in turn.payload["source"]
+            }}
+
+        def outline(operation, **arguments):
+            return request("editor-outline", operation=operation, arguments=arguments)
+
+        def settled():
+            deadline = monotonic() + 10
+            while monotonic() < deadline:
+                snapshot = outline("view")
+                if snapshot["pending"] is None:
+                    self.assertIsNone(snapshot["error"], snapshot)
+                    return snapshot["outline"]
+                sleep(0.01)
+            self.fail("The graphical outline operation did not settle.")
+
+        with mock.patch("story_writing_agents.writing_session.run_plot_outline", plot):
+            rejected, = exchange(frame(
+                "wrong-outline", "editor-outline", operation="start",
+                arguments={"path": "core_documents/part_outlines.md", "buffer": ""},
+            ))
+            self.assertFalse(rejected["ok"], rejected)
+            started = outline("start", path=path, buffer="")["outline"]
+            self.assertTrue(started["blank"])
+            self.assertFalse(started["can_preview"])
+            self.assertFalse({"text", "original", "conversion_original"} & started.keys())
+            self.assertEqual(outline("document", source="original")["buffer"], "")
+            outline("guide", revision=started["revision"], answer=answer, focus=None)
+            guided = settled()
+            self.assertTrue(guided["can_preview"])
+            self.assertEqual(guided["guidance"]["question"], "다음에는 어떤 장면을 보았나요?")
+            preview = outline("preview", revision=guided["revision"], preset="essay")["outline"]
+            self.assertTrue(preview["preview_open"])
+            self.assertNotIn(answer, outline("document", source="draft")["buffer"])
+
+            outline("add", revision=preview["revision"], answer_ids=[preview["default_answer_id"]])
+            try:
+                self.assertTrue(ready.wait(5), "The provider did not reach the placement gate.")
+                waiting = outline("view")
+                self.assertEqual(waiting["pending"], "add")
+                self.assertTrue(waiting["outline"]["writing"])
+                self.assertTrue(waiting["outline"]["notice"])
+                self.assertNotIn(answer, outline("document", source="draft")["buffer"])
+                blocked, = exchange(frame(
+                    "busy-outline", "editor-outline", operation="edit",
+                    arguments={"revision": preview["revision"], "buffer": "Competing edit"},
+                ))
+                self.assertFalse(blocked["ok"], blocked)
+            finally:
+                release.set()
+            placed = settled()
+            draft = outline("document", source="draft")["buffer"]
+            self.assertEqual(draft.count(answer), 1)
+            self.assertTrue(placed["answers"][0]["applied"])
+            outline("propose", revision=placed["revision"], request="더 구체적으로 고쳐 주세요.")
+            proposed = settled()
+            self.assertEqual(outline("document", source="draft")["buffer"], draft)
+            edit = outline("apply-edit", revision=proposed["revision"], proposal_id=proposed["proposed_edit"]["id"])["outline"]
+            direct = outline("document", source="draft")["buffer"] + "\n별도로 적은 관찰.\n"
+            self.assertIn(replacement, direct)
+            edited = outline("edit", revision=edit["revision"], buffer=direct)["outline"]
+            stale, = exchange(frame(
+                "stale-outline", "editor-outline", operation="apply",
+                arguments={"path": path, "buffer": "다른 원문", "revision": edited["revision"]},
+            ))
+            self.assertFalse(stale["ok"], stale)
+            self.assertEqual(outline("apply", revision=edited["revision"], path=path, buffer=""), {"buffer": direct})
+
+            legacy = "저장하지 않은 관찰입니다."
+            started = outline("start", path=path, buffer=legacy)["outline"]
+            outline("transform", revision=started["revision"], preset="essay", proposal_id=None)
+            converted = settled()
+            self.assertTrue(converted["has_conversion_original"])
+            self.assertEqual(outline("document", source="conversion")["buffer"], legacy)
+            self.assertEqual(outline("document", source="original")["buffer"], legacy)
+
+            outline("guide", revision=converted["revision"], answer=direction, focus=None)
+            proposed = settled()
+            self.assertEqual(proposed["preset"], "essay")
+            swap = proposed["switch_suggestion"]
+            self.assertEqual(swap["preset"], "commentary")
+            outline("transform", revision=proposed["revision"], preset="commentary", proposal_id=swap["id"])
+            switched = settled()
+            self.assertEqual(switched["preset"], "commentary")
+            self.assertIn(legacy, outline("document", source="draft")["buffer"])
+            self.assertEqual(outline("discard", revision=switched["revision"]), {})
+            reopened = outline("start", path=path, buffer=legacy)["outline"]
+            self.assertIsNone(reopened["preset"])
+            self.assertEqual(outline("discard", revision=reopened["revision"]), {})
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

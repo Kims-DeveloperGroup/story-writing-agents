@@ -440,6 +440,10 @@ class _EditorCommands:
         self._session = session
         self._runner = runner
 
+    def open_outline_help(self, buffer: str, *, path: str) -> OutlineHelp:
+        return self._session.open_outline_help(buffer, path=path)
+
+
     def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
         return self._runner.run(self._session.submit(arguments))
 

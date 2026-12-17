@@ -770,6 +770,9 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     hasDrafts: () => unsavedDrafts().length > 0,
     openDocument, applyDocument, save, pause: pauseSession, returnToLobby, quitStory, formatDocumentName, captureFocus, report
   });
+  const outline = createOutlineHelp({
+    element, button, request, editorBuffer, replaceEditorBuffer, report
+  });
   const advice = createAdvicePanel({
     element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
     captureFocus, focusWriter: () => { if (active) (view === "source" ? sourceBuffer : writer).focus(); },
@@ -1101,6 +1104,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
         drafts.clear();
         blockedRevisions.clear();
         flows.reset();
+        outline.reset();
         advice.reset();
         applyDocument(null);
       }
@@ -1114,13 +1118,14 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     drafts.clear();
     blockedRevisions.clear();
     flows.reset();
+    outline.reset();
     advice.reset();
     dock.reset();
     root.dataset.advice = "";
     setLayout("");
     applyDocument(null);
-    const [, outline] = coreDocuments[0];
-    openDocument(outline, outline, { initial: true }).catch(error => report(error.message));
+    const [, outlinePath] = coreDocuments[0];
+    openDocument(outlinePath, outlinePath, { initial: true }).catch(error => report(error.message));
     return true;
   }
 
@@ -1257,6 +1262,35 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     return options;
   }
 
+  function editorBuffer() {
+    return { path: active?.path, buffer: source, session: state.session };
+  }
+
+  function openOutlineHelp() {
+    if (!active || active.path !== coreDocuments[0][1] || composing || pending) return;
+    const restore = captureFocus();
+    return outline.open(editorBuffer(), restore || (() => {
+      (view === "source" ? sourceBuffer : writer).focus();
+    }));
+  }
+
+  function replaceEditorBuffer(entry, replacement) {
+    if (active?.path !== entry.path || state.session !== entry.session || source !== entry.buffer) {
+      report("The editor changed. Open outline help from the current outline.");
+      return;
+    }
+    if (replacement === source) {
+      (view === "source" ? sourceBuffer : writer).focus();
+      return;
+    }
+    // The editable source holds the complete Markdown, including the title.
+    if (comparison) changeView("write");
+    changeView("source");
+    sourceText.readOnly = false;
+    sourceBuffer.write(replacement, 0);
+    sourceBuffer.focus();
+  }
+
   function toolOptions() {
     const options = [
       [view === "source" ? "Close source" : "Source", () => changeView(view === "source" ? "write" : "source"), null, !active],
@@ -1272,6 +1306,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       }],
       null, ["Edit…", beginEdit, null, !active],
       ["Advice", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
+      ...(active?.path === coreDocuments[0][1] ? [["Get outline help", openOutlineHelp]] : []),
       null, ["Settings…", showSettings], ["Help…", () => flows.help(), "F1"]
     ];
     if (view === "source") {
@@ -1328,7 +1363,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       answered = true;
       return request("window-close-decision", { token, approved });
     };
-    if (composing || pending || flows.showingDecision() || advice.deciding()) return decide(false).catch(error => report(error.message));
+    if (composing || pending || outline.showing() || flows.showingDecision() || advice.deciding()) return decide(false).catch(error => report(error.message));
     rememberDraft();
     const unsaved = unsavedDrafts();
     if (!unsaved.length) return decide(true).catch(error => report(error.message));
@@ -1340,7 +1375,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     });
   };
   function guardNavigation(run, dismiss) {
-    if (composing || pending || flows.showingDecision() || advice.deciding()) {
+    if (composing || pending || outline.showing() || flows.showingDecision() || advice.deciding()) {
       report("Finish the current edit or decision before leaving.");
       return;
     }

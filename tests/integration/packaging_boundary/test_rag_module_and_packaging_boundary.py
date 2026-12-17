@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 517)
-        self.assertEqual(len(edges), 3234)
+        self.assertEqual(len(modules), 519)
+        self.assertEqual(len(edges), 3243)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2582,7 +2582,10 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_outline': (
                 ('writing_outline._document', 'writing_outline._help', 'writing_outline._plot'),
-                ('writing_commands._readiness', 'writing_session'),
+                (
+                    'writing_commands._readiness', 'writing_desktop_outline', 'writing_editor',
+                    'writing_outline_terminal', 'writing_session',
+                ),
             ),
             'writing_outline._help': (
                 ('writing_artifacts', 'writing_outline._assembly', 'writing_outline._document', 'writing_outline._plot'),
@@ -2591,6 +2594,14 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'writing_outline.codex': (
                 ('advisory_native_read', 'writing_artifacts', 'writing_outline._plot'),
                 ('writing_session',),
+            ),
+            'writing_desktop_outline': (
+                ('writing_commands', 'writing_outline'),
+                ('writing_desktop_editor',),
+            ),
+            'writing_outline_terminal': (
+                ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline'),
+                ('writing_editor_view',),
             ),
         }
         prefix = "story_writing_agents."

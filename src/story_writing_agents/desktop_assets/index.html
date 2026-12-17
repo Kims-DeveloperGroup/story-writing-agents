@@ -15,6 +15,7 @@
   <script src="shared-flows.js" defer></script>
   <script src="advice.js" defer></script>
   <script src="editor-flows.js" defer></script>
+  <script src="outline-help.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="workspace-flows.js" defer></script>
   <script src="archive-flows.js" defer></script>
@@ -172,6 +173,81 @@
     <div id="editor-dialog-content"></div>
     <p class="error" id="editor-dialog-error" role="alert" hidden></p>
     <div class="dialog-actions" id="editor-dialog-actions"></div>
+  </dialog>
+  <dialog id="outline-help" aria-labelledby="outline-title">
+    <header class="outline-header">
+      <h2 id="outline-title">Outline help</h2>
+      <nav aria-label="Outline help views">
+        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">Guide</button>
+        <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">Draft</button>
+        <button type="button" class="quiet" data-outline-view="original" aria-keyshortcuts="F4">Original</button>
+      </nav>
+    </header>
+    <p id="outline-status" role="status" hidden></p>
+    <div class="outline-layout">
+      <section class="outline-document" aria-label="Outline document">
+        <div id="outline-draft-prompt">
+          <p>Open the draft to edit the whole outline.</p>
+          <button type="button" data-outline-action="preview" hidden>Open draft</button>
+        </div>
+        <textarea id="outline-draft" aria-label="Working outline" spellcheck="false" hidden></textarea>
+        <select id="outline-original-source" aria-label="Original version" hidden>
+          <option value="original">When help opened</option>
+          <option value="conversion">Before conversion</option>
+        </select>
+        <textarea id="outline-original" aria-label="Original outline" readonly hidden></textarea>
+      </section>
+      <section class="outline-guide" aria-labelledby="outline-guide">
+        <h3 id="outline-guide">Plot</h3>
+        <p class="eyebrow" id="outline-focus" hidden></p>
+        <p id="outline-message" hidden></p>
+        <p id="outline-question" hidden></p>
+        <label class="editor-field">
+          <span class="eyebrow">Your reply</span>
+          <textarea id="outline-reply" rows="3" maxlength="32768"></textarea>
+        </label>
+        <div class="outline-actions">
+          <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">Ask Plot</button>
+          <button type="button" data-outline-action="propose" hidden>Request edit</button>
+        </div>
+        <fieldset id="outline-answer-picker">
+          <legend class="eyebrow">Your answers</legend>
+          <div id="outline-answers" hidden></div>
+          <button type="button" data-outline-action="add" hidden>Add answers</button>
+        </fieldset>
+        <section id="outline-edit-review" aria-label="Suggested edit" hidden>
+          <p class="eyebrow" id="outline-edit-label">Suggested edit</p>
+          <del id="outline-edit-before"></del>
+          <ins id="outline-edit-after"></ins>
+          <button type="button" data-outline-action="apply-edit" hidden>Apply suggestion</button>
+        </section>
+        <div id="outline-conversion">
+          <div id="outline-preset-fields" hidden>
+            <label class="editor-field">
+              <span class="eyebrow">Outline preset</span>
+              <select id="outline-preset">
+                <option value="novel">Novel</option>
+                <option value="essay">Essay</option>
+                <option value="commentary">Commentary</option>
+              </select>
+            </label>
+            <p id="outline-preset-reason" hidden></p>
+          </div>
+          <button type="button" data-outline-action="transform" hidden>Convert outline</button>
+        </div>
+        <p id="outline-switch-reason" hidden></p>
+        <div class="outline-actions">
+          <button type="button" data-outline-action="switch" hidden>Change preset</button>
+          <button type="button" data-outline-action="keep" hidden>Keep current preset</button>
+        </div>
+        <button type="button" class="quiet" data-outline-action="defer" hidden>Defer this section</button>
+        <div id="outline-deferred" class="outline-actions"></div>
+      </section>
+    </div>
+    <footer class="outline-footer">
+      <button type="button" class="quiet" data-outline-action="discard" aria-keyshortcuts="Escape">Cancel</button>
+      <button type="button" class="primary" data-outline-action="apply" aria-keyshortcuts="F9">Apply to editor</button>
+    </footer>
   </dialog>
   <p id="app-notice" class="app-notice" role="alert" hidden></p>
   <dialog id="operation-wait" aria-labelledby="operation-wait-label" aria-describedby="operation-wait-detail">
