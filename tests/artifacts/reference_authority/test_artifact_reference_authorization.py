@@ -1119,7 +1119,29 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 ) as current:
                     current._bind_stream()
                     executor = CodexReadExecutor(current)
-                    executor.bind_thread(_CODEX_THREAD)
+                    if sequence == 1:
+                        handshake = {"platformOs": "macos", "userAgent": "story_advisory/0.177.4 (Mac OS)"}
+                        rejected = _AppServer(process)
+                        process.stdout.readline = mock.AsyncMock(return_value=json.dumps({
+                            "id": 1, "result": {**handshake, "platformOs": "linux"},
+                        }).encode() + b"\n")
+                        with self.assertRaisesRegex(RuntimeError, "Unsupported Codex native advisory protocol"):
+                            await rejected.open(executor, ("http://fixture", "fixture-token"), "Review.", None)
+                        replies = (
+                            handshake, {"config": {}}, {},
+                            {"thread": {"id": _CODEX_THREAD}, "cwd": executor.cwd, "approvalPolicy": "never"},
+                            {"data": [], "nextCursor": None},
+                        )
+                        process.stdout.readline = mock.AsyncMock(side_effect=[
+                            json.dumps({"id": i, "result": result}).encode() + b"\n"
+                            for i, result in enumerate(replies, 1)
+                        ])
+                        self.assertEqual(
+                            await connection.open(executor, ("http://fixture", "fixture-token"), "Review.", None),
+                            _CODEX_THREAD,
+                        )
+                    else:
+                        executor.bind_thread(_CODEX_THREAD)
                     sources = current.approved_sources
                     denied = NativeReadRequest(current.read_ids[1], sources[1].source_id, ArtifactLineRange(1, 1))
                     if sequence == 2:
@@ -1141,7 +1163,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     }})
                     await self._read_advisory_stdio(
                         current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
-                        process=process, connection=connection, sequence=sequence, effort="high",
+                        process=process, connection=connection, sequence=5 + sequence, effort="high",
                     )
                     current._record_native_outcome(success=True)
                     with self.assertRaisesRegex(RuntimeError, "still provisional"):

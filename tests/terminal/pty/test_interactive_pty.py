@@ -2862,7 +2862,7 @@ raise SystemExit(main())
             click("[Quit Story]", "Save any drafts")
         click("[Quit Story]", hold=0.65)
         self._assert_v3_pty_restored(process)
-        self.assertEqual(catalog_log.read_text(encoding="utf-8").splitlines(), ['"version"', '"codex"'])
+        self.assertEqual(catalog_log.read_text(encoding="utf-8").splitlines(), ['"codex"'])
         caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"
         self.assertRegex(b"".join(re.findall(caret_controls, process.raw_bytes)), rb"\A(?:\x1b\[5 q\x1b\[0 q)+\Z")
 
@@ -2943,7 +2943,7 @@ raise SystemExit(main())
         compact_select(b"\t", "> [Quit Story]")
         process.send_bytes(b"\r")
         self._assert_v3_pty_restored(process)
-        self.assertEqual(catalog_log.read_text(encoding="utf-8").splitlines(), ['"version"', '"codex"'] * 2)
+        self.assertEqual(catalog_log.read_text(encoding="utf-8").splitlines(), ['"codex"'] * 2)
         self.assertEqual(
             re.findall(caret_controls, process.raw_bytes),
             [
