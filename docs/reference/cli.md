@@ -116,6 +116,22 @@ asks you to confirm the exact location. New and reopened writing sessions start 
 **Global outline** (`core_documents/global_outline.md`). Open **Documents** to edit a
 different file.
 
+In Global outline, open **Tools → Get outline help** to bring the current editor
+buffer into a temporary working copy. Give Plot a line about your idea, or ask
+about the outline you already have. Use **Guide**, **Draft**, and **Original**
+(F2, F3, and F4 while help is open) to discuss, edit, and compare the document.
+A new outline opens with an outline preset choice. From Guide, choose replies
+to add, request a specific edit, or review a proposed change. Terminal puts
+these commands in **Actions** (F8). You can read the draft and the original
+while Plot writes and resume editing when it finishes.
+
+**Apply to editor** replaces the current editor buffer in one undoable edit.
+In the graphical window it returns to editable Markdown Source so the entire
+replacement, including the title, shares one Undo entry. Use the existing
+**Save** and **Commit** commands when you want to persist the change. Press Esc
+or choose **Cancel** from the help screen to discard the working copy when it
+is available to edit.
+
 Choose **Quit Story** from the lobby or the editor's **File** menu to confirm
 quitting. In the terminal lobby, Esc opens the same confirmation. **Close editor**
 returns to the lobby.

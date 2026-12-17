@@ -10,11 +10,12 @@ from hashlib import sha256
 from importlib import import_module
 from pathlib import PurePosixPath
 from sys import getsizeof
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from weakref import WeakKeyDictionary
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from .interactive_terminal import (
+    ExternalViewUnavailableError,
     InteractiveExternalViewer,
     InteractiveTerminal,
     MenuTheme,
@@ -48,6 +49,7 @@ from .writing_commands import (
 )
 
 from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
+from .writing_outline import OutlineError, OutlineHelp
 
 if TYPE_CHECKING:
     from asyncio import Runner
@@ -105,6 +107,11 @@ class WritingEditorCommands(Protocol):
     def submit(self, arguments: WritingArguments) -> CommandResult | AdvisoryCommandOutcome: ...
 
     def decide(self, decision: CommandDecision) -> CommandResult | AdvisoryCommandOutcome: ...
+
+
+@runtime_checkable
+class WritingEditorOutline(Protocol):
+    def open_outline_help(self, buffer: str, *, path: str) -> OutlineHelp: ...
 
 
 class WritingEditorConversations(Protocol):
@@ -233,7 +240,7 @@ class _EditHistory:
             self._bytes = 0
         self.text = text
 
-    def record(self, before: _EditSnapshot, after: _EditSnapshot) -> None:
+    def record(self, before: _EditSnapshot, after: _EditSnapshot, *, keep_latest: bool = False) -> None:
         self.synchronize(before.text)
         if before.text == after.text:
             return
@@ -242,7 +249,9 @@ class _EditHistory:
         self.redo.clear()
         self.undo.append(delta)
         self._bytes += delta.cost
-        while len(self.undo) > _HISTORY_EDITS or self._bytes > _HISTORY_BYTES:
+        while len(self.undo) > _HISTORY_EDITS or (
+            self._bytes > _HISTORY_BYTES and (len(self.undo) > 1 or not keep_latest)
+        ):
             self._bytes -= self.undo.popleft().cost
         self.text = after.text
 
@@ -264,6 +273,7 @@ class WritingEditor:
         self._commands = commands
         self._workspace = workspace
         self._conversations = conversations
+        self._outline = commands if isinstance(commands, WritingEditorOutline) else None
         self._conversation_id: str | None = None
         self._advice_history: deque[tuple[str, Advice]] = deque(maxlen=64)
         self._initial: OpenDocument | None = initial
@@ -441,6 +451,7 @@ class WritingEditor:
                 dirty_paths=frozenset(self._dirty_paths),
                 manuscripts=manuscripts,
                 can_manage_files=self._can_manage_files, observe_edit=self._observe_edit,
+                has_outline_help=self._outline is not None and self._state.document.path == AuthoringTarget.GLOBAL_OUTLINE,
             )
             if action is None or action is EditorAction.EXIT_CONFIRMED:
                 return
@@ -516,6 +527,8 @@ class WritingEditor:
             case EditorAction.PREVIEW:
                 text = "\n".join(line.text for line in project_markdown(self._state.text))
                 view.page(f"Markdown preview · {self._state.document.path}", text)
+            case EditorAction.OUTLINE_HELP:
+                self._open_outline_help(view)
             case EditorAction.EDIT:
                 self._edit_selection(view)
             case EditorAction.NEW:
@@ -538,6 +551,34 @@ class WritingEditor:
                     self._advice_open = not self._advice_open
             case EditorAction.SAVE | EditorAction.ASK | EditorAction.REVIEW:
                 self._run_command(view, action)
+
+    def _open_outline_help(self, view: WritingEditorView) -> None:
+        path = self._state.document.path
+        if self._outline is None or path != AuthoringTarget.GLOBAL_OUTLINE:
+            return
+        buffer = self._state.buffer
+        help_ = None
+        try:
+            help_ = self._outline.open_outline_help(buffer.text, path=path)
+            replacement = view.outline_help(help_, lambda: self._state.buffer.text)
+        except (OutlineError, ExternalViewUnavailableError) as error:
+            self._notice(str(error))
+            return
+        finally:
+            if help_ is not None:
+                help_.close()
+        if replacement is None or replacement == buffer.text:
+            return
+        history = self._history(buffer)
+        before = _EditSnapshot.capture(buffer)
+        buffer.cursor = len(buffer.text)
+        buffer.anchor = 0
+        buffer.replace_selection(replacement)
+        buffer.cursor = min(before.cursor, len(buffer.text))
+        history.record(before, _EditSnapshot.capture(buffer), keep_latest=True)
+        self._remember_draft()
+        self._notice("Outline applied. Save to write the file.")
+
 
     def _history(self, buffer: TextInput) -> _EditHistory:
         history = self._edit_histories.pop(buffer, None)

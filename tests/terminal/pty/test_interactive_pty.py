@@ -2128,6 +2128,17 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         return wait, select, click, rows
 
+    def _resume_writing_editor(self, process, send, wait, expected="<Ctrl+S>") -> str:
+        """Wait for the native caret and editor repaint after a retained loading frame."""
+        mark = process.output_mark()
+        send()
+        caret = b"\x1b[5 q"
+        process.wait_for_text(caret.decode("ascii"), after=mark)
+        ready = process.normalized_bytes.index(caret, mark)
+        process.wait_for_text("Story / v3-writing", after=ready)
+        wait(expected, after=ready)
+        return process.text_after(mark)
+
     def _observe_writing_wait(
         self, process: PtyCliProcess, gate: Path, operation: str, caption: str,
         send: Callable[[], object], rows: Callable[[], list[str]], *, backdrop: str, animated: bool = False,
@@ -2400,7 +2411,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         from story_writing_agents.writing_session import WritingSession
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
-        root = self.temporary_root / "v3-writing"
+        root = (self.temporary_root / "v3-writing").resolve()
         config = self.temporary_root / "v3-appearance-config"
         gate = self.temporary_root / "writing-transition"
         catalog_log = self.temporary_root / "writing-catalog.jsonl"
@@ -2409,7 +2420,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         editor_ready = "<Ctrl+S>"
 
         transition_source = _WRITING_WAIT_GATE + """
+from story_writing_agents import writing_session as writing_session_module
+from story_writing_agents.agents import LEAD_ORCHESTRATOR
 from story_writing_agents.cli import main
+from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
 from story_writing_agents.writing_session import WritingSession
 
@@ -2421,7 +2435,30 @@ def delayed_event(self, event):
     if isinstance(event, self._api.ChangeMode):
         hold_writing_operation("document")
     return editor_event(self, event)
+async def fixture_explain(self, _warnings):
+    # This local UI fixture uses the real warning decision and synthetic wording.
+    return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review the writing prerequisites.")
+
+async def fixture_outline(turn, **_):
+    if turn.phase == "guide":
+        return {
+            "message": "Choose a detail from the scene.", "question": "What stood out?",
+            "focus": None, "detail": None, "assessment": {
+                key: {"satisfied": False, "evidence": None, "reason": "Write more."}
+                for key in turn.payload["required"]
+            },
+            "suggested_preset": {"preset": "essay", "reason": "An observation."}, "switch": None,
+        }
+    if turn.phase == "placement":
+        hold_writing_operation("outline-placement")
+        return {"placements": {
+            key: {"section": "experience", "detail": None} for key in turn.payload["answers"]
+        }}
+    raise RuntimeError(f"Unexpected outline fixture phase {turn.phase}")
+
 WritingSession.__init__, WritingEditor.handle = delayed_attach, delayed_event
+WritingAdviceService.explain = fixture_explain
+writing_session_module.run_plot_outline = fixture_outline
 raise SystemExit(main())
 """
 
@@ -2672,10 +2709,14 @@ raise SystemExit(main())
             assert_inline(select(opener, "Preview"), editor_context)
             click("Source", "Markdown source")
             if opener == b"\x12":
-                select(b"\x1b", editor_ready)
+                restored = self._resume_writing_editor(
+                    process, lambda: process.send_bytes(b"\x1b"), wait, "Unselected",
+                )
+                self.assertIn(editor_ready, restored)
         click("[Edit source]", "UTF-8  ·  Markdown source")
         select(b"\x12", "Preview")
-        click("Source", "UTF-8  ·  Markdown")
+        # Match the padded footer so the retained source-mode label cannot satisfy the wait.
+        click("Source", "UTF-8  ·  Markdown  ")
         self.assertNotIn("Markdown source", "\n".join(rows()))
         assert_inline(select(b"\x1b[21~", "Review saved changes"), editor_context)
         dismiss_inline("Review saved changes", editor_context, event=_mouse_report(0, 88, 4) + _mouse_report(0, 88, 4, "m"))
@@ -2688,22 +2729,22 @@ raise SystemExit(main())
         dismiss_inline("Esc close", editor_context)
         process.send_bytes(b"1")
         select(b"\x11", "Leave the editor with unsaved changes?")
-        select(b"\x1b", editor_ready)
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
         assert_inline(select(b"\x1b[21~", "Quit Story"), editor_context)
         click("Quit Story", "Leave the editor with unsaved changes?")
         click("Leave editor", "Save any drafts")
-        select(b"\x1b", "Modified")
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait, "Modified")
         select(b"\x12", "Preview")
         preview_key = re.search(r"Preview +<([0-9A-Z])>", "\n".join(rows()))
         self.assertIsNotNone(preview_key, "Preview must show its direct shortcut")
         preview_mark = process.output_mark()
         select(preview_key[1].encode(), f"Markdown preview · {selected}")
         process.wait_for_text(content, after=preview_mark)
-        select(b"\x1b", editor_ready)
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
         select(b"\x12", "Preview")
-        click("Focus", editor_ready)
+        self._resume_writing_editor(process, lambda: click("Focus"), wait)
         select(b"\x12", "Exit focus mode")
-        click("Exit focus mode", editor_ready)
+        self._resume_writing_editor(process, lambda: click("Exit focus mode"), wait)
         assert_inline(select(b"\x1b[15~", "Entire saved file"), editor_context)
         self.assertEqual(document.read_bytes(), original)
         dismiss_inline("Entire saved file", editor_context)
@@ -2712,15 +2753,16 @@ raise SystemExit(main())
         process.resize(38, 12)
         compact_wait, compact_select, compact_click, compact_rows = self._v3_pty_controls(process, columns=38, height=12)
         assert_inline(compact_wait("Preview", after=resize_mark), "Story / Global outline", compact_rows)
-        compact_wait("└" + "─" * 23 + "┘", after=resize_mark)
+        compact_wait("└" + "─" * 24 + "┘", after=resize_mark)
         compact_menu = compact_rows()
         assert_menu_frame(compact_menu, 1, "│ File F10│ Documents F2│>Tools F8│")
-        popup = [line[12:37] for line in compact_menu[4:12]]
-        self.assertEqual((popup[0], popup[-1]), ("┌" + "─" * 23 + "┐", "└" + "─" * 23 + "┘"))
+        popup = [line[11:37] for line in compact_menu[4:12]]
+        self.assertEqual((popup[0], popup[-1]), ("┌" + "─" * 24 + "┐", "└" + "─" * 24 + "┘"))
         self.assertTrue(all(line.startswith("│") and line.endswith("│") for line in popup[1:-1]), popup)
         self.assertRegex(popup[-2], r"PgDn +1/2")
         compact_select(b"\x1b[6~", "Settings")
         compact_wait("PgUp  2/2")
+        compact_wait("Get outline help")
         compact_select(b"\x1b[5~", "Preview")
         dismiss_inline("Preview", "Story / Global outline", compact_rows)
         process.wait_for_text("", readiness=lambda: "Show advice" in compact_rows()[5] and "ABC" in compact_rows()[6])
@@ -2768,7 +2810,9 @@ raise SystemExit(main())
         self.assertIn("Commit warnings", warnings)
         self.assertIn("Missing evidence", warnings)
         self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
-        self.assertIn("Committed ", click("[Ignore once] <I>", editor_ready))
+        self.assertIn("Committed ", self._resume_writing_editor(
+            process, lambda: click("[Ignore once] <I>"), wait,
+        ))
         self.assertEqual(git("rev-parse", "HEAD^"), head)
         self.assertEqual(git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").decode().splitlines(), [selected])
         self.assertEqual(git("show", f"HEAD:{selected}"), document.read_bytes())
@@ -2802,16 +2846,19 @@ raise SystemExit(main())
         )
         assert_direct_outline(wait(editor_ready, after=mark))
         self.assertNotIn("Opening session", "\n".join(rows()))
+        notes = require_ready_session_resources(root, "notes").identity.worktree_root
+        self._exercise_outline_help_pty(process, notes / selected, gate)
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
-        assert_direct_outline(click("draft", editor_ready))
-        select(b"\x11", lobby)
+        assert_direct_outline(self._resume_writing_editor(process, lambda: click("draft"), wait, "123ABC"))
+        self.assertIn("draft", rows()[5][:24])
+        self.assertIn(lobby, select(b"\x11", "Ready"))
         quit_dialog = click("[Quit Story]", "Save any drafts")
         self.assertIn("Save any drafts you want to keep before closing the workspace.", quit_dialog)
         self.assertIn("> [Cancel] <Esc>", quit_dialog)
         self.assertNotIn("[Previous] <PgUp>", quit_dialog)
         for cancel in (b"\r", b"\x1b"):
-            select(cancel, lobby)
+            self.assertIn(lobby, select(cancel, "Ready"))
             click("[Quit Story]", "Save any drafts")
         click("[Quit Story]", hold=0.65)
         self._assert_v3_pty_restored(process)
@@ -2876,7 +2923,8 @@ raise SystemExit(main())
             dismiss_inline("Sign-in status", editor_context, rows)
 
         exercise_editor_caret(wait(editor_ready), "#5FD7FF")
-        closed = select(b"\x11", lobby)
+        closed = select(b"\x11", "Ready")
+        self.assertIn(lobby, closed)
         self.assertLess(closed.index("\x1b[0 q\x1b]112\x07"), closed.index("\x1b[?1049l"))
         dark_lobby = wait("Open session")
         self.assertIn("draft", dark_lobby)
@@ -2885,7 +2933,7 @@ raise SystemExit(main())
         light = click("[ ] Light ", "[x] Light ")
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
-        select(b"\x1b", "Open session")
+        self.assertIn("Open session", select(b"\x1b", "Ready"))
         exercise_editor_caret(click("[Open session] <5>", editor_ready), "#005FAF")
         assert_inline(select(b"\x1b[21~", "Quit Story"), editor_context, rows)
         click("Quit Story", "Save any drafts")
@@ -2904,6 +2952,66 @@ raise SystemExit(main())
             ],
         )
         self.assertFalse(self.provider_log.exists())
+
+    def _exercise_outline_help_pty(self, process: PtyCliProcess, document: Path, gate: Path) -> None:
+        """Drive Outline Help through the existing editor, including one Undo."""
+        original = document.read_bytes()
+        editor = "<Ctrl+S>"
+        clue = "Morning light"
+        rejected = "Do not insert"
+        draft, original_tab, tools, confirm = b"\x1bOR", b"\x1bOS", b"\x1b[19~", b"\x1b[20~"
+
+        process.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+        wait(editor)
+        select(tools, "Get outline help")
+        click("Get outline help", "Write a line about your idea to get started.")
+        self.assertTrue(rows()[1].startswith(" Outline help"))
+        select((clue + "\r").encode(), "What stood out?")
+        select(draft, "Choose preset")
+        select(b"\r", "Preset · Essay")
+        select(tools, "Outline actions")
+        click("Add answers", "[x] " + clue)
+
+        gate.with_suffix(".started").unlink(missing_ok=True)
+        gate.write_text("outline-placement", encoding="utf-8")
+        try:
+            mark = process.output_mark()
+            process.send_bytes(confirm)
+            process.wait_for_text("Plot is updating", after=mark, readiness=gate.with_suffix(".started").exists)
+            select(original_tab, "[Original]")
+            resize_mark = process.output_mark()
+            process.resize(38, 12)
+            narrow_wait, narrow_select, _, narrow_rows = self._v3_pty_controls(process, columns=38, height=12)
+            narrow_wait("Plot is updating", after=resize_mark)
+            narrow_select(draft, "[Draft]")
+            process.send_bytes(rejected.encode())
+            narrow_select(original_tab, "[Original]")
+            self.assertNotIn(clue, "\n".join(narrow_rows()))
+            narrow_select(draft, "[Draft]")
+            narrow_wait("Plot is updating")
+            self.assertTrue(narrow_rows()[1].startswith(" Outline help"))
+            self.assertNotIn(rejected, "\n".join(narrow_rows()))
+        finally:
+            gate.unlink(missing_ok=True)
+            gate.with_suffix(".started").unlink(missing_ok=True)
+
+        process.resize(100, 30)
+        settled = wait(clue)
+        self.assertNotIn(rejected, settled)
+        self._resume_writing_editor(process, lambda: process.send_bytes(confirm), wait)
+        wait(clue)
+        self.assertEqual(document.read_bytes(), original)
+        select(tools, "Get outline help")
+        click("Edit", "Edit manuscript")
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
+        self.assertNotIn(clue, "\n".join(rows()))
+        select(tools, "Get outline help")
+        click("Get outline help", "Write a line about your idea to get started.")
+        select(original_tab, "Starting outline · Read only")
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        self.assertEqual(document.read_bytes(), original)
+        process.resize(112, 24)
 
     def _exercise_archive_controls_pty(self) -> None:
         """Read and copy exact v2 data through visible controls without source mutation."""
@@ -3000,8 +3108,9 @@ raise SystemExit(main())
             click("[Expor", "New archive export path")
             result = select((str(exported) + "\r").encode(), export_label)
             self.assertIn("Confirm archive export", result)
-            self.assertIn(f"Source archive · {archive.root}", result)
-            self.assertIn(f"Destination · {exported}", result)
+            frame = "".join(row.rstrip() for row in rows())
+            self.assertIn(f"Source archive · {archive.root}", frame)
+            self.assertIn(f"Destination · {exported}", frame)
 
         confirm_export()
         self.assertFalse(exported.exists())
