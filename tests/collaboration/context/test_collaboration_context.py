@@ -1006,6 +1006,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual([item.advice["text"] for item in history], ["A", "B", "Tuned", "C"])
                 self.assertEqual(pending.request_id, f"{5:032x}")
 
+                await self._exercise_overall_outline(first, worktree)
+
                 async def retire_before_send(operation, _agent):
                     first.close()
                     return await operation
@@ -1103,6 +1105,368 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                     draft.sha256, (selected,)),
         )
         self.assertEqual(composer.session.previous_reviews, [workspace.advice_for.return_value])
+
+    async def _exercise_overall_outline(self, session, worktree) -> None:
+        import asyncio
+        from collections import deque
+        from subprocess import check_output
+        from unittest.mock import patch
+
+        from story_writing_agents import writing_commands as commands
+        from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.writing_outline import (
+            OutlineBusy, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
+        )
+
+        calls = []
+        responses = deque()
+
+        async def provider(request):
+            calls.append(request)
+            response = responses.popleft()
+            return await response(request) if callable(response) else response
+
+        def guide(assessment=None, **values):
+            return {
+                "message": "개요에서 한 가지를 구체화해 봅시다.",
+                "question": None, "focus": None, "detail": None,
+                "assessment": {} if assessment is None else assessment,
+                "suggested_preset": None, "switch": None, **values,
+            }
+
+        def judgment(evidence):
+            return {"satisfied": evidence is not None, "evidence": evidence, "reason": "현재 본문을 확인했습니다."}
+
+        outline_path = commands.AuthoringTarget.GLOBAL_OUTLINE.value
+        saved = session.load_document(outline_path)
+        head = check_output(["git", "rev-parse", "HEAD"], cwd=worktree)
+        unsaved = "# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\n미저장 관찰입니다.\n"
+        native_requests = []
+
+        async def native_turn(invocation, *, user_request, output_schema, **_):
+            native_requests.append((invocation, json.loads(user_request), output_schema))
+            return CodexNativeAdviceResult(guide({
+                "intent": judgment(None),
+                "experience": judgment("미저장 관찰입니다."),
+                "reflection": judgment(None),
+            }, question="무엇을 쓰고 싶나요?", focus="intent"), ())
+
+        with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn):
+            attached = session.open_outline_help(unsaved)
+            self.assertEqual(attached.view().original, unsaved)
+            await attached.guide(attached.view().revision)
+            self.assertEqual(len(native_requests), 1)
+            invocation, request, schema = native_requests[0]
+            self.assertEqual(invocation.source_proofs, ())
+            self.assertIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
+            self.assertEqual(set(schema["properties"]["assessment"]["required"]),
+                             {"intent", "experience", "reflection"})
+            self.assertEqual(attached.view().guidance.focus.section, "intent")
+            attached.open_preview(attached.view().revision)
+            attached.edit(attached.view().revision, unsaved + "\n## 성찰\n\n새로운 발견입니다.\n")
+            edited = attached.view().text
+            with self.assertRaises(OutlineStale):
+                attached.apply_to_editor(attached.view().revision, unsaved + "Concurrently changed.")
+            self.assertEqual(attached.view().text, edited)
+            self.assertEqual(attached.apply_to_editor(attached.view().revision, unsaved), edited)
+            self.assertEqual(session.load_document(outline_path), saved)
+            self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
+            persisted = await session.submit(commands.SaveDocument(outline_path, saved.sha256, edited))
+            self.assertIs(persisted.result.status, commands.CommandStatus.COMPLETED)
+            self.assertEqual(session.load_document(outline_path).text, edited)
+            self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
+            opened = await session.submit(commands.OpenDocument(commands.AuthoringTarget.PART_OUTLINES))
+            self.assertIs(opened.result.status, commands.CommandStatus.COMPLETED)
+
+        empty = OutlineHelp("", provider)
+        self.assertFalse(empty.view().can_preview)
+        await empty.guide(empty.view().revision)
+        self.assertFalse(calls)
+        responses.append(guide(
+            question="관찰한 장면을 한 가지 골라 주세요.",
+            suggested_preset={"preset": "essay", "reason": "관찰을 중심으로 합니다."},
+        ))
+        answer_text = "새벽 공기가 달랐다.\n둘째 줄도 그대로."
+        await empty.guide(empty.view().revision, answer_text)
+        self.assertEqual(empty.view().text, "")
+        self.assertTrue(empty.view().can_preview)
+        empty.open_preview(empty.view().revision, OutlinePreset.ESSAY)
+        self.assertIs(empty.view().preset, OutlinePreset.ESSAY)
+        self.assertNotIn(answer_text, empty.view().text)
+        second_answer = "낯선 감각을 기록합니다."
+        responses.append(guide(
+            {"intent": judgment(None), "experience": judgment(None), "reflection": judgment(second_answer)},
+            question="어떤 느낌이 남았나요?", focus="experience",
+        ))
+        await empty.guide(empty.view().revision, second_answer, focus="experience")
+        self.assertEqual(calls[-1].payload["focus_requested"], "experience")
+        self.assertEqual(calls[-1].payload["required"]["reflection"]["status"], "missing")
+        self.assertNotIn(second_answer, calls[-1].payload["draft"])
+        self.assertFalse(any(row.satisfied for row in empty.view().assessment))
+        self.assertEqual(empty.view().default_answer_id, "a2")
+
+        placement_started, placement_release = asyncio.Event(), asyncio.Event()
+
+        async def gated_placement(request):
+            self.assertEqual(request.payload["answers"], {"a1": answer_text, "a2": second_answer})
+            placement_started.set()
+            await placement_release.wait()
+            return {"placements": {
+                "a1": {"section": "experience", "detail": "현장 관찰"},
+                "a2": {"section": "reflection", "detail": None},
+            }}
+
+        responses.append(gated_placement)
+        pending = asyncio.create_task(empty.add_answers(empty.view().revision, ("a1", "a2")))
+        try:
+            await asyncio.wait_for(placement_started.wait(), timeout=5)
+            self.assertTrue(empty.view().writing)
+            self.assertIn("Plot is updating", empty.view().notice)
+            self.assertNotIn(answer_text, empty.view().text)
+            with self.assertRaises(OutlineBusy):
+                empty.edit(empty.view().revision, "A competing edit.")
+            with self.assertRaises(OutlineBusy):
+                await empty.add_answers(empty.view().revision, ("a2",))
+        finally:
+            placement_release.set()
+            await asyncio.wait_for(pending, timeout=5)
+        self.assertFalse(empty.view().writing)
+        self.assertEqual(empty.view().text.count(answer_text), 1)
+        self.assertEqual(empty.view().text.count(second_answer), 1)
+        self.assertIn("## 경험 또는 관찰", empty.view().text)
+        self.assertIn("### 현장 관찰", empty.view().text)
+        self.assertEqual(tuple((answer.id, answer.applied) for answer in empty.view().answers),
+                         (("a1", True), ("a2", True)))
+        self.assertIsNone(empty.view().default_answer_id)
+
+        async def timeout(_request):
+            raise TimeoutError("fixture")
+
+        responses.append(timeout)
+        before_timeout = empty.view().text
+        with self.assertRaises(OutlineUnavailable):
+            await empty.add_answers(empty.view().revision, ("a1",))
+        self.assertFalse(empty.view().writing)
+        self.assertEqual(empty.view().text, before_timeout)
+        empty.edit(empty.view().revision, before_timeout + "\n직접 고친 문장입니다.\n")
+        self.assertIn("직접 고친 문장입니다.", empty.view().text)
+        self.assertEqual([str(call.phase) for call in calls], ["guide", "guide", "placement", "placement"])
+
+        checked_presets = (
+            ("소설", OutlinePreset.NOVEL, (
+                ("ending", "결말", "열쇠를 다시 돌려줍니다."),
+                ("characters", "주요 인물", "관리인이 열쇠를 맡습니다."),
+                ("intent", "주제 및 기획 의도", "신뢰를 탐구합니다."),
+                ("plot", "줄거리 전개", "열쇠의 주인을 찾습니다."),
+            )),
+            ("에세이", OutlinePreset.ESSAY, (
+                ("reflection", "성찰", "경청이 필요함을 느낍니다."),
+                ("intent", "주제 및 기획 의도", "경청을 돌아봅니다."),
+                ("experience", "경험 또는 관찰", "저녁에 친구의 말을 들었습니다."),
+            )),
+            ("논평", OutlinePreset.COMMENTARY, (
+                ("evidence", "근거", "열람 통계는 야간 수요를 보여 줍니다."),
+                ("issue", "쟁점", "열람 시간은 충분합니까?"),
+                ("claim", "주장", "야간 열람을 확대해야 합니다."),
+                ("intent", "주제 및 기획 의도", "열람 정책을 논의합니다."),
+            )),
+        )
+        for title, preset, sections in checked_presets:
+            text = f"# 전체 개요\n\n- 기본 조합: {title}\n"
+            for _, name, body in sections:
+                text += f"\n## {name}\n\n{body}\n"
+            assessed = OutlineHelp(text, provider)
+            responses.append(guide({key: judgment(body) for key, _, body in sections}))
+            await assessed.guide(assessed.view().revision)
+            self.assertIs(assessed.view().preset, preset)
+            self.assertTrue(assessed.view().complete)
+            assessed.open_preview(assessed.view().revision)
+            assessed.defer(assessed.view().revision, sections[0][0])
+            self.assertFalse(assessed.view().complete)
+            self.assertEqual(assessed.view().structure.structural_status(sections[0][0]), "deferred")
+            assessed.discard(assessed.view().revision)
+
+        invalid = OutlineHelp(
+            "# 전체 개요\n\n- 기본 조합: 소설\n- 보류 항목: 줄거리 전개\n"
+            "\n## 주제 및 기획 의도\n\n다시 시도하는 까닭을 다룹니다.\n"
+            "\n### 결말\n\n편지를 보냅니다.\n"
+            "\n## 주요 인물\n\n작성 예정\n", provider,
+        )
+        responses.append(guide({
+            "intent": judgment("다시 시도하는 까닭을 다룹니다."),
+            "characters": judgment(None), "plot": judgment(None), "ending": judgment(None),
+        }, question="마지막 장면을 이야기해 주세요.", focus="ending"))
+        await invalid.guide(invalid.view().revision, focus="ending")
+        reported = {key: value["status"] for key, value in calls[-1].payload["required"].items()}
+        self.assertEqual(reported, {
+            "intent": "present", "characters": "empty", "plot": "deferred", "ending": "missing",
+        })
+        self.assertFalse(invalid.view().complete)
+        self.assertEqual(invalid.view().guidance.focus.section, "ending")
+        self.assertEqual(invalid.view().guidance.question, "마지막 장면을 이야기해 주세요.")
+
+        delayed_started, delayed_release = asyncio.Event(), asyncio.Event()
+
+        async def delayed_guide(_request):
+            delayed_started.set()
+            await delayed_release.wait()
+            return guide(
+                {key: judgment(None) for key in ("intent", "experience", "reflection")},
+                question="이전 초안에 대한 질문입니다.", focus="intent",
+            )
+
+        responses.append(delayed_guide)
+        previous = empty.view().revision
+        delayed = asyncio.create_task(empty.guide(previous))
+        try:
+            await asyncio.wait_for(delayed_started.wait(), timeout=5)
+            self.assertFalse(empty.view().writing)
+            with self.assertRaises(OutlineBusy):
+                await empty.guide(previous)
+            revised_text = empty.view().text + "\n최신 문장을 보존해야 합니다.\n"
+            empty.edit(previous, revised_text)
+        finally:
+            delayed_release.set()
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(delayed, timeout=5)
+        self.assertEqual(empty.view().text, revised_text)
+
+        async def propose_text_edit(request):
+            source = request.payload["source"]
+            self.assertFalse(any("- 기본 조합:" in item["text"] for item in source.values()))
+            selected = next(key for key, unit in source.items() if "직접 고친 문장입니다." in unit["text"])
+            return {
+                "message": "표현을 구체화했습니다.",
+                "edit": {"source_id": selected, "replacement": "작가가 저녁에 관찰한 내용입니다."},
+            }
+
+        responses.append(propose_text_edit)
+        await empty.propose_edit(empty.view().revision, "직접 고친 문장을 더 구체화해 주세요.")
+        proposal = empty.view().proposed_edit
+        self.assertIn("직접 고친 문장입니다.", proposal.original)
+        self.assertEqual(empty.view().text, revised_text)
+        empty.edit(empty.view().revision, revised_text + "\n나중에 추가한 문장입니다.\n")
+        with self.assertRaises(OutlineStale):
+            empty.apply_edit(empty.view().revision, proposal.id)
+        responses.append(propose_text_edit)
+        await empty.propose_edit(empty.view().revision, "직접 고친 문장을 더 구체화해 주세요.")
+        empty.apply_edit(empty.view().revision, empty.view().proposed_edit.id)
+        self.assertIn("작가가 저녁에 관찰한 내용입니다.", empty.view().text)
+        self.assertIn("나중에 추가한 문장입니다.", empty.view().text)
+
+        legacy = "비가 오면 관찰을 멈춘다. 관찰은 새벽부터 한다.\n\n> 뒤에 확인할 메모\n"
+        conversion = OutlineHelp(legacy, provider)
+        def transform_unit(action, section=None, replacement=None):
+            return {
+                "action": action, "section": section, "detail": None,
+                "replacement": replacement, "merge_into": None,
+            }
+
+        async def incomplete_conversion(request):
+            self.assertEqual({key: row["merge_rank"] for key, row in request.payload["source"].items()},
+                             {"s1": 1, "s2": 2, "s3": None})
+            rows = request.output_schema["properties"]["units"]["properties"]
+            self.assertEqual(len(rows["s1"]["anyOf"]), 2)
+            self.assertEqual(rows["s2"]["anyOf"][-1]["properties"]["merge_into"],
+                             {"type": "integer", "minimum": 1, "maximum": 1})
+            return {"units": {"s1": transform_unit("place", "experience")}}
+
+        target = OutlinePreset.ESSAY
+        responses.append(incomplete_conversion)
+        with self.assertRaises(OutlineUnavailable):
+            await conversion.transform(conversion.view().revision, target)
+        self.assertEqual(conversion.view().text, legacy)
+        self.assertFalse(conversion.view().writing)
+
+        preserved = OutlineHelp(legacy, provider)
+        responses.extend(({"units": {
+            "s1": transform_unit("keep"),
+            "s2": {**transform_unit("merge"), "merge_into": 1},
+            "s3": transform_unit("keep"),
+        }}, guide({key: judgment(None) for key in ("intent", "experience", "reflection")})))
+        fallback = await preserved.transform(preserved.view().revision, target)
+        self.assertIs(fallback.preset, target)
+        self.assertFalse(fallback.structure.problems)
+        self.assertIn("비가 오면 관찰을 멈춘다.", fallback.text)
+        self.assertIn("관찰은 새벽부터 한다.", fallback.text)
+
+        responses.append({"units": {
+            "s1": transform_unit("place", "experience", "비가 오면 관찰을 중단한다."),
+            "s2": transform_unit("place", "intent"),
+            "s3": transform_unit("keep"),
+        }})
+        essay_assessment = {
+            "intent": judgment("관찰은 새벽부터 한다."),
+            "experience": judgment("비가 오면 관찰을 중단한다."),
+            "reflection": judgment(None),
+        }
+        responses.append(guide(essay_assessment, focus="reflection", question="어떤 생각이 들었나요?"))
+        await conversion.transform(conversion.view().revision, target)
+        self.assertEqual(conversion.view().original, legacy)
+        self.assertIn("## 경험 또는 관찰", conversion.view().text)
+        self.assertIn("비가 오면 관찰을 중단한다.", conversion.view().text)
+        self.assertIn("관찰은 새벽부터 한다.", conversion.view().text)
+        self.assertIn("> 뒤에 확인할 메모", conversion.view().text)
+        self.assertIs(conversion.view().preset, OutlinePreset.ESSAY)
+        self.assertFalse(conversion.view().complete)
+
+        reflection_bullet = "- 보류 항목: 실험 기록의 관찰자 시점"
+        conversion.edit(conversion.view().revision, conversion.view().text + f"\n## 성찰\n\n{reflection_bullet}\n")
+        self.assertEqual(conversion.view().structure.deferred, frozenset())
+        direction = "야간 관찰을 허용하도록 주장하려고 합니다."
+        switch = {
+            "preset": "commentary", "reason": "글을 논증으로 발전시킵니다.", "evidence": direction,
+            "purpose_changed": True, "current_unsuitable": True, "alternative_better": True,
+        }
+        responses.append(guide(essay_assessment, switch={**switch, "purpose_changed": False}))
+        await conversion.guide(conversion.view().revision, direction)
+        self.assertIsNone(conversion.view().switch_suggestion)
+        responses.append(guide(essay_assessment, switch=switch))
+        await conversion.guide(conversion.view().revision, direction)
+        proposal = conversion.view().switch_suggestion
+        self.assertIs(proposal.preset, OutlinePreset.COMMENTARY)
+        self.assertIs(conversion.view().preset, OutlinePreset.ESSAY)
+        conversion.decline_transform(conversion.view().revision, proposal.id)
+        responses.append(guide(essay_assessment, switch=switch))
+        await conversion.guide(conversion.view().revision, direction)
+        self.assertIsNone(conversion.view().switch_suggestion)
+        self.assertIs(conversion.view().preset, OutlinePreset.ESSAY)
+
+        new_direction = "야간 관찰 기관의 개방 정책을 논증합니다."
+        responses.append(guide(essay_assessment, switch={**switch, "evidence": new_direction}))
+        await conversion.guide(conversion.view().revision, new_direction)
+        proposal = conversion.view().switch_suggestion
+        prior = conversion.view().text
+
+        async def retain_or_reuse(request):
+            self.assertTrue(any(
+                unit["current_section"] == "reflection" and unit["kind"] == "block"
+                and reflection_bullet in unit["text"] for unit in request.payload["source"].values()
+            ))
+            units = {}
+            for key, unit in request.payload["source"].items():
+                section = unit["current_section"]
+                target_section = {"intent": "intent", "experience": "evidence"}.get(section)
+                units[key] = (
+                    transform_unit("place", target_section) if target_section is not None else transform_unit("keep")
+                )
+            return {"units": units}
+
+        responses.extend((retain_or_reuse, guide({
+            "intent": judgment("관찰은 새벽부터 한다."), "issue": judgment(None),
+            "claim": judgment(None), "evidence": judgment("비가 오면 관찰을 중단한다."),
+        }, focus="issue", question="어떤 정책을 다룰까요?")))
+        await conversion.transform(conversion.view().revision, proposal.preset, proposal.id)
+        self.assertEqual(conversion.view().conversion_original, prior)
+        self.assertIs(conversion.view().preset, OutlinePreset.COMMENTARY)
+        self.assertFalse(conversion.view().complete)
+        self.assertEqual(set(calls[-1].payload["required"]), {"intent", "issue", "claim", "evidence"})
+        self.assertIn("관찰은 새벽부터 한다.", conversion.view().text)
+        self.assertIn("> 뒤에 확인할 메모", conversion.view().text)
+        self.assertIn(reflection_bullet, conversion.view().text)
+        conversion.discard(conversion.view().revision)
+        self.assertTrue(conversion.closed)
+        self.assertFalse(responses)
 
     def test_confirmed_restart_requires_fresh_reconfirmation_without_authority(self,
     ) -> None:
