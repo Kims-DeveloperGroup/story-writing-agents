@@ -9,6 +9,8 @@ or subsystem. Register durable documents in this index. The
 
 - [Design and specification template](template.md)
 - [Requirements Analyst and Project Planning requirements](../requirements/requirements-analyst.md)
+- [Overall outline assistance requirements](../requirements/overall-outline-assistance.md)
+- [Overall outline assistance core design](overall-outline-assistance.md)
 - [Story v3 interaction design](../design/interactive-cli-v3.md)
 - [Active Story CLI reference](../reference/cli.md)
 - [Figma design workflow](../design/figma-workflow.md)

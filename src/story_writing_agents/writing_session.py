@@ -9,7 +9,7 @@ from os.path import abspath
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .agents import ROSTER
+from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
 from .errors import WorkspaceFormatError
 from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
@@ -55,6 +55,8 @@ from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
+from .writing_outline import OutlineBusy, OutlineError, OutlineHelp, OutlineRequest
+from .writing_outline.codex import run_plot_outline
 
 if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
@@ -90,6 +92,7 @@ class WritingSession:
         self._advisory_history = self._open_advisory_history()
         self._workspace = SessionEditorWorkspace(self._binding)
         self._commands = self._open_commands()
+        self._outline_help: OutlineHelp | None = None
         self._commit_host: WritingCommitHost | None = None
         self._editor: WritingEditor | None = None
         self._editor_runner: Runner | None = None
@@ -163,6 +166,9 @@ class WritingSession:
             return
         self._closed = True
         self._commands.close()
+        if self._outline_help is not None:
+            self._outline_help.close()
+            self._outline_help = None
         if self._commit_host is not None:
             self._commit_host.close()
         if self._editor_runner is not None:
@@ -170,6 +176,31 @@ class WritingSession:
         self._pending_create = None
         self._new_manuscripts.clear()
         self._editor = None
+
+    def open_outline_help(
+        self, buffer: str, *, path: str = AuthoringTarget.GLOBAL_OUTLINE.value,
+    ) -> OutlineHelp:
+        """Start Plot assistance for the current, potentially unsaved outline buffer."""
+        self._ensure_binding()
+        if path != AuthoringTarget.GLOBAL_OUTLINE.value:
+            raise OutlineError("Outline help is available for the overall outline.")
+        if self._outline_help is not None and not self._outline_help.closed:
+            raise OutlineBusy("An outline help session is already open.")
+        self._outline_help = OutlineHelp(buffer, self._request_outline)
+        return self._outline_help
+
+    async def _request_outline(self, request: OutlineRequest) -> dict[str, object]:
+        self._ensure_binding()
+        profile = self._profiles[PLOT_ARCHITECT]
+        return await run_plot_outline(
+            request,
+            provider=profile.provider,
+            executable=_codex_path(self._explicit_codex_executable, self._profiles, self.root),
+            model=profile.model,
+            effort=profile.effort,
+            language=self._languages.get(PLOT_ARCHITECT),
+            timeout_seconds=self._timeout_seconds,
+        )
 
     async def submit(
         self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,

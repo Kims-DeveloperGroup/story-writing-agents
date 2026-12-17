@@ -8,6 +8,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from ..document_modes import AuthoringTarget, CRITERIA, DEPENDENCIES
+from ..writing_outline import declared_outline_preset
 from ._contracts import (
     AskSpecialist,
     CommitDocuments,
@@ -85,6 +86,10 @@ def _document_warnings(parser: MarkdownIt, revision: DocumentRevision) -> Iterab
         yield WritingWarning(WarningCode.MISSING_DOCUMENT, revision.path, None)
         return
 
+    if revision.path == AuthoringTarget.GLOBAL_OUTLINE and declared_outline_preset(revision.text) is not None:
+        # Preset completion belongs to Outline Help. It is guidance, not a
+        # preflight condition for saving, committing or continuing to write.
+        return
     sections = _sections(parser.parse(revision.text))
     for name in (*CRITERIA[revision.path], "evidence"):
         title = name.replace("_", " ").title()
