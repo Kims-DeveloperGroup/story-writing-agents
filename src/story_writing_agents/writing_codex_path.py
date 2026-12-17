@@ -11,9 +11,6 @@ from pathlib import Path
 from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX
 
 
-WRITING_CODEX_VERSION = "0.172.0"
-
-
 @dataclass(frozen=True)
 class LocalPathIdentity:
     path: Path

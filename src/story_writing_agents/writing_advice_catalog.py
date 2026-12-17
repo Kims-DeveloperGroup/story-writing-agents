@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 from .provider_catalog import ProviderCatalogDiscovery, ProviderCatalogService, ProviderCatalogState
-from .writing_codex_path import WRITING_CODEX_VERSION, find_story_codex
+from .writing_codex_path import find_story_codex
 
 
 class WritingAdviceCatalog:
@@ -52,7 +52,7 @@ class WritingAdviceCatalog:
             with TemporaryDirectory(prefix="story-advice-catalog-") as directory:
                 result = ProviderCatalogService(
                     Path(directory), codex_executable=str(executable.path),
-                    required_codex_version=WRITING_CODEX_VERSION, cancel=self._cancel,
+                    cancel=self._cancel,
                 ).discover("codex")
             if not executable.current():
                 return ProviderCatalogDiscovery("codex", ProviderCatalogState.UNAVAILABLE)

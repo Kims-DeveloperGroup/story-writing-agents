@@ -15,14 +15,13 @@ from threading import current_thread
 
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
-from ..writing_codex_path import WRITING_CODEX_VERSION
 from ._codex_executor import CodexReadExecutor
 from ._codex_witness import CodexTurnWitness, object_id
 from ._invocation import READ_IDS, NativeReadInvocation, NativeReadReceipt
 from ._snapshot import NativeReadSourceProof
 from ._wire import decode_evidence_line
 
-_SUPPORTED_APP_SERVER = re.compile(rf"story_advisory/{re.escape(WRITING_CODEX_VERSION)}(?: |$)")
+_APP_SERVER_IDENTITY = re.compile(r"story_advisory/\S+(?: |$)")
 _MAX_RPC_BYTES = 1024 * 1024
 _MAX_STREAM_BYTES = 8 * 1024 * 1024
 _MAX_EVENTS = 4096
@@ -312,7 +311,7 @@ class _AppServer:
         user_agent = initialized.get("userAgent")
         if (
             type(user_agent) is not str
-            or _SUPPORTED_APP_SERVER.match(user_agent) is None
+            or _APP_SERVER_IDENTITY.match(user_agent) is None
             or initialized.get("platformOs") != "macos"
         ):
             raise RuntimeError("Unsupported Codex native advisory protocol")

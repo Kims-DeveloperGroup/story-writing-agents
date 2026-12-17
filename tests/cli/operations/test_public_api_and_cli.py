@@ -3281,6 +3281,7 @@ class CliTests(unittest.TestCase):
         with (
             mock.patch.object(advice_catalog, "find_story_codex", return_value=executable) as find,
             mock.patch.object(advice_catalog.ProviderCatalogService, "discover", side_effect=load) as discover,
+            mock.patch.object(advice_catalog, "ProviderCatalogService", wraps=advice_catalog.ProviderCatalogService) as service,
         ):
             with contextlib.closing(desktop._DesktopLobby(root, None)) as lobby:
                 try:
@@ -3312,6 +3313,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(request(lobby), defaults)
                 request(lobby, "workspace-open", path=str(worktree))
                 self.assertEqual(request(lobby), defaults)
+                self.assertNotIn("required_codex_version", service.call_args.kwargs)
                 discover.assert_called_once_with("codex")
                 find.assert_called_once_with(root)
             discover.side_effect = OSError("private discovery details")
