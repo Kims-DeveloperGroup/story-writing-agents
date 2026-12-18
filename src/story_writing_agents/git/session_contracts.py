@@ -19,6 +19,7 @@ GIT_SESSION_WORKTREE_SIBLING_SUFFIX = ".story-worktrees"
 GIT_SESSION_PROVISIONING_DIRECTORY = "story-writing-agents/runtime/session-provisioning"
 GIT_SESSION_PROVISIONING_LOCK_NAME = ".lock"
 GIT_SESSION_PROVISIONING_SCHEMA_VERSION = 1
+GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION = 2
 GIT_SESSION_PROVISIONING_MAX_BYTES = 64 * 1024
 GIT_SESSION_SEED_MESSAGE_PREFIX = "Initialize story session runtime: "
 
@@ -140,7 +141,11 @@ class GitSessionIdentity:
 
 @dataclass(frozen=True, slots=True)
 class GitSessionProvisioningJournal:
-    """Immutable provisioning identity persisted before the first Git mutation."""
+    """Immutable provisioning identity persisted before the first Git mutation.
+
+    The baseline field records the captured session start; schema one uses the
+    initializer root, while schema two permits a validated v3 descendant.
+    """
 
     baseline_commit_id: str
     effective_identity: GitEffectiveIdentity = field(repr=False)
@@ -160,7 +165,10 @@ class GitSessionProvisioningJournal:
             or self.seed_timestamp_seconds < 0
             or self.seed_timestamp_seconds > 2**63 - 1
             or type(self.schema_version) is not int
-            or self.schema_version != GIT_SESSION_PROVISIONING_SCHEMA_VERSION
+            or self.schema_version not in {
+                GIT_SESSION_PROVISIONING_SCHEMA_VERSION,
+                GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION,
+            }
             or self.state != "provisioning"
         ):
             raise _error(GitSessionFailureCode.JOURNAL_INVALID)
@@ -169,7 +177,11 @@ class GitSessionProvisioningJournal:
 
 @dataclass(frozen=True, slots=True)
 class GitSessionResourceInspection:
-    """Bounded content-free facts for one requested session triple."""
+    """Bounded content-free facts for one requested session triple.
+
+    The baseline is the immutable initializer root. The initial branch tip is
+    the session's recorded start, independent of later main advancements.
+    """
 
     identity: GitSessionIdentity
     state: GitSessionResourceState
@@ -243,10 +255,7 @@ class GitSessionResourceInspection:
                 GitSessionRecoveryAction.REOPEN,
             }:
                 raise _error(GitSessionFailureCode.INVALID_REQUEST)
-            if (
-                self.initial_branch_tip != self.baseline_commit_id
-                or self.initial_internal_tip != self.seed_commit_id
-            ):
+            if self.initial_internal_tip != self.seed_commit_id:
                 raise _error(GitSessionFailureCode.INVALID_REQUEST)
         elif self.state is GitSessionResourceState.PROVISIONING:
             if (

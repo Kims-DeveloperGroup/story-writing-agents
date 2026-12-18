@@ -237,6 +237,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             provider.assert_not_called()
 
         self._exercise_selected_manual_commit()
+        self._exercise_v3_selected_review()
 
         unrelated = self.test_root / "unrelated"
         self.run_git(
@@ -352,6 +353,241 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertEqual((worktree / raw).read_bytes(), b"External unselected bytes\r\n")
             self.assertEqual(tuple(path.path for path in commit.candidates()), (link,))
             self.assertEqual(self.run_git(root, *refs).stdout, main_before)
+            provider.assert_not_called()
+
+    def _exercise_v3_selected_review(self) -> None:
+        from asyncio import Runner
+        from hashlib import sha256
+        import json
+
+        from story_writing_agents import PLOT_ARCHITECT, WritingSession, initialize_writing_workspace
+        from story_writing_agents import writing_commands as writing
+        from story_writing_agents.git.selected_story_commits import SelectedCommitError
+        from story_writing_agents.writing_artifacts._storage import SecureWorkspaceStorage
+        from story_writing_agents.writing_artifacts.outline_review import (
+            MAX_OUTLINE_REVIEW_BYTES,
+            OutlineReviewError,
+            SavedOutlineReviewSnapshot,
+        )
+        from story_writing_agents.writing_artifacts.repository import ManualDocumentConflict
+
+        outline_path = writing.AuthoringTarget.GLOBAL_OUTLINE.value
+        review_path = "core_documents/global_outline.review.json"
+        v2 = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+            "## 주제 및 기획 의도\n\n산책에서 발견한 변화.\n\n"
+            "## 경험 또는 관찰\n\n빵 냄새를 맡았다.\n\n"
+            "## 성찰\n\n평범한 하루도 달라질 수 있다.\n"
+        )
+        v3 = v2 + "\n다음 산책에서 관찰을 이어 간다.\n"
+        status = writing.CommandStatus
+        with (
+            mock.patch.dict(os.environ, self.session_environment(), clear=True),
+            mock.patch("story_writing_agents.provider_process.run_process") as provider,
+            Runner() as runner,
+        ):
+            root = initialize_writing_workspace(self.test_root / "v3-selected-review").root
+            self.configure_identity(root)
+
+            def review_payload(text, decision):
+                return json.dumps({
+                    "schema_version": 1,
+                    "outline_sha256": sha256(text.encode()).hexdigest(),
+                    "review": {"accepted": [decision], "pending": ["Idea"], "rejected": ["Previous idea"]},
+                }, ensure_ascii=False).encode("utf-8")
+
+            def save_review(session, payload, outline_digest, previous_digest):
+                return session.save_outline_review(
+                    payload, expected_outline_sha256=outline_digest,
+                    expected_review_sha256=previous_digest,
+                )
+
+            def save_outline(session, text):
+                before = session.load_document(outline_path)
+                result = runner.run(session.submit(writing.SaveDocument(outline_path, before.sha256, text))).result
+                self.assertIs(result.status, status.COMPLETED, result)
+                self.assertEqual(session.load_document(outline_path).sha256, sha256(text.encode()).hexdigest())
+
+            def commit(session, paths, message):
+                preview = session.prepare_commit(paths, message)
+                self.assertEqual(tuple(path.path for path in preview.paths), paths)
+                worktree = inspect_session_resources(root, session.session_id).identity.worktree_root
+                before = self.run_git(worktree, "rev-parse", "HEAD").stdout
+                self.assertEqual(preview.base_head.encode(), before.strip())
+                for candidate in preview.paths:
+                    self.assertEqual(candidate.after_sha256, sha256((worktree / candidate.path).read_bytes()).hexdigest())
+                self.assertNotIn(review_path, preview.projected_documents)
+                self.assertEqual(
+                    preview.projected_review_sha256,
+                    sha256((worktree / review_path).read_bytes()).hexdigest() if review_path in paths else None,
+                )
+                result = session.confirm_commit(preview.preview_id)
+                if result.status is status.AWAITING_DECISION:
+                    assert result.pending_id is not None
+                    result = session.decide_commit(writing.CommandDecision(result.pending_id, writing.DecisionChoice.IGNORE))
+                self.assertIs(result.status, status.COMPLETED, result)
+                self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD^").stdout, before)
+                self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD^{tree}").stdout.strip().decode(), preview.predicted_tree)
+                self.assertEqual(
+                    self.run_git(worktree, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "HEAD").stdout.decode().splitlines(),
+                    list(paths),
+                )
+                self.assertEqual(self.run_git(worktree, "diff", "--cached", "--binary").stdout, b"")
+                self.assertEqual(session.confirm_commit(preview.preview_id).status, status.STALE)
+                return self.run_git(worktree, "rev-parse", "HEAD").stdout.decode().strip()
+
+            with WritingSession.create(root, "author") as author:
+                ready = inspect_session_resources(root, "author")
+                worktree = ready.identity.worktree_root
+                before = self.run_git(worktree, "rev-parse", "HEAD").stdout
+                old_index = self.run_git(worktree, "ls-files", "--stage", "-z").stdout
+                self.assertEqual(author.read_saved_outline_review(), SavedOutlineReviewSnapshot(None, sha256(b"").hexdigest()))
+                save_outline(author, v2)
+                self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout, before)
+                self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (outline_path,))
+                v2_digest = sha256(v2.encode()).hexdigest()
+                payload = review_payload(v2, "첫 결정")
+                review_file = worktree / review_path
+                review_file.write_bytes(payload)
+                self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (outline_path,))
+                with self.assertRaises(ManualDocumentConflict):
+                    author.prepare_commit((review_path,), "Unreceipted review")
+                with self.assertRaises(ManualDocumentConflict):
+                    save_review(author, payload, v2_digest, None)
+                self.assertEqual(review_file.read_bytes(), payload)
+                review_file.unlink()
+
+                saved = save_review(author, payload, v2_digest, None)
+                self.assertEqual(saved, author.read_saved_outline_review())
+                self.assertEqual((saved.content, saved.sha256, saved.outline_sha256, saved.saved_outline_sha256),
+                                 (payload, sha256(payload).hexdigest(), v2_digest, v2_digest))
+                with compose_session_artifact_binding(root, "author").open_ready_resources() as access:
+                    self.assertEqual(access.repository.read_saved_outline_review(), saved)
+                    with self.assertRaises(ValueError):
+                        access.repository.capture_saved_document_changes({}, selected_paths=(review_path,))
+                private_draft = worktree / "agent_states/orchestrator_state/sessions/author/draft.json"
+                private_draft.parent.mkdir(parents=True, exist_ok=True)
+                private_draft.write_bytes(b"Private temporary draft V4")
+                conversation = author.create_advisory_conversation(PLOT_ARCHITECT, "Session-local conversation")
+                self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (outline_path, review_path))
+                with self.assertRaises(SelectedCommitError):
+                    author.prepare_commit((private_draft.relative_to(worktree).as_posix(),), "Private draft")
+                self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout, before)
+                self.assertEqual(self.run_git(worktree, "ls-files", "--stage", "-z").stdout, old_index)
+                combined = commit(author, (outline_path, review_path), "Saved outline and review")
+                self.assertEqual(self.run_git(worktree, "show", f"{combined}:{outline_path}").stdout, v2.encode())
+                self.assertEqual(self.run_git(worktree, "show", f"{combined}:{review_path}").stdout, payload)
+                self.assertEqual(private_draft.read_bytes(), b"Private temporary draft V4")
+
+                # The metadata-only change has independent custody and stale-preview protection.
+                intermediate = review_payload(v2, "추가 결정")
+                changed = save_review(author, intermediate, v2_digest, saved.sha256)
+                stale = author.prepare_commit((review_path,), "Review before subsequent save")
+                self.assertEqual((stale.paths[0].before_sha256, stale.paths[0].after_sha256),
+                                 (saved.sha256, changed.sha256))
+                self.assertEqual(stale.paths[0].rename_group, (review_path,))
+                self.assertTrue(stale.paths[0].receipt_id)
+                index_before_stale = self.run_git(worktree, "ls-files", "--stage", "-z").stdout
+                final_payload = review_payload(v2, "최종 V2 결정")
+                final_review = save_review(author, final_payload, v2_digest, changed.sha256)
+                self.assertIs(author.confirm_commit(stale.preview_id).status, status.STALE)
+                self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout.decode().strip(), combined)
+                self.assertEqual(self.run_git(worktree, "ls-files", "--stage", "-z").stdout, index_before_stale)
+                self.assertEqual(review_file.read_bytes(), final_payload)
+                self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (review_path,))
+                committed = commit(author, (review_path,), "Review only")
+                self.assertEqual(self.run_git(worktree, "show", f"{committed}:{outline_path}").stdout, v2.encode())
+                self.assertEqual(self.run_git(worktree, "show", f"{committed}:{review_path}").stdout, final_payload)
+
+                for invalid in (b"{", b"x" * (MAX_OUTLINE_REVIEW_BYTES + 1)):
+                    with self.assertRaises(OutlineReviewError):
+                        save_review(author, invalid, v2_digest, final_review.sha256)
+                with self.assertRaises(ManualDocumentConflict):
+                    save_review(author, payload, v2_digest, changed.sha256)
+                self.assertEqual(author.read_saved_outline_review(), final_review)
+                self.assertEqual(author.commit_candidates(), ())
+
+                # A concurrent outline mutation at the real exchange boundary must
+                # invalidate the pending review without overwriting either file.
+                replace_document = SecureWorkspaceStorage.replace_manual_document
+                concurrent_outline = v2 + "\nConcurrent saved outline.\n"
+
+                def change_outline_before_exchange(storage, path, *args, **kwargs):
+                    if path == review_path:
+                        (worktree / outline_path).write_bytes(concurrent_outline.encode())
+                    return replace_document(storage, path, *args, **kwargs)
+
+                with mock.patch.object(SecureWorkspaceStorage, "replace_manual_document", new=change_outline_before_exchange):
+                    with self.assertRaises(ManualDocumentConflict):
+                        save_review(author, payload, v2_digest, final_review.sha256)
+                self.assertEqual(author.load_document(outline_path).text, concurrent_outline)
+                self.assertEqual(review_file.read_bytes(), final_payload)
+
+                with WritingSession.create(root, "before-merge") as earlier:
+                    self.assertEqual(earlier.load_document(outline_path).text, "")
+                    self.assertIsNone(earlier.read_saved_outline_review().content)
+                    save_outline(author, v3)
+                    v3_digest = sha256(v3.encode()).hexdigest()
+                    stale_review = author.read_saved_outline_review()
+                    self.assertEqual((stale_review.saved_outline_sha256, stale_review.outline_sha256),
+                                     (v3_digest, v2_digest))
+                    with self.assertRaises(ManualDocumentConflict):
+                        save_review(author, payload, v2_digest, final_review.sha256)
+                    v3_payload = review_payload(v3, "V3 미커밋 결정")
+                    v3_review = save_review(author, v3_payload, v3_digest, final_review.sha256)
+                    generation = compose_session_artifact_binding(root, "author").generation_provenance()
+                    self.run_git(root, "merge", "--ff-only", ready.identity.branch)
+                    self.assertEqual(author.load_document(outline_path).text, v3)
+                    self.assertEqual(author.read_saved_outline_review(), v3_review)
+                    self.assertIn(conversation, author.list_advisory_conversations())
+                    self.assertEqual(compose_session_artifact_binding(root, "author").generation_provenance(), generation)
+                    self.assertEqual(earlier.load_document(outline_path).text, "")
+                    self.assertIsNone(earlier.read_saved_outline_review().content)
+                    with WritingSession.create(root, "inherited") as inherited:
+                        self.assertEqual(inherited.load_document(outline_path).text, v2)
+                        self.assertEqual(inherited.read_saved_outline_review(), final_review)
+                        self.assertEqual(inherited.commit_candidates(), ())
+                        self.assertEqual(inherited.list_advisory_conversations(), ())
+                        self.assertEqual(inherited.list_history().entries, ())
+                        self.assertNotIn(review_path, {reference.path for reference in inherited.available_references()})
+                        inherited_root = inspect_session_resources(root, "inherited").identity.worktree_root
+                        self.assertFalse((inherited_root / private_draft.relative_to(worktree)).exists())
+                        inherited_payload = review_payload(v2, "계승 후 새 결정")
+                        save_review(inherited, inherited_payload, v2_digest, final_review.sha256)
+                        self.assertEqual(tuple(candidate.path for candidate in inherited.commit_candidates()), (review_path,))
+                        inherited_commit = commit(inherited, (review_path,), "Inherited review update")
+                        self.assertEqual(self.run_git(inherited_root, "show", f"{inherited_commit}:{review_path}").stdout, inherited_payload)
+                        self.assertEqual(self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip(), committed)
+                    self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout.decode().strip(), committed)
+
+            with WritingSession(root, "author") as reopened:
+                self.assertEqual(reopened.load_document(outline_path).text, v3)
+                self.assertEqual(reopened.read_saved_outline_review(), v3_review)
+                self.assertEqual(compose_session_artifact_binding(root, "author").generation_provenance(), generation)
+                self.assertEqual(tuple(candidate.path for candidate in reopened.commit_candidates()), (outline_path, review_path))
+                self.assertIn(conversation, reopened.list_advisory_conversations())
+
+            # A malformed review inherited from Git must leave normal outline
+            # attachment, reading, editing, and Save available.
+            for name, damaged in (
+                ("damaged", b'{"schema_version":1,"review":'),
+                ("oversized", b"x" * (MAX_OUTLINE_REVIEW_BYTES + 1)),
+            ):
+                self.commit_fixture_files(root, {review_path: damaged}, f"{name} inherited review")
+                damaged_main = self.run_git(root, "rev-parse", "HEAD").stdout
+                damaged_blob = self.run_git(root, "rev-parse", f"HEAD:{review_path}").stdout
+                with WritingSession.create(root, name) as recovered:
+                    recovered_root = inspect_session_resources(root, name).identity.worktree_root
+                    self.assertEqual(recovered.load_document(outline_path).text, v2)
+                    self.assertEqual((recovered_root / review_path).read_bytes(), damaged)
+                    with self.assertRaises(OutlineReviewError):
+                        recovered.read_saved_outline_review()
+                    self.assertEqual(recovered.commit_candidates(), ())
+                    save_outline(recovered, v3)
+                    self.assertEqual((recovered_root / review_path).read_bytes(), damaged)
+                    self.assertEqual(self.run_git(recovered_root, "rev-parse", "HEAD").stdout, damaged_main)
+                    recovered_commit = commit(recovered, (outline_path,), "Continue writing with damaged review")
+                    self.assertEqual(self.run_git(recovered_root, "rev-parse", f"{recovered_commit}:{review_path}").stdout, damaged_blob)
             provider.assert_not_called()
 
     def test_session_workspace_treats_unknown_provider_tree_as_opaque(

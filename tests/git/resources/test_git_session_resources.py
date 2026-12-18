@@ -738,6 +738,144 @@ class GitSessionResourceLifecycleTests(GitSessionResourceGitTestCase):
                     1,
                 )
 
+        self._exercise_v3_main_advancement()
+
+    def _exercise_v3_main_advancement(self) -> None:
+        from story_writing_agents import initialize_writing_workspace
+        from story_writing_agents.errors import ConfigurationError, WorkspaceFormatError
+        from story_writing_agents.workspace.policy_scaffold import known_baseline_manifest
+        from story_writing_agents.workspace.writing_workspace import require_writing_workspace
+
+        outline = "core_documents/global_outline.md"
+        characters = "core_documents/character_sheets.md"
+        manuscript = "manuscript/part-01/opening.md"
+        with mock.patch.dict(os.environ, self.session_environment(), clear=True):
+            root = initialize_writing_workspace(self.test_root / "v3-main-advance").root
+            self.configure_identity(root)
+            initializer = self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
+            manifest = known_baseline_manifest(root)
+
+            author = provision_session_resources(root, "author")
+            author_root = author.identity.worktree_root
+            self.commit_fixture_files(author_root, {outline: b"V2 outline\n"}, "Author outline")
+            v2 = self.run_git(author_root, "rev-parse", "HEAD").stdout.decode().strip()
+            earlier = provision_session_resources(root, "earlier")
+            self.assertEqual(earlier.initial_branch_tip, initializer)
+            self.assertEqual(earlier.current_branch_tip, initializer)
+            self.assertEqual((earlier.identity.worktree_root / outline).read_bytes(), b"")
+
+            # A legacy seed is still a valid generation rooted at the initializer.
+            empty_tree = self.run_git(root, "hash-object", "-t", "tree", "--stdin", input_bytes=b"").stdout.decode().strip()
+            legacy_seed = self.run_git(
+                root, "commit-tree", empty_tree,
+                input_bytes=f"{GIT_SESSION_SEED_MESSAGE_PREFIX}earlier\n".encode(),
+                environment={
+                    **self.session_environment(),
+                    "GIT_AUTHOR_DATE": "1700000000 +0000",
+                    "GIT_COMMITTER_DATE": "1700000000 +0000",
+                },
+            ).stdout.decode().strip()
+            assert earlier.seed_commit_id is not None
+            self.run_git(root, "update-ref", earlier.identity.internal_ref, legacy_seed, earlier.seed_commit_id)
+            earlier = require_ready_session_resources(root, "earlier")
+            self.assertEqual(earlier.seed_commit_id, legacy_seed)
+
+            # The main update is an ordinary external Git merge.
+            (author_root / outline).write_bytes(b"V3 uncommitted outline\n")
+            self.run_git(root, "merge", "--ff-only", author.identity.branch)
+            self.assertEqual(self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip(), v2)
+            self.assertEqual(require_writing_workspace(root).root, root)
+            inherited = provision_session_resources(root, "inherited")
+            self.assertEqual(inherited.baseline_commit_id, initializer)
+            self.assertEqual(inherited.initial_branch_tip, v2)
+            self.assertEqual(inherited.current_branch_tip, v2)
+            self.assertEqual((inherited.identity.worktree_root / outline).read_bytes(), b"V2 outline\n")
+
+            self.commit_fixture_files(inherited.identity.worktree_root, {manuscript: b"Opening\n"}, "Opening")
+            manuscript_tip = self.run_git(inherited.identity.worktree_root, "rev-parse", "HEAD").stdout.decode().strip()
+            self.commit_fixture_files(root, {characters: b"Main characters\n"}, "Characters")
+            main_tip = self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
+            self.run_git(root, "merge", "--no-ff", "--no-edit", inherited.identity.branch)
+            merged = self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
+            self.assertEqual(
+                self.run_git(root, "show", "-s", "--format=%P", merged).stdout.decode().split(),
+                [main_tip, manuscript_tip],
+            )
+            self.assertEqual(self.run_git(root, "rev-list", "--max-parents=0", merged).stdout.decode().split(), [initializer])
+            self.assertEqual(known_baseline_manifest(root), manifest)
+            resumed = require_ready_session_resources(root, "author")
+            self.assertEqual((resumed.initial_branch_tip, resumed.current_branch_tip, resumed.seed_commit_id),
+                             (initializer, v2, author.seed_commit_id))
+            self.assertEqual((author_root / outline).read_bytes(), b"V3 uncommitted outline\n")
+            earlier_resumed = require_ready_session_resources(root, "earlier")
+            self.assertEqual(earlier_resumed.identity, earlier.identity)
+            self.assertEqual((earlier_resumed.initial_branch_tip, earlier_resumed.current_branch_tip, earlier_resumed.seed_commit_id),
+                             (initializer, initializer, legacy_seed))
+            self.assertEqual((earlier.identity.worktree_root / outline).read_bytes(), b"")
+            self.assertEqual(require_ready_session_resources(root, "inherited").initial_branch_tip, v2)
+            latest = provision_session_resources(root, "latest")
+            self.assertEqual(latest.baseline_commit_id, initializer)
+            self.assertEqual((latest.initial_branch_tip, latest.current_branch_tip), (merged, merged))
+            self.assertEqual((latest.identity.worktree_root / outline).read_bytes(), b"V2 outline\n")
+            self.assertEqual((latest.identity.worktree_root / characters).read_bytes(), b"Main characters\n")
+            self.assertEqual((latest.identity.worktree_root / manuscript).read_bytes(), b"Opening\n")
+            inventory = list_session_resources(root)
+            self.assertEqual(inventory.baseline_commit_id, initializer)
+            self.assertTrue(all(row.state is GitSessionResourceState.READY for row in inventory.sessions))
+            with mock.patch.object(SessionInspectionData, "_inspection_tree_digests", side_effect=InspectionPrefetchUnsuitable()) as prefetch:
+                self.assertEqual(inspect_session_resources(root, "latest").initial_branch_tip, merged)
+            prefetch.assert_called()
+
+            def reject_main_then_restore() -> None:
+                before = self.repository_snapshot(root)
+                with self.assertRaises(WorkspaceFormatError):
+                    require_writing_workspace(root)
+                self.assertEqual(self.repository_snapshot(root), before)
+                self.run_git(root, "reset", "--hard", merged)
+                self.assertEqual(require_writing_workspace(root).root, root)
+
+            # Every rejection is followed by recovery to the same known valid tree.
+            self.commit_fixture_files(root, {"core_documents/extra.md": b"Unexpected path\n"}, "Unknown path")
+            reject_main_then_restore()
+            self.commit_fixture_files(root, {".gitignore": b"# Protected policy changed\n"}, "Protected path")
+            reject_main_then_restore()
+            (root / outline).chmod(0o755)
+            self.run_git(root, "update-index", "--chmod=+x", outline)
+            self.run_git(root, "commit", "--quiet", "--no-gpg-sign", "-m", "Unsafe document mode")
+            reject_main_then_restore()
+            review_path = root / "core_documents/global_outline.review.json"
+            review_path.symlink_to("global_outline.md")
+            self.run_git(root, "add", "--", review_path.relative_to(root).as_posix())
+            self.run_git(root, "commit", "--quiet", "--no-gpg-sign", "-m", "Unsafe review symlink")
+            reject_main_then_restore()
+            self.run_git(root, "rm", "--", outline)
+            self.run_git(root, "commit", "--quiet", "--no-gpg-sign", "-m", "Missing core document")
+            reject_main_then_restore()
+            (root / ".gitignore").write_bytes(b"# Staged protected change\n")
+            self.run_git(root, "add", "--", ".gitignore")
+            reject_main_then_restore()
+            config = root / "config/system_defaults.json"
+            config_before = config.read_bytes()
+            config.write_bytes(config_before + b"\n")
+            self.assertEqual(require_writing_workspace(root).root, root)
+            self.assertEqual(config.read_bytes(), config_before + b"\n")
+            config.write_bytes(b"not JSON")
+            before = self.repository_snapshot(root)
+            with self.assertRaises((ConfigurationError, WorkspaceFormatError)):
+                require_writing_workspace(root)
+            self.assertEqual(self.repository_snapshot(root), before)
+            config.write_bytes(config_before)
+            self.assertEqual(require_writing_workspace(root).root, root)
+
+            unrelated = self.run_git(root, "commit-tree", f"{merged}^{{tree}}", input_bytes=b"Unrelated root\n").stdout.decode().strip()
+            invalid_merge = self.run_git(
+                root, "commit-tree", f"{merged}^{{tree}}", "-p", merged, "-p", unrelated,
+                input_bytes=b"Unrelated history\n",
+            ).stdout.decode().strip()
+            self.run_git(root, "reset", "--hard", invalid_merge)
+            reject_main_then_restore()
+            self.assertEqual(require_ready_session_resources(root, "author").seed_commit_id, author.seed_commit_id)
+
 
 
 class GitSessionResourceRestartTests(GitSessionResourceGitTestCase):
@@ -799,6 +937,74 @@ class GitSessionResourceRestartTests(GitSessionResourceGitTestCase):
             self.assertIs(caught.exception.recovery_action, GitSessionRecoveryAction.OPERATOR_RECOVERY)
             self.assertEqual(self.run_git(root, "rev-parse", ref).stdout.decode().strip(), target)
             self.run_git(root, "update-ref", ref, previous, target)
+
+        self._exercise_v3_interrupted_provisioning(stop_before_branch)
+
+    def _exercise_v3_interrupted_provisioning(self, stop_before_branch) -> None:
+        from dataclasses import replace
+
+        from story_writing_agents import initialize_writing_workspace
+        from story_writing_agents.git.session_contracts import (
+            decode_session_provisioning_journal,
+            encode_session_provisioning_journal,
+        )
+
+        with mock.patch.dict(os.environ, self.session_environment(), clear=True):
+            root = initialize_writing_workspace(self.test_root / "v3-internal-prefix").root
+            self.configure_identity(root)
+            initializer = self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
+            self.commit_fixture_files(root, {"core_documents/global_outline.md": b"Committed outline\n"}, "Main outline")
+            captured = self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
+            with mock.patch.object(SessionResourceProvisioner, "_cas_ref", new=stop_before_branch):
+                interrupted = provision_session_resources(root, "resumed")
+            self.assertIs(interrupted.state, GitSessionResourceState.PROVISIONING)
+            self.assertIsNone(interrupted.current_branch_tip)
+            self.assertIsNotNone(interrupted.seed_commit_id)
+            self.assertFalse(interrupted.identity.worktree_root.exists())
+            journal_path = root / ".git" / GIT_SESSION_PROVISIONING_DIRECTORY / "resumed.json"
+            journal_bytes = journal_path.read_bytes()
+            journal = decode_session_provisioning_journal(journal_bytes)
+            self.assertEqual(journal.baseline_commit_id, captured)
+            self.assertEqual(journal.schema_version, 2)
+
+            forged = encode_session_provisioning_journal(replace(journal, baseline_commit_id=initializer))
+            journal_path.write_bytes(forged)
+            before = self.repository_snapshot(root)
+            rejected = inspect_session_resources(root, "resumed")
+            self.assertIs(rejected.state, GitSessionResourceState.RECOVERY_REQUIRED)
+            self.assertEqual(journal_path.read_bytes(), forged)
+            self.assertEqual(self.repository_snapshot(root), before)
+            self.assertFalse(interrupted.identity.worktree_root.exists())
+            journal_path.write_bytes(journal_bytes)
+
+            recovered = provision_session_resources(root, "resumed")
+            self.assertIs(recovered.state, GitSessionResourceState.READY)
+            self.assertEqual(recovered.baseline_commit_id, initializer)
+            self.assertEqual((recovered.initial_branch_tip, recovered.current_branch_tip), (captured, captured))
+            self.assertEqual(recovered.seed_commit_id, interrupted.seed_commit_id)
+            self.assertFalse(journal_path.exists())
+            self.assertEqual((recovered.identity.worktree_root / "core_documents/global_outline.md").read_bytes(), b"Committed outline\n")
+
+            # Neither a valid new main commit nor a valid old session licenses a
+            # mixed-ref inspection when main advances during observation.
+            advanced = self.run_git(
+                root, "commit-tree", f"{captured}^{{tree}}", "-p", captured,
+                input_bytes=b"Concurrent valid main advance\n",
+            ).stdout.decode().strip()
+            classify = SessionResourceInspector.classify
+
+            def drift_main(inspector, *args, **kwargs):
+                self.run_git(root, "update-ref", "refs/heads/main", advanced, captured)
+                return classify(inspector, *args, **kwargs)
+
+            with mock.patch.object(SessionResourceInspector, "classify", new=drift_main):
+                with self.assertRaises(GitSessionResourceError) as caught:
+                    inspect_session_resources(root, "resumed")
+            self.assertIs(caught.exception.code, GitSessionFailureCode.RECOVERY_REQUIRED)
+            self.assertEqual(self.run_git(root, "rev-parse", "HEAD").stdout.decode().strip(), advanced)
+            inspected = require_ready_session_resources(root, "resumed")
+            self.assertEqual((inspected.initial_branch_tip, inspected.current_branch_tip), (captured, captured))
+            self.assertEqual(inspected.seed_commit_id, recovered.seed_commit_id)
 
 
 

@@ -8,8 +8,10 @@ import time
 import uuid
 from pathlib import Path
 
-from .contracts import GitBaselineManifest, GitEffectiveIdentity
+from .contracts import GIT_BASELINE_BRANCH, GitBaselineManifest, GitEffectiveIdentity
 from .session_contracts import (
+    GIT_SESSION_PROVISIONING_SCHEMA_VERSION,
+    GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION,
     GitSessionFailureCode,
     GitSessionIdentity,
     GitSessionOperationKind,
@@ -55,8 +57,24 @@ class SessionResourceProvisioner:
             allowed_worktree_changes=allowed_worktree_changes,
         )
         before = self.inspector.facts(refs)
-        self.inspector.require_other_sessions_exact(identity, baseline, before)
-        current = self.inspector.classify(identity, baseline, before)
+        main_head = baseline
+        if manifest.allow_writing_history:
+            # Only v3 needs a separate start. Use the same ref snapshot whose
+            # committed state was verified, and corroborate the inventory.
+            main_head = next(
+                (oid for name, oid, is_head in refs.rows
+                 if name == f"refs/heads/{GIT_BASELINE_BRANCH}" and is_head),
+                None,
+            )
+            if main_head is None or before.branches.get(GIT_BASELINE_BRANCH) != main_head:
+                self.inspector.data.require_refs_current(refs)
+                return recovery(identity, baseline)
+        self.inspector.require_other_sessions_exact(
+            identity, baseline, before, manifest=manifest, verified_main_head=main_head,
+        )
+        current = self.inspector.classify(
+            identity, baseline, before, manifest=manifest, verified_main_head=main_head,
+        )
         self.inspector.data.require_refs_current(refs)
         if current.state is GitSessionResourceState.READY:
             return current
@@ -73,24 +91,28 @@ class SessionResourceProvisioner:
                 return recovery(identity, baseline)
             effective_identity = self._effective_identity()
             journal = GitSessionProvisioningJournal(
-                baseline_commit_id=baseline,
+                baseline_commit_id=main_head,
                 effective_identity=effective_identity,
                 provisioning_id=uuid.uuid4().hex,
                 seed_timestamp_seconds=int(time.time()),
                 session_id=identity.session_id,
+                schema_version=(
+                    GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION
+                    if manifest.allow_writing_history
+                    else GIT_SESSION_PROVISIONING_SCHEMA_VERSION
+                ),
             )
             self.inspector.data.require_refs_current(refs)
             self.repository.write_journal(journal)
-        elif (
-            journal.baseline_commit_id != baseline
-            or journal.session_id != identity.session_id
-        ):
-            return recovery(identity, baseline)
+        start = journal.baseline_commit_id
 
         try:
             prefix_refs = self.inspector.data.read_refs()
             observed = self.inspector.facts(prefix_refs)
-            prefix = self.inspector.classify(identity, baseline, observed, journal=journal)
+            prefix = self.inspector.classify(
+                identity, baseline, observed, journal=journal,
+                manifest=manifest, verified_main_head=main_head,
+            )
             self.inspector.data.require_refs_current(prefix_refs)
             if prefix.state is not GitSessionResourceState.PROVISIONING:
                 return prefix
@@ -108,8 +130,8 @@ class SessionResourceProvisioner:
             observed = self.inspector.facts()
             branch_tip = observed.branches.get(identity.branch)
             if branch_tip is None:
-                self._cas_ref(f"refs/heads/{identity.branch}", baseline)
-            elif not self.inspector.root_anchor(branch_tip, baseline):
+                self._cas_ref(f"refs/heads/{identity.branch}", start)
+            elif branch_tip != start:
                 return recovery(identity, baseline)
             observed = self.inspector.facts()
             worktree = observed.worktrees.get(identity.worktree_root)
@@ -132,6 +154,7 @@ class SessionResourceProvisioner:
                 baseline,
                 completed_facts,
                 journal=journal,
+                manifest=manifest, verified_main_head=main_head,
             )
             self.inspector.data.require_refs_current(completed_refs)
             if (
@@ -141,6 +164,8 @@ class SessionResourceProvisioner:
                 or completed_facts.worktrees.get(identity.worktree_root) is None
             ):
                 return completed
+            if manifest.allow_writing_history and completed_facts.branches.get(GIT_BASELINE_BRANCH) != main_head:
+                return recovery(identity, baseline)
             self.repository.remove_journal(identity)
             refs = self.inspector.data.read_refs()
             final_baseline = self.inspector.data.verify_main(
@@ -150,7 +175,13 @@ class SessionResourceProvisioner:
             )
             if final_baseline != baseline:
                 return recovery(identity, baseline)
-            result = self.inspector.classify(identity, baseline, self.inspector.facts(refs))
+            final_facts = self.inspector.facts(refs)
+            if manifest.allow_writing_history and final_facts.branches.get(GIT_BASELINE_BRANCH) != main_head:
+                self.inspector.data.require_refs_current(refs)
+                return recovery(identity, baseline)
+            result = self.inspector.classify(
+                identity, baseline, final_facts, manifest=manifest, verified_main_head=main_head,
+            )
             self.inspector.data.require_refs_current(refs)
             return result
         except BaseException as exc:
@@ -158,7 +189,8 @@ class SessionResourceProvisioner:
             try:
                 recovery_refs = self.inspector.data.read_refs()
                 after = self.inspector.classify(
-                    identity, baseline, self.inspector.facts(recovery_refs), journal=journal
+                    identity, baseline, self.inspector.facts(recovery_refs), journal=journal,
+                    manifest=manifest, verified_main_head=main_head,
                 )
                 self.inspector.data.require_refs_current(recovery_refs)
             except BaseException:
@@ -254,6 +286,9 @@ class SessionResourceProvisioner:
             expected,
             GitSessionIdentity(self.repository.main_root, journal.session_id),
             journal,
+            allow_writing_history=(
+                journal.schema_version == GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION
+            ),
         ):
             raise resource_error(
                 GitSessionFailureCode.MUTATION_FAILED,

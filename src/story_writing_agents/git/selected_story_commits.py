@@ -8,7 +8,9 @@ from difflib import unified_diff
 from types import MappingProxyType
 from uuid import uuid4
 
-from ..writing_artifacts import canonical_artifact_kind
+from ..writing_artifacts.outline_review import (
+    OUTLINE_REVIEW_PATH, OutlineReviewError, is_selected_commit_path, validate_outline_review,
+)
 from ._selected_commit_storage import (
     SelectedCommitReceipt,
     encode_index,
@@ -47,6 +49,7 @@ from .story_commit_data import (
     StoryGitFactError,
     derive_story_tree,
     read_canonical_story_blobs,
+    read_selected_review_blob,
     read_story_identity,
     read_story_tree,
     story_object_id,
@@ -101,6 +104,7 @@ class SelectedCommitPreview:
     diff: str = field(repr=False)
     projected_documents: Mapping[str, bytes] = field(repr=False)
     _administrative_identity: tuple[int, int] = field(repr=False)
+    projected_review_sha256: str | None = None
 
 
 SelectionReader = Callable[
@@ -128,15 +132,18 @@ class SelectedStoryCommit:
     """Git owner for the exact linked worktree, under a caller-owned repository lease."""
 
     def __init__(
-        self, resources: GitSessionResourceInspection, worktree_identity: tuple[int, int]
+        self, resources: GitSessionResourceInspection, worktree_identity: tuple[int, int],
+        *, allow_outline_review: bool = False,
     ) -> None:
         if (
             type(resources) is not GitSessionResourceInspection
             or resources.state is not GitSessionResourceState.READY
+            or type(allow_outline_review) is not bool
         ):
             raise SelectedCommitError("A READY writing worktree is required.")
         self._resources = resources
         self._worktree_identity = worktree_identity
+        self._allow_outline_review = allow_outline_review
         self._prepared: SelectedCommitPreview | None = None
         self._selection: tuple[str, ...] = ()
 
@@ -151,7 +158,17 @@ class SelectedStoryCommit:
             return ()
         if type(selected) is not tuple or any(type(change) is not SelectedCommitPath for change in selected):
             raise SelectedCommitError("The saved-document selection could not be verified.")
-        _validate_selection(selected, tuple(change.path for change in selected), observed.base_documents)
+        if (
+            self._allow_outline_review and OUTLINE_REVIEW_PATH in observed.entries
+            and OUTLINE_REVIEW_PATH not in observed.base_documents
+        ):
+            selected = tuple(change for change in selected if change.path != OUTLINE_REVIEW_PATH)
+        if not selected:
+            return ()
+        _validate_selection(
+            selected, tuple(change.path for change in selected), observed.base_documents,
+            allow_outline_review=self._allow_outline_review,
+        )
         return tuple(_summary(change) for change in selected)
 
     def prepare(
@@ -166,7 +183,11 @@ class SelectedStoryCommit:
 
         if (
             type(selected_paths) is not tuple or not selected_paths
-            or any(canonical_artifact_kind(path) is None for path in selected_paths)
+            or any(
+                not is_selected_commit_path(path)
+                or (path == OUTLINE_REVIEW_PATH and not self._allow_outline_review)
+                for path in selected_paths
+            )
             or len(set(selected_paths)) != len(selected_paths)
         ):
             raise SelectedCommitError("Select distinct saved writing documents.")
@@ -343,6 +364,10 @@ class SelectedStoryCommit:
         try:
             entries = read_story_tree(runner, identity, head)
             base = read_canonical_story_blobs(runner, identity, entries)
+            if self._allow_outline_review:
+                review = read_selected_review_blob(runner, identity, entries)
+                if review is not None:
+                    base[OUTLINE_REVIEW_PATH] = review
             effective, _, _ = read_story_identity(runner, identity, generation.session.main_root)
             derived = derive_story_tree(entries, "sha1" if len(head) == 40 else "sha256")
         except StoryGitFactError:
@@ -365,8 +390,16 @@ class SelectedStoryCommit:
         *,
         preview_id: str,
     ) -> tuple[SelectedCommitPreview, tuple[SelectedCommitPath, ...]]:
+        if (
+            OUTLINE_REVIEW_PATH in paths and OUTLINE_REVIEW_PATH in observed.entries
+            and OUTLINE_REVIEW_PATH not in observed.base_documents
+        ):
+            raise SelectedCommitError("The committed outline review cannot be previewed.")
         selected = read_selection(observed.base_documents, paths)
-        _validate_selection(selected, paths, observed.base_documents)
+        _validate_selection(
+            selected, paths, observed.base_documents,
+            allow_outline_review=self._allow_outline_review,
+        )
         entries = _selected_entries(observed, selected)
         documents = dict(observed.base_documents)
         differences = []
@@ -386,12 +419,15 @@ class SelectedStoryCommit:
             predicted = derive_story_tree(entries, observed.algorithm)
         except StoryGitFactError:
             raise SelectedCommitError("The selected documents do not form a valid Git tree.") from None
+        review = documents.pop(OUTLINE_REVIEW_PATH, None)
+        review_sha256 = digest(review) if review is not None and OUTLINE_REVIEW_PATH in paths else None
         preview = SelectedCommitPreview(
             preview_id, observed.generation.session.branch, observed.base_head, observed.base_tree,
             predicted, digest(observed.index),
             tuple(_summary(change) for change in selected),
             message, observed.identity, "".join(differences), MappingProxyType(documents),
             observed.generation.administrative_identity,
+            review_sha256,
         )
         return preview, selected
 
@@ -408,7 +444,8 @@ def _validate_message(message: str) -> None:
 
 
 def _validate_selection(
-    selected: tuple[SelectedCommitPath, ...], paths: tuple[str, ...], base: Mapping[str, bytes]
+    selected: tuple[SelectedCommitPath, ...], paths: tuple[str, ...], base: Mapping[str, bytes],
+    *, allow_outline_review: bool = False,
 ) -> None:
     if (
         type(selected) is not tuple or not selected
@@ -422,7 +459,8 @@ def _validate_selection(
     for change in selected:
         before = base.get(change.path)
         if (
-            canonical_artifact_kind(change.path) is None
+            not is_selected_commit_path(change.path)
+            or (change.path == OUTLINE_REVIEW_PATH and not allow_outline_review)
             or type(change.receipt_id) is not str or not change.receipt_id
             or type(change.rename_group) is not tuple or not change.rename_group
             or any(type(path) is not str for path in change.rename_group)
@@ -437,6 +475,13 @@ def _validate_selection(
             or change.before_sha256 == change.after_sha256
         ):
             raise SelectedCommitError("The selected saved-document revisions changed.")
+        if change.path == OUTLINE_REVIEW_PATH:
+            if change.rename_group != (OUTLINE_REVIEW_PATH,) or change.content is None:
+                raise SelectedCommitError("The saved outline review requires an exact Save.")
+            try:
+                validate_outline_review(change.content)
+            except OutlineReviewError:
+                raise SelectedCommitError("The saved outline review is invalid.") from None
 
 
 def _summary(change: SelectedCommitPath) -> SelectedCommitPathSummary:

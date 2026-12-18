@@ -27,6 +27,7 @@ from .workspace.session_artifact_binding import (
     compose_session_artifact_binding,
 )
 from .writing_artifacts.relationship_policy import project_selected_link_breaks
+from .writing_artifacts.outline_review import OUTLINE_REVIEW_PATH
 from .writing_artifacts.repository import ManualDocumentConflict
 from .writing_commands import (
     CommandDecision,
@@ -82,7 +83,8 @@ class WritingCommitHost:
                     message=message,
                     read_selection=self._reader(access, base_documents),
                 )
-                self._warnings = _link_warnings(base_documents, preview.projected_documents)
+                if any(item.path != OUTLINE_REVIEW_PATH for item in preview.paths):
+                    self._warnings = _link_warnings(base_documents, preview.projected_documents)
             self._preview = preview
             return preview
 
@@ -136,10 +138,12 @@ class WritingCommitHost:
                 if path in preview.projected_documents else None,
             )
             for path in dict.fromkeys((*paths, *required))
+            if path != OUTLINE_REVIEW_PATH
         )
         return CommandInspection(
             preview.base_head, preview.preview_id,
             projected_documents=projected, commit_paths=paths, warnings=self._warnings,
+            projected_review_sha256=preview.projected_review_sha256,
         )
 
     def execute(self, command: WritingCommand, inspected: CommandInspection) -> CommandResult:
@@ -169,7 +173,10 @@ class WritingCommitHost:
     def _bind(self, binding: SessionArtifactBinding) -> None:
         self._binding = binding
         resources = binding.resources
-        self._git = SelectedStoryCommit(resources, binding.worktree_identity)
+        self._git = SelectedStoryCommit(
+            resources, binding.worktree_identity,
+            allow_outline_review=binding.manifest.allow_writing_history,
+        )
         self._commands = WritingCommandSession(resources.identity.session_id, str(resources.identity.worktree_root), self)
 
     def _settle(self, result: CommandResult) -> CommandResult:
@@ -213,22 +220,29 @@ class WritingCommitHost:
             blocked=CommandResult(CommandStatus.STALE, message=_STALE),
         )
 
-    @staticmethod
     def _reader(
-        access: SessionArtifactAccess,
+        self, access: SessionArtifactAccess,
         observed_base: dict[str, bytes] | None = None,
     ) -> Callable[[Mapping[str, bytes], tuple[str, ...] | None], tuple[SelectedCommitPath, ...]]:
         def read(
             base: Mapping[str, bytes], paths: tuple[str, ...] | None,
         ) -> tuple[SelectedCommitPath, ...]:
             if observed_base is not None:
-                observed_base.update(base)
+                observed_base.update(
+                    (path, content) for path, content in base.items() if path != OUTLINE_REVIEW_PATH
+                )
+            repository = access.repository
+            capture = (
+                repository.capture_saved_commit_changes
+                if self._binding.manifest.allow_writing_history
+                else repository.capture_saved_document_changes
+            )
             return tuple(
                 SelectedCommitPath(
                     item.path, item.before_sha256, item.after_sha256,
                     item.content, item.receipt_id, item.rename_group,
                 )
-                for item in access.repository.capture_saved_document_changes(base, selected_paths=paths)
+                for item in capture(base, selected_paths=paths)
             )
 
         return read

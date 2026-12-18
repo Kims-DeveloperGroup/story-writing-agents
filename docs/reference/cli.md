@@ -23,6 +23,17 @@
 
 The working directory and its ancestors are searched when an explicit workspace path is omitted. A v2 workspace opens in archive mode. A v2 source remains readable at its original location and is never promoted by `init`. Export needs an existing destination directory outside the source workspace and refuses to replace a file. A copy writes only through the v3 Save contract. Use a terminal when the resulting command requires a warning decision.
 
+## Session creation and committed workspace state
+
+A new v3 session starts at the verified current main commit. A user may
+merge committed writing changes from a session into main using Git, then
+create another session from that committed state. Existing sessions continue
+from their own branch and earlier starting commit. Uncommitted writing and
+uncommitted review files remain in their respective session worktrees. History
+also belongs to the session that recorded it. The workspace preserves the
+exact initialization root and verifies the current committed writing tree,
+worktree and resource identities before admission.
+
 ## Graphical workspace
 
 From a terminal in a v3 workspace on macOS, run `story` to open the graphical

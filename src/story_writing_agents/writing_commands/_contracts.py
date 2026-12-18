@@ -15,6 +15,7 @@ from ..writing_artifacts import (
     ArtifactReference,
     canonical_artifact_kind,
 )
+from ..writing_artifacts.outline_review import OUTLINE_REVIEW_PATH, is_selected_commit_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +297,7 @@ class CommandInspection:
     commit_paths: tuple[str, ...] = ()
     warnings: tuple[WritingWarning, ...] = ()
     blocked: CommandResult | None = None
+    projected_review_sha256: str | None = None
 
     def __post_init__(self) -> None:
         _text(self.head)
@@ -308,7 +310,12 @@ class CommandInspection:
         if type(self.commit_paths) is not tuple or len(set(self.commit_paths)) != len(self.commit_paths):
             raise ValueError("commit paths must be an immutable distinct selection")
         for path in self.commit_paths:
-            _path(path)
+            if not is_selected_commit_path(path):
+                raise ValueError("select a saved Commit path")
+        if OUTLINE_REVIEW_PATH in self.commit_paths:
+            _digest(self.projected_review_sha256)
+        elif self.projected_review_sha256 is not None:
+            raise ValueError("review proof requires an explicit review selection")
         if type(self.warnings) is not tuple or any(type(item) is not WritingWarning for item in self.warnings):
             raise ValueError("expected immutable host warnings")
         if self.blocked is not None and (

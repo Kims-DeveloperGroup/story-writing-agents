@@ -14,6 +14,7 @@ from ._manual_custody_log import (
 )
 from ._storage import SecureFileSnapshot, SecureWorkspaceStorage
 from .catalog import canonical_artifact_kind
+from .outline_review import OUTLINE_REVIEW_PATH
 
 
 class ManualDocumentConflict(RuntimeError):
@@ -41,10 +42,12 @@ class ManualDocumentCustody:
     def __init__(
         self, storage: SecureWorkspaceStorage, path: str, staging: str, *,
         max_bytes: int, max_paths: int, max_state_bytes: int,
+        review_only: bool = False,
     ) -> None:
         self._storage = storage
         self._path = path
-        self._log = ManualCustodyLog(staging)
+        self._log = ManualCustodyLog(staging, review_only=review_only)
+        self._review_only = review_only
         self._max_bytes = max_bytes
         self._max_paths = max_paths
         self._max_state_bytes = max_state_bytes
@@ -82,6 +85,11 @@ class ManualDocumentCustody:
                 raise WorkspaceSecurityError("manual document publication cannot be verified")
             self._log.finish(log, current, committed=True)
 
+    def _accepts_path(self, path: str) -> bool:
+        if self._review_only:
+            return type(path) is str and path == OUTLINE_REVIEW_PATH
+        return canonical_artifact_kind(path) is not None
+
     def capture(
         self, base_documents: Mapping[str, bytes], selected_paths: tuple[str, ...] | None
     ) -> tuple[SavedDocumentChange, ...]:
@@ -91,7 +99,7 @@ class ManualDocumentCustody:
         base: dict[str, str] = {}
         for path, content in base_documents.items():
             if (
-                canonical_artifact_kind(path) is None or type(content) is not bytes
+                not self._accepts_path(path) or type(content) is not bytes
                 or len(content) > self._max_bytes
             ):
                 raise ValueError("expected the canonical base document tree")
@@ -101,7 +109,7 @@ class ManualDocumentCustody:
             base[path] = hashlib.sha256(content).hexdigest()
         if selected_paths is not None and (
             type(selected_paths) is not tuple
-            or any(canonical_artifact_kind(path) is None for path in selected_paths)
+            or any(not self._accepts_path(path) for path in selected_paths)
             or len(set(selected_paths)) != len(selected_paths)
         ):
             raise ValueError("expected distinct canonical selected paths")

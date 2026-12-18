@@ -7,8 +7,9 @@ import os
 import re
 import stat
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from ..writing_artifacts.outline_review import OUTLINE_REVIEW_PATH
 from .contracts import (
     GIT_BASELINE_BRANCH,
     GIT_BASELINE_COMMIT_MESSAGE,
@@ -47,6 +48,10 @@ from .session_resource_values import (
     generation_error,
     parse_object_id,
     resource_error,
+)
+from .story_commit_data import StoryGitFactError, derive_story_tree, read_story_tree
+from .writing_tree import (
+    WritingTreeValidation, require_unmodified_ancestry, root_commit, writing_tree_failure,
 )
 
 
@@ -104,6 +109,34 @@ class SessionInspectionData:
                 GitSessionResourceState.RECOVERY_REQUIRED,
                 GitSessionRecoveryAction.OPERATOR_RECOVERY,
             )
+        if manifest.allow_writing_history:
+            require_unmodified_ancestry(self.repository)
+            anchor = root_commit(self.repository, baseline)
+            # Reuse the original exact root and status verifier, including its
+            # bounded object proof and the existing mutable-config allowance.
+            root_objects = commit_objects if commit_objects is not None else {}
+            self.verify_main(
+                replace(manifest, allow_writing_history=False),
+                RefSnapshot(((f"refs/heads/{GIT_BASELINE_BRANCH}", anchor, True),)),
+                allowed_worktree_changes=allowed_worktree_changes,
+                commit_objects=root_objects,
+                internal_tip=internal_tip,
+                allow_loose=allow_loose,
+            )
+            if anchor not in root_objects:
+                self._require_exact_root_structure(anchor)
+            if baseline != anchor:
+                self.verify_writing_commit(manifest, baseline)
+            # Index flags may hide tracked worktree changes from status.
+            index = self.repository.required(("ls-files", "-v", "-z"), read_only=True).stdout
+            if any(not row.startswith(b"H ") for row in index.split(b"\x00") if row):
+                raise resource_error(
+                    GitSessionFailureCode.RECOVERY_REQUIRED,
+                    GitSessionOperationKind.INSPECT,
+                    GitSessionResourceState.RECOVERY_REQUIRED,
+                    GitSessionRecoveryAction.OPERATOR_RECOVERY,
+                )
+            return anchor
         tree = None
         payload = None
         if commit_objects is not None:
@@ -183,6 +216,24 @@ class SessionInspectionData:
                 GitSessionRecoveryAction.OPERATOR_RECOVERY,
             )
         return baseline
+
+    def _require_exact_root_structure(self, commit: str) -> None:
+        """When root prefetch fell back, exclude hidden empty tree entries too."""
+        try:
+            entries = read_story_tree(self.repository.runner, self.repository.identity, commit)
+            actual = parse_object_id(self.repository.required(
+                ("rev-parse", "--verify", f"{commit}^{{tree}}"), read_only=True,
+            ).stdout)
+            if derive_story_tree(entries, "sha1" if len(commit) == 40 else "sha256") != actual:
+                raise writing_tree_failure()
+        except (StoryGitFactError, ValueError, RecursionError):
+            raise writing_tree_failure() from None
+
+    def verify_writing_commit(self, manifest: GitBaselineManifest, commit: str) -> None:
+        """Verify a v3 committed writing tree using the bounded object batches."""
+        validation = WritingTreeValidation(manifest)
+        tree = self._tree_digests(commit, writing_validation=validation)
+        validation.require_digests(tree)
 
     def main_status_sha256(
         self,
@@ -324,6 +375,7 @@ class SessionInspectionData:
         *,
         commit_ids: tuple[str, ...] = (),
         commit_objects: dict[str, bytes] | None = None,
+        writing_validation: WritingTreeValidation | None = None,
     ) -> dict[str, str]:
         """Read one fresh exact tree through a bounded immutable-object batch."""
 
@@ -341,16 +393,16 @@ class SessionInspectionData:
                 for value in dict.fromkeys(commit_ids)
             ]
             paths: set[str] = set()
+            tree_entries: dict[str, tuple[str, str]] = {}
             for row in tree[:-1].split(b"\x00") if tree else ():
                 header, raw_path = row.split(b"\t", 1)
                 mode, kind, raw_object_id, padded_size = header.split(b" ", 3)
                 object_id = parse_object_id(raw_object_id).encode("ascii")
                 path = decode_utf8(raw_path)
                 raw_size = padded_size.lstrip(b" ")
-                if (
-                    not raw_size.isdigit()
-                    or len(raw_size) > len(str(MAX_GIT_PROCESS_STDOUT_BYTES))
-                ):
+                review = writing_validation is not None and path == OUTLINE_REVIEW_PATH
+                size_digits = 19 if review else len(str(MAX_GIT_PROCESS_STDOUT_BYTES))
+                if not raw_size.isdigit() or len(raw_size) > size_digits:
                     raise ValueError
                 size = int(raw_size)
                 if (
@@ -358,13 +410,24 @@ class SessionInspectionData:
                     or kind != b"blob"
                     or object_id != raw_object_id
                     or padded_size != str(size).rjust(7).encode("ascii")
-                    or size > MAX_GIT_PROCESS_STDOUT_BYTES
+                    or (size > MAX_GIT_PROCESS_STDOUT_BYTES and not review)
                     or path in paths
                     or len(paths) >= 65_536
                 ):
                     raise ValueError
                 paths.add(path)
+                if writing_validation is not None:
+                    writing_validation.require_path(path)
+                    tree_entries[path] = (mode.decode("ascii"), object_id.decode("ascii"))
+                    if path == OUTLINE_REVIEW_PATH:
+                        continue
                 entries.append((path, object_id, size, kind))
+            if writing_validation is not None:
+                tree_id = parse_object_id(self.repository.required(
+                    ("rev-parse", "--verify", f"{commit}^{{tree}}"), read_only=True,
+                ).stdout)
+                if derive_story_tree(tree_entries, "sha1" if len(commit) == 40 else "sha256") != tree_id:
+                    raise ValueError("unexpected tree structure")
             values: dict[str, str] = {}
 
             def read_batch(batch: list[tuple[str | None, bytes, int, bytes]]) -> None:
@@ -421,9 +484,10 @@ class SessionInspectionData:
                         ):
                             commit_objects[object_id.decode("ascii")] = output[body_start:body_end]
                     else:
-                        values[path] = hashlib.sha256(
-                            memoryview(output)[body_start:body_end]
-                        ).hexdigest()
+                        content = memoryview(output)[body_start:body_end]
+                        if writing_validation is not None:
+                            writing_validation.validate_content(path, content)
+                        values[path] = hashlib.sha256(content).hexdigest()
                     offset = body_end + 1
                 if offset != len(output):
                     raise ValueError
@@ -451,6 +515,8 @@ class SessionInspectionData:
                             raise ValueError
                         commit_objects[object_id.decode("ascii")] = blob
                     else:
+                        if writing_validation is not None:
+                            writing_validation.validate_content(path, memoryview(blob))
                         values[path] = hashlib.sha256(blob).hexdigest()
                 else:
                     batch.append(entry)
@@ -460,7 +526,7 @@ class SessionInspectionData:
             return values
         except GitSessionResourceError as exc:
             failure = clear_resource_error(exc)
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError, StoryGitFactError, RecursionError):
             failure = resource_error(
                 GitSessionFailureCode.RECOVERY_REQUIRED,
                 GitSessionOperationKind.INSPECT,

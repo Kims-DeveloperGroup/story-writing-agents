@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from dataclasses import FrozenInstanceError, fields, is_dataclass
+from dataclasses import FrozenInstanceError, fields, is_dataclass, replace
 from pathlib import Path
 from unittest import mock
 
@@ -202,6 +202,13 @@ class GitSessionContractTests(unittest.TestCase):
         self.assertEqual(payload, expected)
         self.assertEqual(decode_session_provisioning_journal(payload), journal)
         self.assertLessEqual(len(payload), GIT_SESSION_PROVISIONING_MAX_BYTES)
+        writing_journal = replace(journal, baseline_commit_id="3" * 40, schema_version=2)
+        writing_payload = expected.replace(b'"schema_version":1', b'"schema_version":2').replace(
+            b'"baseline_commit_id":"' + _OID.encode() + b'"',
+            b'"baseline_commit_id":"' + b"3" * 40 + b'"',
+        )
+        self.assertEqual(encode_session_provisioning_journal(writing_journal), writing_payload)
+        self.assertEqual(decode_session_provisioning_journal(writing_payload), writing_journal)
 
     def test_journal_decoder_rejects_noncanonical_malformed_and_oversized_bytes(
         self,
@@ -287,6 +294,11 @@ class GitSessionContractTests(unittest.TestCase):
             ),
         )
         self.assertIs(_ready(identity).state, GitSessionResourceState.READY)
+        writing = replace(_ready(identity), initial_branch_tip="3" * 40, current_branch_tip="4" * 40)
+        self.assertEqual(writing.baseline_commit_id, _OID)
+        self.assertEqual(writing.initial_branch_tip, "3" * 40)
+        self.assertEqual(writing.current_branch_tip, "4" * 40)
+        self.assertEqual(writing.seed_commit_id, _SEED)
         with self.assertRaises(GitSessionResourceError):
             GitSessionResourceInspection(
                 identity,

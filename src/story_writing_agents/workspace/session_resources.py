@@ -110,6 +110,10 @@ def list_session_resources(root: Path) -> GitSessionResourceInventory:
 
     main_root = main_workspace_root(root)
     manifest = known_baseline_manifest(main_root)
+    if manifest.allow_writing_history:
+        return _list_git_session_resources(
+            main_root, manifest, allowed_worktree_changes=validated_configuration_allowance(main_root),
+        )
     return _list_git_session_resources(main_root, manifest)
 
 

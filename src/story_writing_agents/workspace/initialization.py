@@ -352,15 +352,19 @@ def _verify_ready(
             snapshot["config/agent_configs.json"],
             persona_exists=lambda name: persona_exists(descriptor, name),
         )
+        mutable_paths = MUTABLE_CONFIGURATION_PATHS
+        if layout is WRITING_WORKSPACE_LAYOUT:
+            _reject_repository_ancestor(root)
+            mutable_paths = mutable_paths | frozenset(schema.CANONICAL_CORE_DOCUMENT_PATHS)
         immutable_snapshot = {
             path: content
             for path, content in snapshot.items()
-            if path not in MUTABLE_CONFIGURATION_PATHS
+            if path not in mutable_paths
         }
         immutable_scaffold = {
             entry.path: entry.content
             for entry in scaffold
-            if entry.path not in MUTABLE_CONFIGURATION_PATHS
+            if entry.path not in mutable_paths
         }
         if immutable_snapshot != immutable_scaffold:
             raise WorkspaceFormatError("workspace scaffold requires recovery")

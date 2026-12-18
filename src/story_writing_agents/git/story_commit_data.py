@@ -10,6 +10,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from ..writing_artifacts import canonical_artifact_kind
+from ..writing_artifacts.outline_review import MAX_OUTLINE_REVIEW_BYTES, OUTLINE_REVIEW_PATH
 from .contracts import GitEffectiveIdentity, GitIdentity
 from .process import GitProcessFailure, GitProcessProfile, GitProcessResult, GitProcessRunner
 
@@ -92,6 +93,37 @@ def read_canonical_story_blobs(
             raise _error(StoryGitFactFailure.CANDIDATE_DRIFT) from None
         result[path] = content
     return result
+
+
+
+def read_selected_review_blob(
+    runner: GitProcessRunner,
+    identity: tuple[int, int],
+    entries: dict[str, tuple[str, str]],
+) -> bytes | None:
+    """Read only previewable review bytes; oversized/binary bases remain opaque."""
+    entry = entries.get(OUTLINE_REVIEW_PATH)
+    if entry is None:
+        return None
+    mode, oid = entry
+    if mode != "100644":
+        raise _error(StoryGitFactFailure.CANDIDATE_DRIFT)
+    raw_size = _required(runner, identity, ("cat-file", "-s", oid)).stdout.strip()
+    if not raw_size.isdigit() or len(raw_size) > 19:
+        raise _error(StoryGitFactFailure.GIT_FAILED)
+    size = int(raw_size)
+    if size > MAX_OUTLINE_REVIEW_BYTES:
+        return None
+    content = _required(runner, identity, ("cat-file", "blob", oid)).stdout
+    if len(content) != size:
+        raise _error(StoryGitFactFailure.GIT_FAILED)
+    if b"\x00" in content:
+        return None
+    try:
+        content.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    return content
 
 
 def read_story_identity(

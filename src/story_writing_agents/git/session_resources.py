@@ -243,11 +243,14 @@ def require_story_commit_recovery_locked_git_session_resources(
         main_status_sha256 = inspector.data.main_status_sha256(
             allowed_worktree_changes=allowed_worktree_changes,
         )
+        facts = inspector.facts(refs)
         resources = inspector.classify(
             identity,
             baseline,
-            inspector.facts(refs),
+            facts,
             require_clean_session_index=False,
+            manifest=expected_manifest,
+            verified_main_head=facts.branches.get("main"),
         )
         inspector.data.require_refs_current(refs)
         if resources.state is not GitSessionResourceState.READY:
@@ -332,7 +335,8 @@ def _root_and_manifest(
             tuple(
                 GitManifestEntry(entry.path, entry.content_digest)
                 for entry in supplied_entries
-            )
+            ),
+            allow_writing_history=manifest.allow_writing_history,
         )
         if expected.manifest_digest != supplied_digest:
             raise TypeError

@@ -1610,8 +1610,8 @@ class ControllerContractTests(ControllerTestCase):
 
         for module_name in graph:
             visit(module_name)
-        self.assertEqual(len(modules), 524)
-        self.assertEqual(sum(len(dependencies) for dependencies in graph.values()), 3126)
+        self.assertEqual(len(modules), 526)
+        self.assertEqual(sum(len(dependencies) for dependencies in graph.values()), 3150)
         self.assertTrue(
             {
                 "story_writing_agents.artifact_proposals",

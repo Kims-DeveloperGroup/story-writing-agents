@@ -9,6 +9,7 @@ from markdown_it.token import Token
 
 from ..document_modes import AuthoringTarget, CRITERIA, DEPENDENCIES
 from ..writing_outline import declared_outline_preset
+from ..writing_artifacts.outline_review import OUTLINE_REVIEW_PATH
 from ._contracts import (
     AskSpecialist,
     CommitDocuments,
@@ -57,7 +58,7 @@ def command_readiness_paths(
     elif isinstance(arguments, AskSpecialist):
         modes = () if arguments.mode is None else (arguments.mode,)
     elif isinstance(arguments, CommitDocuments):
-        modes = tuple(_mode(path) for path in commit_paths)
+        modes = tuple(_mode(path) for path in commit_paths if path != OUTLINE_REVIEW_PATH)
     elif isinstance(arguments, ReviewDocument):
         modes = (_mode(arguments.target.path),)
     else:
