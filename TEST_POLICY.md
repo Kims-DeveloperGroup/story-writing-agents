@@ -227,7 +227,7 @@ v2 보관 검증이 병합된 부모 `90140ab1`과 통합한 실측은 162,622�
 
 [#1349](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1349)의 기존 CollaborationConfirmationAndRecovery, workspace session resources 및 CLI bridge 정규 사례에서 한 항목 작성 제안·비교와 명시 반영, 현재 평가 근거와 갱신 필요, 필수·개선 TODO 및 작가의 결정/작업 전환, 요약 맥락의 정정, 동일 세션 보관·복원 및 원본 충돌, 세대별 History의 분리, 명시 Save의 성공과 review 보관 실패·재시도, 전용 Commit과 main 승계를 검증한다. 기존 PTY provider fixture와 패키지 경계 사례는 새 공통 응답 계약 및 실제 529개 모듈/3,315개 내부 import 관계를 검사한다. 이전 선택 답변, 프리셋, 변환과 기존 승인·이력의 assertions를 보존한다.
 
-기준 `0a631e58`의 166,415행에서 Collaboration 659행, workspace session resources 125행, CLI 108행, PTY 22행, 패키지 경계 16행으로 총 930행을 배정한다. 최초 167,295행 후보에서 작가의 기존 아이디어 ID별 갱신 및 응답 스키마 제약의 검증으로 50행을 더 반영했다. 테스트 157,839행, 지원 7,956행, 레거시 1,550행, 합계 167,345행이다. 기존 포괄 승인은 정확한 `166415 → 167345` 전이에 적용한다. 정규 ID 2,544개, 전체 subTest 상한 8,690 및 각 ID 상한과 시간·worker 상한을 유지한다.
+기준 `0a631e58`의 166,415행에서 Collaboration 721행, workspace session resources 125행, CLI 108행, PTY 22행, 패키지 경계 16행으로 총 992행을 배정한다. 최초 167,295행 후보에서 기존 아이디어 ID별 갱신 및 응답 스키마 검증으로 50행을, 이후 167,345행 후보에서 실제 소설 결말 토론의 structural TODO 근거와 작가 결정 검증으로 62행을 추가했다. 테스트 157,901행, 지원 7,956행, 레거시 1,550행, 합계 167,407행이다. 기존 포괄 승인은 정확한 `166415 → 167407` 전이에 적용한다. 정규 ID 2,544개, 전체 subTest 상한 8,690 및 각 ID 상한과 시간·worker 상한을 유지한다.
 
 ### #1305 화면과 Advice 대기 상태 검증
 

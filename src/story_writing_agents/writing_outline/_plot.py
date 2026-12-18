@@ -124,7 +124,10 @@ _SUPPORT = {
         "creative or wording request may receive a proposal, distinguished from outstanding work. "
         "A new TODO's issue_key is a short stable machine identifier, using ASCII letters, digits, "
         "spaces, underscores, dots or hyphens, and containing at least one letter or digit. "
-        "Include precise current evidence where available, null for documented absence. "
+        "For prior TODO IDs beginning structure:, return evidence null; the host derives structural "
+        "evidence from the actual draft assessment. Still provide the disposition and reason, including "
+        "reconsideration when needed. For every other TODO, use an exact quote from the current draft "
+        "or null for documented absence. Never cite author dialogue or working context as TODO evidence. "
         "Suggest a preset for a new outline with a reason when enough evidence exists. Recommend "
         "a different preset only for changed primary purpose, unsuitable current preset and a "
         "clearly better alternative; cite a new author clue and honor declines. Before preset "
@@ -218,6 +221,10 @@ def _guide_schema(
             disposition=_enum(("continuing", "resolved", "reconsider")),
             reason=_guide_text(), evidence=_nullable(_guide_text()),
         ),
+        "structuralTodoDisposition": _object(
+            disposition=_enum(("continuing", "resolved", "reconsider")),
+            reason=_guide_text(), evidence=_NULL,
+        ),
     }
     assessment = {}
     for key in keys:
@@ -293,7 +300,11 @@ def _guide_schema(
                 coverage=_enum(("complete", "insufficient")) if structure.preset is not None else _enum(("insufficient",)),
                 reason=_guide_text(), overall_observation=_guide_text(),
             ),
-            todo_dispositions=_object(**{todo.id: {"$ref": "#/$defs/todoDisposition"} for todo in todos}),
+            todo_dispositions=_object(**{
+                todo.id: {"$ref": "#/$defs/structuralTodoDisposition" if todo.id.startswith("structure:")
+                          else "#/$defs/todoDisposition"}
+                for todo in todos
+            }),
             new_todos=_array(_object(
                 issue_key={**_text(160), "pattern": ISSUE_KEY_PATTERN}, scope=_enum(("overall", *SECTION_TITLES)),
                 related_sections=_array(_enum(SECTION_TITLES), len(SECTION_TITLES)),

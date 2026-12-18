@@ -2371,8 +2371,74 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             history = writer.list_history().entries
             help_.discard(help_.view().revision)
             self.assertEqual(writer.list_history().entries, history)
+            await self._exercise_structural_outline_evidence(writer, responses, guide, judgment, calls)
             self.assertEqual(writer.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
             self.assertEqual(check_output(["git", "rev-parse", branch], cwd=writer.root), head)
+
+    async def _exercise_structural_outline_evidence(self, writer, responses, guide, judgment, calls) -> None:
+        from story_writing_agents.writing_outline import OutlineUnavailable
+
+        text = (
+            "# 전체 개요\n\n- 기본 조합: 소설\n\n"
+            "## 주제 및 기획 의도\n\n선택의 의미.\n\n"
+            "## 주요 인물\n\n편지를 받은 여행자.\n\n"
+            "## 줄거리 전개\n\n여행자가 기차역에 도착한다.\n"
+        )
+        assessment = {"intent": judgment("선택의 의미."), "characters": judgment("편지를 받은 여행자."),
+                      "plot": judgment("여행자가 기차역에 도착한다."), "ending": judgment(None)}
+        context = {"intent": None, "ideas": [], "open_questions": [], "next_direction": None}
+        help_ = writer.open_outline_help(text)
+        responses.append(guide(assessment, context_updates={**context, "ideas": [{
+            "idea_id": None, "text": "An open ending", "status": "pending",
+            "reason": "An option for discussion.", "author_evidence": None,
+        }]}))
+        await help_.guide(help_.view().revision, "Let's discuss possible endings.")
+        view = help_.view()
+        ending, = view.todos
+        idea, = view.working_context.ideas
+        self.assertEqual((ending.id, ending.status.value, ending.evidence), ("structure:ending", "open", None))
+        author_choice = "I choose an open ending."
+        decision = {**context, "existing_ideas": {idea.id: {
+            "text": idea.text, "status": "confirmed", "reason": "Author chose the ending.", "author_evidence": author_choice,
+        }}}
+        disposition = {"disposition": "continuing", "reason": "The ending is unwritten.", "evidence": None}
+        responses.append(guide(assessment, context_updates=decision, todo_dispositions={
+            ending.id: {**disposition, "evidence": author_choice},
+        }))
+        with self.assertRaises(OutlineUnavailable):
+            await help_.guide(view.revision, author_choice)
+        self.assertEqual(help_.view().working_context.ideas, (idea,))
+        schema = calls[-1].output_schema
+        definition = schema["properties"]["todo_dispositions"]["properties"][ending.id]["$ref"].split("/")[-1]
+        self.assertEqual(schema["$defs"][definition]["properties"]["evidence"], {"type": "null"})
+
+        responses.append(guide(assessment, context_updates=decision, todo_dispositions={ending.id: disposition}))
+        await help_.guide(help_.view().revision, author_choice)
+        view = help_.view()
+        confirmed, = view.working_context.ideas
+        self.assertEqual((confirmed.id, confirmed.status, confirmed.author_evidence), (idea.id, "confirmed", author_choice))
+        self.assertEqual((view.text, view.todos, view.counts.required_remaining), (text, (ending,), 1))
+        help_.leave(view.revision, view.state_revision)
+        help_ = writer.open_outline_help(text)
+        self.assertEqual(help_.view().working_context.ideas, (confirmed,))
+        self.assertEqual(help_.view().todos, (ending,))
+
+        help_.open_preview(help_.view().revision)
+        evidence = "여행자가 마지막 기차를 바라본다."
+        help_.edit(help_.view().revision, text + "\n## 결말\n\n" + evidence + "\n")
+        responses.append(guide({**assessment, "ending": {**judgment(evidence), "satisfied": False}}))
+        view = help_.view()
+        await help_.reevaluate(view.revision, view.state_revision)
+        observed, = help_.view().todos
+        self.assertEqual((observed.id, observed.status.value, observed.evidence), (ending.id, "open", evidence))
+        responses.append(guide({**assessment, "ending": judgment(evidence)}))
+        view = help_.view()
+        await help_.reevaluate(view.revision, view.state_revision)
+        view = help_.view()
+        self.assertEqual((view.todos[0].id, view.todos[0].status.value), (ending.id, "completed"))
+        self.assertTrue(view.complete)
+        self.assertEqual(view.working_context.ideas, (confirmed,))
+        help_.discard(view.revision)
 
     def _exercise_outline_recovery(self, session, worktree) -> None:
         from pathlib import Path
