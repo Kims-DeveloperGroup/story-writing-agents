@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
+from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from ..structured_output_validation import diagnose_value
 from ._assembly import ConversionUnit, SourceUnit
 from ._document import (
@@ -21,6 +22,7 @@ from ._document import (
     OutlineStructure,
     suggested_destination,
 )
+from ._review import ISSUE_KEY_PATTERN, OutlineReviewState, evaluation_keys, review_payload
 
 
 class OutlinePhase(StrEnum):
@@ -63,18 +65,74 @@ class OutlineProvider(Protocol):
 _MAX_REQUEST_BYTES = 192 * 1024
 _MAX_SOURCE_UNITS = 512
 _MAX_ANSWERS = 64
+_MAX_SCHEMA_ENUM_VALUES = 1000
+_LARGE_ENUM_THRESHOLD = 250
+_MAX_LARGE_ENUM_CHARS = 15_000
+_NONBLANK_NON_NUL = NONBLANK_TEXT_PATTERN.replace("[^", r"[^\u0000", 1)
+_GUIDE_TEXT_PATTERN = r"^[^\u0000]*" + _NONBLANK_NON_NUL + r"[^\u0000]*\z"
 _NULL = {"type": "null"}
 _SUPPORT = {
     OutlinePhase.GUIDE: (
-        "Give one focused question or observation based on the author's latest request, "
-        "active section, prerequisites, then a missing required section or optional improvement. "
-        "Never repeatedly question a deferred point. Assess only the named current draft sections, "
-        "checking every required key, and cite an exact substantive quote from the same section for "
-        "each satisfied judgment. Conversation, plans to write, placeholders and other sections "
-        "do not supply completion evidence. Ask a next question after the writer supplies a clue. "
-        "Suggest a preset with a reason when there is enough evidence. Recommend a different preset "
-        "only for a changed primary purpose, an unsuitable current preset, and a clearly better "
-        "alternative. Quote a new author clue for that changed purpose, and honor past declines."
+        "Give a concrete opinion, its reason, and a useful next direction. Offer a small "
+        "single-section draft or revision whenever the existing information supports it, even if "
+        "the section remains incomplete. Explain any wider effects as advice and TODOs. Ask for "
+        "additional information or a creative decision only when needed. Follow explicit writer "
+        "requests before continuing the current TODO, prerequisites, open required work and "
+        "optional improvements. focus_requested is an explicit writer selection; current_section "
+        "in previous_review is the continuing work context. For a new author request to change "
+        "sections, reply with that section even if it has no TODO; use overall for an explicit "
+        "whole-outline direction. Do not recommend deferred, completed or excluded tasks. "
+        "Creative discussion can propose alternatives, but use only supplied or author-confirmed "
+        "facts in a writing proposal. Keep undecided ideas distinct from confirmed facts. "
+        "Only author_input is the current author statement. Earlier dialogue, review and draft are "
+        "context. Confirmation and rejection require an exact quote of an explicit choice or "
+        "unambiguous stated fact in author_input. Maybe, perhaps, questions, hypothetical and "
+        "tentative statements are pending; do not strip uncertainty from a quote. "
+        "Use context_updates.ideas only for new ideas with idea_id null. Use existing_ideas for "
+        "updates to previously offered idea IDs; return null for every unchanged idea. Without "
+        "author_input, leave confirmed and rejected existing ideas null. Existing pending ideas "
+        "can be refined as pending. With current author input, a change to a confirmed or rejected "
+        "idea requires exact current author evidence, even when the changed status is pending. "
+        "If the author explicitly reopens uncertainty about an earlier confirmed or rejected "
+        "idea, return pending with the exact current author evidence for that correction. "
+        "Leave existing decisions alone unless the author explicitly changes them. "
+        "Return the full revised intent, open questions (including every unresolved prior question) "
+        "and next direction. Use null to retain existing intent or next direction; without a "
+        "current author statement the host retains prior intent and unresolved questions. "
+        "Remove resolved questions only when the current author statement resolves or corrects them. "
+        "Evaluate the entire actual draft and every named section, including missing required "
+        "sections and existing optional sections. Cite an exact substantive quote from that same "
+        "section for every satisfied judgment. Conversation, unadopted proposals, plans and "
+        "placeholders cannot establish fulfillment. Use insufficient coverage if the full review "
+        "cannot be completed. In that case keep TODO dispositions tentative and do not claim "
+        "completion. With insufficient coverage prefer no new TODOs, no recommendation and continuing "
+        "for every prior TODO; the host ignores all incomplete TODO judgments and recommendations. "
+        "It may retain valid working context and the author's new section direction. "
+        "The host creates required-section and structural TODOs for missing "
+        "sections itself. For each known "
+        "TODO ID explicitly describe whether the same issue continues, is resolved or merits "
+        "reconsideration; do not rename/recreate it as a new issue. One cross-section issue belongs "
+        "to overall with its related sections. Use required importance only for consequential "
+        "omissions or contradictions. Optional improvements are improvement tasks. "
+        "After a complete evaluation, if no required TODO remains (held required TODOs still count), "
+        "explicitly tell the author they can proceed to drafting and distinguish optional improvements. "
+        "If no meaningful work remains, declare the outline complete and ready to draft; do not offer "
+        "further proposals or ask unnecessary questions unless the author explicitly requests them. "
+        "Every meaningful remaining task recommended or proposed in an evaluation must reconcile its "
+        "known TODO or supply a new required or improvement TODO with its rationale. Preserve author "
+        "decisions and do not invent optional tasks merely to fill the dialogue. An explicit one-off "
+        "creative or wording request may receive a proposal, distinguished from outstanding work. "
+        "A new TODO's issue_key is a short stable machine identifier, using ASCII letters, digits, "
+        "spaces, underscores, dots or hyphens, and containing at least one letter or digit. "
+        "Include precise current evidence where available, null for documented absence. "
+        "Suggest a preset for a new outline with a reason when enough evidence exists. Recommend "
+        "a different preset only for changed primary purpose, unsuitable current preset and a "
+        "clearly better alternative; cite a new author clue and honor declines. Before preset "
+        "selection, top-level proposal is null. The suggested_preset object can contain its own "
+        "append proposal on a blank outline, or null for a recommendation alone. After "
+        "selection use only the top-level proposal and leave suggested_preset.proposal null. "
+        "The host requires explicit preset selection. A replacement cites one supplied editable source ID; "
+        "the host derives its target section. An append has a destination and plain body, never a heading."
     ),
     OutlinePhase.PLACEMENT: (
         "Choose exactly one allowed section and optional H3 detail title for each selected answer. "
@@ -137,25 +195,119 @@ def _destination() -> dict[str, object]:
     return _object(section=_enum(SECTION_TITLES), detail=_detail())
 
 
-def _preset() -> dict[str, object]:
-    return _object(preset=_enum(PRESET_TITLES), reason=_text())
+def _guide_text(maximum: int = 1000) -> dict[str, object]:
+    return {**_text(maximum), "pattern": _GUIDE_TEXT_PATTERN}
 
 
-def _guide_schema(structure: OutlineStructure) -> dict[str, object]:
-    keys = REQUIRED_SECTIONS[structure.preset] if structure.preset is not None else ()
-    item = _object(satisfied={"type": "boolean"}, evidence=_nullable(_text(1000)), reason=_text())
+def _array(items: dict[str, object], maximum: int) -> dict[str, object]:
+    return {"type": "array", "items": items, "maxItems": maximum}
+
+
+def _guide_schema(
+    structure: OutlineStructure, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
+    author_input: str | None,
+) -> dict[str, object]:
+    keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
+    definitions = {
+        "unsatisfied": _object(satisfied={"type": "boolean", "enum": [False]},
+                               evidence=_nullable(_guide_text()), reason=_guide_text()),
+        "satisfied": _object(satisfied={"type": "boolean", "enum": [True]},
+                             evidence=_guide_text(), reason=_guide_text()),
+        "todoDisposition": _object(
+            disposition=_enum(("continuing", "resolved", "reconsider")),
+            reason=_guide_text(), evidence=_nullable(_guide_text()),
+        ),
+    }
+    assessment = {}
+    for key in keys:
+        section = structure.section(key)
+        if section is None:
+            assessment[key] = _object(
+                satisfied={"type": "boolean", "enum": [False]}, evidence=_NULL, reason=_guide_text(),
+            )
+        elif structure.structural_status(key) != "present":
+            assessment[key] = {"$ref": "#/$defs/unsatisfied"}
+        else:
+            assessment[key] = {"anyOf": [
+                {"$ref": "#/$defs/unsatisfied"}, {"$ref": "#/$defs/satisfied"},
+            ]}
     switch = _object(
-        preset=_enum(choices), reason=_text(), evidence=_text(1000),
+        preset=_enum(choices), reason=_guide_text(), evidence=_guide_text(),
         purpose_changed={"type": "boolean"}, current_unsuitable={"type": "boolean"},
         alternative_better={"type": "boolean"},
     )
-    return _object(
-        message=_text(), question=_nullable(_text()), focus=_nullable(_enum(SECTION_TITLES)),
-        detail=_detail(), assessment=_object(**{key: item for key in keys}),
-        suggested_preset=_nullable(_preset()),
-        switch=_NULL if structure.preset is None else _nullable(switch),
+    todos = () if review is None else review.todos
+    previous_ideas = () if review is None else review.working_context.ideas
+    idea_fields = {"text": _guide_text(), "reason": _guide_text()}
+    pending_fields = {
+        **idea_fields, "status": _enum(("pending",)),
+        "author_evidence": _NULL if author_input is None else _nullable(_guide_text()),
+    }
+    pending_idea = _object(idea_id=_NULL, **pending_fields)
+    pending_update = _object(**pending_fields)
+    if author_input is None:
+        ideas = pending_idea
+        definitions["ideaUpdate"] = _nullable(pending_update)
+    else:
+        decided_fields = {
+            **idea_fields, "status": _enum(("confirmed", "rejected")), "author_evidence": _guide_text(),
+        }
+        ideas = {"anyOf": [pending_idea, _object(idea_id=_NULL, **decided_fields)]}
+        definitions["ideaUpdate"] = {"anyOf": [_NULL, pending_update, _object(**decided_fields)]}
+        definitions["protectedIdeaUpdate"] = _nullable(_object(
+            **idea_fields, status=_enum(("pending", "confirmed", "rejected")), author_evidence=_guide_text(),
+        ))
+    existing_ideas = {}
+    for idea in previous_ideas:
+        if idea.status == "pending":
+            existing_ideas[idea.id] = {"$ref": "#/$defs/ideaUpdate"}
+        elif author_input is None:
+            existing_ideas[idea.id] = _NULL
+        else:
+            existing_ideas[idea.id] = {"$ref": "#/$defs/protectedIdeaUpdate"}
+    selectable = tuple(unit.id for unit in units if unit.section is not None and unit.kind != "heading")
+    append = _object(
+        operation=_enum(("append",)), section=_enum(SECTION_TITLES), detail=_detail(),
+        replacement=_guide_text(8192), reason=_guide_text(),
     )
+    pending_append = _nullable(append) if structure.preset is None and structure.blank else _NULL
+    suggested_preset = _nullable(_object(
+        preset=_enum(PRESET_TITLES), reason=_guide_text(), proposal=pending_append,
+    ))
+    proposals = [append] if structure.preset is not None and not structure.problems else []
+    if selectable and structure.preset is not None and not structure.problems:
+        proposals.append(_object(
+            operation=_enum(("replace",)), source_id=_enum(selectable),
+            replacement={"anyOf": [_guide_text(8192), {"type": "string", "maxLength": 0}]},
+            reason=_guide_text(),
+        ))
+    proposal = {"anyOf": [*proposals, _NULL]} if proposals else _NULL
+    return {
+        **_object(
+            message=_guide_text(), question=_nullable(_guide_text()), focus=_nullable(_enum(("overall", *SECTION_TITLES))),
+            detail=_detail(), assessment=_object(**assessment), suggested_preset=suggested_preset,
+            switch=_NULL if structure.preset is None else _nullable(switch),
+            proposal=proposal,
+            evaluation=_object(
+                coverage=_enum(("complete", "insufficient")) if structure.preset is not None else _enum(("insufficient",)),
+                reason=_guide_text(), overall_observation=_guide_text(),
+            ),
+            todo_dispositions=_object(**{todo.id: {"$ref": "#/$defs/todoDisposition"} for todo in todos}),
+            new_todos=_array(_object(
+                issue_key={**_text(160), "pattern": ISSUE_KEY_PATTERN}, scope=_enum(("overall", *SECTION_TITLES)),
+                related_sections=_array(_enum(SECTION_TITLES), len(SECTION_TITLES)),
+                task=_guide_text(), importance=_enum(("required", "improvement")),
+                reason=_guide_text(), evidence=_nullable(_guide_text()),
+            ), 64),
+            context_updates=_object(
+                intent=_nullable(_guide_text()), ideas=_array(ideas, 64), existing_ideas=_object(**existing_ideas),
+                open_questions=_array(_guide_text(), 64), next_direction=_nullable(_guide_text()),
+            ),
+            recommended_todo_id=_nullable(_enum(todo.id for todo in todos)) if todos else _NULL,
+        ),
+        "$defs": definitions,
+    }
 
 
 def _text_ranks(units: tuple[SourceUnit, ...]) -> dict[str, int]:
@@ -176,9 +328,9 @@ def _transform_schema(units: tuple[SourceUnit, ...]) -> dict[str, object]:
         })),
         "$defs": {
             "keep": keep,
-            "placeText": _object(**base, replacement=_nullable(_text(8192))),
+            "placeText": _object(**base, replacement=_nullable(_guide_text(8192))),
             "block": {"anyOf": [keep_ref, _object(**base, replacement=_NULL)]},
-            "heading": {"anyOf": [keep_ref, _object(**base, replacement=_text(8192))]},
+            "heading": {"anyOf": [keep_ref, _object(**base, replacement=_guide_text(8192))]},
         },
     }
 
@@ -212,18 +364,23 @@ def guide_request(
     answers: tuple[dict[str, str], ...],
     focus: str | None,
     declined: tuple[dict[str, str], ...], *, answer: str | None = None,
+    answer_id: str | None = None, review: OutlineReviewState | None = None,
+    units: tuple[SourceUnit, ...] = (), reevaluate: bool = False,
 ) -> OutlineRequest:
-    keys = REQUIRED_SECTIONS[structure.preset] if structure.preset is not None else ()
     required = {}
-    for key in keys:
+    for key in evaluation_keys(structure):
         section = structure.section(key)
         required[key] = {"status": structure.structural_status(key), "text": section.text if section else None}
     payload = {
         "draft": text, "preset": structure.preset, "required": required,
         "answers": answers, "focus_requested": focus, "deferred": sorted(structure.deferred),
-        "declined_switches": declined,
+        "declined_switches": declined, "previous_review": review_payload(review),
+        "editable_sources": _source_payload(units), "structure_problems": structure.problems,
+        "reevaluate": reevaluate, "author_input": answer,
     }
-    return _request(OutlinePhase.GUIDE, payload, _guide_schema(structure), {"answer": answer, "focus": focus})
+    return _request(OutlinePhase.GUIDE, payload, _guide_schema(structure, review, units, answer), {
+        "answer": answer, "answer_id": answer_id, "focus": focus, "reevaluate": reevaluate,
+    })
 
 
 def placement_request(answers: Mapping[str, str], text: str, preset: OutlinePreset) -> OutlineRequest:
@@ -260,6 +417,17 @@ def transform_request(
     return _request(OutlinePhase.TRANSFORM, payload, _transform_schema(units), {"target": target, "previous": previous})
 
 
+def _schema_enums(schema: object) -> Iterable[list[object]]:
+    if type(schema) is dict:
+        if "enum" in schema:
+            yield schema["enum"]
+        for value in schema.values():
+            yield from _schema_enums(value)
+    elif type(schema) is list:
+        for value in schema:
+            yield from _schema_enums(value)
+
+
 def _request(
     phase: OutlinePhase, payload: dict[str, object], schema: dict[str, object], writer_task: dict[str, object],
 ) -> OutlineRequest:
@@ -270,14 +438,37 @@ def _request(
         },
         "sections": dict(SECTION_TITLES), "detail_parents": dict(DETAIL_PARENTS), **payload,
     }
+    enums = tuple(_schema_enums(schema))
+    if sum(len(values) for values in enums) > _MAX_SCHEMA_ENUM_VALUES:
+        raise OutlineUnavailable("The outline response schema exceeds Codex's supported enum limit. Continue editing or reduce the review scope.")
+    for values in enums:
+        strings = tuple(value for value in values if type(value) is str)
+        if len(strings) > _LARGE_ENUM_THRESHOLD and sum(len(value) for value in strings) > _MAX_LARGE_ENUM_CHARS:
+            raise OutlineUnavailable("An outline response enum exceeds Codex's supported character limit. Continue editing or reduce the review scope.")
     wire = json.dumps([payload, schema], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(wire) > _MAX_REQUEST_BYTES:
         raise OutlineUnavailable("The outline request is too large. Use a smaller scope or edit directly.")
     return OutlineRequest(phase, payload, schema, writer_task)
 
 
+def _valid_guide_text(value: object) -> bool:
+    if type(value) is str:
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeError:
+            return False
+        return "\0" not in value
+    if type(value) is dict:
+        return all(_valid_guide_text(item) for item in value.values())
+    if type(value) is list:
+        return all(_valid_guide_text(item) for item in value)
+    return True
+
+
 def validate_response(request: OutlineRequest, response: object) -> None:
-    if type(response) is not dict or diagnose_value(response, request.output_schema):
+    if (type(response) is not dict
+            or (request.phase is OutlinePhase.GUIDE and not _valid_guide_text(response))
+            or diagnose_value(response, request.output_schema)):
         raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
 
 

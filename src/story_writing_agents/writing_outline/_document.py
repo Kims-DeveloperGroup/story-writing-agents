@@ -175,6 +175,40 @@ def _substantive(tokens: list[Token]) -> bool:
     return False
 
 
+def substantive_text(text: str) -> bool:
+    """Use the same Markdown and placeholder rules as section inspection."""
+    tokens, _ = markdown_tokens(text)
+    return _substantive(tokens)
+
+
+def substantive_evidence(text: str, evidence: str) -> bool:
+    """Qualify a verbatim quote within an actual substantive Markdown span."""
+    if evidence not in text or not substantive_text(evidence):
+        return False
+    tokens, _ = markdown_tokens(text)
+    quote = _LINE_END.sub("\n", evidence)
+    for index, token in enumerate(tokens):
+        if token.type == "inline" and (index == 0 or tokens[index - 1].type != "heading_open"):
+            content = token.content
+        elif token.type in ("fence", "code_block"):
+            content = token.content
+        else:
+            continue
+        # Work within a Markdown inline/code unit. A placeholder line cannot
+        # borrow substantive evidence from a different line in that unit.
+        run: list[str] = []
+        for line in _LINE_END.sub("\n", content).split("\n"):
+            if line.strip() and _PLACEHOLDER.fullmatch(line.strip()) is not None:
+                if quote in "\n".join(run):
+                    return True
+                run = []
+            else:
+                run.append(line)
+        if quote in "\n".join(run):
+            return True
+    return False
+
+
 def _inspect_sections(
     text: str, tokens: list[Token], headings: tuple[_Heading, ...],
 ) -> tuple[tuple[OutlineSection, ...], tuple[str, ...]]:

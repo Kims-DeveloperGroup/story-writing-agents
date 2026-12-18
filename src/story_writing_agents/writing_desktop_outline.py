@@ -10,7 +10,10 @@ from threading import Lock
 
 from .writing_commands import AuthoringTarget
 from .writing_history_presentation import warning_payload, warning_text
-from .writing_outline import OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineView
+from .writing_outline import (
+    OutlineBusy, OutlineError, OutlineHelp, OutlinePersistenceNotice,
+    OutlinePreset, OutlineTodo, OutlineTodoStatus, OutlineView,
+)
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -30,6 +33,14 @@ _OPERATIONS = {
     "decline": {"revision", "proposal_id"},
     "apply": {"revision", "path", "buffer"},
     "discard": {"revision"},
+    "reevaluate": {"revision", "state_revision"},
+    "start-todo": {"revision", "state_revision", "todo_id"},
+    "decide-todo": {"revision", "state_revision", "todo_id", "action", "reason"},
+    "preview-edit": {"revision", "state_revision", "proposal_id"},
+    "reject-edit": {"revision", "state_revision", "proposal_id"},
+    "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
+    "retry-checkpoint": {"revision", "state_revision"},
+    "close": {"revision", "state_revision"},
 }
 _WRITES = {"add", "transform"}
 
@@ -87,7 +98,12 @@ class DesktopOutline:
         action, args = data["operation"], data["arguments"]
         if (
             not isinstance(action, str) or action not in _OPERATIONS
-            or not isinstance(args, dict) or args.keys() != _OPERATIONS[action]
+            or not isinstance(args, dict)
+            or (
+                args.keys() != _OPERATIONS[action]
+                and ("revision" not in _OPERATIONS[action]
+                     or args.keys() != _OPERATIONS[action] | {"state_revision"})
+            )
         ):
             raise OutlineError("Unknown outline action or invalid fields.")
         if action == "start":
@@ -106,44 +122,73 @@ class DesktopOutline:
         revision = args["revision"]
         if type(revision) is not int:
             raise OutlineError("Choose a current outline revision.")
+        state_revision = args.get("state_revision")
+        if "state_revision" in args and type(state_revision) is not int:
+            raise OutlineError("Choose a current outline state revision.")
+        expected = {} if state_revision is None else {"state_revision": state_revision}
         writing = self._job is not None and self._job.operation in _WRITES and not self._job.future.done()
-        if writing:
+        if writing and action != "preview-edit":
             raise OutlineBusy("Plot is updating the outline. You can continue editing when it finishes.")
         match action:
             case "guide":
                 self._launch(action, lambda: help_session.guide(
-                    revision, _optional_text(args["answer"]), focus=_optional_text(args["focus"]),
+                    revision, _optional_text(args["answer"]), focus=_optional_text(args["focus"]), **expected,
                 ))
             case "preview":
-                help_session.open_preview(revision, _preset(args["preset"]) if args["preset"] is not None else None)
+                help_session.open_preview(revision, _preset(args["preset"]) if args["preset"] is not None else None, **expected)
             case "edit":
-                help_session.edit(revision, _text(args["buffer"]))
+                help_session.edit(revision, _text(args["buffer"]), **expected)
             case "defer":
-                help_session.defer(revision, _text(args["section"]), args["deferred"])
+                help_session.defer(revision, _text(args["section"]), args["deferred"], **expected)
             case "add":
                 ids = args["answer_ids"]
                 if not isinstance(ids, list) or any(not isinstance(id_, str) for id_ in ids):
                     raise OutlineError("Choose one or more outline answers.")
-                self._launch(action, lambda: help_session.add_answers(revision, tuple(ids)))
+                self._launch(action, lambda: help_session.add_answers(revision, tuple(ids), **expected))
             case "propose":
-                self._launch(action, lambda: help_session.propose_edit(revision, _text(args["request"])))
+                self._launch(action, lambda: help_session.propose_edit(revision, _text(args["request"]), **expected))
             case "apply-edit":
-                help_session.apply_edit(revision, _text(args["proposal_id"]))
+                help_session.apply_edit(revision, _text(args["proposal_id"]), **expected)
             case "transform":
                 preset = _preset(args["preset"])
                 proposal = _optional_text(args["proposal_id"])
-                self._launch(action, lambda: help_session.transform(revision, preset, proposal))
+                self._launch(action, lambda: help_session.transform(revision, preset, proposal, **expected))
             case "decline":
-                help_session.decline_transform(revision, _text(args["proposal_id"]))
+                help_session.decline_transform(revision, _text(args["proposal_id"]), **expected)
             case "apply":
                 if args["path"] != AuthoringTarget.GLOBAL_OUTLINE.value:
                     raise OutlineError("Return to the overall outline before applying the draft.")
-                buffer = help_session.apply_to_editor(revision, _text(args["buffer"]))
+                buffer = help_session.apply_to_editor(revision, _text(args["buffer"]), **expected)
                 self._help = None
                 self._retire_job()
                 return {"buffer": buffer, **self._warnings(help_session)}
-            case "discard":
-                help_session.discard(revision)
+            case "reevaluate":
+                self._launch(action, lambda: help_session.reevaluate(revision, state_revision))
+            case "start-todo":
+                self._launch(action, lambda: help_session.start_todo(revision, state_revision, _text(args["todo_id"])))
+            case "decide-todo":
+                help_session.decide_todo(revision, state_revision, _text(args["todo_id"]),
+                                         _text(args["action"]), _optional_text(args["reason"]))
+            case "preview-edit":
+                proposal_id = _text(args["proposal_id"])
+                buffer = help_session.preview_edit(revision, state_revision, proposal_id)
+                return {"buffer": buffer, "revision": revision, "state_revision": state_revision,
+                        "proposal_id": proposal_id}
+            case "reject-edit":
+                help_session.reject_edit(revision, state_revision, _text(args["proposal_id"]))
+            case "resolve-recovery":
+                help_session.resolve_recovery(revision, state_revision, _text(args["choice"]), _text(args["buffer"]))
+                if help_session.closed:
+                    self._help = None
+                    self._retire_job()
+                    return {"closed": True, **self._warnings(help_session)}
+            case "retry-checkpoint":
+                help_session.retry_checkpoint(revision, state_revision)
+            case "close" | "discard":
+                if action == "close":
+                    help_session.leave(revision, state_revision)
+                else:
+                    help_session.discard(revision, **expected)
                 self._help = None
                 self._retire_job()
                 return self._warnings(help_session)
@@ -183,15 +228,42 @@ class DesktopOutline:
     @staticmethod
     def _warnings(session: OutlineHelp) -> dict[str, object]:
         warnings = session.take_history_warnings()
-        return {"history_warnings": warning_payload(warnings), "history_warning": warning_text(warnings)}
+        return {"history_warnings": warning_payload(warnings), "history_warning": warning_text(warnings),
+                **_persistence_warnings(session.persistence_notices())}
 
     def _state(self, session: OutlineHelp, error: str | None = None) -> dict[str, object]:
         view = session.view()
+        todo_statuses = dict(view.todo_statuses)
         return {
             "pending": self._job.operation if self._job is not None else None,
             "error": error,
             **(self._warnings(session) if self._job is None else {"history_warnings": [], "history_warning": ""}),
+            **_persistence_warnings(view.persistence_notices),
             "outline": {
+                "state_revision": view.state_revision,
+                "draft_sha256": view.draft_sha256,
+                "status": view.status,
+                "evaluation_state": view.evaluation_state,
+                "evaluated_sha256": view.evaluated_sha256,
+                "evaluation": None if view.review.evaluation is None else asdict(view.review.evaluation),
+                "evaluation_needs_refresh": view.review.evaluation_needs_refresh,
+                "required_remaining": view.required_remaining,
+                "improvement_remaining": view.improvement_remaining,
+                "deferred_remaining": view.deferred_remaining,
+                "section_states": [asdict(item) for item in view.section_states],
+                "assessment": [asdict(item) for item in view.assessment],
+                "complete": view.complete,
+                "todos": [_todo_payload(todo, todo_statuses[todo.id]) for todo in view.todos],
+                "current_todo_id": view.current_todo_id,
+                "current_section": view.current_section,
+                "recommended_todo_id": view.recommended_todo_id,
+                "working_context": asdict(view.working_context),
+                "recovery": view.recovery,
+                "needs_initial_evaluation": view.needs_initial_evaluation,
+                "document_sources": [
+                    "draft", "original", *(["conversion"] if view.conversion_original is not None else []),
+                    *(["recovered", "current"] if view.recovered_text is not None else []),
+                ],
                 "revision": view.revision,
                 "preset": view.preset,
                 "blank": view.structure.blank,
@@ -215,16 +287,38 @@ class DesktopOutline:
         }
 
 
+def _persistence_warnings(notices: tuple[OutlinePersistenceNotice, ...]) -> dict[str, object]:
+    return {
+        "persistence_notices": [asdict(notice) for notice in notices],
+        "review_warning": next((notice.message for notice in notices if notice.area == "saved_review"), None),
+        "recovery_warning": " ".join(notice.message for notice in notices if notice.area != "saved_review"),
+    }
+
+
+def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus) -> dict[str, object]:
+    if status is OutlineTodoStatus.OPEN:
+        actions = ("start", "complete", "defer", "exclude")
+    elif status is OutlineTodoStatus.DEFERRED:
+        actions = ("reopen", "complete", "exclude")
+    else:
+        actions = ("reopen",)
+    return {**asdict(todo), "status": status, "actions": actions}
+
+
 def _document(view: OutlineView, source: str) -> dict[str, object]:
     if source == "draft":
         buffer = view.text
     elif source == "original":
         buffer = view.original
+    elif source == "recovered" and view.recovered_text is not None:
+        buffer = view.recovered_text
+    elif source == "current" and view.recovered_text is not None:
+        buffer = view.original
     elif source == "conversion" and view.conversion_original is not None:
         buffer = view.conversion_original
     else:
         raise OutlineError("Choose an available outline document.")
-    return {"buffer": buffer, "revision": view.revision}
+    return {"buffer": buffer, "revision": view.revision, "state_revision": view.state_revision}
 
 
 def _text(value: object) -> str:
