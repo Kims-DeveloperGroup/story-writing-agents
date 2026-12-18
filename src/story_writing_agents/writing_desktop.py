@@ -20,7 +20,10 @@ from .writing_cli_appearance import appearance_path, load_appearance, save_appea
 from .writing_cli_settings import AdviceSettings
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
 from .writing_desktop_auth import DesktopCodexAuth
-from .writing_desktop_editor import EDITOR_ACTION_FIELDS, OUTLINE_ACTION, PREVIEW_ACTION, DesktopEditor
+from .writing_desktop_editor import (
+    EDITOR_ACTION_FIELDS, HISTORY_ACTIONS, OUTLINE_ACTION, PREVIEW_ACTION, RETRY_ACTIONS,
+    DesktopAdviceError, DesktopEditor,
+)
 from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
 from .writing_session import WritingSession
 
@@ -306,6 +309,7 @@ class _DesktopLobby:
         action = None
         result = None
         error = None
+        warning = None
         try:
             message = json.loads(raw)
             if not isinstance(message, dict):
@@ -314,18 +318,26 @@ class _DesktopLobby:
             action, data = message.get("action"), message.get("data")
             if (message.keys() != {"id", "action", "data"} or not isinstance(action, str)
                     or action not in _ACTION_FIELDS or not isinstance(data, dict)
-                    or data.keys() != _ACTION_FIELDS[action]):
+                    or (data.keys() != _ACTION_FIELDS[action] and not (
+                        action in RETRY_ACTIONS and data.keys() == _ACTION_FIELDS[action] - {"retry_of_request_id"}
+                    ))):
                 raise ValueError("Unknown desktop action or invalid fields.")
             result = self._dispatch(action, data)
+        except DesktopAdviceError as problem:
+            error = str(problem)
+            warning = problem
         except (StoryWritingAgentsError, OSError, ValueError, RecursionError) as problem:
             error = str(problem)
         response = {"id": identifier, "ok": error is None}
-        if action not in (PREVIEW_ACTION, OUTLINE_ACTION):
+        if not isinstance(action, str) or action not in (PREVIEW_ACTION, OUTLINE_ACTION) and action not in HISTORY_ACTIONS:
             response["state"] = self._state(error)
         if result is not None:
             response["result"] = result
         if error is not None:
             response["error"] = error
+        if warning is not None:
+            response["history_warnings"] = warning.history_warnings
+            response["history_warning"] = warning.history_warning
         return response
 
 

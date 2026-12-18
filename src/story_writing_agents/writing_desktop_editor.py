@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from asyncio import Runner
-from collections.abc import Iterator, Sequence
+from asyncio import CancelledError, Runner
+from collections.abc import Coroutine, Iterator, Sequence
 from html import escape
+from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
@@ -13,6 +14,7 @@ from markdown_it.utils import EnvType, OptionsDict
 
 from .advisory_native_read import NativeReadReceipt
 from .agents import AGENT_SPECS, SPECIALIST_IDS
+from .errors import StoryWritingAgentsError
 from .git.selected_story_commits import SelectedCommitError, SelectedCommitPathSummary
 from .git.session_contracts import GitSessionResourceError
 from .workspace.session_artifact_binding import SessionArtifactBindingError
@@ -37,12 +39,18 @@ from .writing_commands import (
     WritingArguments,
 )
 from .writing_desktop_outline import OUTLINE_ACTION, OUTLINE_ACTION_FIELDS, DesktopOutline
+from .writing_history import HistoryWarning
+from .writing_history_presentation import (
+    ACTIVITY_LABELS, AGENT_LABELS, detail_payload, event_payload, page_payload, warning_payload, warning_text,
+)
 from .writing_session import WritingSession
 
 PREVIEW_ACTION = "editor-render"
 _PREVIEW_HTML_BYTES = 48 * 1024 * 1024
 _ASK_FIELDS = {"agent_id", "question", "sources", "mode"}
 _REVIEW_FIELDS = {"agent_id", "path", "expected_sha256", "sources", "line_range"}
+HISTORY_ACTIONS = frozenset({"editor-history-list", "editor-history-read", "editor-history-event"})
+RETRY_ACTIONS = frozenset({"editor-conversation-ask", "editor-conversation-review"})
 
 EDITOR_ACTION_FIELDS = {
     PREVIEW_ACTION: {"text"},
@@ -59,8 +67,11 @@ EDITOR_ACTION_FIELDS = {
     "editor-conversation-new": {"agent_id", "title"},
     "editor-conversation-read": {"conversation_id"},
     "editor-conversation-revision": {"path"},
-    "editor-conversation-ask": _ASK_FIELDS | {"conversation_id"},
-    "editor-conversation-review": _REVIEW_FIELDS | {"conversation_id", "prior_review_id"},
+    "editor-conversation-ask": _ASK_FIELDS | {"conversation_id", "retry_of_request_id"},
+    "editor-conversation-review": _REVIEW_FIELDS | {"conversation_id", "prior_review_id", "retry_of_request_id"},
+    "editor-history-list": {"conversation_id", "agent_id", "activity", "limit", "before"},
+    "editor-history-read": {"record_id"},
+    "editor-history-event": {"record_id", "event_index"},
     "editor-decide": {"pending_id", "choice"},
     "commit-candidates": set(),
     "commit-preview": {"paths", "message"},
@@ -71,6 +82,15 @@ EDITOR_ACTION_FIELDS = {
 }
 
 
+class DesktopAdviceError(ValueError):
+    """Preserve operation-specific history warnings alongside an exceptional advice result."""
+
+    def __init__(self, message: str, warnings: tuple[HistoryWarning, ...]) -> None:
+        super().__init__(message)
+        self.history_warnings = warning_payload(warnings)
+        self.history_warning = warning_text(warnings)
+
+
 class DesktopEditor:
     """Own graphical request projection and remember one exact file warning."""
 
@@ -78,7 +98,7 @@ class DesktopEditor:
         self._session = session
         self._runner = Runner()
         self._outline = DesktopOutline(session.open_outline_help)
-        self._pending: tuple[str, WritingArguments] | None = None
+        self._pending: tuple[str, WritingArguments, str | None] | None = None
 
     def close(self) -> None:
         self._pending = None
@@ -124,6 +144,27 @@ class DesktopEditor:
                         for agent in SPECIALIST_IDS
                     ],
                 }
+            case "editor-history-list":
+                limit = data["limit"]
+                if type(limit) is not int:
+                    raise ValueError("Choose a history page size.")
+                page = self._session.list_history(
+                    conversation_id=_optional_text(data["conversation_id"]),
+                    agent_id=_optional_text(data["agent_id"]), activity=_optional_text(data["activity"]),
+                    limit=limit, before=_optional_text(data["before"]),
+                )
+                return {
+                    **page_payload(page),
+                    "agent_options": dict(AGENT_LABELS),
+                    "activity_options": dict(ACTIVITY_LABELS),
+                }
+            case "editor-history-read":
+                return detail_payload(self._session.read_history(_text(data["record_id"])))
+            case "editor-history-event":
+                ordinal = data["event_index"]
+                if type(ordinal) is not int or ordinal < 0:
+                    raise ValueError("Choose a recorded exchange event.")
+                return event_payload(self._session.read_history(_text(data["record_id"])), ordinal)
             case "editor-conversations":
                 return {"conversations": [_conversation(item) for item in self._session.list_advisory_conversations()]}
             case "editor-conversation-new":
@@ -136,7 +177,7 @@ class DesktopEditor:
                     "conversation": _conversation(conversation),
                     "turns": [_recorded_advice(turn) for turn in turns],
                     "pending": None if pending is None else {
-                        "state": pending.state, "request": _conversation_request(pending.request),
+                        "state": pending.state, "request_id": pending.request_id, "request": _conversation_request(pending.request),
                     },
                 }
             case "editor-conversation-revision":
@@ -150,7 +191,10 @@ class DesktopEditor:
                 )
                 if action == "editor-ask":
                     return self._submit(arguments)
-                return self._submit(arguments, conversation_id=_text(data["conversation_id"]))
+                return self._submit(
+                    arguments, conversation_id=_text(data["conversation_id"]),
+                    retry_of_request_id=_optional_text(data.get("retry_of_request_id")),
+                )
             case "editor-review" | "editor-conversation-review":
                 target = ArtifactReference(_text(data["path"]), _line_range(data["line_range"]))
                 arguments = ReviewDocument(
@@ -162,6 +206,7 @@ class DesktopEditor:
                 return self._submit(
                     arguments, conversation_id=_text(data["conversation_id"]),
                     prior_review_id=_optional_text(data["prior_review_id"]),
+                    retry_of_request_id=_optional_text(data.get("retry_of_request_id")),
                 )
             case "editor-decide":
                 return self._decide(_decision(data))
@@ -203,29 +248,47 @@ class DesktopEditor:
 
     def _submit(
         self, arguments: WritingArguments, *, conversation_id: str | None = None,
-        prior_review_id: str | None = None,
+        prior_review_id: str | None = None, retry_of_request_id: str | None = None,
     ) -> dict[str, object]:
         if conversation_id is None:
-            outcome = self._runner.run(self._session.submit(arguments))
+            # Even a local file command may execute a Lead warning explanation.
+            outcome = self._run_advice(self._session.submit(arguments))
         else:
             assert isinstance(arguments, (AskSpecialist, ReviewDocument))
-            outcome = self._runner.run(self._session.submit_advisory_turn(
+            outcome = self._run_advice(self._session.submit_advisory_turn(
                 conversation_id, arguments, prior_review_id=prior_review_id,
-            ))
+                **({"retry_of_request_id": retry_of_request_id} if retry_of_request_id is not None else {}),
+            ), group_id=conversation_id)
         if outcome.result.pending_id is not None:
-            self._pending = outcome.result.pending_id, arguments
+            self._pending = outcome.result.pending_id, arguments, outcome.result.request_id
         return self._project(outcome, arguments)
+
+    def _run_advice(
+        self, operation: Coroutine[Any, Any, AdvisoryCommandOutcome], *,
+        command_id: str | None = None, group_id: str | None = None,
+    ) -> AdvisoryCommandOutcome:
+        try:
+            return self._runner.run(operation)
+        except (CancelledError, StoryWritingAgentsError, OSError, ValueError, RuntimeError, RecursionError) as error:
+            # The worker has unwound before this exceptional result. Ordinary
+            # outcomes already carry their own command-scoped warnings.
+            warnings = self._session.take_history_warnings(command_id=command_id, group_id=group_id)
+            if warnings or isinstance(error, CancelledError):
+                message = "Advice request interrupted." if isinstance(error, CancelledError) else str(error)
+                raise DesktopAdviceError(message, warnings) from error
+            raise
 
     def _decide(self, decision: CommandDecision) -> dict[str, object]:
         pending = self._pending
-        outcome = self._runner.run(self._session.decide(decision))
-        arguments = None
-        if pending is not None and pending[0] == decision.pending_id:
-            arguments = pending[1]
+        arguments = pending[1] if pending is not None and pending[0] == decision.pending_id else None
+        operation = self._session.decide(decision)
+        outcome = (self._run_advice(operation, command_id=pending[2])
+                   if pending is not None and arguments is not None else self._runner.run(operation))
+        if arguments is not None:
             if outcome.result.pending_id is None:
                 self._pending = None
             else:
-                self._pending = outcome.result.pending_id, arguments
+                self._pending = outcome.result.pending_id, arguments, outcome.result.request_id
         return self._project(outcome, arguments)
 
     def _project(
@@ -245,6 +308,8 @@ class DesktopEditor:
         projected = _command(result, document=document, advice=outcome.advice)
         if outcome.recorded_advice is not None:
             projected["recorded_advice"] = _recorded_advice(outcome.recorded_advice)
+        projected["history_warnings"] = warning_payload(outcome.history_warnings)
+        projected["history_warning"] = warning_text(outcome.history_warnings)
         return projected
 
     def _document(

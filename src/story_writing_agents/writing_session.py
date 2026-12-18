@@ -534,6 +534,16 @@ class _EditorCommands:
                                                retry_of_request_id=retry_of_request_id),
         )
 
+    def list_history(
+        self, *, conversation_id: str | None = None, agent_id: str | None = None,
+        activity: str | None = None, limit: int = 50, before: str | None = None,
+    ) -> HistoryPage:
+        return self._session.list_history(conversation_id=conversation_id, agent_id=agent_id,
+                                          activity=activity, limit=limit, before=before)
+
+    def read_history(self, record_id: str) -> HistoryDetail:
+        return self._session.read_history(record_id)
+
     def take_history_warnings(self) -> tuple[HistoryWarning, ...]:
         return self._session.take_history_warnings()
 

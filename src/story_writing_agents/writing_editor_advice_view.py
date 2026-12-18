@@ -14,6 +14,7 @@ from .writing_editor_advice_panel import (
     AdviceBounds,
     AdvicePanel,
     cell_width,
+    history_warning_lines,
     ready_advice,
     split_cells,
 )
@@ -132,12 +133,14 @@ class InlineAdvice:
         self, title: str, choices: tuple[tuple[str, str], ...], *, initial: str | None = None,
         disabled: frozenset[str] = frozenset(),
         keys: dict[str, str] | None = None, note: str = "",
+        secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
+        history_warning: str = "",
     ) -> str | None:
         if title == "More Advice":
             order = {"history": 0, "conversations": 1, "auth": 2}
             choices = tuple(sorted(choices, key=lambda entry: order.get(entry[0], len(order))))
         keys = keys or {}
-        return self._choices(title, choices, initial, disabled, keys, None, 0, note)
+        return self._choices(title, choices, initial, disabled, keys, None, 0, note, secondary, compact_labels, history_warning)
 
     def references(
         self, choices: tuple[tuple[str, str], ...], selected: frozenset[str], limit: int,
@@ -149,6 +152,8 @@ class InlineAdvice:
     def _choices(
         self, title: str, choices: tuple[tuple[str, str], ...], initial: str | None,
         disabled: frozenset[str], keys: dict[str, str], marked: set[str] | None, limit: int, note: str,
+        secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
+        history_warning: str = "",
     ) -> str | None:
         names = dict(choices)
         allowed = tuple(identity for identity in names if identity not in disabled)
@@ -179,9 +184,15 @@ class InlineAdvice:
             if compact and title == "More Advice" and h >= 10:
                 status, latest = self._more_context() if self._more_context else ("Not checked", "")
                 panel.line(2, "Provider · Codex · " + status, role="muted")
-                panel.line(4, "Advice history · " + (latest or "No advice yet"), role="muted")
+                panel.line(4, "Current advice · " + (latest or "No advice yet"), role="muted")
                 top = 5
             bottom = submit_y - 1 if marked is not None else back_y
+            if history_warning:
+                col = int(not compact)
+                warnings = history_warning_lines(history_warning, w - col, max_rows=2 if tall else 1)
+                for offset, line in enumerate(warnings):
+                    panel.line(start + offset, line, col=col, role="warning")
+                top = max(top, start + len(warnings))
             note_lines = split_cells(sanitize_terminal_text(note), w - int(not compact)) if note else []
             note_count = min(4, len(note_lines), max(0, bottom - top - button_h - 1))
             for i, line in enumerate(note_lines[note_first:note_first + note_count]):
@@ -202,9 +213,18 @@ class InlineAdvice:
             for i, (identity, label) in enumerate(choices[first:first + count]):
                 checked = identity in marked if marked is not None else None
                 selected = identity == initial or (not compact and marked is not None and (checked or focus == identity))
-                panel.button(top + i * stride, label, identity, keys.get(identity), enabled=identity not in disabled,
-                             selected=selected, checked=checked, height=button_h,
-                             key_row=2 if button_h == 4 else 1 if button_h == 2 else None)
+                subtitle = secondary.get(identity) if secondary else None
+                if button_h == 1 and compact_labels is not None:
+                    label = compact_labels.get(identity, label)
+                multi = subtitle is not None and button_h >= 2
+                row = top + i * stride
+                panel.button(row, label, identity, keys.get(identity), enabled=identity not in disabled,
+                             selected=selected, checked=checked, height=button_h, label_row=0 if multi else None,
+                             key_row=0 if multi else 2 if button_h == 4 else 1 if button_h == 2 else None)
+                if multi:
+                    for offset, line in enumerate(subtitle.splitlines()[:button_h - 1], 1):
+                        panel.line(row + offset, line, col=int(not bounds.compact) + 2,
+                                   width=max(1, w - int(not bounds.compact) - 4), role="selected" if selected else "paper")
             if marked is not None:
                 preferred_y = 16 if tall else 4 if compact else submit_y - 1
                 count_y = min(submit_y - 1, max(preferred_y, top + (min(count, len(choices)) - 1) * stride + button_h))
@@ -484,23 +504,34 @@ class InlineAdvice:
         return self.page(title, "\n".join(snapshots), confirm, references=True)
 
     def page(
-        self, title: str, text: str, confirm: str | None = None, *, references: bool = False,
+        self, title: str, text: str, confirm: str | None = None, *, references: bool = False, history_warning: str = "",
     ) -> bool:
         first = 0
         focus = "back"
         previous = None
+        safe_text = sanitize_terminal_text(text)
+        lines: list[str] = []
+        wrapped_width = None
         while True:
             bounds = self._host.advice_bounds()
             if confirm is not None and previous != bounds:
                 first = 0
             previous = bounds
             panel = AdvicePanel(bounds, focus)
-            top = panel.heading(title)
+            start = top = panel.heading(title)
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not bounds.compact)
             if not bounds.compact and bounds.height >= 24:
                 top += 2
-            lines = split_cells(sanitize_terminal_text(text), max(1, bounds.width - col))
+            width = max(1, bounds.width - col)
+            if history_warning:
+                warnings = history_warning_lines(history_warning, width, max_rows=2 if not bounds.compact and bounds.height >= 24 else 1)
+                for offset, line in enumerate(warnings):
+                    panel.line(start + offset, line, col=col, role="warning")
+                top = max(top, start + len(warnings))
+            if width != wrapped_width:
+                lines = split_cells(safe_text, width)
+                wrapped_width = width
             refs_height = 2 if not bounds.compact and bounds.width < 29 else 1
             end = submit_y
             if references:

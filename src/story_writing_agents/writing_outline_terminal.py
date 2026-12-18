@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass, field
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING, Any
 from terminal_text_input import TextInput, input_text_units
 
 from .interactive_terminal import MenuTheme
-from .writing_editor_advice_panel import split_cells
+from .writing_editor_advice_panel import history_warning_lines, split_cells
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineView
+from .writing_history_presentation import warning_text
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import EditorTerminal
@@ -117,9 +118,12 @@ class _OutlineScreen:
 
     def __init__(
         self, host: EditorTerminal, theme: MenuTheme, help_: OutlineHelp, current_buffer: Callable[[], str],
+        on_history_warning: Callable[[str], None] | None = None,
     ) -> None:
         self.host, self.theme, self.help = host, theme, help_
         self.current_buffer = current_buffer
+        self._on_history_warning = on_history_warning or (lambda _text: None)
+        self.history_warning = ""
         view = self.help.view()
         self.tab = "guide"
         self.draft = TextInput(view.text)
@@ -223,6 +227,11 @@ class _OutlineScreen:
         for row, line in enumerate(status_lines, 3):
             canvas.put(row, 1, line, width, ink="warning" if self._locked(view) or self.notice else "muted")
         top = 4 + max(0, len(status_lines) - 1)
+        if self.history_warning:
+            warnings = history_warning_lines(self.history_warning, width, max_rows=2 if rows >= 16 else 1)
+            for line in warnings:
+                canvas.put(top, 1, line, width, ink="warning")
+                top += 1
         footer = rows - 2
         if self.picker is not None:
             self._paint_picker(frame, top, footer)
@@ -609,6 +618,8 @@ class _OutlineScreen:
         if self.job is not None:
             return
         self.notice = None
+        self.history_warning = ""
+        self._on_history_warning("")
         self.job = _Job(self.worker.submit(operation), action, view.revision, writing, sent, len(view.answers))
 
     def _settle(self) -> None:
@@ -618,6 +629,8 @@ class _OutlineScreen:
         self.job = None
         try:
             job.future.result()
+        except (CancelledError, asyncio.CancelledError):
+            self.notice = "Plot request interrupted. Edits kept."
         except ValueError as error:
             self.notice = str(error)
         else:
@@ -627,6 +640,10 @@ class _OutlineScreen:
                 self.reply = TextInput(multiline=False)
             if job.action == "edit":
                 self.request_edit = False
+        finally:
+            take = getattr(self.help, "take_history_warnings", None)
+            self.history_warning = warning_text(take()) if callable(take) else ""
+            self._on_history_warning(self.history_warning)
         if job.action == "guide" and job.sent is not None and self.reply.text == job.sent:
             if len(self.help.view().answers) > job.answer_count:
                 self.reply = TextInput(multiline=False)
@@ -652,7 +669,8 @@ def _edit_field(value: TextInput, event: str, *, writable: bool, multiline: bool
 
 
 def run_outline_help(
-    host: EditorTerminal, theme: MenuTheme, help_: OutlineHelp, current_buffer: Callable[[], str],
+    host: EditorTerminal, theme: MenuTheme, help_: OutlineHelp, current_buffer: Callable[[], str], *,
+    on_history_warning: Callable[[str], None] | None = None,
 ) -> str | None:
     """Return an approved replacement through the existing editor buffer owner."""
-    return _OutlineScreen(host, theme, help_, current_buffer).run()
+    return _OutlineScreen(host, theme, help_, current_buffer, on_history_warning).run()

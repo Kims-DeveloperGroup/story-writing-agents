@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 522)
-        self.assertEqual(len(edges), 3255)
+        self.assertEqual(len(modules), 524)
+        self.assertEqual(len(edges), 3269)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2582,7 +2582,15 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_history': (
                 ('agents', 'git.session_contracts', 'history_storage', 'writing_advisory_history'),
-                ('writing_advisory_host', 'writing_session'),
+                ('writing_advisory_host', 'writing_desktop_editor', 'writing_history_presentation', 'writing_history_terminal', 'writing_session'),
+            ),
+            'writing_history_presentation': (
+                ('agents', 'writing_history'),
+                ('writing_desktop_editor', 'writing_desktop_outline', 'writing_editor', 'writing_history_terminal', 'writing_outline_terminal'),
+            ),
+            'writing_history_terminal': (
+                ('errors', 'writing_commands', 'writing_editor_view', 'writing_history', 'writing_history_presentation'),
+                ('writing_editor',),
             ),
             'advisory_native_read._observation': (
                 (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_executor',
@@ -2608,11 +2616,11 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_session',),
             ),
             'writing_desktop_outline': (
-                ('writing_commands', 'writing_outline'),
+                ('writing_commands', 'writing_history_presentation', 'writing_outline'),
                 ('writing_desktop_editor',),
             ),
             'writing_outline_terminal': (
-                ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline'),
+                ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_history_presentation', 'writing_outline'),
                 ('writing_editor_view',),
             ),
         }
@@ -3821,11 +3829,13 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             desktop_prefix = "story_writing_agents/desktop_assets/"
             group_package_paths = (
                 *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js", "editor.css", "editor.js", "editor-flows.js", "advice.js",
-                   "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
+                   "outline-help.js", "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
                 *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono", "literata")
                   for suffix in (".ttf", "-OFL.txt")),
                 *(f"story_writing_agents/writing_editor_{module}.py"
                   for module in ("advice_view", "advice_panel", "canvas", "documents", "dropdown")),
+                "story_writing_agents/writing_history_presentation.py",
+                "story_writing_agents/writing_history_terminal.py",
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",
             "story_writing_agents/provider_schema_patterns.py",

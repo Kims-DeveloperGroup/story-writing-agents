@@ -768,6 +768,41 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
   overflow-wrap: anywhere;
 }
 .advice-option::after, #editor-advice-more::after { flex: none; }
+/* History uses the existing form rail and 40px+ selectable rows. */
+.history-record-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-content: center;
+  padding-block: 8px;
+  white-space: normal;
+}
+.history-record-row strong {
+  font: 600 14px / 20px Inter, sans-serif;
+  overflow-wrap: anywhere;
+}
+.history-record-row .history-row-meta {
+  grid-column: 1;
+  font: 400 12px / 17px Inter, sans-serif;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.history-record-row::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.history-recording-warning {
+  margin: 0;
+  padding: 8px 12px;
+  min-height: 40px;
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font: 600 13px / 19px Inter, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#advice-panel-history-warning { margin-bottom: 7px; }
+#advice-ready-history-warning { margin-top: 7px; }
+#outline-history-warning { margin-inline: 22px; flex: none; }
+#editor-history-warning { margin-block: 8px; }
 .advice-option:is([aria-pressed="true"],[aria-checked="true"]) {
   background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
 }

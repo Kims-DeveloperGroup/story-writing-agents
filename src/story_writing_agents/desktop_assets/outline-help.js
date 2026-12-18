@@ -1,6 +1,6 @@
 "use strict";
 
-function createOutlineHelp({ element, button, request, editorBuffer, replaceEditorBuffer, report }) {
+function createOutlineHelp({ element, button, request, editorBuffer, replaceEditorBuffer, report, reportHistoryWarning }) {
   const dialog = element("outline-help");
   const draft = element("outline-draft");
   const original = element("outline-original");
@@ -102,11 +102,20 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (status.textContent !== (info || "")) status.textContent = info || "";
     status.classList.toggle("error", Boolean(s.error && !writing));
     status.hidden = !info;
+    put("outline-history-warning", s.historyWarning);
     if (writing) draft.setAttribute("aria-describedby", status.id);
     else draft.removeAttribute("aria-describedby");
   }
 
+  function retainWarning(s, result) {
+    const text = result.history_warning || result.historyWarning;
+    if (text && !s.historyWarning?.includes(text)) {
+      s.historyWarning = s.historyWarning ? s.historyWarning + " " + text : text;
+    }
+  }
+
   function snapshot(s, result) {
+    retainWarning(s, result);
     const old = s.view;
     const view = result.outline;
     if (old && view.revision < old.revision) return;
@@ -218,6 +227,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
     } catch (error) {
       if (live(s)) {
+        retainWarning(s, error);
         s.error = error.message;
         render(s);
       }
@@ -230,6 +240,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (!s?.view || s.action || pendingWrite(s)) return;
     s.action = action;
     s.error = "";
+    if (["guide", "add", "propose", "transform"].includes(action)) {
+      s.historyWarning = "";
+      reportHistoryWarning?.("");
+    }
     render(s);
     try {
       if (action !== "discard") await flushDraft(s);
@@ -238,11 +252,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (action === "guide" && args.answer === null) args = { ...args, focus: draftFocus(s) };
       const result = await call(action, { revision: s.view.revision, ...args });
       if (!live(s)) return;
+      retainWarning(s, result);
       if (action === "discard") {
         close(s, true);
+        if (s.historyWarning) reportHistoryWarning?.(s.historyWarning);
       } else if (action === "apply") {
         close(s, false);
         replaceEditorBuffer(s.entry, result.buffer);
+        if (s.historyWarning) reportHistoryWarning?.(s.historyWarning);
       } else {
         snapshot(s, result);
         if (["preview", "apply-edit", "defer"].includes(action)) {
@@ -261,8 +278,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }
       }
     } catch (error) {
-      if (live(s)) s.error = error.message;
-      else report(error.message);
+      if (live(s)) {
+        retainWarning(s, error);
+        s.error = error.message;
+      } else report(error.message);
     } finally {
       s.action = undefined;
       if (live(s)) render(s);

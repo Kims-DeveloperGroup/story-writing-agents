@@ -2,7 +2,7 @@
 
 function createEditorFlows({
   request, button, element, getState, getDocument, isDirty, hasDrafts, openDocument, applyDocument, save, pause, returnToLobby, quitStory,
-  formatDocumentName, captureFocus, report
+  formatDocumentName, captureFocus, report, reportHistoryWarning
 }) {
   const dialog = element("editor-dialog");
   const content = element("editor-dialog-content");
@@ -26,6 +26,20 @@ function createEditorFlows({
     error.hidden = !message;
   }
 
+  function showHistoryWarning(message) {
+    const warning = element("editor-dialog-history-warning");
+    warning.textContent = message || "";
+    warning.hidden = !message;
+  }
+
+  function rememberHistoryWarning(result, context) {
+    const text = result.history_warning || result.historyWarning;
+    if (context && text && !context.historyWarning?.includes(text)) {
+      context.historyWarning = [context.historyWarning, text].filter(Boolean).join(" ");
+    }
+    if (context?.historyWarning) reportHistoryWarning?.(context.historyWarning);
+  }
+
   function invoke(run) {
     const rendered = version;
     return Promise.resolve().then(run).catch(error => {
@@ -43,7 +57,7 @@ function createEditorFlows({
     restore?.();
   }
 
-  function show({ title, view, description = "", fields = [], controls, cancel, focus, restore }) {
+  function show({ title, view, description = "", fields = [], controls, cancel, focus, restore, historyWarning }) {
     if (!dialog.open) restoreFocus = restore || captureFocus();
     version++;
     dialog.dataset.view = view || "";
@@ -63,6 +77,7 @@ function createEditorFlows({
     });
     actions.replaceChildren(...buttons);
     showError("");
+    showHistoryWarning(historyWarning);
     if (!dialog.open) dialog.showModal();
     if (view === "warning") dialog.scrollTop = 0;
     (focus || buttons[0])?.focus(view === "warning" ? { preventScroll: true } : undefined);
@@ -257,6 +272,7 @@ function createEditorFlows({
   }
 
   function present(result, onComplete, decision = "editor-decide", onCancel = close, context) {
+    rememberHistoryWarning(result, context);
     if (result.status === "completed") return onComplete(result);
     if (result.status === "awaiting_decision") return warning(result, onComplete, decision, onCancel, context);
     if (result.status === "cancelled") return onCancel();
@@ -269,24 +285,32 @@ function createEditorFlows({
         description: result.message || "This action refers to a revision that is no longer current.",
         controls: [["Keep writing", close], ["Open documents", documents, "primary"]]
       });
+      if (context?.historyWarning && dialog.open) showHistoryWarning(context.historyWarning);
       return abandoned;
     }
     if (result.status === "recovery_required" && decision === "commit-decide") return commitStatus();
     show({
       title: result.status === "recovery_required" ? "Action needs inspection" : "Story could not complete the action",
       description: result.message || result.status,
+      historyWarning: context?.historyWarning,
       controls: [["Back to editor", close]]
     });
     return abandoned;
   }
 
   async function perform(action, data, onComplete, decision, onCancel, context = { action, data }) {
+    if (action !== "editor-decide" && action !== "commit-decide") {
+      context.historyWarning = "";
+      reportHistoryWarning?.("");
+    }
     try {
       const result = await request(action, data);
       if (context.isCurrent && !context.isCurrent()) return;
       return await present(result, onComplete, decision, onCancel, context);
     } catch (error) {
       if (context.isCurrent && !context.isCurrent()) return;
+      rememberHistoryWarning(error, context);
+      if (context.historyWarning && dialog.open) showHistoryWarning(context.historyWarning);
       await context.onFailure?.();
       throw error;
     }
@@ -322,6 +346,7 @@ function createEditorFlows({
         title: "Lead explanation",
         view: "warning-explanation",
         fields: [output(explanation)],
+        historyWarning: context?.historyWarning,
         controls: [["Back", display]],
         cancel: display
       })]);
@@ -351,7 +376,7 @@ function createEditorFlows({
       }
       if (remove) fields.push(node("p", "Continuing removes the manuscript and leaves that link for you to resolve.", "editor-dialog-description"));
       controls.push([commit ? "Ignore once & commit" : "Ignore once", () => decide("ignore"), remove ? "danger" : "primary"]);
-      show({ title, view, description, fields, controls, cancel: back });
+      show({ title, view, description, fields, controls, cancel: back, historyWarning: context?.historyWarning });
       context?.onWarningShown?.(version);
     }
     display();

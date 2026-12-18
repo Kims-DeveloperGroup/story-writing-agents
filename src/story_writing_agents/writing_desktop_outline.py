@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import asdict
 from threading import Lock
 
 from .writing_commands import AuthoringTarget
+from .writing_history_presentation import warning_payload, warning_text
 from .writing_outline import OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineView
 
 OUTLINE_ACTION = "editor-outline"
@@ -140,12 +141,12 @@ class DesktopOutline:
                 buffer = help_session.apply_to_editor(revision, _text(args["buffer"]))
                 self._help = None
                 self._retire_job()
-                return {"buffer": buffer}
+                return {"buffer": buffer, **self._warnings(help_session)}
             case "discard":
                 help_session.discard(revision)
                 self._help = None
                 self._retire_job()
-                return {}
+                return self._warnings(help_session)
         return self._state(help_session)
 
     def _launch(self, operation: str, run: Callable[[], Awaitable[OutlineView]]) -> None:
@@ -158,6 +159,13 @@ class DesktopOutline:
         job, self._job = self._job, None
         if job is not None:
             job.retire()
+            # Cancellation and recording cleanup run inside the worker. Wait
+            # before handing the writer a closed/retired result.
+            try:
+                job.future.result()
+            except (asyncio.CancelledError, CancelledError, OutlineError, OSError, RuntimeError):
+                # This operation is deliberately being retired, not retried.
+                pass
 
     def _finished_error(self) -> str | None:
         if self._job is None or not self._job.future.done():
@@ -166,15 +174,23 @@ class DesktopOutline:
         self._job = None
         try:
             job.result()
+        except (asyncio.CancelledError, CancelledError):
+            return "Plot request interrupted."
         except (OutlineError, OSError, RuntimeError) as error:
             return str(error)
         return None
+
+    @staticmethod
+    def _warnings(session: OutlineHelp) -> dict[str, object]:
+        warnings = session.take_history_warnings()
+        return {"history_warnings": warning_payload(warnings), "history_warning": warning_text(warnings)}
 
     def _state(self, session: OutlineHelp, error: str | None = None) -> dict[str, object]:
         view = session.view()
         return {
             "pending": self._job.operation if self._job is not None else None,
             "error": error,
+            **(self._warnings(session) if self._job is None else {"history_warnings": [], "history_warning": ""}),
             "outline": {
                 "revision": view.revision,
                 "preset": view.preset,

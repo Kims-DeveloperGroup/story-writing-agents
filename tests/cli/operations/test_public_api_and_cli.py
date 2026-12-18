@@ -3386,6 +3386,11 @@ class CliTests(unittest.TestCase):
             self.assertEqual(request("editor-conversation-read", conversation_id=conversation["id"]),
                              {"conversation": conversation, "turns": [], "pending": None})
             self.assertEqual(request("editor-conversation-revision", path=path), {"sha256": saved_sha, "lines": 1800})
+            def history(**filters):
+                return request("editor-history-list", **({"conversation_id": None, "agent_id": None,
+                               "activity": None, "limit": 50, "before": None} | filters))
+
+            self.assertEqual((history()["entries"], history()["has_records"]), ([], False))
 
             stale = request("editor-save", path=path, expected_sha256=old_sha, buffer="stale replacement")
             self.assertEqual((stale["status"], stale["document"]), ("stale", exact_document), stale)
@@ -3407,6 +3412,16 @@ class CliTests(unittest.TestCase):
 
             self._assert_graphical_outline_help(request, exchange, frame, path)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+            outline_entries = history(agent_id=PLOT_ARCHITECT)["entries"]
+            self.assertEqual({entry["activity"] for entry in outline_entries},
+                             {"outline_guide", "outline_placement", "outline_edit", "outline_transform"})
+            guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
+            detail = request("editor-history-read", record_id=guide["record_id"])
+            self.assertIn("다음에는 어떤 장면을 보았나요?", json.dumps(detail["transcript"], ensure_ascii=False))
+            self.assertTrue(all(row["group_id"] == guide["group_id"] for row in
+                                history(conversation_id=guide["group_id"])["entries"]))
+            remembered = self._assert_graphical_session_history(lobby._session, request, exchange, frame, history,
+                                                                conversation["id"], path, saved_sha)
 
             preview = request("commit-preview", paths=[path], message="Save the outline")
             self.assertEqual([item["path"] for item in preview["paths"]], [path])
@@ -3427,8 +3442,147 @@ class CliTests(unittest.TestCase):
                 attached, = exchange(frame("linked-start", "state"))
                 self.assertEqual((attached["ok"], attached["state"]["session"]), (True, "proof"))
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
+                self.assertEqual(request("editor-history-read", record_id=remembered["entry"]["record_id"]), remembered)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
+
+    def _assert_graphical_session_history(self, session, request, exchange, frame, history, conversation, path, digest):
+        from asyncio import CancelledError
+        from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
+        from story_writing_agents import writing_history
+
+        prior = {"purpose": "specialist_answer", "question": "Earlier question", "mode": None, "sources": []}
+        fingerprint = sha256(json.dumps(prior, sort_keys=True).encode("utf-8")).hexdigest()
+        with session._advisory_history.claim(conversation, PLOT_ARCHITECT, "a" * 32, fingerprint, request=prior) as claim:
+            claim.mark_submitted()
+            claim.finish(prior, {"text": "Earlier answer", "read_sources": []})
+        legacy, = history(conversation_id=conversation)["entries"]
+        self.assertEqual((legacy["started_label"], legacy["recording_label"], legacy["has_exchange"]),
+                         ("Time unknown", "Legacy details unavailable", False))
+        self.assertFalse(request("editor-history-read", record_id=legacy["record_id"])["events"])
+        no_match = history(conversation_id=conversation, activity="review")
+        self.assertEqual((no_match["entries"], no_match["has_records"]), ([], True))
+
+        raw = "<script>alert('literal')</script>\n한글"
+        selected = {"path": path, "sha256": digest, "line_range": [1, 1], "selected_sha256": "e" * 64,
+                    "execution_id": "fixture-execution", "read_id": "fixture-read"}
+        lost = True
+
+        async def advise(_service, arguments, *, turn=None, observer=None):
+            nonlocal lost
+            if arguments.question == "Selected only":
+                raise OSError("Fixture before provider")
+            if turn is not None:
+                turn.on_submit()
+            if observer is not None:
+                observer("turn_submit_attempt", {})
+                observer("prompt", {"text": arguments.question})
+            if arguments.question == "Retry this" and lost:
+                lost = False
+                raise RuntimeError("Fixture connection loss")
+            if observer is not None:
+                observer("turn_started", {"turn_id": "fixture-turn"})
+                observer("host_snapshot", {"path": path, "sha256": digest, "line_range": [1, 1]})
+                observer("tool_return", {**selected, "status": "returned", "output": "Observed source"})
+                observer("tool_return", {**selected, "read_id": "other-read", "status": "returned", "output": "Undelivered"})
+                observer("source_delivery", selected)
+                observer("raw_response", {"text": raw})
+                if arguments.question in {"Incomplete", "Interrupt"}:
+                    observer("recording_error", {"stage": "copy", "kind": "tool_result"})
+            if arguments.question == "Interrupt":
+                raise CancelledError
+            return AdviceMessage(PLOT_ARCHITECT, AdvicePurpose.SPECIALIST_ANSWER, raw)
+
+        def ask(question, **fields):
+            action = "editor-conversation-ask" if "conversation_id" in fields else "editor-ask"
+            return request(action, agent_id=PLOT_ARCHITECT, question=question, sources=[path], mode=None, **fields)
+
+        async def explain(_service, _warnings, *, observer=None):
+            from story_writing_agents.agents import LEAD_ORCHESTRATOR
+            if observer is not None:
+                observer("recording_error", {"stage": "copy", "kind": "tool_result"})
+            return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review missing sections.")
+
+        with mock.patch.object(WritingAdviceService, "explain", explain):
+            warning = request("editor-open", mode="core_documents/part_outlines.md", path=None)
+            self.assertEqual((warning["status"], warning["history_warnings"][0]["code"]), ("awaiting_decision", "incomplete"))
+            lead, = history(activity="workflow_advice")["entries"]
+            self.assertEqual(lead["activity_label"], "Lead warning")
+            cancelled = request("editor-decide", pending_id=warning["pending_id"], choice="cancel")
+            self.assertEqual((cancelled["status"], cancelled["history_warnings"]), ("cancelled", []))
+            decision = request("editor-history-read", record_id=lead["record_id"])["disposition"]
+            self.assertEqual((decision["choice"], decision["command_status"]), ("cancel", "cancelled"))
+
+        with mock.patch.object(WritingAdviceService, "advise", advise):
+            self.assertEqual(ask("Selected only")["status"], "failed")
+            entry, = history(activity="ask", limit=1)["entries"]
+            detail = request("editor-history-read", record_id=entry["record_id"])
+            self.assertEqual([item["label"] for item in detail["reference_evidence"]], ["Selected reference"])
+            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Not sent", "Not applicable"))
+            self.assertEqual(ask("Retry this", conversation_id=conversation)["status"], "failed")
+            pending = request("editor-conversation-read", conversation_id=conversation)["pending"]
+            self.assertTrue(pending["request_id"])
+            retried = ask("Retry this", conversation_id=conversation, retry_of_request_id=pending["request_id"])
+            self.assertEqual((retried["status"], retried["history_warnings"]), ("completed", []))
+            entry, = history(conversation_id=conversation, limit=1)["entries"]
+            self.assertEqual(entry["retry_of_request_id"], pending["request_id"])
+            remembered = request("editor-history-read", record_id=entry["record_id"])
+            self.assertIn(pending["request_id"], {item["request_id"] for item in remembered["related_entries"]})
+            self.assertEqual([item["label"] for item in remembered["reference_evidence"]], [
+                "Selected reference", "Host read snapshot", "Tool return observed · delivery confirmed",
+                "Tool return observed · delivery unconfirmed", "Source delivery confirmed",
+            ])
+            events = remembered["events"]
+            raw_event = next(event for event in events if event["kind"] == "raw_response")
+            ordinal = raw_event["ordinal"]
+            self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
+            self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
+            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
+            self.assertEqual(ask("Incomplete")["history_warnings"][0]["code"], "incomplete")
+            interrupted, = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
+                                          question="Interrupt", sources=[path], mode=None))
+            self.assertEqual((interrupted["ok"], interrupted["error"], interrupted["history_warnings"][0]["code"]),
+                             (False, "Advice request interrupted.", "incomplete"))
+            with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
+                unavailable = ask("Unavailable")
+            self.assertEqual((unavailable["status"], unavailable["history_warning"]),
+                             ("completed", "History recording unavailable."))
+            healthy = ask("Healthy")
+            self.assertEqual((healthy["status"], healthy["history_warning"], healthy["history_warnings"]), ("completed", "", []))
+
+        first = history(limit=2)
+        self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history()["entries"])
+        record_dir = session.root / ".git" / "story-agent-history-v1" / session.session_id / session._history._generation / entry["record_id"]
+        event_path = record_dir / "00001.json"
+        original = event_path.read_bytes()
+        try:
+            event_path.write_bytes(b"invalid event")
+            partial = request("editor-history-read", record_id=entry["record_id"])
+            self.assertTrue(partial["read_issues"])
+            self.assertNotIn(1, {event["ordinal"] for event in partial["events"]})
+            self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
+            rejected, = exchange(frame("missing-event", "editor-history-event", record_id=entry["record_id"], event_index=1))
+            self.assertFalse(rejected["ok"], rejected)
+        finally:
+            event_path.write_bytes(original)
+        header = record_dir / "header.json"
+        original = header.read_bytes()
+        try:
+            header.write_bytes(b"invalid header")
+            partial = history()
+            self.assertIn(entry["record_id"], {item["record_id"] for item in partial["read_issues"]})
+            self.assertTrue(partial["entries"])
+        finally:
+            header.write_bytes(original)
+        scope = record_dir.parent
+        try:
+            scope.chmod(0o755)
+            rejected, = exchange(frame("unreadable-history", "editor-history-list", conversation_id=None,
+                                       agent_id=None, activity=None, limit=50, before=None))
+            self.assertFalse(rejected["ok"], rejected)
+        finally:
+            scope.chmod(0o700)
+        return remembered
 
     def _assert_graphical_outline_help(self, request, exchange, frame, path: str) -> None:
         import asyncio
@@ -3440,9 +3594,13 @@ class CliTests(unittest.TestCase):
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
 
-        async def plot(turn, **_):
+        async def plot(turn, *, observer=None, **_):
             if turn.phase == "guide":
                 payload = turn.payload
+                if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):
+                    if observer is not None:
+                        observer("recording_error", {"stage": "copy", "kind": "tool_result"})
+                    raise RuntimeError("Fixture provider failure")
                 return {
                     "message": "하나의 단서를 살펴봅니다.",
                     "question": "다음에는 어떤 장면을 보았나요?",
@@ -3476,12 +3634,18 @@ class CliTests(unittest.TestCase):
         def outline(operation, **arguments):
             return request("editor-outline", operation=operation, arguments=arguments)
 
-        def settled():
+        def settled(*, error=None, warning=""):
             deadline = monotonic() + 10
             while monotonic() < deadline:
                 snapshot = outline("view")
                 if snapshot["pending"] is None:
-                    self.assertIsNone(snapshot["error"], snapshot)
+                    if error is None:
+                        self.assertIsNone(snapshot["error"], snapshot)
+                    else:
+                        self.assertIn(error, snapshot["error"])
+                    self.assertEqual(snapshot["history_warning"], warning)
+                    self.assertEqual([item["code"] for item in snapshot["history_warnings"]],
+                                     ["incomplete"] if warning else [])
                     return snapshot["outline"]
                 sleep(0.01)
             self.fail("The graphical outline operation did not settle.")
@@ -3536,7 +3700,8 @@ class CliTests(unittest.TestCase):
                 arguments={"path": path, "buffer": "다른 원문", "revision": edited["revision"]},
             ))
             self.assertFalse(stale["ok"], stale)
-            self.assertEqual(outline("apply", revision=edited["revision"], path=path, buffer=""), {"buffer": direct})
+            self.assertEqual(outline("apply", revision=edited["revision"], path=path, buffer=""),
+                             {"buffer": direct, "history_warnings": [], "history_warning": ""})
 
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
@@ -3555,10 +3720,14 @@ class CliTests(unittest.TestCase):
             switched = settled()
             self.assertEqual(switched["preset"], "commentary")
             self.assertIn(legacy, outline("document", source="draft")["buffer"])
-            self.assertEqual(outline("discard", revision=switched["revision"]), {})
+            clean = {"history_warnings": [], "history_warning": ""}
+            self.assertEqual(outline("discard", revision=switched["revision"]), clean)
             reopened = outline("start", path=path, buffer=legacy)["outline"]
             self.assertIsNone(reopened["preset"])
-            self.assertEqual(outline("discard", revision=reopened["revision"]), {})
+            outline("guide", revision=reopened["revision"], answer="Fixture provider failure", focus=None)
+            failed = settled(error="Plot could not complete the request", warning="History recording incomplete.")
+            self.assertEqual(outline("view")["history_warnings"], [])
+            self.assertEqual(outline("discard", revision=failed["revision"]), clean)
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

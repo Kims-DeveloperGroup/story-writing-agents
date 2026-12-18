@@ -64,6 +64,19 @@ def split_cells(text: str, width: int, *, wrap_words: bool = False) -> list[str]
     return lines
 
 
+def history_warning_lines(warning: str, width: int, *, max_rows: int = 1) -> list[str]:
+    """Keep both recording warning meanings readable in the narrow Advice surface."""
+    if not warning:
+        return []
+    states = [state for state in ("unavailable", "incomplete") if f"History recording {state}." in warning]
+    if not states:
+        return split_cells("! " + sanitize_terminal_text(warning), width, wrap_words=True)
+    full = [line for state in states for line in split_cells(f"! History recording {state}.", width, wrap_words=True)]
+    if len(full) <= max_rows:
+        return full
+    return [line for state in states for line in split_cells(f"! History {state}", width, wrap_words=True)]
+
+
 def clip_cells(text: str, width: int) -> str:
     if width <= 0:
         return ""
@@ -295,6 +308,7 @@ def ready_advice(
     bounds: AdviceBounds, *, specialist: str, can_review: bool, reference_summary: str,
     latest: str | None, provider: str, provider_status: str, focus: str | None = None,
     hover: str | None = None, pressed: str | None = None, latest_specialist: str | None = None,
+    history_warning: str = "",
 ) -> AdvicePanel:
     """Render the active editor's real specialist, saved revision, references and provider."""
     panel = AdvicePanel(bounds, focus)
@@ -321,14 +335,20 @@ def ready_advice(
         panel.line(ref + 1, reference_summary, role="muted")
         more = ref + 2
         panel.button(more, "More", "advice tools", "Ctrl+O")
-        panel.line(more + 1, "Advice history · " + (latest or "No advice yet"), role="muted")
-        panel.line(more + 2, " · ".join(filter(None, ("Provider", provider, provider_status))), role="muted")
+        warnings = history_warning_lines(history_warning, w)
+        if warnings:
+            for offset, line in enumerate(warnings[:2]):
+                panel.line(more + 1 + offset, line, role="warning")
+        else:
+            panel.line(more + 1, "Current advice · " + (latest or "No advice yet"), role="muted")
+        if len(warnings) <= 1:
+            panel.line(more + 2, " · ".join(filter(None, ("Provider", provider, provider_status))), role="muted")
         if h >= 10:
             panel.button(h - (2 if bordered and can_review else 1), "Back", "advice", "Esc")
         return panel
 
     if bounds.bottom:
-        _ready_bottom(panel, specialist, can_review, reference_summary, latest, latest_specialist, provider, provider_status)
+        _ready_bottom(panel, specialist, can_review, reference_summary, latest, latest_specialist, provider, provider_status, history_warning)
         return panel
 
     # Keep all sections reachable on the shorter wide host, while preserving the
@@ -360,8 +380,17 @@ def ready_advice(
     panel.button(ref + 3, "More", "advice tools", "Ctrl+O")
     panel.line(ref + 4, "─" * (w - 1), col=1, role="rule")
     history_row = ref + 5
-    panel.line(history_row, "ADVICE HISTORY", col=1, role="caption")
-    if latest:
+    panel.line(history_row, "CURRENT ADVICE", col=1, role="caption")
+    if history_warning:
+        first = history_row + int(history_row + 2 < h - 3)
+        count = min(2, max(1, h - 3 - first))
+        warnings = history_warning_lines(history_warning, w - 1, max_rows=count)
+        for offset, line in enumerate(warnings[:count]):
+            panel.line(first + offset, line, col=1, role="warning")
+        remaining = first + min(count, len(warnings))
+        if latest and remaining < h - 3:
+            panel.line(remaining, "Latest · " + latest, col=1)
+    elif latest:
         # On a short rail the attribution doubles as the section heading, leaving
         # at least one row for the answer above the provider divider.
         author_row = history_row + 1 if history_row + 2 < h - 3 else history_row
@@ -391,7 +420,7 @@ def ready_advice(
 
 def _ready_bottom(
     panel: AdvicePanel, specialist: str, can_review: bool, reference_summary: str,
-    latest: str, latest_specialist: str | None, provider: str, provider_status: str,
+    latest: str, latest_specialist: str | None, provider: str, provider_status: str, history_warning: str = "",
 ) -> None:
     width = panel.bounds.width
     actions = width // 3 + 2
@@ -411,8 +440,14 @@ def _ready_bottom(
     panel.button(6, "More", "advice tools", "Ctrl+O", column=actions, width=history - actions - 1)
     for row in range(2, panel.bounds.height - 1):
         panel.line(row, "│", col=history - 1, role="rule")
-    panel.line(2, "ADVICE HISTORY", col=history, role="caption")
-    if latest:
+    panel.line(2, "CURRENT ADVICE", col=history, role="caption")
+    if history_warning:
+        warnings = history_warning_lines(history_warning, width - history, max_rows=2)[:2]
+        for row, line in enumerate(warnings, 3):
+            panel.line(row, line, col=history, role="warning")
+        if latest and 3 + len(warnings) < 6:
+            panel.line(3 + len(warnings), "Latest · " + latest, col=history, role="muted")
+    elif latest:
         label = "Latest · " + latest_specialist if latest_specialist else "Latest"
         panel.line(3, label, col=history, role="accent")
         for row, line in enumerate(split_cells(latest, width - history, wrap_words=True)[:2], 4):

@@ -21,10 +21,11 @@ from .interactive_terminal import (
     InteractiveTerminal,
     MenuTheme,
     Prompt,
+    SemanticRole,
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
-from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, ready_advice
+from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, history_warning_lines, ready_advice
 from .writing_editor_advice_view import InlineAdvice
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
@@ -179,7 +180,7 @@ _LABELS = {
     EditorAction.DELETE: "Delete manuscript",
     EditorAction.REVIEW: "Review saved",
     EditorAction.REFERENCES: "Choose references",
-    EditorAction.HISTORY: "Advice history",
+    EditorAction.HISTORY: "History",
     EditorAction.COMMIT: "Review saved changes",
     EditorAction.EXIT: "Close editor",
     EditorAction.QUIT: "Quit Story",
@@ -375,6 +376,7 @@ class _EditorChrome:
         authorize_suspended_close: Callable[[], bool] | None = None,
         dirty_paths: frozenset[str] = frozenset(), reference_summary: Callable[[], str] | None = None,
         provider_status: Callable[[], str] | None = None, documents_visited: bool = False,
+        history_warning: Callable[[], str] | None = None,
     ) -> None:
         self._host = host
         self._retained = retained
@@ -407,6 +409,7 @@ class _EditorChrome:
         self._dirty_paths = dirty_paths
         self._references = reference_summary or (lambda: "No references selected")
         self._provider_status = provider_status or (lambda: "Not checked")
+        self._history_warning = history_warning or (lambda: "")
         self._hover: str | None = None
         self._advice_hits: _Hits = {}
         self._sized_text: str | None = None
@@ -658,7 +661,7 @@ class _EditorChrome:
                 can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
                 latest_specialist=self._advice.specialist if self._advice else None,
                 provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
-                pressed=self._pressed[0] if self._pressed else None,
+                pressed=self._pressed[0] if self._pressed else None, history_warning=self._history_warning(),
             )
             self._place_advice(canvas, panel)
             if layout.advice is not None:
@@ -676,8 +679,13 @@ class _EditorChrome:
                 canvas.put(height - 1, 1, status, end - 2, ink="muted")
             else:
                 control(2 if framed_menu else 1, height - 1, min(25, width - 2), 1, EditorAction.EXIT, "Close editor", bounds=True)
-        if state.message and body and inline is None:
-            canvas.put(height - (3 if layout.wide else 2), center, clean(state.message), text_stop - center, ink="muted", surface="surface")
+        if body and inline is None:
+            history_warning = self._history_warning() if layout.advice is None else ""
+            status_message = (history_warning_lines(history_warning, max(1, text_stop - center))[0]
+                              if history_warning else state.message)
+            if status_message:
+                canvas.put(height - (3 if layout.wide else 2), center, clean(status_message), text_stop - center,
+                           ink="warning" if history_warning else "muted", surface="surface")
         if (divider := layout.divider) is not None:
             self._paint_advice_divider(canvas, layout, divider)
 
@@ -1458,6 +1466,7 @@ class WritingEditorView:
         reference_summary: Callable[[], str] | None = None,
         on_advice_visibility: Callable[[bool], None] | None = None,
         has_conversations: bool = False,
+        history_warning: Callable[[], str] | None = None,
         authorize_suspended_close: Callable[[], bool] | None = None,
         dirty_paths: frozenset[str] = frozenset(),
         has_outline_help: bool = False,
@@ -1580,7 +1589,7 @@ class WritingEditorView:
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
                 authorize_suspended_close=authorize_suspended_close,
                 dirty_paths=dirty_paths, reference_summary=reference_summary, provider_status=lambda: self._provider_status,
-                documents_visited=self._documents_visited,
+                documents_visited=self._documents_visited, history_warning=history_warning,
             )
             try:
                 run(chrome)
@@ -1594,7 +1603,9 @@ class WritingEditorView:
         return action
 
 
-    def outline_help(self, help_: OutlineHelp, current_buffer: Callable[[], str]) -> str | None:
+    def outline_help(
+        self, help_: OutlineHelp, current_buffer: Callable[[], str], *, on_history_warning: Callable[[str], None] | None = None,
+    ) -> str | None:
         """Run the temporary outline view in one native Terminal borrow."""
         replacement = None
 
@@ -1603,7 +1614,7 @@ class WritingEditorView:
             set_caret = getattr(host, "set_editor_caret", None)
             if callable(set_caret):
                 set_caret(_EDITOR_CARET_COLORS[self._theme])
-            replacement = run_outline_help(host, self._theme, help_, current_buffer)
+            replacement = run_outline_help(host, self._theme, help_, current_buffer, on_history_warning=on_history_warning)
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return replacement
@@ -1614,12 +1625,19 @@ class WritingEditorView:
         selected: str | None = None, highlighted: str | None = None, toggle: bool = False,
         disabled: frozenset[str] = frozenset(), pointer_pages: bool = False, note: str = "",
         shortcuts: dict[str, str] | None = None,
+        secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
+        history_warning: str = "",
     ) -> str | None:
         if self._inline is not None:
             return self._inline.choose(
                 title, tuple(options), initial=highlighted or selected, disabled=disabled, note=note, keys=shortcuts,
+                secondary=secondary, compact_labels=compact_labels, history_warning=history_warning,
             )
-        choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in options)
+        if history_warning:
+            self.page(title, note, history_warning=history_warning)
+        display_options = tuple((identity, f"{label} · {secondary[identity]}" if secondary and identity in secondary else label)
+                                for identity, label in options)
+        choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in display_options)
         if not choices:
             return None
         outcome = self._picker.read(
@@ -1766,35 +1784,38 @@ class WritingEditorView:
         specialist: str,
         history: str,
         actions: tuple[tuple[str, str], ...],
+        history_warning: str = "",
+        saved_turn_warning: str = "",
     ) -> str | None:
         if self._inline is not None:
             if selected is None or not open_history:
                 options = (*((identity, name) for identity, name, _ in listing), ("new", "New conversation"))
-                return self._inline.choose("Conversations", options, initial=selected)
+                return self._inline.choose("Conversations", options, initial=selected, history_warning=history_warning)
             options = (*actions, ("history", "Saved turns"), ("list", "Conversations"))
-            while choice := self._inline.choose(title, options, note=specialist):
+            while choice := self._inline.choose(title, options, note=specialist, history_warning=history_warning):
                 if choice != "history":
                     return choice
-                self._inline.page("Saved turns", history)
+                self._inline.page("Saved turns", history, history_warning=saved_turn_warning)
             return None
         choice = None
 
         def visit(host: EditorTerminal) -> None:
             nonlocal choice
             choice = _read_conversations(host, self._theme, listing, selected, open_history, title,
-                                         specialist, history, actions)
+                                         specialist, history, actions, history_warning=history_warning)
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return choice
 
-    def page(self, title: str, text: str, *, confirm: str | None = None, references: bool = False) -> bool:
+    def page(self, title: str, text: str, *, confirm: str | None = None, references: bool = False,
+             history_warning: str = "") -> bool:
         if self._inline is not None:
-            return self._inline.page(title, text, confirm, references=references)
+            return self._inline.page(title, text, confirm, references=references, history_warning=history_warning)
         approved = False
 
         def visit(host: EditorTerminal) -> None:
             nonlocal approved
-            approved = _read_page(host, title, text, self._theme, confirm)
+            approved = _read_page(host, title, text, self._theme, confirm, history_warning=history_warning)
 
         try:
             self._terminal.open(visit, pointer_events=True)
@@ -1817,6 +1838,7 @@ def _read_conversations(
     specialist: str,
     history: str,
     actions: tuple[tuple[str, str], ...],
+    *, history_warning: str = "",
 ) -> str | None:
     ids = tuple(item[0] for item in listing)
     labels = {identity: (sanitize_terminal_text(name).replace("\n", " "), agent) for identity, name, agent in listing}
@@ -1847,7 +1869,8 @@ def _read_conversations(
             first, pressed = None, None
             transcript = _wrap(history, max(1, right_width))
             old_size = size
-        body_height = max(1, height - 3)
+        warnings = history_warning_lines(history_warning, width, max_rows=2 if height >= 24 else 1)
+        body_height = max(1, height - 3 - len(warnings))
         hits: _Hits = {}
         left_rows = [("", False)] * body_height
         right_rows = [("", False)] * body_height
@@ -1863,7 +1886,7 @@ def _read_conversations(
             panel = right_rows if column or not show_listing else left_rows
             panel[row] = text, focused
             if target is not None and text:
-                hits.setdefault(row + 2, []).append((column + 1, column + count + 1, target))
+                hits.setdefault(row + 2 + len(warnings), []).append((column + 1, column + count + 1, target))
 
         def button(
             row: int, column: int, label: str, span: int, target: str, *, show_focus: bool = True,
@@ -1935,7 +1958,8 @@ def _read_conversations(
             hits[footer_start + row - 1] = targets
         frame = [
             _themed_rows([_clip(header, width)], width, theme, color),
-            *rows[:footer_start - 2],
+            *(_warning_row(line, width, theme, color) for line in warnings),
+            *rows[:footer_start - 2 - len(warnings)],
             _themed_rows(buttons, width, theme, color),
         ]
         host.present("\n".join(frame))
@@ -2092,8 +2116,13 @@ def _wrap(text: str, width: int) -> list[str]:
     return rows
 
 
+def _warning_row(line: str, width: int, theme: MenuTheme, color: bool) -> str:
+    return theme.style(_pad(line, width), role=SemanticRole.WARNING) if color else line
+
+
 def _read_page(
     host: EditorTerminal, title: str, text: str, theme: MenuTheme, confirm: str | None,
+    *, history_warning: str = "",
 ) -> bool:
     title = sanitize_terminal_text(title).replace("\n", " ")
     text = sanitize_terminal_text(text)
@@ -2112,8 +2141,9 @@ def _read_page(
             first, selected_ignore = 0, False
             pressed = None
 
-        # Reserve rows for the title, page status, and up to two rows of buttons.
-        page_size = max(1, height - 4)
+        # Reserve rows for the title, recording warning, page status, and buttons.
+        warnings = history_warning_lines(history_warning, width, max_rows=2 if height >= 24 else 1)
+        page_size = max(1, height - 4 - len(warnings))
         rest = first + page_size < len(rows)
         bindings = ActionShortcuts[str]()
         approve_key = bindings.label()
@@ -2143,9 +2173,9 @@ def _read_page(
         if height < 5 or len(buttons) > 2:
             button_hits = {}
             approval_visible = False
-            frame = [header, *body, "Resize terminal or Esc"][:height]
+            frame = [header, *body, "Resize terminal or Esc"][:max(1, height - len(warnings))]
         else:
-            buttons_at = len(body) + 2
+            buttons_at = len(body) + 2 + len(warnings)
             button_hits = {row + buttons_at: hits for row, hits in button_hits.items()}
             keys = {"back": "Esc", "previous": "PgUp", "next": "PgDn"}
             for hits in button_hits.values():
@@ -2156,7 +2186,9 @@ def _read_page(
         page = (size, first, selected_ignore, color)
         if painted_page != page:
             pressed = None
-            host.present(_themed_rows(frame, width, theme, color))
+            host.present("\n".join((_themed_rows(frame[:1], width, theme, color),
+                                    *(_warning_row(line, width, theme, color) for line in warnings),
+                                    _themed_rows(frame[1:], width, theme, color))))
             painted_page = page
         event = host.read_event()
         if host.terminal_size() != size:

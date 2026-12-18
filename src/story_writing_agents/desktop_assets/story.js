@@ -47,7 +47,12 @@ window.storyReceive = message => {
       render(message.state);
     }
     if (message.ok) call.resolve(message.result);
-    else call.reject(new Error(message.error || "Story could not complete the action."));
+    else {
+      const problem = new Error(message.error || "Story could not complete the action.");
+      problem.historyWarnings = message.history_warnings || [];
+      problem.historyWarning = message.history_warning || "";
+      call.reject(problem);
+    }
   } catch (error) {
     call.reject(error);
   } finally {
