@@ -17,6 +17,7 @@ from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ._codex_executor import CodexReadExecutor
 from ._codex_witness import CodexTurnWitness, object_id
+from ._observation import ExchangeObserver, observe_exchange
 from ._invocation import READ_IDS, NativeReadInvocation, NativeReadReceipt
 from ._snapshot import NativeReadSourceProof
 from ._wire import decode_evidence_line
@@ -67,19 +68,21 @@ async def run_codex_native_advice(
     model: str | None,
     timeout_seconds: float,
     effort: str | None = None,
+    observer: ExchangeObserver | None = None,
 ) -> CodexNativeAdviceResult:
     """Run a fresh host-controlled app-server process/turn on the verified platform."""
     launched = _validate_launch(executable, timeout_seconds)
     with invocation, TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp") as process_directory:
         invocation._bind_stream()
-        executor = CodexReadExecutor(invocation)
+        executor = CodexReadExecutor(invocation, observer=observer)
         async with asyncio.timeout(timeout_seconds), executor.listen() as endpoint:
             process = await _launch(launched, process_directory)
             try:
                 connection = _AppServer(process)
-                thread_id = await connection.open(executor, endpoint, instructions, model)
+                thread_id = await connection.open(executor, endpoint, instructions, model, observer=observer)
                 reply = await connection.turn(
-                    thread_id, _prompt(user_request, invocation), output_schema, invocation, executor, effort=effort,
+                    thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
+                    effort=effort, observer=observer,
                 )
                 await connection.close_input()
                 if await asyncio.wait_for(process.wait(), timeout=3) != 0:
@@ -127,6 +130,7 @@ class CodexNativeAdviceThread:
         timeout_seconds: float,
         on_submit: Callable[[], None] | None = None,
         effort: str | None = None,
+        observer: ExchangeObserver | None = None,
     ) -> CodexNativeAdviceResult:
         """Run one turn, registering only this invocation's executor before native submission."""
         self._require_owner()
@@ -144,14 +148,21 @@ class CodexNativeAdviceThread:
                 raise RuntimeError("Codex advisory thread scope changed")
             with invocation:
                 invocation._bind_stream()
-                executor = CodexReadExecutor(invocation)
+                executor = CodexReadExecutor(invocation, observer=observer)
                 self._executor = executor
                 async with asyncio.timeout(timeout_seconds), executor.listen() as endpoint:
-                    connection, thread_id = await self._open_turn(executor, endpoint, profile)
+                    reused_thread = self._connection is not None
+                    connection, thread_id = await self._open_turn(executor, endpoint, profile, observer=observer)
                     self._require_open()
+                    if reused_thread:
+                        observe_exchange(observer, "instructions", {
+                            "text": instructions + "\n\n" + _READ_INSTRUCTIONS,
+                            "thread_id": thread_id, "inherited": True,
+                        })
                     reply = await connection.turn(
                         thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
                         use_current_environment=True, on_submit=on_submit, effort=effort,
+                        observer=observer, reused_thread=reused_thread,
                     )
                 self._require_open()
                 self._previous_sources = invocation.source_proofs
@@ -169,6 +180,7 @@ class CodexNativeAdviceThread:
 
     async def _open_turn(
         self, executor: CodexReadExecutor, endpoint: tuple[str, str], profile: tuple[Path, str, str | None, str | None],
+        *, observer: ExchangeObserver | None = None,
     ) -> tuple[_AppServer, str]:
         if self._connection is not None and self._thread_id is not None:
             if not self.is_open:
@@ -182,7 +194,7 @@ class CodexNativeAdviceThread:
         if self._closed:
             raise RuntimeError("Codex advisory thread was closed")
         connection = _AppServer(self._process)
-        thread_id = await connection.open(executor, endpoint, instructions, model)
+        thread_id = await connection.open(executor, endpoint, instructions, model, observer=observer)
         self._connection = connection
         self._thread_id = thread_id
         self._launch_profile = profile
@@ -300,9 +312,11 @@ class _AppServer:
         self._received_bytes = 0
         self._received_events = 0
         self._sequence = 0
+        self._model: str | None = None
 
     async def open(
         self, executor: CodexReadExecutor, endpoint: tuple[str, str], instructions: str, model: str | None,
+        *, observer: ExchangeObserver | None = None,
     ) -> str:
         initialized = await self._request("initialize", {
             "clientInfo": {"name": "story_advisory", "version": "0.1.0"},
@@ -331,12 +345,27 @@ class _AppServer:
         }
         if model is not None:
             params["model"] = model
-        opened = await self._request("thread/start", params)
+        instructions_observed = False
+
+        def observe_instructions() -> None:
+            nonlocal instructions_observed
+            instructions_observed = True
+            observe_exchange(observer, "instructions", {
+                "text": params["developerInstructions"], "inherited": False,
+            })
+
+        opened = await self._request(
+            "thread/start", params,
+            after_write=observe_instructions,
+        )
         if opened.get("cwd") != executor.cwd or opened.get("approvalPolicy") != "never":
             raise RuntimeError("Codex native advisory thread did not adopt its approved environment")
         thread_id = object_id(opened.get("thread"))
+        if not instructions_observed:
+            observe_instructions()
         executor.bind_thread(thread_id)
         await self._check_mcp(thread_id)
+        self._model = model
         return thread_id
 
     async def rebind(self, thread_id: str, executor: CodexReadExecutor, endpoint: tuple[str, str]) -> None:
@@ -364,7 +393,8 @@ class _AppServer:
         self, thread_id: str, prompt: str, schema: Mapping[str, object],
         invocation: NativeReadInvocation, executor: CodexReadExecutor, *,
         use_current_environment: bool = False, on_submit: Callable[[], None] | None = None,
-        effort: str | None = None,
+        effort: str | None = None, observer: ExchangeObserver | None = None,
+        reused_thread: bool = False,
     ) -> dict[str, object]:
         params: dict[str, object] = {
             "threadId": thread_id,
@@ -375,15 +405,52 @@ class _AppServer:
             params["effort"] = effort
         if use_current_environment:
             params["environments"] = [_environment(executor)]
-        started = await self._request("turn/start", params, before_send=on_submit)
-        witness = CodexTurnWitness(thread_id, object_id(started.get("turn")), invocation, executor)
-        while not witness.done:
-            witness.consume(await self._receive())
-        if witness.answer is None:
-            raise RuntimeError("Codex advisory response is missing")
-        response = decode_evidence_line(witness.answer.encode("utf-8") + b"\n", _MAX_RPC_BYTES)
-        if diagnose_value(response, schema):
-            raise RuntimeError("Codex advisory response violates its schema")
+        prompt_observed = False
+
+        def observe_prompt() -> None:
+            nonlocal prompt_observed
+            prompt_observed = True
+            observe_exchange(observer, "prompt", {
+                "text": prompt, "schema": params["outputSchema"],
+                "thread_id": thread_id, "call_id": invocation.call_id,
+                "provider": "codex", "model": self._model, "effort": effort,
+                "reused_thread": reused_thread,
+            })
+
+        stage = "submit"
+        try:
+            started = await self._request(
+                "turn/start", params, before_send=on_submit,
+                before_write=lambda: observe_exchange(observer, "turn_submit_attempt", {
+                    "thread_id": thread_id, "call_id": invocation.call_id,
+                }),
+                after_write=observe_prompt, observer=observer,
+            )
+            turn_id = object_id(started.get("turn"))
+            if not prompt_observed:
+                # The correlated acknowledgement confirms the request was received.
+                observe_prompt()
+            observe_exchange(observer, "turn_started", {"thread_id": thread_id, "turn_id": turn_id})
+            witness = CodexTurnWitness(thread_id, turn_id, invocation, executor, observer=observer)
+            stage = "receive"
+            while not witness.done:
+                witness.consume(await self._receive(observer=observer, thread_id=thread_id, turn_id=turn_id))
+            stage = "response"
+            if witness.answer is None:
+                raise RuntimeError("Codex advisory response is missing")
+            response = decode_evidence_line(witness.answer.encode("utf-8") + b"\n", _MAX_RPC_BYTES)
+            stage = "response_validation"
+            if diagnose_value(response, schema):
+                raise RuntimeError("Codex advisory response violates its schema")
+        except asyncio.CancelledError:
+            observe_exchange(observer, "outcome", {"status": "cancelled", "stage": stage})
+            raise
+        except Exception as error:
+            observe_exchange(observer, "outcome", {
+                "status": "failed", "stage": stage, "error": type(error).__name__,
+            })
+            raise
+        observe_exchange(observer, "outcome", {"status": "completed", "stage": "turn"})
         return response
 
     async def close_input(self) -> None:
@@ -392,28 +459,52 @@ class _AppServer:
 
     async def _request(
         self, method: str, params: dict[str, object], *, before_send: Callable[[], None] | None = None,
+        before_write: Callable[[], None] | None = None, after_write: Callable[[], None] | None = None,
+        observer: ExchangeObserver | None = None,
     ) -> dict[str, object]:
         self._sequence += 1
         sequence = self._sequence
-        await self._send({"id": sequence, "method": method, "params": params}, before_send=before_send)
+        await self._send(
+            {"id": sequence, "method": method, "params": params},
+            before_send=before_send, before_write=before_write, after_write=after_write,
+        )
         while True:
             event = await self._receive()
             if "id" not in event:
                 continue
             if event.get("id") != sequence or type(event.get("result")) is not dict:
+                error = event.get("error")
+                if event.get("id") == sequence and type(error) is dict:
+                    code = error.get("code")
+                    observe_exchange(observer, "outcome", {
+                        "status": "failed", "stage": "provider_rpc", "method": method,
+                        "code": code if type(code) is int else None,
+                    })
                 raise RuntimeError(f"Codex advisory protocol could not establish {method}")
             return event["result"]
 
-    async def _send(self, event: dict[str, object], *, before_send: Callable[[], None] | None = None) -> None:
+    async def _send(
+        self, event: dict[str, object], *, before_send: Callable[[], None] | None = None,
+        before_write: Callable[[], None] | None = None, after_write: Callable[[], None] | None = None,
+    ) -> None:
         encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(encoded) >= _MAX_RPC_BYTES:
             raise RuntimeError("Codex advisory protocol request exceeded its limit")
         if before_send is not None:
             before_send()
+        if before_write is not None:
+            before_write()
+        can_observe_handoff = after_write is not None and not self._input.is_closing()
         self._input.write(encoded + b"\n")
+        if can_observe_handoff and not self._input.is_closing():
+            assert after_write is not None
+            after_write()
         await self._input.drain()
 
-    async def _receive(self) -> dict[str, object]:
+    async def _receive(
+        self, *, observer: ExchangeObserver | None = None,
+        thread_id: str | None = None, turn_id: str | None = None,
+    ) -> dict[str, object]:
         raw = await self._output.readline()
         self._received_bytes += len(raw)
         self._received_events += 1
@@ -426,6 +517,12 @@ class _AppServer:
             "error", "mcpServer/startupStatus/updated", "item/commandExecution/requestApproval",
             "item/fileChange/requestApproval",
         ):
+            params = event.get("params")
+            if (event.get("method") == "error" and turn_id is not None and type(params) is dict
+                    and params.get("threadId") == thread_id and params.get("turnId") == turn_id):
+                observe_exchange(observer, "outcome", {
+                    "status": "failed", "stage": "provider_notification", "turn_id": turn_id,
+                })
             raise RuntimeError("Codex advisory environment reported an unsupported capability")
         return event
 

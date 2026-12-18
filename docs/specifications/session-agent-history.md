@@ -1,0 +1,31 @@
+# 세션 대화 및 에이전트 통신 이력 설계 v3
+
+[최종 요구사항 명세 v3](../requirements/session-agent-history.md)의 요구사항과 결정 01–03을 구현 기준으로 한다. Source 기준 175dd5787913af7a904aa8f6912ddcbe9f9d6bca 및 [승인 설계 스냅샷](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1342#issuecomment-7831397666). [이전 설계](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1342#issuecomment-7829865894)의 물리 세대, 비공개 저장, passive observation, 구분된 조회 설계를 재사용한다. 이는 #1342와 #1343의 적용 대상 설계다.
+
+## SPEC-1. 실제 활동·관련 상태와 영속 보존
+
+FR-01·03·06·08, NFR-01, 명세 AC-01·07·09·10·12·13·16·17. 현재 후보의 WritingHistoryStore와 WritingSession을 사용하여 실제 실행이 시작된 활동만 durable record에 귀속시킨다. WritingAdvisoryHost의 실행/승인 시점에서 기존 claims와 활성 generation 검사를 먼저 수행하고 기록을 준비한다. 기존 idempotent response 재사용은 새 호출로 추가하지 않는다. 일반 질문, 검토, 명시적 대화, Lead 경고, Outline Help의 당시 writer task와 실제 결과를 연결한다. Lead 설명의 기록은 실제 warning 입력과 안전한 작업 유형만 포함하고 held Ask 질문과 참고 원문을 복사하지 않는다. 정확한 pending 명령을 소비한 기존 Cancel/Ignore 및 실제 후속 실행·차단·로컬 결과를 확인 가능한 disposition으로 연결한다. 대화와 새 호출의 안정적 관계 및 확인 가능한 Retry/re-review/continuation 연결을 반환한다.
+
+신규 기록은 비공개 Git metadata의 현재 물리 세대에 귀속한다. 전체 용량이나 기간에 따른 자동 삭제를 하지 않고 짧은 기록 단위로 게시한다. 기존 의사 결정, 문서 저장과 Commit, 필수 대화 주장 및 복구 상태는 각각 기존 소유자가 유지한다.
+
+## SPEC-2. 실제 실행 경계의 관찰
+
+FR-02·03, NFR-02, 명세 AC-02·08·11·12·13·14. optional passive observer를 기존 native-read 경계 내부에 두고 Story의 제출 시도, 닫히지 않은 transport의 write 반환, provider의 유효 turn acceptance를 별개로 기록한다. 전송 시도 전 실패 → 미전송, 시도 후 확인 없음 → 전송 확인 불가, write 확인 이후 ack 없음 → 전송 관찰/접수 확인 불가, 유효 ack → 접수 확인. 기록 불완전으로 확정할 수 없는 상태는 따로 표시한다. 실제 Story-visible 지시, prompt/schema, 신규/이어진 thread 관계, 접근 설정, raw answer를 기록한다. 응답이 끝나기 전 관찰된 동일 thread/turn의 메시지 조각은 별도 partial 이벤트로 보존하며 응답 검증에는 완료된 메시지를 사용한다. 확인된 제공자 turn 종료 상태와 오류 종류는 작업 자체의 결과와 함께 보존한다.
+
+기존 승인된 source capture에서 선택된 자료와 호스트 읽기 metadata를 구별한다. 실제 virtual executor가 반환한 source output 및 관찰된 model tool result, 확인 가능한 delivery witness를 별개 사실로 기록하며, 이미 한 읽기를 다시 수행하거나 원문 미전송 자료를 추가로 수집하지 않는다. delivery 관찰은 기존 evidence 검증·receipt 발급과 provider 응답 schema, role instructions, 읽기 범위 및 권한에 영향을 주지 않는다. 실제 관찰값만 추적하고 설정 및 인증/환경 등록 토큰을 제외한다. Raw provider 응답과 검증된 user-visible guidance를 구별한다.
+
+## SPEC-3. 공통 읽기 API와 기존 대화
+
+FR-04~06, NFR-03, 명세 AC-04·05·08·17. WritingSession의 list_history, read_history 계약을 확장해 page/cursor와 group/agent/activity 조건, stable ID, raw details와 관련 기록을 제공한다. 기존 완료·대기/미전송·실패/중단 기록은 기존 권한 저장소를 변경하지 않고 읽기 projection으로 제시한다. 확정하지 못한 시간·통신·실행 상태는 미상으로 표시한다. 현재와 기존 저장소에 동일한 요청이 있으면 실제 대응 관계가 있는 기록을 결합한다. provider 없이 읽을 수 있다.
+
+## SPEC-4. 통합 이력 장애를 해당 작업에 알림
+
+FR-03 및 명세 AC-03·15·16. 신규 이력의 예약/이벤트/결과 게시 실패를 기존 필수 대화 저장 실패 및 provider·작업 오류로부터 구별한다. 통합 이력 failure 때문에 기존에 허용된 작업을 막지 않는다. per-operation/command/group의 typed warning을 요청 중 또는 해당 결과/오류까지 소비할 수 있게 한다. 일반·Conversation/Lead outcome 및 Outline operation state/exception에 관계 있는 경고를 전달하고 후속 정상 작업에 이전 경고를 붙이지 않는다. worker 취소 후 confirmed quiescence와 warning delivery를 보장하는 경계는 두 host adapter의 책임과 상호작용한다. 후속 화면의 사용자 표시를 #1343이 소유하되 API에서 확인된 경고를 실제 작업 상태와 연결한다. 작업 결과는 기존 권한 계약에 따라 처리되며, 이력 완료 상태는 통신 발생 유무나 provider 성공 여부와 별개다.
+
+## SPEC-5. 부분 및 전체 조회 실패
+
+FR-05, NFR-01·03 및 명세 AC-18. 공통 Git/session/generation 저장 경계를 확인한 뒤 독립적인 record/header/section 귀속·ordinal을 확인한다. 특정 기록의 변조·훼손·읽기 실패는 확인 가능한 항목과 안전한 식별자/원인 범위를 반환하고 다른 독립적으로 검증된 기록을 계속 조회한다. 공통 경계 자체가 불확실하면 전체 실패로 처리하고 원문이 노출되지 않게 한다. 기존 Conversation의 읽기 projection은 파일별 실패 구분을 제공하되 기존 continuation/claim 및 저장 검증 동작을 유지한다. 새 store는 아직 릴리스되지 않은 구현 후보이므로 기록 형식을 필요한 만큼 수정한다. 기존 v3 Conversation 자료 수명은 그대로 유지한다.
+
+## UI 설계 참조
+
+[UI 승인 계획 v3](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1343#issuecomment-7831382342)는 기존 [History WIP](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1056-33554)와 [공식 v3-r15](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)를 재사용한다. UI 전달에서 신규 상태와 결과의 독립 비교를 확인한다.

@@ -73,6 +73,7 @@ class WritingAdvisoryContinuation:
         previous_review: AdvisoryHistoryTurn | None,
         on_submit: Callable[[], None],
         effort: str | None = None,
+        observer: Callable[[str, dict[str, object]], None] | None = None,
     ) -> tuple[CodexNativeAdviceResult, str]:
         loop = asyncio.get_running_loop()
         sources = [
@@ -120,6 +121,7 @@ class WritingAdvisoryContinuation:
                 user_request=_encode(request),
                 on_submit=on_submit,
                 effort=effort,
+                **({"observer": observer} if observer is not None else {}),
             )
         except BaseException:
             self.close()

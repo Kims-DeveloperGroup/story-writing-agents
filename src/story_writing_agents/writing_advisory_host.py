@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from asyncio import CancelledError
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
@@ -22,9 +23,10 @@ from .writing_advice import (
     WritingAdviceService,
 )
 from .writing_advisory_continuation import WritingAdvisoryContinuation, WritingAdvisoryTurn
-from .writing_advisory_history import AdvisoryConversationStore, AdvisoryHistoryError, AdvisoryHistoryTurn
+from .writing_advisory_history import AdvisoryConversationStore, AdvisoryHistoryError, AdvisoryHistoryTurn, AdvisoryPendingTurn
 from .writing_artifacts.references import ArtifactContentSnapshot, ArtifactLineRange
 from .writing_document_host import open_session_writing_documents
+from .writing_history import HistoryDisposition, HistoryRecording, HistoryWarning, WritingHistoryStore
 from .writing_commands import (
     AdvisoryClaim,
     AdvisoryJob,
@@ -32,6 +34,7 @@ from .writing_commands import (
     CommandDecision,
     CommandResult,
     CommandStatus,
+    DecisionChoice,
     DocumentRevision,
     ReviewDocument,
     WritingArguments,
@@ -49,6 +52,9 @@ class AdvisoryCommandOutcome:
     result: CommandResult
     advice: AdviceMessage | None = None
     recorded_advice: AdvisoryHistoryTurn | None = None
+    history_warnings: tuple[HistoryWarning, ...] = ()
+    history_record_id: str | None = None
+    history_started: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +73,7 @@ class AdvisoryConversationRequest:
     conversation_id: str
     request_id: str | None = None
     prior_review_id: str | None = None
+    retry_of_request_id: str | None = None
 
 
 class WritingAdvisoryHost:
@@ -79,14 +86,19 @@ class WritingAdvisoryHost:
         *,
         binding: SessionArtifactBinding | None = None,
         history: AdvisoryConversationStore | None = None,
+        trace_history: WritingHistoryStore | None = None,
+        trace_profiles: Mapping[str, AdviceProviderBinding] | None = None,
     ) -> None:
         self._commands = commands
         self._service = service
         self._binding = binding
         self._history = history
+        self._trace_history = trace_history
+        self._trace_profiles = trace_profiles or {}
         self._connection = WritingAdvisoryContinuation()
         self._conversation_id: str | None = None
         self._pending_conversation: tuple[str, AdvisoryConversationRequest] | None = None
+        self._pending_lead: tuple[str, str, HistoryRecording] | None = None
 
     @classmethod
     def open_session(
@@ -99,6 +111,7 @@ class WritingAdvisoryHost:
         timeout_seconds: float,
         on_opened: Callable[[str, DocumentRevision], None] | None = None,
         history: AdvisoryConversationStore | None = None,
+        trace_history: WritingHistoryStore | None = None,
     ) -> WritingAdvisoryHost:
         """Use the workspace's resolved provider choices for explicit advice."""
         bindings = {
@@ -115,7 +128,7 @@ class WritingAdvisoryHost:
         commands = open_session_writing_documents(binding, allow_advice=True, on_opened=on_opened)
         return cls(
             commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings),
-            binding=binding, history=history,
+            binding=binding, history=history, trace_history=trace_history, trace_profiles=bindings,
         )
 
     async def submit(
@@ -140,6 +153,14 @@ class WritingAdvisoryHost:
                 raise AdvisoryHistoryError("Choose the specialist assigned to the conversation.")
         except AdvisoryHistoryError as error:
             return AdvisoryCommandOutcome(CommandResult(CommandStatus.NEEDS_INPUT, message=str(error)))
+        if request.retry_of_request_id is not None:
+            try:
+                retry = next((item for item in self._history.recorded_turns(request.conversation_id)
+                              if item.request_id == request.retry_of_request_id), None)
+            except AdvisoryHistoryError:
+                retry = None
+            if not isinstance(retry, AdvisoryPendingTurn) or retry.state not in {"failed", "interrupted", "unsent"}:
+                request = replace(request, retry_of_request_id=None)
         return await self._resolve(self._commands.begin(arguments), run_advice, request)
 
     async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
@@ -154,19 +175,71 @@ class WritingAdvisoryHost:
         ):
             request = pending[1]
             self._pending_conversation = None
-        return await self._resolve(prepared, conversation=request)
+        lead = self._pending_lead
+        command_id = prepared.command.request_id if isinstance(prepared, AdvisoryJob) else prepared.request_id
+        consumed = (
+            lead is not None and type(decision) is CommandDecision and lead[0] == decision.pending_id
+            and lead[1] == command_id and (isinstance(prepared, AdvisoryJob) or prepared.status is not CommandStatus.NEEDS_INPUT)
+        )
+        if consumed:
+            self._pending_lead = None
+        related_recording = None
+
+        def started(recording: HistoryRecording) -> None:
+            nonlocal related_recording
+            related_recording = recording
+
+        try:
+            outcome = await self._resolve(prepared, conversation=request, on_record=started)
+        except CancelledError:
+            if consumed:
+                self._lead_disposition(
+                    lead[2], decision.choice, "followup_started" if related_recording is not None else "failed",
+                    CommandStatus.CANCELLED.value, related_recording.record_id if related_recording is not None else None,
+                )
+            raise
+        if consumed:
+            if decision.choice is DecisionChoice.CANCEL:
+                disposition = "cancelled"
+            elif outcome.history_started:
+                disposition = "followup_started"
+            elif outcome.recorded_advice is not None:
+                disposition = "reused"
+            elif outcome.result.status is CommandStatus.COMPLETED:
+                disposition = "local_completed"
+            elif outcome.result.status is CommandStatus.STALE:
+                disposition = "blocked"
+            else:
+                disposition = "failed"
+            self._lead_disposition(lead[2], decision.choice, disposition, outcome.result.status.value, outcome.history_record_id)
+        return self._with_history_warnings(outcome, command_id)
+
+    def _lead_disposition(self, recording: HistoryRecording, choice: DecisionChoice | str,
+                          outcome: str, status: str, related: str | None = None) -> None:
+        if self._trace_history is not None:
+            self._trace_history.record_disposition(recording, HistoryDisposition(str(choice), outcome, status, related))
 
     def close(self) -> None:
         self._pending_conversation = None
+        lead, self._pending_lead = self._pending_lead, None
         self._commands.close()
         self._connection.close()
+        if lead is not None:
+            self._lead_disposition(lead[2], "detach", "detached", "closed")
+
+    def _with_history_warnings(self, outcome: AdvisoryCommandOutcome, command_id: str | None) -> AdvisoryCommandOutcome:
+        if self._trace_history is None or command_id is None:
+            return outcome
+        warnings = self._trace_history.take_warnings(command_id=command_id)
+        return replace(outcome, history_warnings=outcome.history_warnings + warnings) if warnings else outcome
 
     async def _resolve(
         self, prepared: CommandResult | AdvisoryJob, run_advice: RunWritingAdvice | None = None,
         conversation: AdvisoryConversationRequest | None = None,
+        on_record: Callable[[HistoryRecording], None] | None = None,
     ) -> AdvisoryCommandOutcome:
         if isinstance(prepared, CommandResult):
-            return AdvisoryCommandOutcome(prepared)
+            return self._with_history_warnings(AdvisoryCommandOutcome(prepared), prepared.request_id)
 
         job = prepared
         claim = self._commands.claim_advisory(job)
@@ -176,37 +249,117 @@ class WritingAdvisoryHost:
                 message="This writing advice request is no longer available.",
             ))
 
-        try:
-            if job.pending_id is not None:
-                if conversation is not None:
-                    self._pending_conversation = (job.pending_id, conversation)
-                operation = self._service.explain(job.warnings)
-                agent = LEAD_ORCHESTRATOR
-            else:
-                arguments = job.command.arguments
-                assert isinstance(arguments, (AskSpecialist, ReviewDocument))
-                if conversation is not None:
-                    return await self._run_conversation(job, arguments, conversation, run_advice)
-                operation = self._service.advise(arguments)
-                agent = arguments.agent_id
-            advice = await (operation if run_advice is None else run_advice(operation, agent))
-        except CancelledError:
-            self._commands.cancel_advisory(job)
-            raise
-        except AdviceUnavailable as error:
-            provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"
-            return self._fail(job, f"{provider} cannot verify delivery of the required sources.")
-        except AdviceStale:
-            return AdvisoryCommandOutcome(self._commands.finish_advisory(job, stale=True))
-        except AdviceSourceFailure:
-            return self._fail(job, "The advice request could not be completed with verified sources.")
-        except Exception:
-            return self._fail(job, "The advice request could not be completed.")
+        recording = None
+        record_error = None
+        with ExitStack() as active:
+            def start_recording(previous_request_id: str | None = None) -> HistoryRecording | None:
+                nonlocal recording
+                recording = active.enter_context(self._record(job, conversation, previous_request_id))
+                if recording is not None and on_record is not None:
+                    on_record(recording)
+                if job.pending_id is not None and recording is not None:
+                    self._pending_lead = (job.pending_id, job.command.request_id, recording)
+                return recording
 
+            try:
+                outcome = await self._run_admitted(job, conversation, run_advice, start_recording)
+            except CancelledError:
+                self._commands.cancel_advisory(job)
+                if self._pending_lead is not None and self._pending_lead[0] == job.pending_id:
+                    self._pending_lead = None
+                raise
+            except AdviceUnavailable as error:
+                record_error = type(error).__name__
+                provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"
+                outcome = self._fail(job, f"{provider} cannot verify delivery of the required sources.")
+            except AdviceStale as error:
+                record_error = type(error).__name__
+                outcome = AdvisoryCommandOutcome(self._commands.finish_advisory(job, stale=True))
+            except AdviceSourceFailure as error:
+                record_error = type(error).__name__
+                outcome = self._fail(job, "The advice request could not be completed with verified sources.")
+            except Exception as error:
+                record_error = type(error).__name__
+                outcome = self._fail(job, "The advice request could not be completed.")
+            if recording is not None and not recording.finished:
+                recording.finish("failed", error=record_error or outcome.result.status.value)
+            if job.pending_id is not None and outcome.result.status is not CommandStatus.AWAITING_DECISION:
+                if self._pending_lead is not None and self._pending_lead[0] == job.pending_id:
+                    self._pending_lead = None
+        if recording is not None:
+            outcome = replace(outcome, history_record_id=recording.record_id, history_started=True)
+        return self._with_history_warnings(outcome, job.command.request_id)
+
+    async def _run_admitted(
+        self, job: AdvisoryJob, conversation: AdvisoryConversationRequest | None,
+        run_advice: RunWritingAdvice | None, start_recording: Callable[[str | None], HistoryRecording | None],
+    ) -> AdvisoryCommandOutcome:
+        arguments = job.command.arguments
+        if job.pending_id is None and conversation is not None:
+            assert isinstance(arguments, (AskSpecialist, ReviewDocument))
+            return await self._run_conversation(job, arguments, conversation, run_advice, start_recording)
+        if job.pending_id is not None and conversation is not None:
+            self._pending_conversation = (job.pending_id, conversation)
+        recording = None
+
+        async def execute() -> AdviceMessage:
+            nonlocal recording
+            if not self._commands.has_claimed_advisory(job):
+                raise AdviceStale("The writing session is no longer attached.")
+            recording = start_recording(None)
+            options = _observer_options(recording)
+            if job.pending_id is not None:
+                return await self._service.explain(job.warnings, **options)
+            assert isinstance(arguments, (AskSpecialist, ReviewDocument))
+            return await self._service.advise(arguments, **options)
+
+        agent = LEAD_ORCHESTRATOR if job.pending_id is not None else arguments.agent_id
+        operation = execute()
+        try:
+            advice = await (operation if run_advice is None else run_advice(operation, agent))
+        finally:
+            operation.close()
         result = self._commands.finish_advisory(job, text=advice.response_text)
+        _finish_recording(recording, result, advice)
         if result.status not in (CommandStatus.AWAITING_DECISION, CommandStatus.COMPLETED):
             return AdvisoryCommandOutcome(result)
         return AdvisoryCommandOutcome(result, advice)
+
+    def _record(self, job: AdvisoryJob, conversation: AdvisoryConversationRequest | None, previous_request_id: str | None):
+        if self._trace_history is None:
+            return nullcontext(None)
+        arguments = job.command.arguments
+        conversation_id = conversation.conversation_id if conversation is not None else None
+        group_title = None
+        if self._history is not None and conversation_id is not None:
+            try:
+                group_title = self._history.get(conversation_id).title
+            except AdvisoryHistoryError:
+                pass  # Passive capture must not alter the admitted operation.
+        if job.pending_id is not None:
+            activity, agent_id, title = "workflow_advice", LEAD_ORCHESTRATOR, "Workflow warning"
+            request = {"purpose": "workflow_advice", "writer_task": {"command": job.command.name}, "warnings": [
+                {"code": item.code.value, "path": item.path, "source_sha256": item.source_sha256,
+                 "heading": item.heading, "line": item.line, "related_path": item.related_path}
+                for item in job.warnings
+            ]}
+        else:
+            assert isinstance(arguments, (AskSpecialist, ReviewDocument))
+            request = _advisory_request(arguments, conversation.prior_review_id if conversation else None)
+            activity = "ask" if isinstance(arguments, AskSpecialist) else "review"
+            agent_id = arguments.agent_id
+            title = arguments.question if isinstance(arguments, AskSpecialist) else arguments.target.path
+        profile = self._trace_profiles.get(agent_id)
+        return self._trace_history.record(
+            agent_id=agent_id, activity=activity, title=title, request=request,
+            conversation_id=conversation_id, group_title=group_title,
+            command_id=job.command.request_id, request_id=conversation.request_id if conversation is not None else None,
+            provider=profile.provider if profile else None, model=profile.model if profile else None,
+            effort=profile.effort if profile else None, language=profile.language if profile else None,
+            previous_request_id=previous_request_id,
+            retry_of_request_id=conversation.retry_of_request_id if conversation is not None and job.pending_id is None else None,
+            prior_review_id=conversation.prior_review_id if conversation is not None and job.pending_id is None else None,
+        )
 
     async def _run_conversation(
         self,
@@ -214,6 +367,7 @@ class WritingAdvisoryHost:
         arguments: AskSpecialist | ReviewDocument,
         request: AdvisoryConversationRequest,
         run_advice: RunWritingAdvice | None,
+        start_recording: Callable[[str | None], HistoryRecording | None],
     ) -> AdvisoryCommandOutcome:
         assert self._history is not None and self._binding is not None
         request_id = request.request_id if request.request_id is not None else job.command.request_id
@@ -259,9 +413,13 @@ class WritingAdvisoryHost:
 
                     turn = WritingAdvisoryTurn(self._connection, history, prior, mark_submitted)
 
+                    recording = None
+
                     async def execute() -> AdviceMessage:
+                        nonlocal recording
                         require_active()
-                        return await self._service.advise(arguments, turn=turn)
+                        recording = start_recording(history[-1].request_id if history else None)
+                        return await self._service.advise(arguments, turn=turn, **_observer_options(recording))
 
                     operation = execute()
                     try:
@@ -270,20 +428,26 @@ class WritingAdvisoryHost:
                         if submitted:
                             claim.mark_failed()
                         raise
+                    finally:
+                        operation.close()
                     self._binding.require_generation_pin(pin)
                     result = self._commands.finish_advisory(job, text=advice.response_text)
                     if result.status is not CommandStatus.COMPLETED:
+                        _finish_recording(recording, result, advice)
                         self._connection.close()
                         return AdvisoryCommandOutcome(result)
                     try:
                         record = claim.finish(payload, _advisory_response(advice))
                     except (AdvisoryHistoryError, OSError):
                         self._connection.close()
-                        return AdvisoryCommandOutcome(CommandResult(
+                        result = CommandResult(
                             CommandStatus.RECOVERY_REQUIRED, request_id,
                             message="The advice result could not be confirmed in conversation history.",
-                        ))
+                        )
+                        _finish_recording(recording, result, advice)
+                        return AdvisoryCommandOutcome(result)
                     self._connection.published(request_id)
+                    _finish_recording(recording, result, advice)
                     return AdvisoryCommandOutcome(replace(result, request_id=request_id), advice, record)
                 except BaseException:
                     self._connection.close()
@@ -298,6 +462,20 @@ class WritingAdvisoryHost:
         if result.status is CommandStatus.FAILED:
             result = replace(result, message=message)
         return AdvisoryCommandOutcome(result)
+
+
+def _observer_options(recording: HistoryRecording | None) -> dict[str, object]:
+    return {"observer": recording.observe} if recording is not None else {}
+
+
+def _finish_recording(recording: HistoryRecording | None, result: CommandResult, advice: AdviceMessage) -> None:
+    if recording is None:
+        return
+    success = result.status in (CommandStatus.COMPLETED, CommandStatus.AWAITING_DECISION)
+    recording.finish(
+        "completed" if success else "failed", response=_advisory_response(advice) if success else None,
+        error=None if success else result.status.value,
+    )
 
 
 def _advisory_request(

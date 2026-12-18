@@ -2435,7 +2435,7 @@ def delayed_event(self, event):
     if isinstance(event, self._api.ChangeMode):
         hold_writing_operation("document")
     return editor_event(self, event)
-async def fixture_explain(self, _warnings):
+async def fixture_explain(self, _warnings, **_):
     # This local UI fixture uses the real warning decision and synthetic wording.
     return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review the writing prerequisites.")
 

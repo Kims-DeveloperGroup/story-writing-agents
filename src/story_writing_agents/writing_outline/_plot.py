@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
@@ -51,10 +51,13 @@ class OutlineRequest:
     phase: OutlinePhase
     payload: dict[str, object] = field(repr=False)
     output_schema: dict[str, object] = field(repr=False)
+    writer_task: dict[str, object] = field(default_factory=dict, repr=False, compare=False)
 
 
 class OutlineProvider(Protocol):
-    async def __call__(self, request: OutlineRequest) -> dict[str, object]: ...
+    async def __call__(
+        self, request: OutlineRequest, *, observer: Callable[[str, dict[str, object]], None] | None = None,
+    ) -> dict[str, object]: ...
 
 
 _MAX_REQUEST_BYTES = 192 * 1024
@@ -208,7 +211,7 @@ def guide_request(
     text: str,
     answers: tuple[dict[str, str], ...],
     focus: str | None,
-    declined: tuple[dict[str, str], ...],
+    declined: tuple[dict[str, str], ...], *, answer: str | None = None,
 ) -> OutlineRequest:
     keys = REQUIRED_SECTIONS[structure.preset] if structure.preset is not None else ()
     required = {}
@@ -220,7 +223,7 @@ def guide_request(
         "answers": answers, "focus_requested": focus, "deferred": sorted(structure.deferred),
         "declined_switches": declined,
     }
-    return _request(OutlinePhase.GUIDE, payload, _guide_schema(structure))
+    return _request(OutlinePhase.GUIDE, payload, _guide_schema(structure), {"answer": answer, "focus": focus})
 
 
 def placement_request(answers: Mapping[str, str], text: str, preset: OutlinePreset) -> OutlineRequest:
@@ -230,7 +233,8 @@ def placement_request(answers: Mapping[str, str], text: str, preset: OutlinePres
         **_object(placements=_object(**{key: {"$ref": "#/$defs/destination"} for key in answers})),
         "$defs": {"destination": _destination()},
     }
-    return _request(OutlinePhase.PLACEMENT, {"draft": text, "preset": preset, "answers": dict(answers)}, schema)
+    return _request(OutlinePhase.PLACEMENT, {"draft": text, "preset": preset, "answers": dict(answers)}, schema,
+                    {"selected_answers": dict(answers)})
 
 
 def edit_request(units: tuple[SourceUnit, ...], directive: str) -> OutlineRequest:
@@ -240,7 +244,8 @@ def edit_request(units: tuple[SourceUnit, ...], directive: str) -> OutlineReques
             source_id=_enum(unit.id for unit in selectable), replacement=_text(8192, empty=True),
         )) if selectable else _NULL,
     )
-    return _request(OutlinePhase.EDIT, {"directive": directive, "source": _source_payload(units)}, schema)
+    return _request(OutlinePhase.EDIT, {"directive": directive, "source": _source_payload(units)}, schema,
+                    {"directive": directive})
 
 
 def transform_request(
@@ -252,10 +257,12 @@ def transform_request(
         for id_, item in _source_payload(units).items()
     }
     payload = {"target": target, "previous": previous, "source": source}
-    return _request(OutlinePhase.TRANSFORM, payload, _transform_schema(units))
+    return _request(OutlinePhase.TRANSFORM, payload, _transform_schema(units), {"target": target, "previous": previous})
 
 
-def _request(phase: OutlinePhase, payload: dict[str, object], schema: dict[str, object]) -> OutlineRequest:
+def _request(
+    phase: OutlinePhase, payload: dict[str, object], schema: dict[str, object], writer_task: dict[str, object],
+) -> OutlineRequest:
     payload = {
         "presets": {
             preset: {"title": PRESET_TITLES[preset], "required_sections": REQUIRED_SECTIONS[preset]}
@@ -266,7 +273,7 @@ def _request(phase: OutlinePhase, payload: dict[str, object], schema: dict[str, 
     wire = json.dumps([payload, schema], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(wire) > _MAX_REQUEST_BYTES:
         raise OutlineUnavailable("The outline request is too large. Use a smaller scope or edit directly.")
-    return OutlineRequest(phase, payload, schema)
+    return OutlineRequest(phase, payload, schema, writer_task)
 
 
 def validate_response(request: OutlineRequest, response: object) -> None:

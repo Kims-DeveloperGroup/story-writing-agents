@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn, Protocol
 from uuid import uuid4
 
 from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
+
+if TYPE_CHECKING:
+    from ..writing_history import HistoryWarning
 from ._assembly import (
     SourceUnit,
     assemble_conversion,
@@ -121,13 +124,41 @@ _MAX_TURN_INPUT = 32_768
 _RECENT_DIALOGUE = 24
 
 
+class _OutlineRecording(Protocol):
+    def observe(self, kind: str, content: dict[str, object]) -> None: ...
+
+    def finish(self, status: str, *, response: dict[str, object] | None = None) -> None: ...
+
+
+@dataclass(slots=True)
+class _OutlineResult:
+    response: dict[str, object] = field(repr=False)
+    displayed: OutlineGuidance | None = field(default=None, repr=False)
+
+    def history_response(self) -> dict[str, object]:
+        guidance = self.displayed
+        if guidance is None:
+            return self.response
+        return {
+            **self.response,
+            "displayed": {"message": guidance.message, "question": guidance.question},
+            "text": guidance.message + ("\n" + guidance.question if guidance.question else ""),
+        }
+
+
 class OutlineHelp:
     """One writer-owned draft. Plot can propose changes; the writer applies them."""
 
-    def __init__(self, buffer: str, provider: OutlineProvider) -> None:
+    def __init__(
+        self, buffer: str, provider: OutlineProvider, *,
+        record_call: Callable[[OutlineRequest], AbstractContextManager[_OutlineRecording]] | None = None,
+        take_history_warnings: Callable[[], tuple[HistoryWarning, ...]] | None = None,
+    ) -> None:
         _validate_text(buffer)
         self._original = self._text = buffer
         self._provider = provider
+        self._record_call = record_call
+        self._take_history_warnings = take_history_warnings
         self._structure = inspect_outline(buffer)
         self._conversion_original: str | None = None
         self._revision = 0
@@ -189,13 +220,16 @@ class OutlineHelp:
                 request = guide_request(
                     self._structure, self._text, tuple(self._dialogue[-_RECENT_DIALOGUE:]), focus,
                     tuple({"preset": preset, "evidence": item.evidence} for preset, item in self._declined.items()),
+                    answer=answer,
                 )
             try:
-                reply = await self._receive(request)
-                with self._guard:
-                    self._check(revision)
-                    self._record_guidance(reply, focus, answer)
-                    return self.view()
+                async with self._receive(request) as result:
+                    with self._guard:
+                        self._check(revision)
+                        self._record_guidance(result.response, focus, answer)
+                        view = self.view()
+                        result.displayed = view.guidance
+                        return view
             except OutlineUnavailable:
                 self._record_unavailable(revision)
                 raise
@@ -256,13 +290,13 @@ class OutlineHelp:
                 text = self._text
                 request = placement_request(answers, text, self._structure.preset)
             try:
-                reply = await self._receive(request)
-                for id_, raw in answers.items():
-                    text = append_to_section(text, destination(reply["placements"][id_]), raw)
-                with self._guard:
-                    self._check(revision)
-                    self._replace(text)
-                    self._applied.update(answer_ids)
+                async with self._receive(request) as result:
+                    for id_, raw in answers.items():
+                        text = append_to_section(text, destination(result.response["placements"][id_]), raw)
+                    with self._guard:
+                        self._check(revision)
+                        self._replace(text)
+                        self._applied.update(answer_ids)
             except OutlineUnavailable:
                 self._record_unavailable(revision)
                 raise
@@ -282,11 +316,13 @@ class OutlineHelp:
                 proposal_request = edit_request(units, request)
                 original = self._text
             try:
-                reply = await self._receive(proposal_request)
-                with self._guard:
-                    self._check(revision)
-                    self._record_edit(original, units, reply)
-                    return self.view()
+                async with self._receive(proposal_request) as result:
+                    with self._guard:
+                        self._check(revision)
+                        self._record_edit(original, units, result.response)
+                        view = self.view()
+                        result.displayed = view.guidance
+                        return view
             except OutlineUnavailable:
                 self._record_unavailable(revision)
                 raise
@@ -320,14 +356,15 @@ class OutlineHelp:
                 source = conversion_source(original, preset)
                 request = transform_request(source.units, preset, source.previous) if source.units else None
             try:
-                plan = {} if request is None else conversion_plan(source.units, (await self._receive(request))["units"])
-                converted = assemble_conversion(source, preset, plan)
-                with self._guard:
-                    self._check(revision)
-                    self._replace(converted)
-                    self._preview = True
-                    self._conversion_original = original
-                    converted_revision = self._revision
+                async with (self._receive(request) if request is not None else nullcontext(None)) as result:
+                    plan = {} if result is None else conversion_plan(source.units, result.response["units"])
+                    converted = assemble_conversion(source, preset, plan)
+                    with self._guard:
+                        self._check(revision)
+                        self._replace(converted)
+                        self._preview = True
+                        self._conversion_original = original
+                        converted_revision = self._revision
             except OutlineUnavailable:
                 self._record_unavailable(revision)
                 raise
@@ -365,6 +402,10 @@ class OutlineHelp:
         with self._guard:
             self._check(revision, writable=True)
             self.close()
+
+    def take_history_warnings(self) -> tuple[HistoryWarning, ...]:
+        """Consume warnings from this help group, including completed cancellation cleanup."""
+        return () if self._take_history_warnings is None else self._take_history_warnings()
 
     def close(self) -> None:
         """Retire the workflow while its attached writing session closes."""
@@ -431,15 +472,24 @@ class OutlineHelp:
             with self._guard:
                 self._writer = None
 
-    async def _receive(self, request: OutlineRequest) -> dict[str, object]:
-        try:
-            response = await self._provider(request)
-        except (OSError, RuntimeError, ValueError) as error:
-            if isinstance(error, OutlineUnavailable):
-                raise
-            raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
-        validate_response(request, response)
-        return response
+    @asynccontextmanager
+    async def _receive(self, request: OutlineRequest) -> AsyncIterator[_OutlineResult]:
+        context = self._record_call(request) if self._record_call is not None else nullcontext(None)
+        with context as recording:
+            try:
+                if recording is None:
+                    response = await self._provider(request)
+                else:
+                    response = await self._provider(request, observer=recording.observe)
+            except (OSError, RuntimeError, ValueError) as error:
+                if isinstance(error, OutlineUnavailable):
+                    raise
+                raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
+            validate_response(request, response)
+            result = _OutlineResult(response)
+            yield result
+            if recording is not None:
+                recording.finish("completed", response=result.history_response())
 
     def _record_rejection(self, revision: int, error: ValueError) -> NoReturn:
         with self._guard:

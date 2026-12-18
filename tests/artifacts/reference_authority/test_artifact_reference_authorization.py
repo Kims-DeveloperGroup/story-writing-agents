@@ -937,10 +937,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         response_id: str | None = "followup-response",
         process=None, connection: _AppServer | None = None, sequence: int = 1,
         effort: str | None = None,
+        observer=None, raw_answer: str | None = None, tool_input: object = None, reused_thread: bool = False,
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
-        model_call = {"name": "exec", "type": "custom_tool_call", "call_id": "model-call"}
+        model_call = {"name": "exec", "type": "custom_tool_call", "call_id": "model-call",
+                      "input": read.request.command if tool_input is None else tool_input}
         completion = {
             "type": "commandExecution",
             "id": read.execution_id,
@@ -964,7 +966,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             {"method": "rawResponse/completed", "params": {**correlation, "responseId": response_id}},
             {
                 "method": "item/completed",
-                "params": {**correlation, "item": {"type": "agentMessage", "text": json.dumps(answer)}},
+                "params": {**correlation, "item": {"type": "agentMessage", "text": json.dumps(answer) if raw_answer is None else raw_answer}},
             },
             {
                 "method": "turn/completed",
@@ -974,6 +976,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         if process is None:
             process = mock.Mock()
             process.stdin.drain = mock.AsyncMock()
+            process.stdin.is_closing.return_value = False
         process.stdout.readline = mock.AsyncMock(
             side_effect=[json.dumps(event).encode("utf-8") + b"\n" for event in events],
         )
@@ -987,7 +990,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         prompt = "Review outline." if connection is None else read.request.read_id
         result = await server.turn(
             _CODEX_THREAD, prompt, schema, invocation, executor, use_current_environment=connection is not None,
-            effort=effort,
+            effort=effort, observer=observer, reused_thread=reused_thread,
         )
         self.assertEqual(result, answer)
         sent = json.loads(process.stdin.write.call_args.args[0])
@@ -1111,14 +1114,26 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         async def consecutive_turns():
             process = mock.Mock()
             process.stdin.drain = mock.AsyncMock()
+            process.stdin.is_closing.return_value = False
             connection = _AppServer(process)
+            history = []
+
+            def observe(kind, content):
+                history.append((kind, content))
+                if kind == "tool_result":
+                    raise OSError("Fixture recorder unavailable")
+
             for sequence in (1, 2):
                 with NativeReadInvocation.capture(
                     self.repository, (*approved, ArtifactReference(_CORE_PATH)),
-                    max_output_utf8_bytes=1024, unique_ids=True,
+                    max_output_utf8_bytes=1024, unique_ids=True, observer=observe,
                 ) as current:
                     current._bind_stream()
-                    executor = CodexReadExecutor(current)
+                    executor = CodexReadExecutor(current, observer=observe)
+                    snapshots = [data for kind, data in history if kind == "host_snapshot"]
+                    self.assertEqual({item["path"] for item in snapshots}, {_MANUSCRIPT_PATH, _CORE_PATH})
+                    self.assertTrue(all("output" not in item and "text" not in item for item in snapshots))
+                    self.assertFalse({"tool_return", "source_read", "source_delivery"} & {kind for kind, _ in history})
                     if sequence == 1:
                         handshake = {"platformOs": "macos", "userAgent": "story_advisory/0.177.4 (Mac OS)"}
                         rejected = _AppServer(process)
@@ -1137,9 +1152,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             for i, result in enumerate(replies, 1)
                         ])
                         self.assertEqual(
-                            await connection.open(executor, ("http://fixture", "fixture-token"), "Review.", None),
+                            await connection.open(executor, ("http://fixture", "fixture-token"), "Review.", None, observer=observe),
                             _CODEX_THREAD,
                         )
+                        opened = next(json.loads(call.args[0]) for call in process.stdin.write.call_args_list
+                                      if json.loads(call.args[0]).get("method") == "thread/start")
+                        instructions = next(content for kind, content in history if kind == "instructions")
+                        self.assertEqual(instructions["text"], opened["params"]["developerInstructions"])
                     else:
                         executor.bind_thread(_CODEX_THREAD)
                     sources = current.approved_sources
@@ -1154,17 +1173,60 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if sequence == 1:
                         first_request = scoped
                     start = self._codex_read_rpc(executor, scoped)
-                    response, read = executor._dispatch("process/start", start, initializing=False)
+                    transport = mock.MagicMock()
+                    transport.__aiter__.return_value = [json.dumps(message) for message in (
+                        {"id": 1, "method": "initialize"}, {"method": "initialized"},
+                        {"id": 2, "method": "process/start", "params": rpc},
+                        {"id": 3, "method": "process/start", "params": start},
+                    )]
+                    transport.send = mock.AsyncMock()
+                    await executor._exchange(transport)
+                    response = json.loads(transport.send.await_args_list[2].args[0])["result"]
+                    read = executor.admitted_read(_CODEX_EXECUTION)
+                    self.assertIsNotNone(read)
                     self.assertEqual(response, {"processId": start["processId"]})
                     self.assertEqual(read.stdout.split("\n", 1)[1].encode("utf-8"), expected_bytes)
+                    denied_return, accepted_return = (item for kind, item in history if kind == "tool_return")
+                    self.assertEqual(denied_return["status"], "denied")
+                    self.assertNotIn("output", denied_return)
+                    self.assertEqual((accepted_return["status"], accepted_return["output"]), ("returned", read.stdout))
+                    self.assertNotIn("source_delivery", [kind for kind, _ in history])
                     wrapped = json.dumps({"status": "fulfilled", "value": {
                         "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
                         "exit_code": 0, "original_token_count": 47, "output": read.stdout,
                     }})
                     await self._read_advisory_stdio(
                         current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
-                        process=process, connection=connection, sequence=5 + sequence, effort="high",
+                        process=process, connection=connection, sequence=5 + sequence, effort="high", observer=observe,
+                        reused_thread=sequence == 2,
                     )
+                    # Match the exact Story-visible native text and tool output, independently of receipts.
+                    sent_prompt = json.loads(process.stdin.write.call_args.args[0])["params"]["input"][0]["text"]
+                    prompt = next(data for kind, data in history if kind == "prompt")
+                    self.assertEqual(prompt["text"], sent_prompt)
+                    self.assertEqual((prompt["provider"], prompt["effort"]), ("codex", "high"))
+                    self.assertEqual(prompt["reused_thread"], sequence == 2)
+                    self.assertEqual([kind for kind, _ in history if kind in {"turn_submit_attempt", "prompt", "turn_started"}],
+                                     ["turn_submit_attempt", "prompt", "turn_started"])
+                    tool_call = next(data for kind, data in history if kind == "tool_call")
+                    tool_result = next(data for kind, data in history if kind == "tool_result")
+                    self.assertEqual(tool_call["input"], read.request.command)
+                    self.assertEqual(tool_result["call_id"], tool_call["call_id"])
+                    self.assertEqual(tool_result["output"], [{"type": "input_text", "text": read.stdout if sequence == 1 else wrapped}])
+                    source = next(data for kind, data in history if kind == "source_read")
+                    self.assertEqual(source["output"], read.stdout)
+                    self.assertEqual(source["read_id"], read.request.read_id)
+                    self.assertEqual(source["path"], sources[0].reference.path)
+                    self.assertEqual(source["sha256"], current.source_proofs[0].source_sha256)
+                    self.assertEqual(source["line_range"], [scoped.line_range.start, scoped.line_range.end])
+                    delivered = next(data for kind, data in history if kind == "source_delivery")
+                    self.assertEqual((delivered["read_id"], delivered["line_range"], delivered["selected_sha256"]),
+                                     (read.request.read_id, source["line_range"], hashlib.sha256(expected_bytes).hexdigest()))
+                    raw = next(data for kind, data in history if kind == "raw_response")
+                    self.assertEqual(raw["text"], json.dumps({"message": "Check the saved outline."}))
+                    self.assertNotIn("fixture-token", json.dumps(history, ensure_ascii=False))
+                    self.assertNotIn("http://fixture", json.dumps(history, ensure_ascii=False))
+                    history.clear()
                     current._record_native_outcome(success=True)
                     with self.assertRaisesRegex(RuntimeError, "still provisional"):
                         current.receipts
@@ -1173,6 +1235,82 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     execution_id=_CODEX_EXECUTION,
                 ),))
         asyncio.run(consecutive_turns())
+
+        async def submission_boundaries():
+            cases = (
+                ("before", RuntimeError, []),
+                ("write", OSError, ["turn_submit_attempt"]),
+                ("closing before write", OSError, ["turn_submit_attempt"]),
+                ("fatal during write", OSError, ["turn_submit_attempt"]),
+                ("drain", OSError, ["turn_submit_attempt", "prompt"]),
+                ("rpc error", RuntimeError, ["turn_submit_attempt", "prompt"]),
+                ("native error", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started"]),
+                ("provider failed", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started"]),
+                ("provider interrupted", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started"]),
+                ("accepted", ValueError, ["turn_submit_attempt", "prompt", "turn_started", "agent_message_delta"]),
+            )
+            for failure, error, expected_kinds in cases:
+                with NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024) as current:
+                    current._bind_stream()
+                    executor = CodexReadExecutor(current)
+                    executor.bind_thread(_CODEX_THREAD)
+                    process = mock.Mock()
+                    process.stdin.drain = mock.AsyncMock()
+                    process.stdin.is_closing.return_value = False
+                    ack = {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}}
+                    correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+                    if failure == "rpc error":
+                        replies = [{"id": 1, "error": {"code": -32001, "message": "opaque fixture credential"}}]
+                    elif failure == "native error":
+                        replies = [ack, {"method": "error", "params": {**correlation, "message": "opaque fixture credential"}}]
+                    elif failure.startswith("provider "):
+                        replies = [ack, {"method": "turn/completed", "params": {
+                            **correlation, "turn": {"id": _CODEX_TURN, "status": failure.split()[1]},
+                        }}]
+                    else:
+                        replies = [ack,
+                            {"method": "item/agentMessage/delta", "params": {"threadId": _CODEX_THREAD,
+                                "turnId": "foreign-turn", "itemId": "agent-item", "delta": "Foreign fragment"}},
+                            {"method": "item/agentMessage/delta", "params": {**correlation,
+                                "itemId": "agent-item", "delta": "Observed fragment"}},
+                        ]
+                    process.stdout.readline = mock.AsyncMock(side_effect=[
+                        json.dumps(event).encode() + b"\n" for event in replies
+                    ] + [b""])
+                    on_submit = mock.Mock()
+                    if failure == "before":
+                        on_submit.side_effect = RuntimeError("Fixture pre-send guard")
+                    elif failure == "write":
+                        process.stdin.write.side_effect = OSError("Fixture write failed")
+                    elif failure == "drain":
+                        process.stdin.drain.side_effect = OSError("Fixture drain failed")
+                    elif failure in ("closing before write", "fatal during write"):
+                        process.stdin.is_closing.side_effect = [failure == "closing before write", True]
+                        process.stdin.drain.side_effect = OSError("Fixture transport closing")
+                    events = []
+                    with self.assertRaises(error):
+                        await _AppServer(process).turn(
+                            _CODEX_THREAD, "Submitted question", {"type": "object"}, current, executor,
+                            on_submit=on_submit, observer=lambda kind, data: events.append((kind, data)),
+                        )
+                    self.assertEqual([kind for kind, _ in events if kind != "outcome"], expected_kinds, failure)
+                    self.assertEqual(process.stdin.write.call_count, int(failure != "before"))
+                    self.assertEqual([data["text"] for kind, data in events if kind == "prompt"],
+                                     ["Submitted question"] if "prompt" in expected_kinds else [])
+                    if failure == "accepted":
+                        self.assertEqual([data for kind, data in events if kind == "agent_message_delta"], [
+                            {"item_id": "agent-item", "text": "Observed fragment", "partial": True},
+                        ])
+                        self.assertNotIn("raw_response", [kind for kind, _ in events])
+                    provider_outcomes = [data for kind, data in events if kind == "outcome" and data["stage"].startswith("provider_")]
+                    if failure.startswith("provider "):
+                        self.assertEqual(provider_outcomes, [{"status": failure.split()[1], "stage": "provider_turn", "turn_id": _CODEX_TURN}])
+                    elif failure == "rpc error":
+                        self.assertEqual(provider_outcomes, [{"status": "failed", "stage": "provider_rpc", "method": "turn/start", "code": -32001}])
+                    elif failure == "native error":
+                        self.assertEqual(provider_outcomes, [{"status": "failed", "stage": "provider_notification", "turn_id": _CODEX_TURN}])
+                    self.assertNotIn("opaque fixture credential", json.dumps(events))
+        asyncio.run(submission_boundaries())
 
         empty_document = self.root / _CORE_PATH
         empty_document.write_bytes(b"")
@@ -1474,6 +1612,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         model_output = '{"output":"other",' + model_output[1:]
                     elif scenario == "wrapped-rejected":
                         model_output = json.dumps({"status": "rejected", "value": envelope})
+                observed_history = []
                 witness = self._read_advisory_stdio(
                     app_native,
                     executor,
@@ -1481,6 +1620,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     model_output=model_output,
                     model_call_id="other-model-call" if scenario == "wrong-model-call" else "model-call",
                     response_id=None if scenario == "missing-response-id" else "followup-response",
+                    observer=lambda kind, content: observed_history.append((kind, content)),
                 )
                 if scenario == "wrong-model-call":
                     with self.assertRaisesRegex(RuntimeError, "no matching call"):
@@ -1491,7 +1631,36 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 else:
                     asyncio.run(witness)
                     app_native._record_native_outcome(success=True)
+                if scenario != "missing-response-id":
+                    self.assertNotIn("source_read", [kind for kind, _ in observed_history], scenario)
+                self.assertNotIn("source_delivery", [kind for kind, _ in observed_history], scenario)
             self.assertEqual(app_native.receipts, (), scenario)
+
+        # The exact model answer survives rejection by the existing native response validator.
+        with NativeReadInvocation.capture(self.repository, requested, max_output_utf8_bytes=1024) as invalid_answer:
+            invalid_answer._bind_stream()
+            executor = CodexReadExecutor(invalid_answer)
+            executor.bind_thread(_CODEX_THREAD)
+            _, read = executor._dispatch("process/start", self._codex_read_rpc(executor, request), initializing=False)
+            assert read is not None
+            events = []
+            raw = '{ "message": 42 }'
+            nested_input = "fixture"
+            for _ in range(550):
+                nested_input = [nested_input]
+            with self.assertRaisesRegex(RuntimeError, "violates its schema"):
+                asyncio.run(self._read_advisory_stdio(
+                    invalid_answer, executor, read, model_output=read.stdout, raw_answer=raw,
+                    tool_input=nested_input,
+                    observer=lambda kind, content: events.append((kind, content)),
+                ))
+            tool_call, = (content for kind, content in events if kind == "tool_call")
+            self.assertEqual(json.dumps(tool_call["input"]), json.dumps(nested_input))
+            self.assertEqual([value["text"] for kind, value in events if kind == "raw_response"], [raw])
+            self.assertEqual([value for kind, value in events if kind == "outcome" and value["stage"] == "response_validation"], [{
+                "status": "failed", "stage": "response_validation", "error": "RuntimeError",
+            }])
+        self.assertEqual(invalid_answer.receipts, ())
 
     def test_retry_uses_new_capability_and_same_captured_snapshot(self) -> None:
         requested = (ArtifactReference(_MANUSCRIPT_PATH),)
