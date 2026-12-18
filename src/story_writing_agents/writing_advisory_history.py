@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -20,11 +19,18 @@ except ImportError:  # pragma: no cover - guarded on unsupported platforms
 
 from .agents import SPECIALIST_IDS
 from .git.repository_lock import (
-    GitRepositoryLockFailure,
     current_thread_token,
-    lock_git_repository,
 )
 from .git.session_contracts import GitSessionIdentity
+from .history_storage import (
+    AdvisoryHistoryError,
+    encode_json as _encoded,
+    file_identity as _identity,
+    open_history_scope,
+    private_file as _private_file,
+    publish_json as _publish,
+    read_json as _read,
+)
 
 _DIRECTORY = "story-advisory-v1"
 _NAME = re.compile(r"[0-9a-f]{32}")
@@ -36,12 +42,6 @@ _MAX_REQUEST_BYTES = 256 * 1024
 _MAX_TURN_BYTES = 512 * 1024
 _MAX_HISTORY_BYTES = 8 * 1024 * 1024
 _SCHEMA_VERSION = 1
-_DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-_READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-
-
-class AdvisoryHistoryError(ValueError):
-    """Advisory history is unavailable or failed its storage contract."""
 
 
 class AdvisoryTurnBusy(AdvisoryHistoryError):
@@ -136,6 +136,44 @@ class AdvisoryConversationStore:
             self._header(directory, key)
             assert directory is not None
             return tuple(turn.completed() for turn in _turns(directory, key) if turn.state == "complete")
+
+    def recorded_keys(self) -> tuple[str, ...]:
+        """List candidate IDs under the verified shared history boundary."""
+        with self._scope() as (directory, _):
+            return () if directory is None else tuple(_conversation_ids(directory))
+
+    def inspect_recorded_conversation(
+        self, conversation_id: str,
+    ) -> tuple[AdvisoryConversation, tuple[AdvisoryHistoryTurn | AdvisoryPendingTurn, ...]] | None:
+        """Isolate a damaged conversation without weakening the shared scope checks."""
+        key = _identifier(conversation_id)
+        with self._scope() as (directory, _):
+            try:
+                conversation = self._header(directory, key)
+                assert directory is not None
+                return conversation, self._recorded_turns(directory, key)
+            except (AdvisoryHistoryError, OSError, ValueError):
+                return None
+
+    def recorded_turns(self, conversation_id: str) -> tuple[AdvisoryHistoryTurn | AdvisoryPendingTurn, ...]:
+        """Read all retained records for offline history, including earlier failures."""
+        key = _identifier(conversation_id)
+        with self._scope() as (directory, _):
+            self._header(directory, key)
+            assert directory is not None
+            return self._recorded_turns(directory, key)
+
+    def _recorded_turns(self, directory: int, key: str) -> tuple[AdvisoryHistoryTurn | AdvisoryPendingTurn, ...]:
+        result = []
+        for turn in _turns(directory, key):
+            if turn.state == "complete":
+                result.append(turn.completed())
+                continue
+            state = turn.state
+            if state in {"reserved", "submitted"} and not _has_owner(directory, key):
+                state = "unsent" if state == "reserved" else "interrupted"
+            result.append(AdvisoryPendingTurn(turn.request_id, state, turn.request))
+        return tuple(result)
 
     def pending(self, conversation_id: str) -> AdvisoryPendingTurn | None:
         key = _identifier(conversation_id)
@@ -264,31 +302,8 @@ class AdvisoryConversationStore:
             raise AdvisoryHistoryError("The advisory conversation header is invalid.")
         return AdvisoryConversation(key, _agent(value["agent_id"]), _title(value["title"]))
 
-    @contextmanager
-    def _scope(self, *, create: bool = False) -> Iterator[tuple[int | None, tuple[tuple[int, int], ...]]]:
-        if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
-            raise AdvisoryHistoryError("Advisory history requires descriptor-bound storage.")
-        try:
-            with lock_git_repository(self._identity.main_root) as repository:
-                common = repository.common_descriptor
-                with _open_directory(common, _DIRECTORY, create=create) as root:
-                    if root is None:
-                        yield None, ()
-                        return
-                    with _open_directory(root, self._identity.session_id, create=create) as session:
-                        if session is None:
-                            yield None, ()
-                            return
-                        with _open_directory(session, self._generation, create=create) as directory:
-                            if directory is None:
-                                yield None, ()
-                                return
-                            parents = (repository.root_identity, repository.common_identity)
-                            scopes = tuple(_identity(os.fstat(fd)) for fd in (root, session, directory))
-                            yield directory, (*parents, *scopes)
-        except (OSError, GitRepositoryLockFailure, RecursionError, UnicodeError) as error:
-            raise AdvisoryHistoryError("The local advisory history could not be accessed.") from error
-
+    def _scope(self, *, create: bool = False):
+        return open_history_scope(self._identity, _DIRECTORY, self._generation, create=create)
 
 @dataclass(slots=True, repr=False)
 class AdvisoryTurnClaim:
@@ -379,43 +394,6 @@ def _title(value: str) -> str:
     ):
         raise AdvisoryHistoryError("Enter a printable advisory title of up to 120 characters.")
     return value
-
-
-def _identity(value: os.stat_result) -> tuple[int, int]:
-    return value.st_dev, value.st_ino
-
-
-def _private(value: os.stat_result) -> bool:
-    return value.st_uid == os.geteuid() and not value.st_mode & 0o077
-
-
-def _private_file(value: os.stat_result) -> bool:
-    return stat.S_ISREG(value.st_mode) and value.st_nlink == 1 and _private(value)
-
-
-@contextmanager
-def _open_directory(parent: int, name: str, *, create: bool) -> Iterator[int | None]:
-    if create:
-        try:
-            os.mkdir(name, 0o700, dir_fd=parent)
-        except FileExistsError:
-            pass
-        else:
-            os.fsync(parent)
-    try:
-        descriptor = os.open(name, _DIRECTORY_FLAGS | os.O_NOFOLLOW, dir_fd=parent)
-    except FileNotFoundError:
-        yield None
-        return
-    try:
-        facts = os.fstat(descriptor)
-        if not stat.S_ISDIR(facts.st_mode) or not _private(facts):
-            raise AdvisoryHistoryError("The advisory history directory is not private.")
-        yield descriptor
-        if _identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != _identity(facts):
-            raise AdvisoryHistoryError("The advisory history directory changed during access.")
-    finally:
-        os.close(descriptor)
 
 
 def _header_name(key: str) -> str:
@@ -526,13 +504,6 @@ def _save_turns(directory: int, key: str, turns: list[_Turn], *, reserve_respons
     _publish(directory, _turns_name(key), {"conversation_id": key, "turns": records}, limit=limit)
 
 
-def _encoded(value: object) -> bytes:
-    try:
-        return (json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
-    except (TypeError, ValueError, UnicodeError, RecursionError):
-        raise AdvisoryHistoryError("The advisory record is not valid UTF-8 JSON.") from None
-
-
 def _request_fingerprint(request: object) -> str:
     if type(request) is not dict or len(_encoded(request)) > _MAX_REQUEST_BYTES:
         raise AdvisoryHistoryError("The advisory request is invalid or exceeds its history limit.")
@@ -540,59 +511,3 @@ def _request_fingerprint(request: object) -> str:
         return sha256(json.dumps(request, sort_keys=True, allow_nan=False).encode("utf-8")).hexdigest()
     except (TypeError, ValueError, RecursionError):
         raise AdvisoryHistoryError("The advisory request cannot be fingerprinted.") from None
-
-
-def _read(directory: int, name: str, limit: int) -> object | None:
-    try:
-        descriptor = os.open(name, _READ_FLAGS | os.O_NOFOLLOW, dir_fd=directory)
-    except FileNotFoundError:
-        return None
-    with os.fdopen(descriptor, "rb") as stream:
-        observed = os.fstat(descriptor)
-        if not _private_file(observed) or observed.st_size > limit:
-            raise AdvisoryHistoryError("The advisory record is unsafe or exceeds its limit.")
-        data = stream.read(limit + 1)
-        after = os.fstat(descriptor)
-        named = os.stat(name, dir_fd=directory, follow_symlinks=False)
-        if (
-            len(data) != observed.st_size
-            or _identity(observed) != _identity(named) or not _private_file(named)
-            or (observed.st_mtime_ns, observed.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns)
-        ):
-            raise AdvisoryHistoryError("The advisory record changed during access.")
-    try:
-        value = json.loads(data)
-    except (ValueError, RecursionError):
-        raise AdvisoryHistoryError("The advisory record contains invalid JSON.") from None
-    if value is None or _encoded(value) != data:
-        raise AdvisoryHistoryError("The advisory record is not canonical JSON.")
-    return value
-
-
-def _publish(directory: int, name: str, value: object, *, limit: int, create: bool = False) -> None:
-    data = _encoded(value)
-    if len(data) > limit:
-        raise AdvisoryHistoryError("The advisory history exceeds its storage limit.")
-    if create:
-        try:
-            os.stat(name, dir_fd=directory, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            raise AdvisoryHistoryError("The advisory conversation identifier already exists.")
-    temporary = f".{uuid4().hex}.pending"
-    descriptor = os.open(
-        temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory,
-    )
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
-        os.fsync(directory)
-    finally:
-        try:
-            os.unlink(temporary, dir_fd=directory)
-        except FileNotFoundError:
-            pass

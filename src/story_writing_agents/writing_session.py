@@ -8,6 +8,7 @@ from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
@@ -54,6 +55,7 @@ from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
+from .writing_history import HistoryDetail, HistoryPage, HistoryWarning, WritingHistoryStore
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import OutlineBusy, OutlineError, OutlineHelp, OutlineRequest
 from .writing_outline.codex import run_plot_outline
@@ -90,6 +92,7 @@ class WritingSession:
         self._timeout_seconds = timeout_seconds
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
         self._advisory_history = self._open_advisory_history()
+        self._history = self._open_history()
         self._workspace = SessionEditorWorkspace(self._binding)
         self._commands = self._open_commands()
         self._outline_help: OutlineHelp | None = None
@@ -186,10 +189,28 @@ class WritingSession:
             raise OutlineError("Outline help is available for the overall outline.")
         if self._outline_help is not None and not self._outline_help.closed:
             raise OutlineBusy("An outline help session is already open.")
-        self._outline_help = OutlineHelp(buffer, self._request_outline)
+        group_id = uuid4().hex
+        history = self._history
+
+        def record_call(request: OutlineRequest):
+            profile = self._profiles[PLOT_ARCHITECT]
+            task = request.writer_task
+            title = str(task.get("answer") or task.get("directive") or "Outline help · " + request.phase.value)
+            return history.record(
+                agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
+                request={"purpose": request.phase.value, **task}, group_id=group_id, group_title="Outline Help",
+                provider=profile.provider, model=profile.model, effort=profile.effort, language=self._languages.get(PLOT_ARCHITECT),
+            )
+
+        self._outline_help = OutlineHelp(
+            buffer, self._request_outline, record_call=record_call,
+            take_history_warnings=lambda: history.take_warnings(group_id=group_id),
+        )
         return self._outline_help
 
-    async def _request_outline(self, request: OutlineRequest) -> dict[str, object]:
+    async def _request_outline(
+        self, request: OutlineRequest, *, observer: Callable[[str, dict[str, object]], None] | None = None,
+    ) -> dict[str, object]:
         self._ensure_binding()
         profile = self._profiles[PLOT_ARCHITECT]
         return await run_plot_outline(
@@ -200,7 +221,40 @@ class WritingSession:
             effort=profile.effort,
             language=self._languages.get(PLOT_ARCHITECT),
             timeout_seconds=self._timeout_seconds,
+            **({"observer": observer} if observer is not None else {}),
         )
+
+    def list_history(
+        self, *, conversation_id: str | None = None, agent_id: str | None = None,
+        activity: str | None = None, limit: int = 50, before: str | None = None,
+    ) -> HistoryPage:
+        """Read one page of passive activity in this physical writing session."""
+        self._ensure_binding()
+        pin = self._binding.acquire_generation_pin()
+        try:
+            page = self._history.list(conversation_id=conversation_id, agent_id=agent_id, activity=activity,
+                                      limit=limit, before=before)
+            self._binding.require_generation_pin(pin)
+            return page
+        finally:
+            pin.close()
+
+    def read_history(self, record_id: str) -> HistoryDetail:
+        """Read the saved transcript and observed exchange without invoking a provider."""
+        self._ensure_binding()
+        pin = self._binding.acquire_generation_pin()
+        try:
+            detail = self._history.read(record_id)
+            self._binding.require_generation_pin(pin)
+            return detail
+        finally:
+            pin.close()
+
+    def take_history_warnings(
+        self, *, command_id: str | None = None, group_id: str | None = None,
+    ) -> tuple[HistoryWarning, ...]:
+        """Consume recording warnings from this attachment without executing an operation."""
+        return self._history.take_warnings(command_id=command_id, group_id=group_id)
 
     async def submit(
         self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
@@ -255,12 +309,13 @@ class WritingSession:
         *,
         request_id: str | None = None,
         prior_review_id: str | None = None,
+        retry_of_request_id: str | None = None,
         run_advice: RunWritingAdvice | None = None,
     ) -> AdvisoryCommandOutcome:
         """Submit an explicit request in a selected specialist conversation."""
         self._ensure_binding()
         return await self._commands.submit_in_conversation(
-            arguments, AdvisoryConversationRequest(conversation_id, request_id, prior_review_id),
+            arguments, AdvisoryConversationRequest(conversation_id, request_id, prior_review_id, retry_of_request_id),
             run_advice=run_advice,
         )
 
@@ -391,6 +446,7 @@ class WritingSession:
             self._binding = compose_session_artifact_binding(self.root, self.session_id)
             self._workspace.bind(self._binding)
             self._advisory_history = self._open_advisory_history()
+            self._history = self._open_history()
             commands = self._open_commands()
             self._commands.close()
             self._commands = commands
@@ -421,6 +477,11 @@ class WritingSession:
             self.root, self.session_id, generation=self._binding.generation_provenance(),
         )
 
+    def _open_history(self) -> WritingHistoryStore:
+        return WritingHistoryStore(
+            self.root, self.session_id, generation=self._binding.generation_provenance(), advisory=self._advisory_history,
+        )
+
     def _open_commands_with(
         self, profiles: Mapping[str, AgentExecutionProfile], languages: Mapping[str, str],
     ) -> WritingAdvisoryHost:
@@ -431,7 +492,7 @@ class WritingSession:
             language_by_agent=languages,
             timeout_seconds=self._timeout_seconds,
             on_opened=self._workspace.remember_opened,
-            history=self._advisory_history,
+            history=self._advisory_history, trace_history=self._history,
         )
 
 
@@ -466,10 +527,15 @@ class _EditorCommands:
 
     def submit_advisory_turn(
         self, conversation_id: str, arguments: AskSpecialist | ReviewDocument, *, prior_review_id: str | None = None,
+        retry_of_request_id: str | None = None,
     ) -> AdvisoryCommandOutcome:
         return self._runner.run(
-            self._session.submit_advisory_turn(conversation_id, arguments, prior_review_id=prior_review_id),
+            self._session.submit_advisory_turn(conversation_id, arguments, prior_review_id=prior_review_id,
+                                               retry_of_request_id=retry_of_request_id),
         )
+
+    def take_history_warnings(self) -> tuple[HistoryWarning, ...]:
+        return self._session.take_history_warnings()
 
 
 def resolve_writing_advice_profiles(

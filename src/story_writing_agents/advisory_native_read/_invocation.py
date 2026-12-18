@@ -18,6 +18,7 @@ from ..writing_artifacts.references import (
     ArtifactLineRange,
     ArtifactReference,
 )
+from ._observation import ExchangeObserver, observe_exchange
 from ._snapshot import (
     CapturedNativeSource,
     NativeReadSource,
@@ -110,6 +111,7 @@ class NativeReadInvocation:
         max_output_utf8_bytes: int,
         expected_sha256: Mapping[str, str] | None = None,
         unique_ids: bool = False,
+        observer: ExchangeObserver | None = None,
     ) -> NativeReadInvocation:
         """Use a trusted provider output limit, including the receipt header."""
         if type(max_output_utf8_bytes) is not int or not 1 <= max_output_utf8_bytes <= (
@@ -117,7 +119,17 @@ class NativeReadInvocation:
         ):
             raise ValueError("invalid native read output limit")
         captured = capture_native_sources(repository, approved, expected_sha256=expected_sha256)
-        return cls(captured, max_output_utf8_bytes, unique_ids=unique_ids)
+        invocation = cls(captured, max_output_utf8_bytes, unique_ids=unique_ids)
+        if observer is not None:
+            for proof in invocation.source_proofs:
+                span = proof.line_range
+                observe_exchange(observer, "host_snapshot", {
+                    "call_id": invocation.call_id,
+                    **proof.source.describe(),
+                    "sha256": proof.source_sha256,
+                    "line_range": [span.start, span.end] if span is not None else None,
+                })
+        return invocation
 
     def __init__(
         self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int, *, unique_ids: bool = False,
@@ -295,17 +307,35 @@ class NativeReadInvocation:
                 execution_id=execution_id,
             )
 
-    def _observe_model_delivery(self, call_id: str, execution_id: str, output: bytes) -> None:
+    def _read_observation(self, request: NativeReadRequest) -> dict[str, object]:
+        """Describe an actual served read without disclosing unselected content."""
+        with self._lock:
+            served = self._served.get(request.read_id)
+            source = self._sources.get(request.source_id)
+            if served is None or source is None or served.request != request:
+                return {}
+            span = served.line_range
+            return {
+                "call_id": self.call_id, "read_id": request.read_id, "source_id": request.source_id,
+                "path": source.source.reference.path, "sha256": source.source_sha256,
+                "line_range": [span.start, span.end] if span is not None else None,
+                "whole": served.whole, "selected_sha256": served.selected_sha256,
+                "selected_utf8_bytes": served.selected_utf8_bytes,
+            }
+
+    def _observe_model_delivery(
+        self, call_id: str, execution_id: str, output: bytes,
+    ) -> NativeReadReceipt | None:
         with self._lock:
             self._require_active()
             if call_id != self.call_id or self._native_finished:
-                return
+                return None
             completed = next(
                 (read for read in self._completed_reads.values() if read.execution_id == execution_id),
                 None,
             )
             if completed is None:
-                return
+                return None
             read_id = completed.read_id
             if (
                 read_id in self._delivered
@@ -314,8 +344,13 @@ class NativeReadInvocation:
                 or hashlib.sha256(output).digest() != self._served[read_id].digest
             ):
                 self._reject_read(read_id)
-                return
+                return None
             self._delivered[read_id] = completed
+            return completed
+
+    def _has_provisional_delivery(self, receipt: NativeReadReceipt) -> bool:
+        with self._lock:
+            return self._delivered.get(receipt.read_id) == receipt
 
     def _reject_read(self, read_id: str) -> None:
         self._rejected.add(read_id)

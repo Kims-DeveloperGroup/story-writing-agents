@@ -936,23 +936,37 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         status = commands.CommandStatus
         observed = []
 
+        def observe_submission(observer, invocation, user_request, stage="accepted"):
+            if observer is None or stage == "before":
+                return
+            observer("turn_submit_attempt", {"call_id": invocation.call_id})
+            if stage in ("sent", "accepted"):
+                observer("prompt", {"text": user_request, "call_id": invocation.call_id})
+            if stage == "accepted":
+                observer("turn_started", {"thread_id": "fixture-thread", "turn_id": invocation.call_id})
+
         class NativeAdvice:
             is_open = False
 
             def abort(self):
                 self.is_open = False
 
-            async def run(self, invocation, *, user_request, on_submit, model, effort=None, **_):
+            async def run(self, invocation, *, user_request, on_submit, model, effort=None, observer=None, **_):
                 self.is_open = True
-                observed.append((self, invocation.call_id, json.loads(user_request), model, effort))
+                request = json.loads(user_request)
+                question = request.get("question")
+                observed.append((self, invocation.call_id, request, model, effort))
                 on_submit()
-                if observed[-1][2]["question"] == "Lost":
+                first_loss = question == "Lost" and sum(call[2].get("question") == "Lost" for call in observed) == 1
+                observe_submission(observer, invocation, user_request, "sent" if first_loss else "accepted")
+                if first_loss:
                     raise RuntimeError("Connection dropped after submission")
                 reads = tuple(NativeReadReceipt(
                     invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
                     proof.source_sha256, proof.source_sha256, 1, "native-test",
                 ) for read_id, proof in zip(invocation.read_ids, invocation.source_proofs))
-                return CodexNativeAdviceResult({"response_text": observed[-1][2]["question"], "cited_read_ids": []}, reads)
+                return CodexNativeAdviceResult({"response_text": question or "Reviewed passage.",
+                                                "cited_read_ids": [item.read_id for item in reads] if question is None else []}, reads)
 
         async def exercise_continuation(root):
             session_options = {"codex_executable": Path("/fixture/codex")}
@@ -1006,7 +1020,331 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual([item.advice["text"] for item in history], ["A", "B", "Tuned", "C"])
                 self.assertEqual(pending.request_id, f"{5:032x}")
 
+                explicit_entries = first.list_history(conversation_id=key).entries
+                self.assertEqual(len(explicit_entries), 5)
+                self.assertTrue(all(entry.agent_id == PLOT_ARCHITECT and entry.activity == "ask"
+                                    for entry in explicit_entries))
+                self.assertEqual([entry.status for entry in explicit_entries[1:]], ["completed"] * 4)
+                self.assertIn(explicit_entries[0].status, {"failed", "interrupted"})
+                self.assertTrue(all(entry.started_at and entry.has_exchange for entry in explicit_entries))
+                self.assertEqual([(entry.transmission, entry.acceptance) for entry in explicit_entries],
+                                 [("handed_off", "unknown")] + [("handed_off", "accepted")] * 4)
+                self.assertEqual(explicit_entries[3].previous_request_id, explicit_entries[4].request_id)
+                for entry, call in zip(reversed(explicit_entries), observed, strict=True):
+                    record = first.read_history(entry.record_id)
+                    prompt = next(event.content["text"] for event in record.events if event.kind == "prompt")
+                    self.assertEqual(json.loads(prompt), call[2])
+                    self.assertEqual((entry.provider, entry.model, entry.effort), ("codex", call[3], call[4]))
+                    self.assertEqual(record.response["text"] if record.response else None, None if call[2]["question"] == "Lost" else call[2]["question"])
+
+                retried = await first.submit_advisory_turn(key, commands.AskSpecialist(PLOT_ARCHITECT, "Lost"),
+                                                           request_id="5" * 32, retry_of_request_id=f"{5:032x}")
+                self.assertIs(retried.result.status, status.COMPLETED)
+                retry_entry = first.list_history(conversation_id=key).entries[0]
+                self.assertEqual(retry_entry.retry_of_request_id, explicit_entries[0].request_id)
+                self.assertNotEqual(retry_entry.record_id, explicit_entries[0].record_id)
+
+                earlier_review = first.load_document(outline_path)
+                conversation_review = commands.ReviewDocument(PLOT_ARCHITECT, ArtifactReference(outline_path), earlier_review.sha256)
+                review_id = "7" * 32
+                self.assertIs((await first.submit_advisory_turn(key, conversation_review, request_id=review_id)).result.status,
+                              status.COMPLETED)
+                self.assertIs((await first.submit_advisory_turn(key, conversation_review, request_id="8" * 32,
+                                                               prior_review_id=review_id)).result.status, status.COMPLETED)
+                review_turn, = first.list_history(conversation_id=key, activity="review", limit=1).entries
+                self.assertEqual(first.read_history(review_turn.record_id).request["prior_review_id"], review_id)
+                self.assertEqual(observed[-1][2]["reassess_prior_review"]["request_id"], review_id)
+
+                from story_writing_agents.writing_advisory_history import AdvisoryHistoryError
+
+                before_claim = first.list_history().entries
+                with patch.object(first._advisory_history, "claim", side_effect=AdvisoryHistoryError("Fixture claim rejected")):
+                    denied = await submit(first, "Claim failed", 9)
+                self.assertIs(denied.result.status, status.FAILED)
+                self.assertEqual(first.list_history().entries, before_claim)
+                self.assertEqual(len(observed), 8)
+                with patch("story_writing_agents.writing_advisory_history.AdvisoryTurnClaim.finish",
+                           side_effect=AdvisoryHistoryError("Fixture mandatory publication failed")):
+                    recovery = await submit(first, "Publication failed", 10)
+                self.assertIs(recovery.result.status, status.RECOVERY_REQUIRED)
+                self.assertFalse(recovery.history_warnings)
+                self.assertIsNone(first.read_history(first.list_history(conversation_id=key).entries[0].record_id).response)
+
+                # A v3 conversation saved before this recorder has a real transcript but no native exchange.
+                legacy = first.create_advisory_conversation(PLOT_ARCHITECT, "Pacing")
+                earlier = {"purpose": "specialist_answer", "question": "Earlier question", "mode": None, "sources": []}
+                fingerprint = sha256(json.dumps(earlier, sort_keys=True).encode("utf-8")).hexdigest()
+                with first._advisory_history.claim(
+                    legacy.conversation_id, PLOT_ARCHITECT, "a" * 32, fingerprint, request=earlier,
+                ) as claim:
+                    claim.mark_submitted()
+                    claim.finish(earlier, {"text": "Earlier answer", "read_sources": []})
+                legacy_entry, = first.list_history(conversation_id=legacy.conversation_id).entries
+                self.assertIsNone(legacy_entry.started_at)
+                self.assertEqual((legacy_entry.sequence, legacy_entry.provider, legacy_entry.model, legacy_entry.effort, legacy_entry.language), (None,) * 5)
+                self.assertEqual((legacy_entry.transmission, legacy_entry.acceptance), ("unknown", "unknown"))
+                self.assertFalse(legacy_entry.has_exchange)
+                earlier_detail = first.read_history(legacy_entry.record_id)
+                no_match = first.list_history(conversation_id=legacy.conversation_id, agent_id=LEAD_ORCHESTRATOR)
+                self.assertEqual(no_match.entries, ())
+                self.assertTrue(no_match.has_records)
+                self.assertEqual(earlier_detail.request, earlier)
+                self.assertEqual(earlier_detail.response["text"], "Earlier answer")
+                self.assertFalse(earlier_detail.events)
+
+                for request_id, terminal in (("b" * 32, "failed"), ("c" * 32, "interrupted")):
+                    request = {**earlier, "question": terminal}
+                    fingerprint = sha256(json.dumps(request, sort_keys=True).encode("utf-8")).hexdigest()
+                    with first._advisory_history.claim(legacy.conversation_id, PLOT_ARCHITECT, request_id,
+                                                       fingerprint, request=request) as claim:
+                        claim.mark_submitted()
+                        if terminal == "failed":
+                            claim.mark_failed()
+                unsent = {**earlier, "question": "Unsent legacy"}
+                fingerprint = sha256(json.dumps(unsent, sort_keys=True).encode("utf-8")).hexdigest()
+                with patch("story_writing_agents.writing_advisory_history.AdvisoryTurnClaim._settle", return_value=None):
+                    with first._advisory_history.claim(legacy.conversation_id, PLOT_ARCHITECT, "d" * 32,
+                                                       fingerprint, request=unsent):
+                        self.assertEqual(first.list_history(conversation_id=legacy.conversation_id).entries[0].status, "reserved")
+                legacy_entries = first.list_history(conversation_id=legacy.conversation_id).entries
+                self.assertEqual([item.status for item in legacy_entries], ["unsent", "interrupted", "failed", "completed"])
+                self.assertTrue(all(item.started_at is None and not item.has_exchange for item in legacy_entries))
+                self.assertEqual(first.read_advisory_conversation(legacy.conversation_id)[2].state, "unsent")
+                earlier_detail = first.read_history(legacy_entry.record_id)
+
+                cancel_started = asyncio.Event()
+                transmission_cases = {
+                    "Failed before send": ("before", "not_sent", "not_applicable"),
+                    "Unknown write": ("attempt", "unknown", "unknown"),
+                    "No acknowledgment": ("sent", "handed_off", "unknown"),
+                    "Accepted then failed": ("accepted", "handed_off", "accepted"),
+                }
+
+                async def one_shot(invocation, *, user_request, observer=None, **_):
+                    request = json.loads(user_request)
+                    if request.get("question") in transmission_cases:
+                        stage, _, _ = transmission_cases[request["question"]]
+                        observe_submission(observer, invocation, user_request, stage)
+                        raise OSError("Fixture provider failure")
+                    observe_submission(observer, invocation, user_request)
+                    if observer is not None:
+                        if request.get("question") == "Ordinary question":
+                            observer("recording_error", {"stage": "copy", "kind": "tool_result"})
+                    if request.get("question") == "Cancel history":
+                        cancel_started.set()
+                        await asyncio.Event().wait()
+                    receipts = tuple(NativeReadReceipt(
+                        invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
+                        proof.source_sha256, proof.source_sha256, 1, "native-history-test",
+                    ) for read_id, proof in zip(invocation.read_ids, invocation.source_proofs))
+                    if request["purpose"] == "workflow_advice":
+                        response = {"response_text": "Complete the missing heading."}
+                    else:
+                        response = {"response_text": "Saved source advice.", "cited_read_ids": [r.read_id for r in receipts]}
+                    return CodexNativeAdviceResult(response, receipts)
+
+                with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
+                    question = commands.AskSpecialist(PLOT_ARCHITECT, "Ordinary question")
+                    ordinary_outcome = await first.submit(question)
+                    self.assertIs(ordinary_outcome.result.status, status.COMPLETED)
+                    self.assertEqual([warning.code for warning in ordinary_outcome.history_warnings], ["incomplete"])
+                    (worktree / outline_path).write_text(missing_ending, encoding="utf-8")
+                    try:
+                        for choice in (commands.DecisionChoice.CANCEL, commands.DecisionChoice.IGNORE):
+                            held = commands.AskSpecialist(PLOT_ARCHITECT, f"Held private question {choice.value}",
+                                                          (ArtifactReference(part_path),), commands.AuthoringTarget.PART_OUTLINES)
+                            prior_asks = first.list_history(activity="ask").entries
+                            warning = await first.submit(held)
+                            self.assertIs(warning.result.status, status.AWAITING_DECISION)
+                            self.assertFalse(warning.history_warnings)
+                            lead_entry = first.list_history(activity="workflow_advice").entries[0]
+                            decided = await first.decide(commands.CommandDecision(warning.result.pending_id, choice))
+                            detail = first.read_history(lead_entry.record_id)
+                            self.assertNotIn(held.question, json.dumps(detail.request))
+                            self.assertNotIn(part_path, json.dumps(detail.request))
+                            lead_prompt = next(event.content["text"] for event in detail.events if event.kind == "prompt")
+                            self.assertNotIn(held.question, lead_prompt)
+                            self.assertNotIn(part_path, lead_prompt)
+                            self.assertEqual(detail.disposition.choice, choice.value)
+                            if choice is commands.DecisionChoice.CANCEL:
+                                self.assertIs(decided.result.status, status.CANCELLED)
+                                self.assertEqual(first.list_history(activity="ask").entries, prior_asks)
+                                self.assertIsNone(detail.disposition.related_record_id)
+                            else:
+                                self.assertIs(decided.result.status, status.COMPLETED)
+                                follow_up = first.list_history(activity="ask").entries[0]
+                                self.assertEqual(follow_up.command_id, lead_entry.command_id)
+                                self.assertEqual(detail.disposition.related_record_id, follow_up.record_id)
+                                self.assertIn(follow_up.record_id, {entry.record_id for entry in detail.related_entries})
+                    finally:
+                        (worktree / outline_path).write_text(completed_outline.text, encoding="utf-8")
+                    revision = first.load_document(outline_path)
+                    review = commands.ReviewDocument(PLOT_ARCHITECT, ArtifactReference(outline_path), revision.sha256)
+                    self.assertIs((await first.submit(review)).result.status, status.COMPLETED)
+                    existing = first.list_history().entries
+                    self.assertIs((await first.submit(replace(review, expected_sha256="0" * 64))).result.status, status.STALE)
+                    self.assertEqual(first.list_history().entries, existing)
+
+                    selected_only = commands.AskSpecialist(PLOT_ARCHITECT, "Source capture failed", (ArtifactReference(part_path),))
+                    with patch("story_writing_agents.writing_advice.NativeReadInvocation.capture", side_effect=OSError):
+                        result = await first.submit(selected_only)
+                    self.assertIs(result.result.status, status.FAILED)
+                    self.assertFalse(result.history_warnings)
+                    entry = first.list_history(activity="ask").entries[0]
+                    detail = first.read_history(entry.record_id)
+                    self.assertEqual(detail.request["sources"], [{"path": part_path, "line_range": None}])
+                    self.assertTrue(entry.recording_complete)
+                    self.assertFalse({"host_snapshot", "tool_return", "source_delivery"} & {event.kind for event in detail.events})
+
+                    for question_text, (_, transmission, acceptance) in transmission_cases.items():
+                        failed = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, question_text))
+                        self.assertIs(failed.result.status, status.FAILED)
+                        self.assertFalse(failed.history_warnings)
+                        entry = first.list_history(activity="ask").entries[0]
+                        self.assertEqual((entry.transmission, entry.acceptance), (transmission, acceptance))
+                        self.assertTrue(entry.recording_complete)
+                        record = first.read_history(entry.record_id)
+                        self.assertEqual(record.request["question"], question_text)
+                        self.assertIsNone(record.response)
+                    active = asyncio.create_task(first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Cancel history")))
+                    try:
+                        await asyncio.wait_for(cancel_started.wait(), timeout=5)
+                        in_progress = first.list_history(activity="ask").entries[0]
+                        self.assertEqual(in_progress.status, "in_progress")
+                        self.assertTrue(in_progress.has_exchange)
+                    finally:
+                        active.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await active
+
+                    before_failure = first.list_history().entries
+                    with patch("story_writing_agents.writing_history._next_sequence", side_effect=OSError("Fixture disk full")):
+                        failed_recording = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Advice with no history space"))
+                    self.assertIs(failed_recording.result.status, status.COMPLETED)
+                    self.assertEqual([warning.code for warning in failed_recording.history_warnings], ["unavailable"])
+                    observed_failure = first.list_history()
+                    self.assertTrue(observed_failure.recording_unavailable)
+                    self.assertEqual(observed_failure.entries, before_failure)
+
+                    from story_writing_agents import writing_history
+                    write_history = writing_history._write
+                    for filename in ("00001.json", "response.json"):
+                        def fail_history_write(directory, name, *args, **kwargs):
+                            if name == filename:
+                                raise OSError("Fixture history write failed")
+                            return write_history(directory, name, *args, **kwargs)
+                        with patch.object(writing_history, "_write", fail_history_write):
+                            result = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, f"Failed record {filename}"))
+                        self.assertIs(result.result.status, status.COMPLETED)
+                        self.assertEqual([warning.code for warning in result.history_warnings], ["incomplete"])
+                        partial = first.list_history(activity="ask").entries[0]
+                        self.assertFalse(first.read_history(partial.record_id).entry.recording_complete)
+                        self.assertEqual(result.history_warnings[0].record_id, partial.record_id)
+                    healthy = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Healthy history"))
+                    self.assertIs(healthy.result.status, status.COMPLETED)
+                    self.assertFalse(healthy.history_warnings)
+
+                review_entry, = (entry for entry in first.list_history(activity="review").entries if entry.conversation_id is None)
+                grouped_asks = first.list_history(agent_id=PLOT_ARCHITECT, activity="ask").entries
+                self.assertEqual(next(entry.status for entry in grouped_asks if entry.title == "Cancel history"), "cancelled")
+                ordinary = first.read_history(next(entry.record_id for entry in grouped_asks if entry.title == "Ordinary question"))
+                self.assertEqual(ordinary.request["question"], "Ordinary question")
+                self.assertEqual((ordinary.entry.status, ordinary.entry.recording_complete), ("completed", False))
+                self.assertIn("recording_error", [event.kind for event in ordinary.events])
+
                 await self._exercise_overall_outline(first, worktree)
+
+                from subprocess import check_output
+
+                before_commit = first.list_history().entries
+                preview = first.prepare_commit((outline_path,), "Save history fixture outline")
+                committed = first.confirm_commit(preview.preview_id)
+                if committed.status is status.AWAITING_DECISION:
+                    committed = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
+                self.assertIs(committed.status, status.COMPLETED)
+                committed_paths = check_output(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], cwd=worktree)
+                self.assertEqual(committed_paths.decode().splitlines(), [outline_path])
+                self.assertEqual(first.list_history().entries, before_commit)
+
+                entries = first.list_history().entries
+                self.assertTrue({"outline_guide", "outline_placement", "outline_edit", "outline_transform"}
+                                <= {entry.activity for entry in entries})
+                first_page = first.list_history(limit=2)
+                self.assertIsNotNone(first_page.next_cursor)
+                remaining = first.list_history(before=first_page.next_cursor)
+                self.assertEqual(first_page.entries + remaining.entries, entries)
+                self.assertEqual(len({entry.record_id for entry in entries}), len(entries))
+
+                history_root = root / ".git" / "story-agent-history-v1" / "draft" / first._history._generation
+                healthy_entry = next(entry for entry in entries if entry.title == "Healthy history")
+                header_path = history_root / healthy_entry.record_id / "header.json"
+                header_bytes = header_path.read_bytes()
+                try:
+                    header_path.write_bytes((history_root / review_entry.record_id / "header.json").read_bytes())
+                    partial_page = first.list_history()
+                    self.assertNotIn(healthy_entry.record_id, {item.record_id for item in partial_page.entries})
+                    self.assertTrue(any(issue.record_id == healthy_entry.record_id for issue in partial_page.read_issues))
+                    self.assertEqual(first.read_history(review_entry.record_id).entry.record_id, review_entry.record_id)
+                    with self.assertRaises(ValueError):
+                        first.read_history(healthy_entry.record_id)
+                finally:
+                    header_path.write_bytes(header_bytes)
+
+                request_path = history_root / review_entry.record_id / "request.json"
+                request_bytes = request_path.read_bytes()
+                try:
+                    request_path.write_bytes((history_root / healthy_entry.record_id / "request.json").read_bytes())
+                    partial_detail = first.read_history(review_entry.record_id)
+                    self.assertIsNone(partial_detail.request)
+                    self.assertTrue(any(issue.section == "request" for issue in partial_detail.read_issues))
+                    self.assertEqual(first.read_history(healthy_entry.record_id).request["question"], "Healthy history")
+                finally:
+                    request_path.write_bytes(request_bytes)
+
+                legacy_path = root / ".git" / "story-advisory-v1" / "draft" / first._history._generation / f"{legacy.conversation_id}.turns.json"
+                legacy_bytes = legacy_path.read_bytes()
+                try:
+                    legacy_path.write_bytes(b"{}\n")
+                    partial_page = first.list_history()
+                    self.assertNotIn(legacy_entry.record_id, {item.record_id for item in partial_page.entries})
+                    self.assertTrue(partial_page.read_issues)
+                    self.assertEqual(first.read_history(healthy_entry.record_id).request["question"], "Healthy history")
+                finally:
+                    legacy_path.write_bytes(legacy_bytes)
+
+                try:
+                    history_root.chmod(0o755)
+                    with self.assertRaises(ValueError):
+                        first.list_history()
+                    with self.assertRaises(ValueError):
+                        first.read_history(review_entry.record_id)
+                finally:
+                    history_root.chmod(0o700)
+
+                with WritingSession(root, "draft", **session_options) as reopened:
+                    self.assertEqual(reopened.list_history().entries, entries)
+                    self.assertEqual(reopened.read_history(legacy_entry.record_id), earlier_detail)
+                    self.assertEqual(reopened.read_history(review_entry.record_id), first.read_history(review_entry.record_id))
+                with WritingSession.create(root, "history-other", **session_options) as isolated:
+                    self.assertFalse(isolated.list_history().has_records)
+                    with self.assertRaises(ValueError):
+                        isolated.read_history(review_entry.record_id)
+                    with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
+                        self.assertIs((await isolated.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Old generation"))).result.status,
+                                      status.COMPLETED)
+                    old_generation = isolated._history._generation
+                    old_entry, = isolated.list_history().entries
+                # Reattach the same named branch to a new physical worktree in this disposable workspace.
+                identity = require_ready_session_resources(root, "history-other").identity
+                check_output(["git", "worktree", "remove", str(identity.worktree_root)], cwd=root)
+                check_output(["git", "worktree", "add", str(identity.worktree_root), identity.branch], cwd=root)
+                with WritingSession(root, "history-other", **session_options) as recreated:
+                    self.assertNotEqual(recreated._history._generation, old_generation)
+                    self.assertFalse(recreated.list_history().has_records)
+                    with self.assertRaises(ValueError):
+                        recreated.read_history(old_entry.record_id)
+
+                before_retirement = first.list_history().entries
 
                 async def retire_before_send(operation, _agent):
                     first.close()
@@ -1017,7 +1355,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     run_advice=retire_before_send,
                 )
                 self.assertIs(retired.result.status, status.STALE)
-                self.assertEqual(len(observed), 5)
+                self.assertEqual(len(observed), 9)
+                with WritingSession(root, "draft", **session_options) as reopened:
+                    self.assertEqual(reopened.list_history().entries, before_retirement)
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
@@ -1121,10 +1461,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         calls = []
         responses = deque()
 
-        async def provider(request):
+        async def provider(request, *, observer=None, **_):
             calls.append(request)
+            if observer is not None:
+                observer("prompt", {"text": json.dumps({"purpose": request.phase, **request.payload})})
             response = responses.popleft()
-            return await response(request) if callable(response) else response
+            reply = await response(request) if callable(response) else response
+            if observer is not None:
+                observer("raw_response", {"text": json.dumps(reply, ensure_ascii=False)})
+            return reply
 
         def guide(assessment=None, **values):
             return {
@@ -1143,8 +1488,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         unsaved = "# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\n미저장 관찰입니다.\n"
         native_requests = []
 
-        async def native_turn(invocation, *, user_request, output_schema, **_):
+        async def native_turn(invocation, *, user_request, output_schema, observer=None, **_):
             native_requests.append((invocation, json.loads(user_request), output_schema))
+            if observer is not None:
+                observer("prompt", {"text": user_request})
             return CodexNativeAdviceResult(guide({
                 "intent": judgment(None),
                 "experience": judgment("미저장 관찰입니다."),
@@ -1161,6 +1508,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
             self.assertEqual(set(schema["properties"]["assessment"]["required"]),
                              {"intent", "experience", "reflection"})
+            outline_entry, = session.list_history(activity="outline_guide").entries
+            outline_history = session.read_history(outline_entry.record_id)
+            sent = next(event.content["text"] for event in outline_history.events if event.kind == "prompt")
+            self.assertEqual(json.loads(sent), request)
+            self.assertEqual(session.list_history(conversation_id=outline_entry.group_id).entries, (outline_entry,))
             self.assertEqual(attached.view().guidance.focus.section, "intent")
             attached.open_preview(attached.view().revision)
             attached.edit(attached.view().revision, unsaved + "\n## 성찰\n\n새로운 발견입니다.\n")
@@ -1178,7 +1530,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             opened = await session.submit(commands.OpenDocument(commands.AuthoringTarget.PART_OUTLINES))
             self.assertIs(opened.result.status, commands.CommandStatus.COMPLETED)
 
-        empty = OutlineHelp("", provider)
+        # Run the existing multi-step Plot workflows through the real session host so their
+        # separate physical requests also exercise the shared history grouping.
+        provider_patch = patch("story_writing_agents.writing_session.run_plot_outline", provider)
+        provider_patch.start()
+        self.addCleanup(provider_patch.stop)
+        empty = session.open_outline_help("")
         self.assertFalse(empty.view().can_preview)
         await empty.guide(empty.view().revision)
         self.assertFalse(calls)
@@ -1187,7 +1544,20 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             suggested_preset={"preset": "essay", "reason": "관찰을 중심으로 합니다."},
         ))
         answer_text = "새벽 공기가 달랐다.\n둘째 줄도 그대로."
-        await empty.guide(empty.view().revision, answer_text)
+        from story_writing_agents import writing_history
+        write_history = writing_history._write
+
+        def fail_outline_response(directory, name, *args, **kwargs):
+            if name == "response.json":
+                raise OSError("Fixture Outline history publication failed")
+            return write_history(directory, name, *args, **kwargs)
+
+        with patch.object(writing_history, "_write", fail_outline_response):
+            await empty.guide(empty.view().revision, answer_text)
+        warning, = empty.take_history_warnings()
+        self.assertEqual((warning.code, warning.activity), ("incomplete", "outline_guide"))
+        empty_group = session.list_history(activity="outline_guide").entries[0].group_id
+        self.assertIsNotNone(empty_group)
         self.assertEqual(empty.view().text, "")
         self.assertTrue(empty.view().can_preview)
         empty.open_preview(empty.view().revision, OutlinePreset.ESSAY)
@@ -1199,6 +1569,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             question="어떤 느낌이 남았나요?", focus="experience",
         ))
         await empty.guide(empty.view().revision, second_answer, focus="experience")
+        self.assertEqual(empty.take_history_warnings(), ())
         self.assertEqual(calls[-1].payload["focus_requested"], "experience")
         self.assertEqual(calls[-1].payload["required"]["reflection"]["status"], "missing")
         self.assertNotIn(second_answer, calls[-1].payload["draft"])
@@ -1246,6 +1617,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         before_timeout = empty.view().text
         with self.assertRaises(OutlineUnavailable):
             await empty.add_answers(empty.view().revision, ("a1",))
+        self.assertEqual(empty.take_history_warnings(), ())
         self.assertFalse(empty.view().writing)
         self.assertEqual(empty.view().text, before_timeout)
         empty.edit(empty.view().revision, before_timeout + "\n직접 고친 문장입니다.\n")
@@ -1285,25 +1657,6 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertFalse(assessed.view().complete)
             self.assertEqual(assessed.view().structure.structural_status(sections[0][0]), "deferred")
             assessed.discard(assessed.view().revision)
-
-        invalid = OutlineHelp(
-            "# 전체 개요\n\n- 기본 조합: 소설\n- 보류 항목: 줄거리 전개\n"
-            "\n## 주제 및 기획 의도\n\n다시 시도하는 까닭을 다룹니다.\n"
-            "\n### 결말\n\n편지를 보냅니다.\n"
-            "\n## 주요 인물\n\n작성 예정\n", provider,
-        )
-        responses.append(guide({
-            "intent": judgment("다시 시도하는 까닭을 다룹니다."),
-            "characters": judgment(None), "plot": judgment(None), "ending": judgment(None),
-        }, question="마지막 장면을 이야기해 주세요.", focus="ending"))
-        await invalid.guide(invalid.view().revision, focus="ending")
-        reported = {key: value["status"] for key, value in calls[-1].payload["required"].items()}
-        self.assertEqual(reported, {
-            "intent": "present", "characters": "empty", "plot": "deferred", "ending": "missing",
-        })
-        self.assertFalse(invalid.view().complete)
-        self.assertEqual(invalid.view().guidance.focus.section, "ending")
-        self.assertEqual(invalid.view().guidance.question, "마지막 장면을 이야기해 주세요.")
 
         delayed_started, delayed_release = asyncio.Event(), asyncio.Event()
 
@@ -1353,9 +1706,47 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         empty.apply_edit(empty.view().revision, empty.view().proposed_edit.id)
         self.assertIn("작가가 저녁에 관찰한 내용입니다.", empty.view().text)
         self.assertIn("나중에 추가한 문장입니다.", empty.view().text)
+        empty_entries = session.list_history(conversation_id=empty_group).entries
+        self.assertEqual({item.activity for item in empty_entries}, {"outline_guide", "outline_placement", "outline_edit"})
+        self.assertTrue(any(item.status == "failed" for item in empty_entries))
+        empty.discard(empty.view().revision)
+
+        invalid = session.open_outline_help(
+            "# 전체 개요\n\n- 기본 조합: 소설\n- 보류 항목: 줄거리 전개\n"
+            "\n## 주제 및 기획 의도\n\n다시 시도하는 까닭을 다룹니다.\n"
+            "\n### 결말\n\n편지를 보냅니다.\n"
+            "\n## 주요 인물\n\n작성 예정\n",
+        )
+        invalid_assessment = {
+            "intent": judgment("다시 시도하는 까닭을 다룹니다."),
+            "characters": judgment(None), "plot": judgment(None), "ending": judgment(None),
+        }
+        responses.append(guide(invalid_assessment, question="마지막 장면을 이야기해 주세요.", focus="ending"))
+        await invalid.guide(invalid.view().revision, focus="ending")
+        reported = {key: value["status"] for key, value in calls[-1].payload["required"].items()}
+        self.assertEqual(reported, {
+            "intent": "present", "characters": "empty", "plot": "deferred", "ending": "missing",
+        })
+        self.assertFalse(invalid.view().complete)
+        self.assertEqual(invalid.view().guidance.focus.section, "ending")
+        self.assertEqual(invalid.view().guidance.question, "마지막 장면을 이야기해 주세요.")
+        deferred_reply = guide(invalid_assessment, question="다음 줄거리를 이야기해 주세요.", focus="plot")
+        responses.append(deferred_reply)
+        await invalid.guide(invalid.view().revision)
+        guidance = invalid.view().guidance
+        self.assertIsNone(guidance.question)
+        self.assertIsNone(guidance.focus)
+        deferred_entry = session.list_history(activity="outline_guide").entries[0]
+        deferred_record = session.read_history(deferred_entry.record_id)
+        raw_reply, = (json.loads(event.content["text"]) for event in deferred_record.events if event.kind == "raw_response")
+        self.assertEqual(raw_reply, deferred_reply)
+        self.assertEqual(deferred_record.response["displayed"], {"message": guidance.message, "question": None})
+        self.assertEqual(deferred_record.response["text"], guidance.message)
+        self.assertEqual(deferred_record.response["question"], deferred_reply["question"])
+        invalid.discard(invalid.view().revision)
 
         legacy = "비가 오면 관찰을 멈춘다. 관찰은 새벽부터 한다.\n\n> 뒤에 확인할 메모\n"
-        conversion = OutlineHelp(legacy, provider)
+        conversion = session.open_outline_help(legacy)
         def transform_unit(action, section=None, replacement=None):
             return {
                 "action": action, "section": section, "detail": None,
@@ -1466,6 +1857,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIn(reflection_bullet, conversion.view().text)
         conversion.discard(conversion.view().revision)
         self.assertTrue(conversion.closed)
+        conversion_entry = session.list_history(activity="outline_transform").entries[0]
+        self.assertNotEqual(conversion_entry.group_id, empty_group)
+        conversion_entries = session.list_history(conversation_id=conversion_entry.group_id).entries
+        self.assertEqual({item.activity for item in conversion_entries}, {"outline_transform", "outline_guide"})
+        self.assertTrue({"failed", "completed"} <= {item.status for item in conversion_entries})
+        provider_patch.stop()
         self.assertFalse(responses)
 
     def test_confirmed_restart_requires_fresh_reconfirmation_without_authority(self,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from hmac import compare_digest
@@ -18,6 +18,7 @@ from websockets.http11 import Request, Response
 
 from ..writing_artifacts.references import MAX_REFERENCE_COUNT
 from ._invocation import NativeReadInvocation, NativeReadRequest
+from ._observation import ExchangeObserver, observe_exchange
 from ._wire import decode_evidence_line
 
 _EXECUTOR_HOST = "127.0.0.1"
@@ -39,8 +40,9 @@ class CodexVirtualRead:
 class CodexReadExecutor:
     """Handle a pinned client's virtual RPCs without filesystem or process access."""
 
-    def __init__(self, invocation: NativeReadInvocation) -> None:
+    def __init__(self, invocation: NativeReadInvocation, *, observer: ExchangeObserver | None = None) -> None:
         self._invocation = invocation
+        self._observer = observer
         self._token = token_urlsafe(32)
         self._connected = False
         self._revoked = False
@@ -135,7 +137,27 @@ class CodexReadExecutor:
                 response["result"] = result
             await connection.send(json.dumps(response, separators=(",", ":")))
             if read is not None:
-                await _send_completed_read(connection, read)
+                await _send_completed_read(
+                    connection, read, on_output=lambda: self._observe_tool_return(read, "process/output"),
+                )
+            elif method == "process/read" and result is not None and result.get("chunks"):
+                process_id = params.get("processId")
+                if type(process_id) is str:
+                    returned = self._processes.get(process_id)
+                    if returned is not None:
+                        self._observe_tool_return(returned, "process/read")
+            elif result is None and method in ("process/start", "process/read", "process/terminate"):
+                observe_exchange(self._observer, "tool_return", {
+                    "transport": method, "status": "denied", "error": response["error"],
+                })
+
+    def _observe_tool_return(self, read: CodexVirtualRead, transport: str) -> None:
+        if self._observer is not None:
+            observe_exchange(self._observer, "tool_return", {
+                **self._invocation._read_observation(read.request),
+                "execution_id": read.execution_id, "transport": transport, "status": "returned",
+                "output": read.stdout,
+            })
 
     def _dispatch(
         self, method: str, params: dict[str, object], *, initializing: bool
@@ -239,7 +261,9 @@ def _stdout_chunk(read: CodexVirtualRead) -> dict[str, object]:
     return {"seq": 1, "stream": "stdout", "chunk": base64.b64encode(read.stdout.encode()).decode("ascii")}
 
 
-async def _send_completed_read(connection: ServerConnection, read: CodexVirtualRead) -> None:
+async def _send_completed_read(
+    connection: ServerConnection, read: CodexVirtualRead, *, on_output: Callable[[], None] | None = None,
+) -> None:
     for name, result in (
         ("output", _stdout_chunk(read)),
         ("exited", {"seq": 2, "exitCode": 0}),
@@ -249,3 +273,5 @@ async def _send_completed_read(connection: ServerConnection, read: CodexVirtualR
             "method": f"process/{name}",
             "params": {"processId": read.process_id, **result},
         }, separators=(",", ":")))
+        if name == "output" and on_output is not None:
+            on_output()

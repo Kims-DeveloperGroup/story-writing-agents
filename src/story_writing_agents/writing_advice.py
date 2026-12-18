@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -171,7 +171,9 @@ class WritingAdviceService:
         self._repository = repository
         self._bindings = dict(bindings)
 
-    async def explain(self, warnings: tuple[WritingWarning, ...]) -> AdviceMessage:
+    async def explain(
+        self, warnings: tuple[WritingWarning, ...], *, observer: Callable[[str, dict[str, object]], None] | None = None,
+    ) -> AdviceMessage:
         """Explain existing host warnings without reading any documents."""
         if type(warnings) is not tuple or not warnings or any(
             type(warning) is not WritingWarning for warning in warnings
@@ -182,11 +184,12 @@ class WritingAdviceService:
             self._binding(LEAD_ORCHESTRATOR),
             AdvicePurpose.WORKFLOW_ADVICE,
             {"warnings": [_warning_metadata(warning) for warning in warnings]},
-            _LEAD_INSTRUCTIONS,
+            _LEAD_INSTRUCTIONS, observer=observer,
         )
 
     async def advise(
         self, arguments: AskSpecialist | ReviewDocument, *, turn: WritingAdvisoryTurn | None = None,
+        observer: Callable[[str, dict[str, object]], None] | None = None,
     ) -> AdviceMessage:
         """Ask or review with one explicitly selected specialist and exact saved sources."""
         request: dict[str, object]
@@ -213,7 +216,7 @@ class WritingAdviceService:
         return await self._run(
             agent_id, binding, purpose, request,
             f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}",
-            approved=approved, required=required, expected_sha256=expected, turn=turn,
+            approved=approved, required=required, expected_sha256=expected, turn=turn, observer=observer,
         )
 
     def _binding(self, agent_id: str) -> AdviceProviderBinding:
@@ -238,6 +241,7 @@ class WritingAdviceService:
         required: tuple[ArtifactReference, ...] = (),
         expected_sha256: Mapping[str, str] | None = None,
         turn: WritingAdvisoryTurn | None = None,
+        observer: Callable[[str, dict[str, object]], None] | None = None,
     ) -> AdviceMessage:
         assert binding.executable is not None
         try:
@@ -246,6 +250,7 @@ class WritingAdviceService:
                 max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
                 expected_sha256=expected_sha256,
                 **({"unique_ids": True} if turn is not None else {}),
+                **({"observer": observer} if observer is not None else {}),
             )
         except NativeReadRevisionMismatch:
             raise AdviceStale("The selected saved revision changed before review.") from None
@@ -264,6 +269,7 @@ class WritingAdviceService:
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
                     output_schema=schema, effort=binding.effort,
+                    **({"observer": observer} if observer is not None else {}),
                 )
             else:
                 instructions += (
@@ -276,6 +282,7 @@ class WritingAdviceService:
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     output_schema=schema, request=request, history=turn.history,
                     previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
+                    **({"observer": observer} if observer is not None else {}),
                 )
         except (AdviceStale, AdvisoryHistoryError):
             raise

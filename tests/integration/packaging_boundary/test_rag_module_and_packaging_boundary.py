@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 519)
-        self.assertEqual(len(edges), 3242)
+        self.assertEqual(len(modules), 522)
+        self.assertEqual(len(edges), 3255)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2570,11 +2570,23 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('backend', 'writing_session'),
             ),
             'writing_advisory_history': (
-                ('agents', 'git.repository_lock', 'git.session_contracts'),
+                ('agents', 'git.repository_lock', 'git.session_contracts', 'history_storage'),
                 (
                     'writing_advice', 'writing_advisory_continuation', 'writing_advisory_host',
-                    'writing_desktop_editor', 'writing_session',
+                    'writing_desktop_editor', 'writing_history', 'writing_session',
                 ),
+            ),
+            'history_storage': (
+                ('git.repository_lock', 'git.session_contracts'),
+                ('writing_advisory_history', 'writing_history'),
+            ),
+            'writing_history': (
+                ('agents', 'git.session_contracts', 'history_storage', 'writing_advisory_history'),
+                ('writing_advisory_host', 'writing_session'),
+            ),
+            'advisory_native_read._observation': (
+                (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_executor',
+                     'advisory_native_read._codex_witness', 'advisory_native_read._invocation'),
             ),
             'writing_advisory_continuation': (
                 ('advisory_native_read', 'writing_advisory_history', 'writing_artifacts.references'),

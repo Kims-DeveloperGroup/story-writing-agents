@@ -6,7 +6,8 @@ import math
 import re
 
 from ._codex_executor import CodexReadExecutor, CodexVirtualRead
-from ._invocation import NativeReadInvocation
+from ._invocation import NativeReadInvocation, NativeReadReceipt
+from ._observation import ExchangeObserver, observe_exchange
 from ._wire import decode_evidence_line
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -16,13 +17,15 @@ _MAX_EXEC_ENVELOPE_BYTES = 1024 * 1024
 _MAX_OFFERS = 64
 
 
+
 class CodexTurnWitness:
     """Correlate exact virtual stdout with command and model-visible tool output."""
 
     def __init__(
         self, thread_id: str, turn_id: str, invocation: NativeReadInvocation,
-        executor: CodexReadExecutor,
+        executor: CodexReadExecutor, *, observer: ExchangeObserver | None = None,
     ) -> None:
+        self._observer = observer
         self._thread_id = thread_id
         self._turn_id = turn_id
         self._invocation = invocation
@@ -32,6 +35,7 @@ class CodexTurnWitness:
         self._call_reads: dict[str, CodexVirtualRead] = {}
         self._observed_executions: set[str] = set()
         self._awaiting_followup = False
+        self._pending_deliveries: list[NativeReadReceipt] = []
         self._response_ids: set[str] = set()
         self.answer: str | None = None
         self.done = False
@@ -42,6 +46,9 @@ class CodexTurnWitness:
         method = event.get("method")
         if method in ("thread/compacted", "thread/compaction/started"):
             raise RuntimeError("Codex advisory context was compacted")
+        if method == "item/agentMessage/delta":
+            self._observe_agent_message_delta(event.get("params"))
+            return
         if method not in ("item/completed", "rawResponseItem/completed", "rawResponse/completed", "turn/completed"):
             return
         params = event.get("params")
@@ -49,6 +56,12 @@ class CodexTurnWitness:
             raise RuntimeError("Codex advisory event has invalid thread binding")
         if method == "turn/completed":
             turn = params.get("turn")
+            if type(turn) is dict and turn.get("id") == self._turn_id:
+                status = turn.get("status")
+                if status in ("completed", "failed", "interrupted"):
+                    observe_exchange(self._observer, "outcome", {
+                        "stage": "provider_turn", "status": status, "turn_id": self._turn_id,
+                    })
             if (
                 type(turn) is not dict
                 or object_id(turn) != self._turn_id
@@ -66,6 +79,7 @@ class CodexTurnWitness:
             if type(response_id) is not str or _ID.fullmatch(response_id) is None or response_id in self._response_ids:
                 raise RuntimeError("Codex advisory response identity is invalid")
             self._response_ids.add(response_id)
+            self._observe_confirmed_deliveries(response_id)
             self._awaiting_followup = False
             return
         item = params.get("item")
@@ -78,11 +92,31 @@ class CodexTurnWitness:
         else:
             self._observe_model_item(item)
 
+    def _observe_agent_message_delta(self, params: object) -> None:
+        if (type(params) is not dict or params.get("threadId") != self._thread_id
+                or params.get("turnId") != self._turn_id):
+            return
+        item_id, delta = params.get("itemId"), params.get("delta")
+        if type(item_id) is str and _ID.fullmatch(item_id) and type(delta) is str:
+            observe_exchange(self._observer, "agent_message_delta", {
+                "item_id": item_id, "text": delta, "partial": True,
+            })
+
     def _observe_native_item(self, item: dict[str, object]) -> None:
         kind = item.get("type")
         if kind == "agentMessage":
-            if item.get("phase") in (None, "final_answer") and type(item.get("text")) is str:
-                self.answer = item["text"]
+            if type(item.get("text")) is str:
+                content = {"text": item["text"]}
+                item_id = item.get("id")
+                if type(item_id) is str and _ID.fullmatch(item_id):
+                    content["item_id"] = item_id
+                if item.get("phase") in (None, "final_answer"):
+                    self.answer = item["text"]
+                    observe_exchange(self._observer, "raw_response", content)
+                else:
+                    observe_exchange(self._observer, "agent_message", {
+                        **content, "phase": item.get("phase"),
+                    })
             return
         if kind != "commandExecution":
             return
@@ -117,12 +151,18 @@ class CodexTurnWitness:
         if type(call) is not str or _ID.fullmatch(call) is None:
             raise RuntimeError("Codex native tool call lacks a valid identifier")
         if kind in ("custom_tool_call", "function_call"):
-            if (
-                item.get("name") != "exec"
-                or self._active_call is not None
-                or call in self._calls
-                or len(self._calls) >= _MAX_OFFERS
-            ):
+            admitted = (
+                item.get("name") == "exec"
+                and self._active_call is None
+                and call not in self._calls
+                and len(self._calls) < _MAX_OFFERS
+            )
+            content = {"call_id": call, "name": item.get("name"), "admitted": admitted}
+            for field in ("arguments", "input"):
+                if field in item:
+                    content[field] = item[field]
+            observe_exchange(self._observer, "tool_call", content)
+            if not admitted:
                 raise RuntimeError("Codex advisory requested an unapproved or overlapping tool call")
             self._calls.add(call)
             self._active_call = call
@@ -131,6 +171,9 @@ class CodexTurnWitness:
         if call != self._active_call:
             raise RuntimeError("Codex native tool output has no matching call")
         self._active_call = None
+        observe_exchange(self._observer, "tool_result", {
+            "call_id": call, "output": item.get("output"),
+        })
         self._match_model_output(item.get("output"))
         self._call_reads.clear()
 
@@ -151,9 +194,40 @@ class CodexTurnWitness:
             if identifier in matched:
                 raise RuntimeError("Codex native tool output repeated a read frame")
             matched.add(identifier)
-            self._invocation._observe_model_delivery(self._invocation.call_id, identifier, observed.encode("utf-8"))
+            receipt = self._invocation._observe_model_delivery(
+                self._invocation.call_id, identifier, observed.encode("utf-8"),
+            )
+            if receipt is not None:
+                self._pending_deliveries.append(receipt)
+            self._observe_source_frame(identifier, observed)
         if matched:
             self._awaiting_followup = True
+
+    def _observe_source_frame(self, identifier: str, observed: str) -> None:
+        if self._observer is None:
+            return
+        read = self._call_reads[identifier]
+        observe_exchange(self._observer, "source_read", {
+            **self._invocation._read_observation(read.request),
+            "execution_id": identifier, "output": observed,
+        })
+
+    def _observe_confirmed_deliveries(self, response_id: str) -> None:
+        # A matched tool frame is provisional until the correlated model
+        # response is witnessed. Keep this observation separate from whether
+        # the invocation will ultimately issue accepted citation receipts.
+        for receipt in self._pending_deliveries:
+            if self._invocation._has_provisional_delivery(receipt):
+                span = receipt.line_range
+                observe_exchange(self._observer, "source_delivery", {
+                    "execution_id": receipt.execution_id, "read_id": receipt.read_id,
+                    "path": receipt.path, "sha256": receipt.source_sha256,
+                    "line_range": [span.start, span.end] if span is not None else None,
+                    "selected_sha256": receipt.selected_sha256,
+                    "selected_utf8_bytes": receipt.selected_utf8_bytes,
+                    "response_id": response_id,
+                })
+        self._pending_deliveries.clear()
 
 
 def _exec_output_text(text: str) -> str | None:

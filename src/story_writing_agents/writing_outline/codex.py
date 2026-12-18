@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from ..advisory_native_read import NativeReadInvocation, run_codex_native_advice
@@ -26,12 +27,14 @@ async def run_plot_outline(
     effort: str | None,
     language: str | None,
     timeout_seconds: float,
+    observer: Callable[[str, dict[str, object]], None] | None = None,
 ) -> dict[str, object]:
     """Use the configured Plot profile and the captured writer input only."""
     if provider != "codex" or executable is None:
         raise OutlineUnavailable("Plot outline help requires an available Codex profile.")
     invocation = NativeReadInvocation.capture(
         _NoSavedSources(), (), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+        **({"observer": observer} if observer is not None else {}),
     )
     payload = {"purpose": request.phase, **request.payload}
     if language is not None:
@@ -45,6 +48,7 @@ async def run_plot_outline(
         instructions=plot_instructions(request.phase),
         user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         output_schema=request.output_schema,
+        **({"observer": observer} if observer is not None else {}),
     )
     if result.receipts:
         raise OutlineUnavailable("Plot returned unexpected saved source evidence.")
