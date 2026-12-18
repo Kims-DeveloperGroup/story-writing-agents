@@ -327,6 +327,13 @@ class GitContractTests(unittest.TestCase):
             sort_keys=True,
         ).encode("ascii")
         self.assertEqual(manifest.manifest_digest, hashlib.sha256(payload).hexdigest())
+        self.assertFalse(manifest.allow_writing_history)
+        writing_manifest = GitBaselineManifest(entries, allow_writing_history=True)
+        self.assertTrue(writing_manifest.allow_writing_history)
+        self.assertEqual(writing_manifest.manifest_digest, manifest.manifest_digest)
+        with self.assertRaises(GitOperationError) as caught:
+            GitBaselineManifest(entries, allow_writing_history=1)
+        self.assertEqual(caught.exception.code, GitFailureCode.INVALID_MANIFEST)
         for invalid in (
             (),
             list(entries),

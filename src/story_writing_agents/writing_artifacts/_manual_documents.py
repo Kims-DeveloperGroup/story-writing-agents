@@ -9,14 +9,23 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from ..errors import WorkspaceFormatError
+from ..errors import WorkspaceFormatError, WorkspaceSecurityError
 from ._manual_document_custody import (
     ManualDocumentConflict,
     ManualDocumentCustody,
     SavedDocumentChange,
 )
-from ._storage import SecureWorkspaceStorage
+from ._storage import SecureFileSnapshot, SecureWorkspaceStorage
 from .catalog import ArtifactKind, canonical_artifact_kind
+from .outline_review import (
+    MAX_OUTLINE_REVIEW_BYTES,
+    OUTLINE_DOCUMENT_PATH,
+    OUTLINE_REVIEW_PATH,
+    OutlineReviewError,
+    SavedOutlineReviewSnapshot,
+    is_selected_commit_path,
+    validate_outline_review,
+)
 from .relationship_policy import (
     MAX_RELATIONSHIP_ARTIFACTS,
     MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
@@ -103,6 +112,7 @@ class ManualDocumentStore:
         *,
         staging_directory: str,
         custody_path: str,
+        review_custody_path: str,
     ) -> None:
         self._storage = storage
         self._canonical_state = canonical_state
@@ -113,6 +123,91 @@ class ManualDocumentStore:
             max_paths=MAX_RELATIONSHIP_ARTIFACTS,
             max_state_bytes=MAX_RELATIONSHIP_STATE_UTF8_BYTES,
         )
+        self._review_custody = ManualDocumentCustody(
+            storage, review_custody_path, staging_directory,
+            max_bytes=MAX_OUTLINE_REVIEW_BYTES, max_paths=1,
+            max_state_bytes=MAX_OUTLINE_REVIEW_BYTES, review_only=True,
+        )
+
+    def read_saved_outline_review(self) -> SavedOutlineReviewSnapshot:
+        try:
+            outline = self._storage.read_bytes(
+                OUTLINE_DOCUMENT_PATH, max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+            )
+            review = self._storage.read_bytes_if_exists(
+                OUTLINE_REVIEW_PATH, max_bytes=MAX_OUTLINE_REVIEW_BYTES,
+            )
+            _require_document_utf8(outline)
+            return SavedOutlineReviewSnapshot(review, hashlib.sha256(outline).hexdigest())
+        except (WorkspaceFormatError, WorkspaceSecurityError, OSError):
+            raise OutlineReviewError("Saved outline review could not be read.") from None
+
+    def save_outline_review(
+        self, payload: bytes, *, expected_outline_sha256: str, expected_review_sha256: str | None,
+    ) -> SavedOutlineReviewSnapshot:
+        if type(expected_outline_sha256) is not str or re.fullmatch(r"[a-f0-9]{64}", expected_outline_sha256) is None:
+            raise ValueError("invalid saved outline revision")
+        if validate_outline_review(payload) != expected_outline_sha256:
+            raise ManualDocumentConflict("review envelope does not match the expected saved outline")
+        if expected_review_sha256 is not None and (
+            type(expected_review_sha256) is not str
+            or re.fullmatch(r"[a-f0-9]{64}", expected_review_sha256) is None
+        ):
+            raise ValueError("invalid saved review revision")
+
+        def require_outline() -> None:
+            outline = self._storage.read_bytes(
+                OUTLINE_DOCUMENT_PATH, max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+            )
+            if _digest(_require_document_utf8(outline)) != expected_outline_sha256:
+                raise ManualDocumentConflict("the saved outline changed")
+
+        require_outline()
+        current_review = self._storage.read_bytes_if_exists(
+            OUTLINE_REVIEW_PATH, max_bytes=MAX_OUTLINE_REVIEW_BYTES,
+        )
+        if _digest(current_review) != expected_review_sha256:
+            raise ManualDocumentConflict("the saved outline review changed")
+        try:
+            with self._review_custody.mutation("save", OUTLINE_REVIEW_PATH, None) as record:
+                self._publish_save(
+                    OUTLINE_REVIEW_PATH, payload, expected_review_sha256, record,
+                    max_bytes=MAX_OUTLINE_REVIEW_BYTES, before_publish=require_outline,
+                )
+        except (FileExistsError, FileNotFoundError):
+            raise ManualDocumentConflict("the saved outline review changed") from None
+        return SavedOutlineReviewSnapshot(payload, expected_outline_sha256)
+
+    def capture_saved_commit_changes(
+        self, base: Mapping[str, bytes], selected_paths: tuple[str, ...] | None,
+    ) -> tuple[SavedDocumentChange, ...]:
+        if any(not is_selected_commit_path(path) for path in base) or (
+            selected_paths is not None and (
+                type(selected_paths) is not tuple
+                or len(set(selected_paths)) != len(selected_paths)
+                or any(not is_selected_commit_path(path) for path in selected_paths)
+            )
+        ):
+            raise ValueError("expected selected Commit paths")
+        documents = {path: content for path, content in base.items() if path != OUTLINE_REVIEW_PATH}
+        document_paths = None if selected_paths is None else tuple(
+            path for path in selected_paths if path != OUTLINE_REVIEW_PATH
+        )
+        changes = self._custody.capture(documents, document_paths) if document_paths != () else ()
+        if selected_paths is not None and OUTLINE_REVIEW_PATH not in selected_paths:
+            return changes
+        review_base = {OUTLINE_REVIEW_PATH: base[OUTLINE_REVIEW_PATH]} if OUTLINE_REVIEW_PATH in base else {}
+        try:
+            review = self._review_custody.capture(
+                review_base, None if selected_paths is None else (OUTLINE_REVIEW_PATH,),
+            )
+            for change in review:
+                validate_outline_review(change.content)
+        except (WorkspaceFormatError, WorkspaceSecurityError, ManualDocumentConflict, OSError):
+            if selected_paths is not None:
+                raise ManualDocumentConflict("the saved outline review could not be verified") from None
+            return changes
+        return tuple(sorted((*changes, *review), key=lambda item: item.path))
 
     def capture_saved_changes(
         self, base_documents: Mapping[str, bytes], selected_paths: tuple[str, ...] | None
@@ -182,23 +277,10 @@ class ManualDocumentStore:
             with self._custody.mutation(edit.action.value, edit.path, edit.destination) as record:
                 if edit.action is ManualDocumentAction.SAVE:
                     assert edit.content is not None
-                    if edit.expected_sha256 is None:
-                        self._storage.publish_bytes(
-                            edit.path, edit.content,
-                            expected_sha256=None,
-                            expected_exists=False,
-                            create_only=True,
-                            staging_directory=self._staging_directory,
-                            before_create=lambda staged: record(None, staged, None),
-                        )
-                    else:
-                        self._storage.replace_manual_document(
-                            edit.path, edit.content,
-                            expected_sha256=edit.expected_sha256,
-                            staging_directory=self._staging_directory,
-                            max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
-                            before_exchange=lambda original, staged: record(original, staged, None),
-                        )
+                    self._publish_save(
+                        edit.path, edit.content, edit.expected_sha256, record,
+                        max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES,
+                    )
                 elif edit.action is ManualDocumentAction.RENAME:
                     assert edit.expected_sha256 is not None and edit.destination is not None
                     self._storage.rename_document(
@@ -217,6 +299,29 @@ class ManualDocumentStore:
         except (FileExistsError, FileNotFoundError) as exc:
             raise ManualDocumentConflict("saved document preconditions changed") from exc
         return inspection
+
+    def _publish_save(
+        self, path: str, content: bytes, expected_sha256: str | None,
+        record: Callable[[SecureFileSnapshot | None, SecureFileSnapshot, str | None], None],
+        *, max_bytes: int, before_publish: Callable[[], None] | None = None,
+    ) -> None:
+        def record_publication(original: SecureFileSnapshot | None, staged: SecureFileSnapshot) -> None:
+            if before_publish is not None:
+                before_publish()
+            record(original, staged, None)
+
+        if expected_sha256 is None:
+            self._storage.publish_bytes(
+                path, content, expected_sha256=None, expected_exists=False,
+                create_only=True, staging_directory=self._staging_directory,
+                before_create=lambda staged: record_publication(None, staged),
+            )
+        else:
+            self._storage.replace_manual_document(
+                path, content, expected_sha256=expected_sha256,
+                staging_directory=self._staging_directory, max_bytes=max_bytes,
+                before_exchange=record_publication,
+            )
 
     def _read(self, path: str) -> bytes | None:
         data = self._storage.read_bytes_if_exists(path, max_bytes=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES)

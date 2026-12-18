@@ -214,12 +214,19 @@ class GitManifestEntry:
 
 @dataclass(frozen=True, slots=True)
 class GitBaselineManifest:
-    """Canonical complete baseline selection supplied by the workspace owner."""
+    """Exact initializer manifest and the workspace owner's session-tree policy.
+
+    The optional writing-history policy leaves the original manifest digest and
+    strict baseline creation contract intact.
+    """
 
     entries: tuple[GitManifestEntry, ...]
     manifest_digest: str = field(init=False)
+    allow_writing_history: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.allow_writing_history) is not bool:
+            raise _contract_error(GitFailureCode.INVALID_MANIFEST)
         if type(self.entries) is not tuple or not self.entries:
             raise _contract_error(GitFailureCode.INVALID_MANIFEST)
         if len(self.entries) > _MAX_MANIFEST_ENTRIES or any(

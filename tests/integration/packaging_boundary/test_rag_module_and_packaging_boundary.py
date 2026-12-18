@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 524)
-        self.assertEqual(len(edges), 3269)
+        self.assertEqual(len(modules), 526)
+        self.assertEqual(len(edges), 3293)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -1190,6 +1190,9 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 "git.session_resource_files",
                 "git.session_resource_repository",
                 "git.session_resource_values",
+                "git.story_commit_data",
+                "git.writing_tree",
+                "writing_artifacts.outline_review",
             },
             "git.session_provisioning": {
                 "git.contracts",
@@ -1256,6 +1259,17 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 "git.session_history_contracts",
                 "git.story_commit_contracts",
             },
+            "git.writing_tree": {
+                "git.adapter_contracts",
+                "git.contracts",
+                "git.external_operation_inspection",
+                "git.session_contracts",
+                "git.session_resource_files",
+                "git.session_resource_repository",
+                "git.session_resource_values",
+                "writing_artifacts",
+                "writing_artifacts.outline_review",
+            },
         }
         for owner, expected in extracted_git_dependencies.items():
             actual = {
@@ -1263,6 +1277,22 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 for source, target in edges if source == f"story_writing_agents.{owner}"
             }
             self.assertEqual(actual, expected, owner)
+        review_owner = "story_writing_agents.writing_artifacts.outline_review"
+        self.assertEqual(
+            {target for source, target in edges if source == review_owner},
+            {"story_writing_agents.errors", "story_writing_agents.writing_artifacts.catalog"},
+        )
+        self.assertEqual(
+            {source.removeprefix("story_writing_agents.") for source, target in edges if target == review_owner},
+            {
+                "git.selected_story_commits", "git.session_inspection_data",
+                "git.story_commit_data", "git.writing_tree",
+                "writing_artifacts._manual_custody_log", "writing_artifacts._manual_document_custody",
+                "writing_artifacts._manual_documents", "writing_artifacts.repository",
+                "writing_commands._contracts", "writing_commands._readiness", "writing_commands._session",
+                "writing_commit_host", "writing_session",
+            },
+        )
         changed_storage_dependencies = {
             "story_writing_agents.conversation_storage.composition": {
                 "story_writing_agents.conversation_storage.storage_activation_codec",
@@ -2634,6 +2664,11 @@ class RagModuleBoundaryTests(unittest.TestCase):
 
     def test_supported_module_surfaces_do_not_expand_the_root_facade(self) -> None:
         from story_writing_agents import structured_output_validation, validation_findings
+        from story_writing_agents import writing_artifacts
+
+        for name in ("SavedOutlineReviewSnapshot", "OutlineReviewError", "OUTLINE_REVIEW_PATH"):
+            self.assertFalse(hasattr(story_writing_agents, name))
+            self.assertFalse(hasattr(writing_artifacts, name))
 
         for name in (
             "ValidationFinding", "DomainValidationRule", "failure_findings", "failure_issues",

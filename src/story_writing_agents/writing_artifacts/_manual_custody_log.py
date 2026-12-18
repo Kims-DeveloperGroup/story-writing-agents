@@ -9,6 +9,7 @@ from typing import BinaryIO
 
 from ..errors import WorkspaceSecurityError
 from .catalog import ArtifactKind, canonical_artifact_kind
+from .outline_review import OUTLINE_REVIEW_PATH
 
 
 _MAX_LOG_BYTES = 16 * 1024 * 1024
@@ -40,8 +41,9 @@ class DocumentMutationIntent:
 class ManualCustodyLog:
     """Decode complete intent/decision pairs and durably append one bounded record."""
 
-    def __init__(self, staging: str) -> None:
+    def __init__(self, staging: str, *, review_only: bool = False) -> None:
         self.staging_prefix = f"{staging}/"
+        self._review_only = review_only
 
     def read(self, log: BinaryIO | None) -> tuple[list[DocumentMutationIntent], DocumentMutationIntent | None, int]:
         if log is None:
@@ -94,7 +96,8 @@ class ManualCustodyLog:
         before, after = _decode_proof(row["before"]), _decode_proof(row["after"])
         if (
             type(ticket) is not str or _ID.fullmatch(ticket) is None or type(action) is not str
-            or type(path) is not str or canonical_artifact_kind(path) is None
+            or type(path) is not str
+            or not self._accepts_operation(path, action)
             or (destination is not None and type(destination) is not str)
             or (retired is not None and type(retired) is not str)
         ):
@@ -119,6 +122,11 @@ class ManualCustodyLog:
         if not valid:
             raise ValueError
         return DocumentMutationIntent(ticket, action, path, destination, before, after, retired)
+
+    def _accepts_operation(self, path: str, action: str) -> bool:
+        if self._review_only:
+            return path == OUTLINE_REVIEW_PATH and action == "save"
+        return canonical_artifact_kind(path) is not None
 
     def finish(self, log: BinaryIO, intent: DocumentMutationIntent, *, committed: bool) -> None:
         self.append(log, {"id": intent.ticket, "committed": committed})

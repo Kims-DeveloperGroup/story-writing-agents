@@ -11,6 +11,7 @@ from .process import GitProcessFailure, GitProcessRunner
 from .session_contracts import (
     GIT_SESSION_BRANCH_PREFIX,
     GIT_SESSION_INTERNAL_REF_PREFIX,
+    GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION,
     GitSessionFailureCode,
     GitSessionIdentity,
     GitSessionOperationKind,
@@ -34,6 +35,7 @@ from .session_resource_values import (
     recovery,
     resource_error,
     seed_payload,
+    seed_start_commit,
     valid_seed_payload,
 )
 
@@ -90,6 +92,8 @@ class SessionResourceInspector:
             baseline,
             facts,
             inspected_baseline=baseline,
+            manifest=manifest,
+            verified_main_head=facts.branches.get(GIT_BASELINE_BRANCH),
             inspected_tip=(internal, commit_objects.get(internal))
             if internal is not None else None,
         )
@@ -112,7 +116,8 @@ class SessionResourceInspector:
         session_ids = self._inventory_session_ids(facts)
         sessions = tuple(
             self.classify(
-                GitSessionIdentity(self.repository.main_root, session_id), baseline, facts
+                GitSessionIdentity(self.repository.main_root, session_id), baseline, facts,
+                manifest=manifest, verified_main_head=facts.branches.get(GIT_BASELINE_BRANCH),
             )
             for session_id in session_ids
         )
@@ -206,21 +211,31 @@ class SessionResourceInspector:
         inspected_seed: tuple[str | None, bytes | None] | None = None,
         inspected_baseline: str | None = None,
         inspected_tip: tuple[str, bytes | None] | None = None,
+        manifest: GitBaselineManifest | None = None,
+        verified_main_head: str | None = None,
     ) -> GitSessionResourceInspection:
+        writing_history = manifest is not None and manifest.allow_writing_history
         journal = journal or facts.journals.get(identity.session_id)
         branch = facts.branches.get(identity.branch)
         internal = facts.internal_refs.get(identity.internal_ref)
         worktree = facts.worktrees.get(identity.worktree_root)
         present = (internal is not None, branch is not None, worktree is not None)
+        start = baseline
+        if journal is not None:
+            if journal.session_id != identity.session_id:
+                return recovery(identity, baseline)
+            if journal.schema_version == GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION:
+                if not writing_history:
+                    return recovery(identity, baseline)
+                start = journal.baseline_commit_id
+                if not self._verify_session_start(manifest, start, baseline, verified_main_head):
+                    return recovery(identity, baseline)
+            elif journal.baseline_commit_id != baseline:
+                return recovery(identity, baseline)
         if present == (False, False, False):
             if journal is None:
                 return absent(identity, baseline)
-            if (
-                journal.baseline_commit_id == baseline
-                and journal.session_id == identity.session_id
-            ):
-                return provisioning(identity, baseline)
-            return recovery(identity, baseline)
+            return provisioning(identity, baseline)
         if journal is None and present != (True, True, True):
             return recovery(identity, baseline)
         if present not in {
@@ -245,7 +260,8 @@ class SessionResourceInspector:
             if inspected_seed is not None:
                 seed, payload = inspected_seed
             elif tip_payload is not None and self.verify_seed(
-                internal, identity, journal, payload=tip_payload
+                internal, identity, journal, payload=tip_payload,
+                allow_writing_history=writing_history,
             ):
                 # Exact seed payloads contain no parents: the TIP is its own root.
                 seed, payload = internal, tip_payload
@@ -255,11 +271,28 @@ class SessionResourceInspector:
                 payload = tip_payload if seed == internal else None
             if seed is None or (
                 not seed_verified
-                and not self.verify_seed(seed, identity, journal, payload=payload)
+                and not self.verify_seed(
+                    seed, identity, journal, payload=payload,
+                    allow_writing_history=writing_history,
+                )
             ):
                 return recovery(identity, baseline)
+            if writing_history:
+                if payload is None:
+                    payload = self.repository.required(("cat-file", "commit", seed), read_only=True).stdout
+                recorded_start = seed_start_commit(payload, baseline)
+                if journal is not None and recorded_start != start:
+                    return recovery(identity, baseline)
+                start = recorded_start
+                if journal is None and not self._verify_session_start(manifest, start, baseline, verified_main_head):
+                    return recovery(identity, baseline)
+        if branch is not None and branch != start and writing_history:
+            if decode_lines(self.repository.required(
+                ("merge-base", start, branch), read_only=True,
+            ).stdout) != (start,):
+                return recovery(identity, baseline)
         if journal is not None and (
-            (branch is not None and branch != baseline)
+            (branch is not None and branch != start)
             or (internal is not None and internal != seed)
         ):
             return recovery(identity, baseline)
@@ -293,7 +326,7 @@ class SessionResourceInspector:
                 ),
                 baseline_commit_id=baseline,
                 seed_commit_id=seed,
-                initial_branch_tip=baseline,
+                initial_branch_tip=start,
                 current_branch_tip=branch,
                 initial_internal_tip=seed,
                 current_internal_tip=internal,
@@ -305,7 +338,7 @@ class SessionResourceInspector:
                 recovery_action=GitSessionRecoveryAction.RETRY_CREATE,
                 baseline_commit_id=baseline,
                 seed_commit_id=seed,
-                initial_branch_tip=baseline if branch is not None else None,
+                initial_branch_tip=start if branch is not None else None,
                 current_branch_tip=branch,
                 initial_internal_tip=seed,
                 current_internal_tip=internal,
@@ -402,10 +435,16 @@ class SessionResourceInspector:
         requested: GitSessionIdentity,
         baseline: str,
         facts: ResourceFacts,
+        *,
+        manifest: GitBaselineManifest | None = None,
+        verified_main_head: str | None = None,
     ) -> None:
         session_ids = self._inventory_session_ids(facts)
         inspections = tuple(
-            self.classify(GitSessionIdentity(self.repository.main_root, value), baseline, facts)
+            self.classify(
+                GitSessionIdentity(self.repository.main_root, value), baseline, facts,
+                manifest=manifest, verified_main_head=verified_main_head,
+            )
             for value in session_ids
             if value != requested.session_id
         )
@@ -440,6 +479,19 @@ class SessionResourceInspector:
         )
         return roots == (expected,)
 
+    def _verify_session_start(
+        self, manifest: GitBaselineManifest, start: str, baseline: str, verified_main_head: str | None,
+    ) -> bool:
+        if start in {baseline, verified_main_head}:
+            return True
+        try:
+            if not self.root_anchor(start, baseline):
+                return False
+            self.data.verify_writing_commit(manifest, start)
+            return True
+        except GitSessionResourceError:
+            return False
+
     def _root_commit(self, tip: str) -> str | None:
         roots = decode_lines(
             self.repository.required(("rev-list", "--max-parents=0", tip), read_only=True).stdout
@@ -453,6 +505,7 @@ class SessionResourceInspector:
         journal: GitSessionProvisioningJournal | None,
         *,
         payload: bytes | None = None,
+        allow_writing_history: bool = False,
     ) -> bool:
         try:
             if SESSION_OBJECT_ID.fullmatch(seed) is None:
@@ -467,6 +520,8 @@ class SessionResourceInspector:
                 payload = self.repository.required(
                     ("cat-file", "commit", seed), read_only=True
                 ).stdout
+            if not allow_writing_history and len(payload.split(b"\n")) != 6:
+                return False
             if not valid_seed_payload(
                 payload,
                 identity=identity,

@@ -155,6 +155,11 @@ class ArtifactGrammarTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNone(canonical_artifact_kind(path))
 
+        review_path = "core_documents/global_outline.review.json"
+        self.assertIsNone(canonical_artifact_kind(review_path))
+        with self.assertRaises(ValueError):
+            ArtifactReference(review_path)
+
         source_only = (
             "manuscript/root.md",
             "manuscript/older drafts/act 1/scene.md",
@@ -279,6 +284,43 @@ class ArtifactGrammarTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ArtifactReference("discussion_logs/private.md")
 
+        import json
+
+        from story_writing_agents.writing_artifacts.outline_review import (
+            MAX_OUTLINE_REVIEW_BYTES,
+            OutlineReviewError,
+            SavedOutlineReviewSnapshot,
+        )
+
+        outline_digest = hashlib.sha256(b"Saved outline\n").hexdigest()
+        absent = SavedOutlineReviewSnapshot(None, outline_digest)
+        self.assertEqual((absent.content, absent.sha256, absent.outline_sha256), (None, None, None))
+        self.assertEqual(absent.saved_outline_sha256, outline_digest)
+        envelope = {"schema_version": 1, "outline_sha256": outline_digest, "review": {"context": "결정"}}
+        payload = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+        snapshot = SavedOutlineReviewSnapshot(payload, "a" * 64)
+        self.assertEqual(snapshot.content, payload)
+        self.assertEqual(snapshot.sha256, hashlib.sha256(payload).hexdigest())
+        self.assertEqual(snapshot.outline_sha256, outline_digest)
+        self.assertEqual(snapshot.saved_outline_sha256, "a" * 64)
+        self.assertNotIn("결정", repr(snapshot))
+        for invalid in (
+            b"",
+            b"\xff",
+            b"{",
+            json.dumps({**envelope, "schema_version": True}).encode(),
+            json.dumps({**envelope, "schema_version": 2}).encode(),
+            json.dumps({**envelope, "outline_sha256": "A" * 64}).encode(),
+            json.dumps({**envelope, "review": []}).encode(),
+            json.dumps({**envelope, "unexpected": None}).encode(),
+            payload.replace(b'"schema_version": 1', b'"schema_version": 1, "schema_version": 1'),
+            json.dumps({**envelope, "review": {"bad": float("nan")}}).encode(),
+            json.dumps({**envelope, "review": {"bad": "\ud800"}}).encode(),
+            b"x" * (MAX_OUTLINE_REVIEW_BYTES + 1),
+        ):
+            with self.assertRaises(OutlineReviewError):
+                SavedOutlineReviewSnapshot(invalid, outline_digest)
+
 
 class RepositoryEligibilityTests(WritingArtifactTestCase):
     def test_metadata_only_discovery_lists_every_safe_reference_source(self) -> None:
@@ -303,6 +345,7 @@ class RepositoryEligibilityTests(WritingArtifactTestCase):
 
         excluded = (
             "core_documents/extra.md",
+            "core_documents/global_outline.review.json",
             "discussion_logs/private.md",
             "agent_states/private.md",
             "agent_states/orchestrator_state/context_ledger/v1/checkpoint.json",

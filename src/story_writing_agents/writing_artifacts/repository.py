@@ -65,6 +65,7 @@ from .filesystem_sources import (
     ArtifactSourceNulError,
     CanonicalArtifactFilesystem,
 )
+from .outline_review import SavedOutlineReviewSnapshot
 from .references import (
     ArtifactContentSnapshot,
     ArtifactReference,
@@ -123,6 +124,7 @@ class WritingArtifactRepository:
             self._storage, self._current_state,
             staging_directory=ARTIFACT_STAGING_DIRECTORY,
             custody_path=f"{ARTIFACT_STATE_DIRECTORY}/manual_documents.jsonl",
+            review_custody_path=f"{ARTIFACT_STATE_DIRECTORY}/outline_review.jsonl",
         )
         self._lock = threading.RLock()
         self._reference_authorization_owner = object()
@@ -330,6 +332,36 @@ class WritingArtifactRepository:
         """Observe user-published revisions and whole rename groups against the canonical HEAD."""
         with self._locked_repository(recover=False):
             return self._manual_documents.capture_saved_changes(base_documents, selected_paths)
+
+    def read_saved_outline_review(self) -> SavedOutlineReviewSnapshot:
+        """Read the optional saved review through the guarded v3 session access."""
+        self._require_outline_review_access()
+        with self._locked_repository(recover=False):
+            return self._manual_documents.read_saved_outline_review()
+
+    def save_outline_review(
+        self, payload: bytes, *, expected_outline_sha256: str, expected_review_sha256: str | None,
+    ) -> SavedOutlineReviewSnapshot:
+        """Publish the dedicated saved review with exact outline and review preconditions."""
+        self._require_outline_review_access()
+        with self._locked_repository():
+            self._storage.ensure_directory(ARTIFACT_STAGING_DIRECTORY)
+            return self._manual_documents.save_outline_review(
+                payload, expected_outline_sha256=expected_outline_sha256,
+                expected_review_sha256=expected_review_sha256,
+            )
+
+    def capture_saved_commit_changes(
+        self, base: Mapping[str, bytes], *, selected_paths: tuple[str, ...] | None = None,
+    ) -> tuple[SavedDocumentChange, ...]:
+        """Qualify writing and dedicated review saves only for selected Commit."""
+        self._require_outline_review_access()
+        with self._locked_repository(recover=False):
+            return self._manual_documents.capture_saved_commit_changes(base, selected_paths)
+
+    def _require_outline_review_access(self) -> None:
+        if not self._manual_only or self._operation_access is None:
+            raise WorkspaceFormatError("Saved outline review requires a bound writing session.")
 
     def capture_reference_authorization(
         self,

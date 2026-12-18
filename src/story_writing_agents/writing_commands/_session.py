@@ -37,6 +37,7 @@ from ._contracts import (
 )
 from ._parsing import decode_writing_arguments, parse_writing_arguments
 from ._readiness import command_readiness_paths, inspect_readiness
+from ..writing_artifacts.outline_review import OUTLINE_REVIEW_PATH
 
 
 class WritingCommandHost(Protocol):
@@ -463,6 +464,7 @@ def _inspection_proof(arguments: WritingArguments, inspected: CommandInspection)
         inspected.head,
         inspected.state_token,
         inspected.commit_paths,
+        inspected.projected_review_sha256,
         frozenset((item.path, item.sha256) for item in inspected.documents if item.path in related),
         frozenset((item.path, item.sha256) for item in inspected.projected_documents if item.path in projected),
         inspected.warnings,
@@ -499,6 +501,8 @@ def _blocked(command: WritingCommand, inspected: CommandInspection) -> CommandRe
             )
     if isinstance(arguments, CommitDocuments):
         projected = {document.path for document in inspected.projected_documents}
+        if inspected.projected_review_sha256 is not None:
+            projected.add(OUTLINE_REVIEW_PATH)
         if not inspected.commit_paths or not set(inspected.commit_paths).issubset(projected):
             return CommandResult(CommandStatus.NEEDS_INPUT, command.request_id, message="Select a confirmed Commit preview.")
     return None

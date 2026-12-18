@@ -417,7 +417,7 @@ def require_manifest(value: object) -> GitBaselineManifest:
             )
             for entry in supplied_entries
         )
-        validated = GitBaselineManifest(entries)
+        validated = GitBaselineManifest(entries, allow_writing_history=value.allow_writing_history)
     except (AttributeError, GitOperationError):
         raise cleared_error(GitFailureCode.INVALID_MANIFEST)
     if validated.manifest_digest != supplied_digest:

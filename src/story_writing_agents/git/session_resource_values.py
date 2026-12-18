@@ -7,6 +7,7 @@ import re
 from .contracts import GitIdentity, GitOperationError
 from .session_contracts import (
     GIT_SESSION_SEED_MESSAGE_PREFIX,
+    GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION,
     GitSessionFailureCode,
     GitSessionIdentity,
     GitSessionOperationKind,
@@ -83,12 +84,15 @@ def seed_payload(journal: GitSessionProvisioningJournal, empty_tree: str) -> byt
     timestamp = journal.seed_timestamp_seconds
     author = journal.effective_identity.author
     committer = journal.effective_identity.committer
+    message = f"{GIT_SESSION_SEED_MESSAGE_PREFIX}{journal.session_id}\n"
+    if journal.schema_version == GIT_SESSION_WRITING_PROVISIONING_SCHEMA_VERSION:
+        message += f"Session start v2: {journal.baseline_commit_id}\n"
     return (
         f"tree {empty_tree}\n"
         f"author {author.name} <{author.email}> {timestamp} +0000\n"
         f"committer {committer.name} <{committer.email}> {timestamp} +0000\n"
         "\n"
-        f"{GIT_SESSION_SEED_MESSAGE_PREFIX}{journal.session_id}\n"
+        + message
     ).encode("utf-8", errors="strict")
 
 
@@ -105,17 +109,40 @@ def valid_seed_payload(
         return False
     parts = payload.split(b"\n")
     if (
-        len(parts) != 6
+        len(parts) not in {6, 7}
         or parts[0] != f"tree {empty_tree}".encode("ascii")
         or parts[3] != b""
         or parts[4]
         != f"{GIT_SESSION_SEED_MESSAGE_PREFIX}{identity.session_id}".encode()
-        or parts[5] != b""
+        or parts[-1] != b""
+        or (len(parts) == 7 and _seed_start_line(parts[5], len(empty_tree)) is None)
     ):
         return False
     author = _seed_identity_line(parts[1], b"author ")
     committer = _seed_identity_line(parts[2], b"committer ")
     return author is not None and committer is not None and author[1] == committer[1]
+
+
+def seed_start_commit(payload: bytes, baseline: str) -> str:
+    """Decode the start from an already verified seed; old seeds start at root."""
+    parts = payload.split(b"\n")
+    if len(parts) == 6:
+        return baseline
+    start = _seed_start_line(parts[5], len(baseline))
+    if start is None:
+        raise ValueError("invalid session start")
+    return start
+
+
+def _seed_start_line(value: bytes, width: int) -> str | None:
+    prefix = b"Session start v2: "
+    if not value.startswith(prefix):
+        return None
+    try:
+        oid = value[len(prefix):].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return oid if len(oid) == width and SESSION_OBJECT_ID.fullmatch(oid) else None
 
 
 def _seed_identity_line(value: bytes, prefix: bytes) -> tuple[GitIdentity, int] | None:

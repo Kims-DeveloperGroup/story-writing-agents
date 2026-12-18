@@ -127,7 +127,12 @@ def baseline_manifest(
         tuple(
             GitManifestEntry(entry.path, hashlib.sha256(entry.content).hexdigest())
             for entry in scaffold
-        )
+        ),
+        allow_writing_history=any(
+            entry.path == schema.WORKSPACE_MARKER_PATH
+            and entry.content == schema.encode_writing_workspace_marker()
+            for entry in scaffold
+        ),
     )
 
 

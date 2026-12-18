@@ -4,6 +4,8 @@
 
 [전체 개요 도움 요구사항 v1](https://github.com/Kims-DeveloperGroup/story-writing-agents/blob/412371e03134ca87759592dcff536e86406f7bb9/docs/requirements/overall-outline-assistance.md)과 [코어 설계 스냅샷](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1336#issuecomment-7792663949)을 따른다. [코어와 API](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1336)는 대화 요청, 미리보기의 작업 상태, 문서 변경 제안과 명시적 반영을 소유한다. [WebKit과 터미널 UI](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1337)는 화면에 상태를 표시하고 편집기 동작에 연결한다.
 
+[전체 개요 작성 지원 v2.0](https://github.com/Kims-DeveloperGroup/story-writing-agents/blob/ae52aca0290f6d84490b1923e7504c11af72d6aa/docs/requirements/overall-outline-assistance.md)은 새 가이드의 작성 지원과 작업 상태 요구사항을 확장한다. [#1347 합의 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1347#issuecomment-7845544115), [#1348 선행 Git 계약](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1348#issuecomment-7845739652), [#1349 공통 가이드](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1349#issuecomment-7845638620), [#1350 화면](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1350#issuecomment-7845639180)의 전달 단위를 따른다. 선행 Git 계약은 SPEC-5에 추가한다. 공통 가이드와 화면의 세부 설계는 각각의 전달에서 갱신한다.
+
 ## 책임과 인터페이스
 
 | 구성 요소 | 책임 |
@@ -52,3 +54,20 @@ Plot은 글의 주된 목적이 달라졌고 현재 기본 조합이 덜 적합�
 편집기가 열린 동안 각 화면은 하나의 현재 작업 상태를 표시한다. WebKit의 비공개 편집기 브리지는 문서 하나와 상태를 별도 메시지로 가져온다. 터미널과 WebKit은 Plot 응답을 기다리는 동안 화면을 계속 처리한다. 일반 안내나 수정안 생성을 기다리는 중에도 직접 수정할 수 있다. 자동 쓰기 중에는 화면 전환과 본문 읽기를 유지하고 직접 수정의 제한 이유를 표시한다. 각 편집기는 현재 리비전과 변환·수정안의 식별자를 함께 보내며, 실패하면 코어가 보존한 현재 초안으로 이어간다.
 
 편집기 반영은 진입 시점의 버퍼와 현재 버퍼가 일치할 때만 가능하다. WebKit은 제목까지 포함하는 전체 교체를 기존 Markdown Source 이력에 추가하고 해당 편집기로 포커스를 옮긴다. 터미널은 기존 편집 이력에 전체 교체를 하나의 항목으로 기록한다. 취소 후에는 진입 전 편집 내용과 포커스로 돌아간다. 저장과 Commit은 기존 편집기 액션이다.
+
+
+## SPEC-5. 저장된 검토 정보의 버전 관리와 main 계승
+
+요구사항 FR-46·47 및 AC-42–44, AC-52, AC-59, AC-62의 Git 및 저장 경계다.
+
+### Git의 초기화·현재 main 및 세션 생성 기준
+
+기존 initializer와 v2 baseline의 parentless 초기화 커밋 및 manifest 검증을 유지한다. v3의 검증된 main HEAD는 초기화 커밋에서 발전한 작품의 커밋을 포함할 수 있다. 현재 main 및 생성 시점의 tree에서 네 core Markdown 파일을 요구한다. canonical manuscript 경로와 전용 saved review 경로는 선택적으로 존재할 수 있다. 이외 초기화 scaffold의 protected paths, modes 및 contents는 초기화 근원과 대조한다. 잘못된 repository topology, 다른 root, unsafe Git entry, staged/uncommitted protected changes는 기존 검증 경계를 적용한다. 기존 설정 저장의 허용 경계도 유지한다.
+
+새 세션은 검증된 현재 main HEAD를 생성 기준으로 캡처하고 provisioning journal 및 durable seed에 연결한다. 과거 seed는 기존 단일 초기화 root에서 시작한 것으로 읽는다. 소유가 검증된 이전 세션은 현재 main의 전진으로 동일성을 잃지 않는다. Git operations 및 recovery는 기존 Guard/CAS, exact worktree binding 및 clean index를 사용한다. 초기화 근원, 현재 main과 session start를 각각의 책임에 따라 구별한다. main을 갱신하거나 다른 세션의 변경 사항을 적용하는 작업은 이 API의 책임에 포함하지 않는다.
+
+### 저장·선택적 Commit 전용 상태
+
+전용 경로는 `core_documents/global_outline.review.json`이다. 저장 상태는 versioned UTF-8 JSON envelope, 관련 저장 개요의 SHA-256 식별 정보 및 core guide의 review/context payload를 담는다. 평가 대상의 버전 식별 정보로 대응 관계를 확인한다. Writing artifact storage의 dedicated saved-review read/save 경로는 일반 manuscript 및 Agent publication/reference 대상과 독립된 path 및 custody 계약을 사용한다. 저장 시 expected outline digest 및 review digest를 확인하고 원자적 저장과 기록을 제공한다. Core는 payload의 평가/작가 결정 및 요약 맥락을 검증한다. 저장 대상 개요와 평가 대상이 일치하지 않으면 작가에게 현재 평가로 표시하지 않는다.
+
+Selected Commit은 위 경로를 전용 적격 경로로 분류하고 검증된 저장본, 고정 preview, 명시 확인, 정확한 ref/index publication 및 recovery의 기존 절차로 별도 또는 개요와 함께 선택한다. Link/readiness 검사는 기존 Markdown 문서를 대상으로 한다. 이전 main에서 계승된 상태는 B의 committed baseline으로 인식한다. 해당 세션의 변경을 다시 저장한 뒤 선택할 수 있다. 리뷰 상태 부재는 정상 상태이며 손상된 review는 기존 개요 편집을 막는 문서로 취급하지 않는다. Full History와 미저장 임시 작업 원문은 세션별 저장 경계에 둔다.

@@ -36,6 +36,7 @@ from .writing_advisory_host import (
     WritingAdvisoryHost,
 )
 from .writing_artifacts import ArtifactReference
+from .writing_artifacts.outline_review import SavedOutlineReviewSnapshot
 from .writing_commands import (
     AuthoringTarget,
     AskSpecialist,
@@ -323,6 +324,23 @@ class WritingSession:
         """Inspect one guarded saved revision without initiating an advisory call."""
         self._ensure_binding()
         return load_session_writing_document(self._binding, path)
+
+    def read_saved_outline_review(self) -> SavedOutlineReviewSnapshot:
+        """Read the dedicated review state from this session's guarded worktree."""
+        self._ensure_binding()
+        with self._binding.open_ready_resources() as access:
+            return access.repository.read_saved_outline_review()
+
+    def save_outline_review(
+        self, payload: bytes, *, expected_outline_sha256: str, expected_review_sha256: str | None,
+    ) -> SavedOutlineReviewSnapshot:
+        """Save only review bytes bound to the current saved outline and review."""
+        self._ensure_binding()
+        with self._binding.open_ready_resources() as access:
+            return access.repository.save_outline_review(
+                payload, expected_outline_sha256=expected_outline_sha256,
+                expected_review_sha256=expected_review_sha256,
+            )
 
     def opened_document(self, request_id: str) -> DocumentRevision | None:
         """Return the exact saved bytes presented by a completed Open command."""

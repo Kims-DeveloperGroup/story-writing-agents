@@ -988,7 +988,8 @@ def _reconstruct_manifest(value: object) -> GitBaselineManifest:
             tuple(
                 GitManifestEntry(item.path, item.content_digest)
                 for item in value.entries
-            )
+            ),
+            allow_writing_history=value.allow_writing_history,
         )
     except (AttributeError, TypeError, RuntimeError):
         raise story_commit_error(StoryCommitFailureCode.INVALID_REQUEST) from None
