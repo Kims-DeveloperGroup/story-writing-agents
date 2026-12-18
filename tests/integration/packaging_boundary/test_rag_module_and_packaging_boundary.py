@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 526)
-        self.assertEqual(len(edges), 3293)
+        self.assertEqual(len(modules), 529)
+        self.assertEqual(len(edges), 3315)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -1054,7 +1054,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "workspace.root_filesystem": {"errors"},
             "workspace.session_artifact_binding": {
                 "errors", "git", "git.repository_lock", "git.session_contracts",
-                "git.session_generation", "git.session_resources", "git.story_commit_contracts", "git.story_commits", "provider_execution_workspace",
+                "git.session_generation", "git.session_resources", "git.story_commit_contracts", "git.story_commits", "history_storage",
+                "provider_execution_workspace",
                 "workspace.policy_scaffold", "workspace.root_contracts", "workspace.root_filesystem",
                 "workspace.schema", "workspace.session_role_projection", "writing_artifacts.repository",
             },
@@ -1290,7 +1291,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 "writing_artifacts._manual_custody_log", "writing_artifacts._manual_document_custody",
                 "writing_artifacts._manual_documents", "writing_artifacts.repository",
                 "writing_commands._contracts", "writing_commands._readiness", "writing_commands._session",
-                "writing_commit_host", "writing_session",
+                "writing_commit_host", "writing_outline._persistence", "writing_outline_session_state", "writing_session",
             },
         )
         changed_storage_dependencies = {
@@ -2608,11 +2609,11 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'history_storage': (
                 ('git.repository_lock', 'git.session_contracts'),
-                ('writing_advisory_history', 'writing_history'),
+                ('workspace.session_artifact_binding', 'writing_advisory_history', 'writing_history', 'writing_outline_session_state'),
             ),
             'writing_history': (
                 ('agents', 'git.session_contracts', 'history_storage', 'writing_advisory_history'),
-                ('writing_advisory_host', 'writing_desktop_editor', 'writing_history_presentation', 'writing_history_terminal', 'writing_session'),
+                ('writing_advisory_host', 'writing_desktop_editor', 'writing_history_presentation', 'writing_history_terminal', 'writing_outline_session_state', 'writing_session'),
             ),
             'writing_history_presentation': (
                 ('agents', 'writing_history'),
@@ -2631,15 +2632,30 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_advice', 'writing_advisory_host'),
             ),
             'writing_outline': (
-                ('writing_outline._document', 'writing_outline._help', 'writing_outline._plot'),
+                ('writing_outline._document', 'writing_outline._help', 'writing_outline._persistence',
+                 'writing_outline._plot', 'writing_outline._review'),
                 (
                     'writing_commands._readiness', 'writing_desktop_outline', 'writing_editor',
-                    'writing_outline_terminal', 'writing_session',
+                    'writing_outline_session_state', 'writing_outline_terminal', 'writing_session',
                 ),
             ),
             'writing_outline._help': (
-                ('writing_artifacts', 'writing_outline._assembly', 'writing_outline._document', 'writing_outline._plot'),
+                ('writing_artifacts', 'writing_outline._assembly', 'writing_outline._document',
+                 'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review'),
                 ('writing_outline',),
+            ),
+            'writing_outline._review': (
+                ('writing_outline._document',),
+                ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot'),
+            ),
+            'writing_outline._persistence': (
+                ('writing_artifacts', 'writing_artifacts.outline_review', 'writing_outline._document', 'writing_outline._review'),
+                ('writing_outline', 'writing_outline._help'),
+            ),
+            'writing_outline_session_state': (
+                ('agents', 'errors', 'history_storage', 'workspace.session_artifact_binding',
+                 'writing_artifacts.outline_review', 'writing_artifacts.repository', 'writing_commands', 'writing_history', 'writing_outline'),
+                ('writing_session',),
             ),
             'writing_outline.codex': (
                 ('advisory_native_read', 'writing_artifacts', 'writing_outline._plot'),

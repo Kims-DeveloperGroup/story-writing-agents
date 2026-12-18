@@ -40,9 +40,12 @@ def open_session_writing_documents(
     *,
     allow_advice: bool = False,
     on_opened: Callable[[str, DocumentRevision], None] | None = None,
+    on_saved: Callable[[str, DocumentRevision], str | None] | None = None,
 ) -> WritingCommandSession:
     """Bind file commands and optional advice preflight to the ready worktree."""
-    host = _SessionWritingDocumentHost(binding, allow_advice=allow_advice, on_opened=on_opened)
+    host = _SessionWritingDocumentHost(
+        binding, allow_advice=allow_advice, on_opened=on_opened, on_saved=on_saved,
+    )
     return WritingCommandSession(host.session_id, host.worktree_id, host)
 
 
@@ -62,10 +65,12 @@ class _SessionWritingDocumentHost:
         *,
         allow_advice: bool,
         on_opened: Callable[[str, DocumentRevision], None] | None,
+        on_saved: Callable[[str, DocumentRevision], str | None] | None,
     ) -> None:
         self._binding = binding
         self._allow_advice = allow_advice
         self._on_opened = on_opened
+        self._on_saved = on_saved
         self.session_id = binding.resources.identity.session_id
         self.worktree_id = str(binding.resources.identity.worktree_root)
         head = binding.resources.current_branch_tip
@@ -125,6 +130,17 @@ class _SessionWritingDocumentHost:
                 self._on_opened(command.request_id, document)
             except Exception:
                 return CommandResult(CommandStatus.FAILED, message="The opened document could not be presented.")
+        if isinstance(arguments, SaveDocument) and self._on_saved is not None:
+            try:
+                # The actual Markdown publication and ready-access exit succeeded.
+                # Secondary state must never change that acknowledged outcome.
+                message = self._on_saved(command.request_id, DocumentRevision(arguments.path, arguments.buffer))
+                return CommandResult(CommandStatus.COMPLETED, message=message)
+            except Exception:
+                return CommandResult(
+                    CommandStatus.COMPLETED,
+                    message="The document was saved. Its outline review could not be saved.",
+                )
         if isinstance(arguments, CreateManuscript):
             return CommandResult(CommandStatus.COMPLETED, message="The new manuscript buffer is ready for Save.")
         return CommandResult(CommandStatus.COMPLETED)

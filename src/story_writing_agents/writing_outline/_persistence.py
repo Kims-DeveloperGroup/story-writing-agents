@@ -1,0 +1,359 @@
+"""Pure versioned outline checkpoint and saved-review contracts."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+from typing import Literal, Protocol
+
+from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
+from ..writing_artifacts.outline_review import OutlineReviewError, validate_outline_review
+from ._document import REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text
+from ._review import (
+    OutlineAssessment, OutlineEvaluation, OutlineIdea, OutlineReviewState, OutlineTodo,
+    OutlineTodoDecision, OutlineTodoReconsideration, OutlineWorkingContext, related_sections, valid_issue_key,
+)
+
+MAX_OUTLINE_HISTORY_REFS = 4096
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_ID = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True, slots=True)
+class OutlinePersistenceNotice:
+    area: Literal["checkpoint", "saved_review", "recovery"]
+    code: str
+    message: str
+    retryable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineHistoryRef:
+    record_id: str
+    answer_id: str | None
+    plot_accepted: bool
+    applied: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineRestoredTurn:
+    ref: OutlineHistoryRef
+    author_text: str | None
+    plot_message: str | None
+    plot_question: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineDeclinedPreset:
+    preset: OutlinePreset
+    evidence: str
+    text: str
+    answer_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineSavedReview:
+    outline_sha256: str
+    review: OutlineReviewState
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineCheckpointFrame:
+    work_id: str
+    original_utf8: bytes
+    draft_utf8: bytes
+    saved_source_sha256: str | None
+    draft_revision: int
+    state_revision: int
+    workflow: Literal["active", "handed_off"]
+    preview_open: bool
+    conversion_original_utf8: bytes | None
+    review: OutlineReviewState | None
+    declined_presets: tuple[OutlineDeclinedPreset, ...]
+    history_group_id: str
+    history_refs: tuple[OutlineHistoryRef, ...]
+
+    @property
+    def original_sha256(self) -> str:
+        return sha256(self.original_utf8).hexdigest()
+
+    @property
+    def draft_sha256(self) -> str:
+        return sha256(self.draft_utf8).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineRestore:
+    saved_outline_sha256: str | None
+    saved_review: OutlineSavedReview | None
+    checkpoint: OutlineCheckpointFrame | None
+    history_group_id: str
+    history: tuple[OutlineRestoredTurn, ...]
+    notices: tuple[OutlinePersistenceNotice, ...]
+
+
+class OutlinePersistence(Protocol):
+    def checkpoint(self, state: OutlineCheckpointFrame) -> OutlinePersistenceNotice | None: ...
+
+    def discard(self, *, work_id: str, state_revision: int) -> OutlinePersistenceNotice | None: ...
+
+
+def _object(value: object, *keys: str) -> dict[str, object]:
+    if type(value) is not dict or value.keys() != set(keys):
+        raise ValueError("Invalid outline state fields.")
+    return value
+
+
+def _text(value: object, *, empty: bool = False, limit: int = MAX_VIEWER_UTF8_BYTES) -> str:
+    if type(value) is not str or (not empty and not value.strip()) or "\0" in value:
+        raise ValueError("Invalid outline state text.")
+    if len(value.encode("utf-8")) > limit:
+        raise ValueError("Outline state exceeds its supported text limit.")
+    return value
+
+
+def _optional_text(value: object) -> str | None:
+    return None if value is None else _text(value)
+
+
+def _choice(value: object, choices) -> str:
+    if type(value) is not str or value not in choices:
+        raise ValueError("Invalid outline state choice.")
+    return value
+
+
+def _digest(value: object) -> str:
+    if type(value) is not str or _DIGEST.fullmatch(value) is None:
+        raise ValueError("Invalid outline state digest.")
+    return value
+
+
+def _id(value: object) -> str:
+    if type(value) is not str or _ID.fullmatch(value) is None:
+        raise ValueError("Invalid outline state identity.")
+    return value
+
+
+def _todo_id(value: object) -> str:
+    if type(value) is str and value.startswith("structure:"):
+        _choice(value.removeprefix("structure:"), ("overall", *SECTION_TITLES))
+        return value
+    return _id(value)
+
+
+def _bool(value: object) -> bool:
+    if type(value) is not bool:
+        raise ValueError("Invalid outline state flag.")
+    return value
+
+
+def _number(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError("Invalid outline state revision.")
+    return value
+
+
+def _list(value: object, *, limit: int = MAX_OUTLINE_HISTORY_REFS) -> list:
+    if type(value) is not list or len(value) > limit:
+        raise ValueError("Invalid or oversized outline state list.")
+    return value
+
+
+def _sections(value: object) -> tuple[str, ...]:
+    return tuple(_choice(section, SECTION_TITLES) for section in _list(value, limit=len(SECTION_TITLES)))
+
+
+def _assessment(value: object) -> OutlineAssessment:
+    item = _object(value, "section", "satisfied", "reason", "evidence")
+    result = OutlineAssessment(_choice(item["section"], SECTION_TITLES), _bool(item["satisfied"]),
+                               _text(item["reason"]), _optional_text(item["evidence"]))
+    if result.satisfied and (result.evidence is None or not substantive_text(result.evidence)):
+        raise ValueError("Satisfied outline assessment lacks evidence.")
+    return result
+
+
+def _evaluation(value: object) -> OutlineEvaluation | None:
+    if value is None:
+        return None
+    item = _object(value, "outline_sha256", "preset", "sections", "overall_observation")
+    preset = OutlinePreset(_choice(item["preset"], tuple(p.value for p in OutlinePreset)))
+    assessments = tuple(_assessment(entry) for entry in _list(item["sections"], limit=len(SECTION_TITLES)))
+    keys = tuple(entry.section for entry in assessments)
+    if len(set(keys)) != len(keys) or not set(REQUIRED_SECTIONS[preset]).issubset(keys):
+        raise ValueError("Incomplete saved outline assessment.")
+    return OutlineEvaluation(_digest(item["outline_sha256"]), preset, assessments,
+                             _text(item["overall_observation"]))
+
+
+def _decision(value: object) -> OutlineTodoDecision | None:
+    if value is None:
+        return None
+    item = _object(value, "action", "reason")
+    return OutlineTodoDecision(_choice(item["action"], ("completed", "deferred", "excluded", "reopen")),
+                               _optional_text(item["reason"]))
+
+
+def _reconsideration(value: object) -> OutlineTodoReconsideration | None:
+    if value is None:
+        return None
+    item = _object(value, "reason", "evidence")
+    return OutlineTodoReconsideration(_text(item["reason"]), _optional_text(item["evidence"]))
+
+
+def _todo(value: object) -> OutlineTodo:
+    item = _object(value, "id", "issue_key", "scope", "related_sections", "task", "importance",
+                   "reason", "evidence", "resolved", "author_decision", "reopen_suggestion")
+    scope = _choice(item["scope"], ("overall", *SECTION_TITLES))
+    related = related_sections(scope, _sections(item["related_sections"]))
+    identity = _todo_id(item["id"])
+    if identity.startswith("structure:") and identity.removeprefix("structure:") != scope:
+        raise ValueError("Structural outline TODO scope does not match its identity.")
+    issue_key = _text(item["issue_key"])
+    if not valid_issue_key(issue_key):
+        raise ValueError("Invalid outline issue key.")
+    return OutlineTodo(
+        identity, issue_key, scope, related, _text(item["task"]),
+        _choice(item["importance"], ("required", "improvement")), _text(item["reason"]),
+        _optional_text(item["evidence"]), _bool(item["resolved"]), _decision(item["author_decision"]),
+        _reconsideration(item["reopen_suggestion"]),
+    )
+
+
+def _idea(value: object) -> OutlineIdea:
+    item = _object(value, "id", "text", "status", "reason", "author_evidence")
+    idea = OutlineIdea(_id(item["id"]), _text(item["text"]),
+                       _choice(item["status"], ("confirmed", "pending", "rejected")),
+                       _text(item["reason"]), _optional_text(item["author_evidence"]))
+    if idea.status != "pending" and idea.author_evidence is None:
+        raise ValueError("Saved author decision lacks evidence.")
+    return idea
+
+
+def _context(value: object) -> OutlineWorkingContext:
+    item = _object(value, "intent", "ideas", "open_questions", "next_direction")
+    ideas = tuple(_idea(entry) for entry in _list(item["ideas"]))
+    if len({idea.id for idea in ideas}) != len(ideas):
+        raise ValueError("Duplicate outline idea identities.")
+    return OutlineWorkingContext(_optional_text(item["intent"]), ideas,
+                                 tuple(_text(entry) for entry in _list(item["open_questions"])),
+                                 _optional_text(item["next_direction"]))
+
+
+def _review(value: object) -> OutlineReviewState | None:
+    if value is None:
+        return None
+    keys = ("evaluation", "todos", "working_context", "current_todo_id", "recommended_todo_id",
+            "evaluation_needs_refresh")
+    # The first semantic version can also contain the earlier review shape.
+    has_section = type(value) is dict and "current_section" in value
+    item = _object(value, *keys, *(("current_section",) if has_section else ()))
+    todos = tuple(_todo(entry) for entry in _list(item["todos"]))
+    ids = {todo.id for todo in todos}
+    if len(ids) != len(todos):
+        raise ValueError("Duplicate outline TODO identities.")
+    current = item["current_todo_id"]
+    recommended = item["recommended_todo_id"]
+    for identity in (current, recommended):
+        if identity is not None and _todo_id(identity) not in ids:
+            raise ValueError("Unknown outline work identity.")
+    section = item.get("current_section")
+    if not has_section and current is not None:
+        section = next(todo.scope for todo in todos if todo.id == current)
+    if section is not None:
+        section = _choice(section, ("overall", *SECTION_TITLES))
+        if has_section and any(
+            todo.id in (current, recommended) and todo.scope != section for todo in todos
+        ):
+            raise ValueError("Outline work selection does not match the selected section.")
+    return OutlineReviewState(_evaluation(item["evaluation"]), todos, _context(item["working_context"]),
+                              current, recommended, _bool(item["evaluation_needs_refresh"]), section)
+
+
+def _declined(value: object) -> OutlineDeclinedPreset:
+    item = _object(value, "preset", "evidence", "text", "answer_count")
+    return OutlineDeclinedPreset(OutlinePreset(item["preset"]), _text(item["evidence"]),
+                                 _text(item["text"], empty=True), _number(item["answer_count"]))
+
+
+def _history_ref(value: object) -> OutlineHistoryRef:
+    item = _object(value, "record_id", "answer_id", "plot_accepted", "applied")
+    answer = item["answer_id"]
+    if answer is not None:
+        _text(answer, limit=128)
+    applied = _bool(item["applied"])
+    if applied and answer is None:
+        raise ValueError("Applied outline answer has no identity.")
+    return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied)
+
+
+def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
+    """Return a lossless JSON object without dialogue bodies or transient proposals."""
+    # asdict preserves tuples and enums. JSON round-trip canonicalizes both
+    # into ordinary JSON values and checks every persisted field on the way.
+    value = asdict(frame)
+    for key in ("original_utf8", "draft_utf8", "conversion_original_utf8"):
+        if value[key] is not None:
+            value[key] = value[key].decode("utf-8")
+    value.update(schema_version=1, original_sha256=frame.original_sha256, draft_sha256=frame.draft_sha256)
+    encoded = json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+    decode_checkpoint(encoded)
+    return encoded
+
+
+def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
+    item = _object(value, "schema_version", "work_id", "original_utf8", "draft_utf8", "saved_source_sha256",
+                   "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
+                   "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256")
+    if type(item["schema_version"]) is not int or item["schema_version"] != 1:
+        raise ValueError("Unsupported outline checkpoint version.")
+    original = _text(item["original_utf8"], empty=True).encode("utf-8")
+    draft = _text(item["draft_utf8"], empty=True).encode("utf-8")
+    converted = item["conversion_original_utf8"]
+    declined = tuple(_declined(entry) for entry in _list(item["declined_presets"], limit=len(OutlinePreset)))
+    refs = tuple(_history_ref(entry) for entry in _list(item["history_refs"]))
+    answer_ids = tuple(ref.answer_id for ref in refs if ref.answer_id is not None)
+    if (len({ref.record_id for ref in refs}) != len(refs) or len(set(answer_ids)) != len(answer_ids)
+            or len({entry.preset for entry in declined}) != len(declined)):
+        raise ValueError("Duplicate outline checkpoint identity.")
+    saved = item["saved_source_sha256"]
+    frame = OutlineCheckpointFrame(
+        _id(item["work_id"]), original, draft, None if saved is None else _digest(saved),
+        _number(item["draft_revision"]), _number(item["state_revision"]),
+        _choice(item["workflow"], ("active", "handed_off")), _bool(item["preview_open"]),
+        None if converted is None else _text(converted, empty=True).encode("utf-8"),
+        _review(item["review"]), declined, _id(item["history_group_id"]), refs,
+    )
+    if (
+        frame.draft_revision > frame.state_revision
+        or frame.original_sha256 != _digest(item["original_sha256"])
+        or frame.draft_sha256 != _digest(item["draft_sha256"])
+    ):
+        raise ValueError("Outline checkpoint revision does not match its contents.")
+    return frame
+
+
+def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: str) -> bytes | None:
+    if frame.draft_sha256 != _digest(saved_outline_sha256):
+        raise ValueError("The saved outline does not match the review work.")
+    if frame.review is None or frame.review in (
+        OutlineReviewState(), OutlineReviewState(evaluation_needs_refresh=True),
+    ):
+        return None
+    payload = (json.dumps({
+        "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": asdict(frame.review),
+    }, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
+    decode_saved_review(payload)
+    return payload
+
+
+def decode_saved_review(payload: bytes) -> OutlineSavedReview:
+    try:
+        digest = validate_outline_review(payload)
+    except OutlineReviewError as error:
+        raise ValueError(str(error)) from None
+    review = _review(json.loads(payload)["review"])
+    if review is None:
+        raise ValueError("Saved outline review state is missing.")
+    return OutlineSavedReview(digest, review)

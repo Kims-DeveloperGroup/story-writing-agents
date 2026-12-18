@@ -2459,7 +2459,23 @@ async def fixture_outline(turn, *, observer=None, **_):
                 key: {"satisfied": False, "evidence": None, "reason": "Write more."}
                 for key in turn.payload["required"]
             },
-            "suggested_preset": {"preset": "essay", "reason": "An observation."}, "switch": None,
+            "suggested_preset": {"preset": "essay", "reason": "An observation.", "proposal": None}, "switch": None,
+            "proposal": None,
+            "evaluation": {
+                "coverage": "complete" if turn.payload["preset"] else "insufficient",
+                "reason": "Reviewed the draft.", "overall_observation": "Continue writing.",
+            },
+            "todo_dispositions": {
+                todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                for todo in (turn.payload["previous_review"] or {}).get("todos", ())
+            },
+            "new_todos": [], "recommended_todo_id": None,
+            "context_updates": {
+                "intent": None, "ideas": [], "open_questions": [], "next_direction": None,
+                "existing_ideas": {
+                    idea["id"]: None for idea in (turn.payload["previous_review"] or {}).get("working_context", {}).get("ideas", ())
+                },
+            },
         }
     if turn.phase == "placement":
         hold_writing_operation("outline-placement")
@@ -2986,7 +3002,8 @@ raise SystemExit(main())
         select(draft, "Choose preset")
         select(b"\r", "Preset · Essay")
         select(tools, "Outline actions")
-        click("Add answers", "[x] " + clue)
+        click("Add answers", "[ ] " + clue)
+        select(b" ", "[x] " + clue)
 
         gate.with_suffix(".started").unlink(missing_ok=True)
         gate.write_text("outline-placement", encoding="utf-8")
@@ -3021,6 +3038,13 @@ raise SystemExit(main())
         click("Edit", "Edit manuscript")
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
         self.assertNotIn(clue, "\n".join(rows()))
+        # Apply followed by Undo leaves the recoverable guide draft intact.
+        # This legacy terminal action explicitly discards it before a fresh start.
+        select(tools, "Get outline help")
+        click("Get outline help", "Outline help")
+        select(draft, "[Draft]")
+        wait(clue)
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
         select(tools, "Get outline help")
         click("Get outline help", "Write a line about your idea to get started.")
         select(original_tab, "Starting outline · Read only")

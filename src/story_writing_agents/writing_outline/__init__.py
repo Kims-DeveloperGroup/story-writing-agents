@@ -3,12 +3,21 @@
 from ._document import Destination, OutlinePreset, OutlineStructure, declared_outline_preset, inspect_outline
 from ._help import (
     OutlineAnswer,
-    OutlineAssessment,
     OutlineEdit,
     OutlineGuidance,
     OutlineHelp,
     OutlinePresetSuggestion,
     OutlineView,
+)
+from ._persistence import (
+    OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef,
+    OutlinePersistence, OutlinePersistenceNotice, OutlineRestore, OutlineRestoredTurn,
+    OutlineSavedReview, decode_checkpoint, decode_saved_review, encode_checkpoint, encode_saved_review,
+)
+from ._review import (
+    OutlineAssessment, OutlineEvaluation, OutlineIdea, OutlineReviewState, OutlineSectionState,
+    OutlineTodo, OutlineTodoCounts, OutlineTodoDecision, OutlineTodoReconsideration, OutlineTodoStatus,
+    OutlineWorkingContext, OutlineWritingStatus,
 )
 from ._plot import (
     OutlineBusy,
@@ -21,6 +30,29 @@ from ._plot import (
 )
 
 __all__ = [
+    "OutlineCheckpointFrame",
+    "OutlineDeclinedPreset",
+    "OutlineHistoryRef",
+    "OutlinePersistence",
+    "OutlinePersistenceNotice",
+    "OutlineRestore",
+    "OutlineRestoredTurn",
+    "OutlineSavedReview",
+    "decode_checkpoint",
+    "decode_saved_review",
+    "encode_checkpoint",
+    "encode_saved_review",
+    "OutlineEvaluation",
+    "OutlineIdea",
+    "OutlineReviewState",
+    "OutlineSectionState",
+    "OutlineTodo",
+    "OutlineTodoCounts",
+    "OutlineTodoDecision",
+    "OutlineTodoReconsideration",
+    "OutlineTodoStatus",
+    "OutlineWorkingContext",
+    "OutlineWritingStatus",
     "Destination",
     "OutlineAnswer",
     "OutlineAssessment",

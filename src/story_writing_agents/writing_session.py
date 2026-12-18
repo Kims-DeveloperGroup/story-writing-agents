@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from asyncio import Runner
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
-from .errors import WorkspaceFormatError
+from .errors import StoryWritingAgentsError, WorkspaceFormatError
 from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
 from .git.session_contracts import GitSessionResourceInventory, GitSessionResourceState
 from .interactive_terminal import InteractiveTerminal, MenuTheme
@@ -20,7 +21,10 @@ from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_execution_profiles import resolve_execution_profiles
 from .workspace.root_contracts import WorkspaceRootRole, workspace_root_role
 from .workspace.schema import WRITING_WORKSPACE_SCHEMA_VERSION
-from .workspace.session_artifact_binding import compose_session_artifact_binding
+from .workspace.session_artifact_binding import (
+    SessionArtifactBinding, SessionArtifactBindingError, SessionArtifactGenerationPin,
+    compose_session_artifact_binding,
+)
 from .workspace.session_resources import list_session_resources, provision_session_resources
 from .workspace.writing_workspace import WritingWorkspace, require_writing_workspace, workspace_format
 from .writing_advisory_history import (
@@ -56,10 +60,11 @@ from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
-from .writing_history import HistoryDetail, HistoryPage, HistoryWarning, WritingHistoryStore
+from .writing_history import HistoryDetail, HistoryPage, HistoryRecording, HistoryWarning, WritingHistoryStore
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
-from .writing_outline import OutlineBusy, OutlineError, OutlineHelp, OutlineRequest
+from .writing_outline import OutlineBusy, OutlineError, OutlineHelp, OutlineRequest, OutlineUnavailable
 from .writing_outline.codex import run_plot_outline
+from .writing_outline_session_state import OutlineGuidePersistence, OutlineSessionState
 
 if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
@@ -95,6 +100,7 @@ class WritingSession:
         self._advisory_history = self._open_advisory_history()
         self._history = self._open_history()
         self._workspace = SessionEditorWorkspace(self._binding)
+        self._outline_state = OutlineSessionState(self._binding)
         self._commands = self._open_commands()
         self._outline_help: OutlineHelp | None = None
         self._commit_host: WritingCommitHost | None = None
@@ -169,10 +175,15 @@ class WritingSession:
         if self._closed:
             return
         self._closed = True
-        self._commands.close()
-        if self._outline_help is not None:
-            self._outline_help.close()
-            self._outline_help = None
+        try:
+            self._commands.close()
+        finally:
+            try:
+                if self._outline_help is not None:
+                    self._outline_help.close()
+                    self._outline_help = None
+            finally:
+                self._outline_state.close()
         if self._commit_host is not None:
             self._commit_host.close()
         if self._editor_runner is not None:
@@ -190,40 +201,71 @@ class WritingSession:
             raise OutlineError("Outline help is available for the overall outline.")
         if self._outline_help is not None and not self._outline_help.closed:
             raise OutlineBusy("An outline help session is already open.")
-        group_id = uuid4().hex
         history = self._history
+        restore, persistence = self._outline_state.open(history)
+        group_id = restore.history_group_id
+        profiles = self._profiles
+        profile = profiles[PLOT_ARCHITECT]
+        language = self._languages.get(PLOT_ARCHITECT)
+        explicit_executable = self._explicit_codex_executable
+        root, timeout = self.root, self._timeout_seconds
+        current_call: ContextVar[_OutlineCallRecording | None] = ContextVar("outline_call", default=None)
 
+        @contextmanager
         def record_call(request: OutlineRequest):
-            profile = self._profiles[PLOT_ARCHITECT]
-            task = request.writer_task
-            title = str(task.get("answer") or task.get("directive") or "Outline help · " + request.phase.value)
-            return history.record(
-                agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
-                request={"purpose": request.phase.value, **task}, group_id=group_id, group_title="Outline Help",
-                provider=profile.provider, model=profile.model, effort=profile.effort, language=self._languages.get(PLOT_ARCHITECT),
+            try:
+                binding = persistence.operation_binding()
+                # No repository lock or creator-owned access crosses an await.
+                with binding.open_ready_resources():
+                    pass
+                pin = binding.acquire_generation_pin()
+            except SessionArtifactBindingError:
+                raise OutlineUnavailable("The outline worktree is no longer available.") from None
+            try:
+                task = request.writer_task
+                title = str(task.get("answer") or task.get("directive") or "Outline help · " + request.phase.value)
+                with history.record(
+                    agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
+                    request={"purpose": request.phase.value, **task}, group_id=group_id, group_title="Outline Help",
+                    provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
+                ) as recording:
+                    call = _OutlineCallRecording(recording, persistence, binding, pin)
+                    call.require_current()
+                    token = current_call.set(call)
+                    try:
+                        yield call
+                    finally:
+                        current_call.reset(token)
+            finally:
+                pin.close()
+
+        async def request_outline(
+            request: OutlineRequest, *, observer: Callable[[str, dict[str, object]], None] | None = None,
+        ) -> dict[str, object]:
+            # The call's recording context owns this worker's generation pin.
+            call = current_call.get()
+            if call is None:
+                raise OutlineUnavailable("The outline request has no active session.")
+            call.require_current()
+            response = await run_plot_outline(
+                request,
+                provider=profile.provider,
+                executable=_codex_path(explicit_executable, profiles, root),
+                model=profile.model,
+                effort=profile.effort,
+                language=language,
+                timeout_seconds=timeout,
+                **({"observer": observer} if observer is not None else {}),
             )
+            call.require_current()
+            return response
 
         self._outline_help = OutlineHelp(
-            buffer, self._request_outline, record_call=record_call,
+            buffer, request_outline, record_call=record_call,
             take_history_warnings=lambda: history.take_warnings(group_id=group_id),
+            restore=restore, persistence=persistence,
         )
         return self._outline_help
-
-    async def _request_outline(
-        self, request: OutlineRequest, *, observer: Callable[[str, dict[str, object]], None] | None = None,
-    ) -> dict[str, object]:
-        self._ensure_binding()
-        profile = self._profiles[PLOT_ARCHITECT]
-        return await run_plot_outline(
-            request,
-            provider=profile.provider,
-            executable=_codex_path(self._explicit_codex_executable, self._profiles, self.root),
-            model=profile.model,
-            effort=profile.effort,
-            language=self._languages.get(PLOT_ARCHITECT),
-            timeout_seconds=self._timeout_seconds,
-            **({"observer": observer} if observer is not None else {}),
-        )
 
     def list_history(
         self, *, conversation_id: str | None = None, agent_id: str | None = None,
@@ -450,6 +492,12 @@ class WritingSession:
             self._commands.close()
             self._pending_create = None
             self._rebind_after_commit = True
+            # An open guide can continue directly after a review-only Commit.
+            # Refresh its exact session binding without changing the Commit result.
+            try:
+                self._ensure_binding()
+            except (StoryWritingAgentsError, OSError, ValueError):
+                pass
         return result
 
     def _require_open(self) -> None:
@@ -461,7 +509,9 @@ class WritingSession:
         if workspace_format(self.root) != WRITING_WORKSPACE_SCHEMA_VERSION:
             raise WorkspaceFormatError("The writing workspace format changed. Reopen the session.")
         if self._rebind_after_commit:
-            self._binding = compose_session_artifact_binding(self.root, self.session_id)
+            binding = compose_session_artifact_binding(self.root, self.session_id)
+            self._outline_state.rebind(binding)
+            self._binding = binding
             self._workspace.bind(self._binding)
             self._advisory_history = self._open_advisory_history()
             self._history = self._open_history()
@@ -510,8 +560,37 @@ class WritingSession:
             language_by_agent=languages,
             timeout_seconds=self._timeout_seconds,
             on_opened=self._workspace.remember_opened,
+            on_saved=self._outline_state.saved,
             history=self._advisory_history, trace_history=self._history,
         )
+
+
+class _OutlineCallRecording:
+    """History observer and worker-local generation check for one Plot call."""
+
+    def __init__(
+        self, recording: HistoryRecording, persistence: OutlineGuidePersistence,
+        binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin,
+    ) -> None:
+        self._recording, self._persistence = recording, persistence
+        self._binding, self._pin = binding, pin
+
+    @property
+    def record_id(self) -> str | None:
+        return self._recording.record_id
+
+    def observe(self, kind: str, content: dict[str, object]) -> None:
+        self._recording.observe(kind, content)
+
+    def finish(self, status: str, *, response: dict[str, object] | None = None) -> None:
+        self._recording.finish(status, response=response)
+
+    def require_current(self) -> None:
+        self._persistence.require_active()
+        try:
+            self._binding.require_generation_pin(self._pin)
+        except SessionArtifactBindingError:
+            raise OutlineUnavailable("The outline worktree generation changed.") from None
 
 
 class _EditorCommands:

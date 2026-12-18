@@ -407,6 +407,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 result = runner.run(session.submit(writing.SaveDocument(outline_path, before.sha256, text))).result
                 self.assertIs(result.status, status.COMPLETED, result)
                 self.assertEqual(session.load_document(outline_path).sha256, sha256(text.encode()).hexdigest())
+                return result
 
             def commit(session, paths, message):
                 preview = session.prepare_commit(paths, message)
@@ -567,6 +568,8 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 self.assertEqual(tuple(candidate.path for candidate in reopened.commit_candidates()), (outline_path, review_path))
                 self.assertIn(conversation, reopened.list_advisory_conversations())
 
+            self._exercise_semantic_outline_inheritance(root, v2, v3, save_outline, commit)
+
             # A malformed review inherited from Git must leave normal outline
             # attachment, reading, editing, and Save available.
             for name, damaged in (
@@ -589,6 +592,141 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                     recovered_commit = commit(recovered, (outline_path,), "Continue writing with damaged review")
                     self.assertEqual(self.run_git(recovered_root, "rev-parse", f"{recovered_commit}:{review_path}").stdout, damaged_blob)
             provider.assert_not_called()
+
+    def _exercise_semantic_outline_inheritance(self, root, v2, v3, save_outline, commit) -> None:
+        from hashlib import sha256
+
+        from story_writing_agents import WritingSession
+        from story_writing_agents.writing_commands import AuthoringTarget
+        from story_writing_agents.writing_artifacts.outline_review import OutlineReviewError
+        from story_writing_agents.writing_outline import (
+            OutlineAssessment, OutlineCheckpointFrame, OutlineEvaluation, OutlineIdea, OutlinePreset,
+            OutlineReviewState, OutlineTodo, OutlineTodoDecision, OutlineWorkingContext, decode_saved_review, encode_saved_review,
+        )
+
+        outline_path = AuthoringTarget.GLOBAL_OUTLINE.value
+        review_path = "core_documents/global_outline.review.json"
+        v2_digest = sha256(v2.encode()).hexdigest()
+        v3_digest = sha256(v3.encode()).hexdigest()
+        evaluation = OutlineEvaluation(
+            v2_digest, OutlinePreset.ESSAY,
+            tuple(OutlineAssessment(section, True, "Verified.", evidence) for section, evidence in (
+                ("intent", "산책에서 발견한 변화."), ("experience", "빵 냄새를 맡았다."),
+                ("reflection", "평범한 하루도 달라질 수 있다."),
+            )),
+            "The essential outline is complete.",
+        )
+        todo = OutlineTodo("8" * 32, "reflect", "reflection", ("reflection",),
+                           "Develop the reflection.", "improvement", "Optional depth.", "평범한 하루도 달라질 수 있다.")
+        context = OutlineWorkingContext("A personal essay", (
+            OutlineIdea("1" * 32, "Keep the walk", "confirmed", "Writer's choice.", "Keep the walk"),
+            OutlineIdea("2" * 32, "Second walk", "pending", "Consider later.", None),
+            OutlineIdea("3" * 32, "Invented ending", "rejected", "Writer declined.", "No invented ending"),
+        ), ("What changed?",), "Develop the reflection.")
+        review = OutlineReviewState(evaluation, (todo,), context, todo.id, todo.id)
+        frame = OutlineCheckpointFrame(
+            "4" * 32, v2.encode(), v2.encode(), v2_digest, 0, 0, "active", True,
+            None, review, (), "5" * 32, (),
+        )
+        seed = encode_saved_review(frame, saved_outline_sha256=v2_digest)
+        assert seed is not None
+
+        with WritingSession.create(root, "guide-author") as author:
+            worktree = inspect_session_resources(root, "guide-author").identity.worktree_root
+            before = self.run_git(worktree, "rev-parse", "HEAD").stdout
+            # The foundation permits this opaque envelope, although its review
+            # fields are not a valid domain review. Opening the guide must be safe.
+            opaque = author.read_saved_outline_review()
+            displaced = author.open_outline_help(v2)
+            self.assertEqual(displaced.view().text, v2)
+            self.assertIn(("saved_review", "review_invalid"),
+                          {(notice.area, notice.code) for notice in displaced.view().persistence_notices})
+            displaced.discard(displaced.view().revision)
+            self.assertEqual(author.read_saved_outline_review(), opaque)
+            author.save_outline_review(seed, expected_outline_sha256=v2_digest, expected_review_sha256=opaque.sha256)
+
+            help_ = author.open_outline_help(v2)
+            view = help_.view()
+            self.assertEqual(view.evaluation_state, "current")
+            self.assertEqual(view.status, "required_met")
+            self.assertEqual(view.todos, (todo,))
+            self.assertEqual(view.working_context, context)
+            help_.decide_todo(view.revision, view.state_revision, todo.id, "deferred", "Writer chose to postpone it.")
+            view = help_.view()
+            metadata = author.read_saved_outline_review()
+            assert metadata.content is not None
+            semantic = decode_saved_review(metadata.content)
+            self.assertEqual(semantic.review.working_context, context)
+            self.assertEqual(semantic.review.evaluation, evaluation)
+            self.assertEqual(semantic.review.todos[0].id, todo.id)
+            self.assertEqual(semantic.review.todos[0].author_decision,
+                             OutlineTodoDecision("deferred", "Writer chose to postpone it."))
+            self.assertEqual(author.load_document(outline_path).text, v2)
+            self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (review_path,))
+            self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout, before)
+            committed = commit(author, (review_path,), "Author's guide review decision")
+
+            help_.open_preview(view.revision)
+            help_.edit(help_.view().revision, v3)
+            self.assertEqual(author.read_saved_outline_review(), metadata)
+            self.assertEqual(help_.apply_to_editor(help_.view().revision, v2), v3)
+            self.assertEqual(author.load_document(outline_path).text, v2)
+            self.assertEqual(author.read_saved_outline_review(), metadata)
+
+            # The real document Save must succeed even if the separate review
+            # publication fails, and the handed-off checkpoint must be retryable.
+            with mock.patch.object(WritingArtifactRepository, "save_outline_review",
+                                   side_effect=OutlineReviewError("Fixture review write failed")) as failed:
+                saved = save_outline(author, v3)
+            failed.assert_called()
+            self.assertIn("saved review could not be published", saved.message)
+            self.assertEqual(author.load_document(outline_path).text, v3)
+            failed_review = author.read_saved_outline_review()
+            self.assertEqual(failed_review.content, metadata.content)
+            self.assertEqual(failed_review.saved_outline_sha256, v3_digest)
+            self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout.decode().strip(), committed)
+            resumed = author.open_outline_help(v3)
+            self.assertEqual(resumed.view().text, v3)
+            view = resumed.view()
+            self.assertEqual(view.evaluation_state, "stale")
+            resumed.retry_checkpoint(view.revision, view.state_revision)
+            published = author.read_saved_outline_review()
+            assert published.content is not None
+            self.assertEqual(published.outline_sha256, v3_digest)
+            restored_review = decode_saved_review(published.content).review
+            self.assertEqual(restored_review.evaluation.outline_sha256, v2_digest)
+            self.assertEqual(restored_review.todos, semantic.review.todos)
+            self.assertEqual(restored_review.working_context, context)
+            self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (outline_path, review_path))
+
+            v4 = v3 + "\nRecoverable unsaved V4.\n"
+            resumed.open_preview(resumed.view().revision)
+            resumed.edit(resumed.view().revision, v4)
+            resumed.close()
+            self.assertEqual(author.read_saved_outline_review(), published)
+            self.assertEqual(author.load_document(outline_path).text, v3)
+            with WritingSession.create(root, "guide-before-merge") as earlier:
+                self.assertEqual(earlier.read_saved_outline_review(), opaque)
+                self.run_git(root, "merge", "--ff-only", inspect_session_resources(root, "guide-author").identity.branch)
+                self.assertEqual(earlier.read_saved_outline_review(), opaque)
+                self.assertEqual(author.read_saved_outline_review(), published)
+                restored = author.open_outline_help(v3)
+                self.assertEqual(restored.view().text, v4)
+                restored.close()
+                with WritingSession.create(root, "guide-inherited") as inherited:
+                    self.assertEqual(inherited.load_document(outline_path).text, v2)
+                    self.assertEqual(inherited.read_saved_outline_review(), metadata)
+                    inherited_help = inherited.open_outline_help(v2)
+                    view = inherited_help.view()
+                    self.assertEqual(view.text, v2)
+                    self.assertEqual(view.evaluation_state, "current")
+                    self.assertEqual(view.evaluated_sha256, v2_digest)
+                    self.assertEqual(view.todos, semantic.review.todos)
+                    self.assertEqual(view.working_context, context)
+                    self.assertEqual(inherited.list_history().entries, ())
+                    inherited_help.discard(inherited_help.view().revision)
+                    self.assertEqual(inherited.read_saved_outline_review(), metadata)
+                    self.assertEqual(inherited.commit_candidates(), ())
 
     def test_session_workspace_treats_unknown_provider_tree_as_opaque(
         self,

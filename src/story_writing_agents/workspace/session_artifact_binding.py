@@ -50,6 +50,7 @@ from ..git.session_resources import (
     require_ready_git_session_resources as _require_ready_git_session_resources,
     require_ready_locked_git_session_resources as _require_ready_locked_git_session_resources,
 )
+from ..history_storage import open_locked_history_scope
 from ..writing_artifacts.repository import (
     WritingArtifactRepository,
     create_guarded_writing_artifact_repository,
@@ -650,6 +651,19 @@ class SessionArtifactAccess:
     def worktree_identity(self) -> tuple[int, int]:
         self.require_active()
         return self._binding.worktree_identity
+
+    @contextmanager
+    def open_outline_checkpoint_scope(self, *, create: bool = False) -> Iterator[int | None]:
+        """Lend only the private outline checkpoint directory of this READY v3 generation."""
+        self.require_active()
+        if self._lease is None or not self._binding.manifest.allow_writing_history:
+            raise SessionArtifactBindingError("Outline checkpoint requires a bound writing session.")
+        generation = self._binding.generation_provenance().removeprefix("sha256:")
+        with open_locked_history_scope(
+            self._lease, self.resources.identity, "story-outline-work-v1", generation, create=create,
+        ) as (directory, _scope):
+            yield directory
+        self.require_active()
 
     def prepare_selected_commit_lease(self) -> GitRepositoryLease:
         """Borrow this access's live Git lease for one explicit user Commit."""

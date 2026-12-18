@@ -3593,6 +3593,13 @@ class CliTests(unittest.TestCase):
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
+        semantic_text = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+            "## 주제 및 기획 의도\n\n산책의 의미.\n\n"
+            "## 경험 또는 관찰\n\n빵 냄새.\n\n"
+            "## 성찰\n\n새로운 관점.\n"
+        )
+        semantic_answer = "Fixture active proposal"
 
         async def plot(turn, *, observer=None, **_):
             if turn.phase == "guide":
@@ -3601,7 +3608,7 @@ class CliTests(unittest.TestCase):
                     if observer is not None:
                         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
                     raise RuntimeError("Fixture provider failure")
-                return {
+                reply = {
                     "message": "하나의 단서를 살펴봅니다.",
                     "question": "다음에는 어떤 장면을 보았나요?",
                     "focus": None, "detail": None,
@@ -3609,18 +3616,55 @@ class CliTests(unittest.TestCase):
                         key: {"satisfied": False, "evidence": None, "reason": "더 작성할 부분입니다."}
                         for key in payload["required"]
                     },
-                    "suggested_preset": None if payload["preset"] else {"preset": "essay", "reason": "관찰입니다."},
+                    "suggested_preset": None if payload["preset"] else {"preset": "essay", "reason": "관찰입니다.", "proposal": None},
                     "switch": {
                         "preset": "commentary", "reason": "주장을 전개합니다.", "evidence": direction,
                         "purpose_changed": True, "current_unsuitable": True, "alternative_better": True,
                     } if payload["preset"] == "essay" and direction in str(payload["answers"][-1:]) else None,
+                    "proposal": None,
+                    "evaluation": {
+                        "coverage": "complete" if payload["preset"] else "insufficient",
+                        "reason": "Reviewed the draft.", "overall_observation": "Continue writing.",
+                    },
+                    "todo_dispositions": {
+                        todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                        for todo in (payload["previous_review"] or {}).get("todos", ())
+                    },
+                    "new_todos": [], "recommended_todo_id": None,
+                    "context_updates": {
+                        "intent": None, "ideas": [], "open_questions": [], "next_direction": None,
+                        "existing_ideas": {
+                            idea["id"]: None for idea in (payload["previous_review"] or {}).get("working_context", {}).get("ideas", ())
+                        },
+                    },
                 }
+                if payload["draft"] == semantic_text:
+                    self.assertEqual(payload["author_input"], semantic_answer if not payload["previous_review"]["todos"] else None)
+                    reply["assessment"] = {
+                        key: {"satisfied": True, "evidence": evidence, "reason": "Verified."}
+                        for key, evidence in (("intent", "산책의 의미."), ("experience", "빵 냄새."),
+                                              ("reflection", "새로운 관점."))
+                    }
+                    if payload["author_input"] == semantic_answer:
+                        reply["focus"] = "experience"
+                        reply["proposal"] = {
+                            "operation": "append", "section": "experience", "detail": None,
+                            "replacement": "골목에 빵 냄새가 퍼졌다.", "reason": "Expand the observation.",
+                        }
+                        reply["new_todos"] = [{
+                            "issue_key": "connection", "scope": "overall", "related_sections": ["intent", "reflection"],
+                            "task": "Connect purpose and reflection.", "importance": "required",
+                            "reason": "Clarify the relationship.", "evidence": "새로운 관점.",
+                        }]
+                        reply["context_updates"]["intent"] = "A personal essay"
+                return reply
             if turn.phase == "placement":
-                self.assertEqual(turn.payload["answers"], {"a1": answer})
+                selected, = turn.payload["answers"]
+                self.assertEqual(turn.payload["answers"], {selected: answer})
                 ready.set()
                 if not await asyncio.to_thread(release.wait, 10):
                     raise TimeoutError("The outline placement gate was not released.")
-                return {"placements": {"a1": {"section": "experience", "detail": None}}}
+                return {"placements": {selected: {"section": "experience", "detail": None}}}
             if turn.phase == "edit":
                 selected = next(key for key, row in turn.payload["source"].items() if answer in row["text"])
                 return {"message": "표현을 구체화했습니다.", "edit": {"source_id": selected, "replacement": replacement}}
@@ -3669,7 +3713,10 @@ class CliTests(unittest.TestCase):
             self.assertTrue(preview["preview_open"])
             self.assertNotIn(answer, outline("document", source="draft")["buffer"])
 
-            outline("add", revision=preview["revision"], answer_ids=[preview["default_answer_id"]])
+            self.assertIsNone(preview["default_answer_id"])
+            selected_answer, = preview["answers"]
+            self.assertEqual(selected_answer["text"], answer)
+            outline("add", revision=preview["revision"], answer_ids=[selected_answer["id"]])
             try:
                 self.assertTrue(ready.wait(5), "The provider did not reach the placement gate.")
                 waiting = outline("view")
@@ -3700,9 +3747,14 @@ class CliTests(unittest.TestCase):
                 arguments={"path": path, "buffer": "다른 원문", "revision": edited["revision"]},
             ))
             self.assertFalse(stale["ok"], stale)
+            clean = {"history_warnings": [], "history_warning": "", "persistence_notices": [],
+                     "review_warning": None, "recovery_warning": ""}
             self.assertEqual(outline("apply", revision=edited["revision"], path=path, buffer=""),
-                             {"buffer": direct, "history_warnings": [], "history_warning": ""})
+                             {"buffer": direct, **clean})
 
+            resumed = outline("start", path=path, buffer=direct)["outline"]
+            self.assertEqual(outline("document", source="draft")["buffer"], direct)
+            outline("discard", revision=resumed["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
             outline("transform", revision=started["revision"], preset="essay", proposal_id=None)
@@ -3720,7 +3772,6 @@ class CliTests(unittest.TestCase):
             switched = settled()
             self.assertEqual(switched["preset"], "commentary")
             self.assertIn(legacy, outline("document", source="draft")["buffer"])
-            clean = {"history_warnings": [], "history_warning": ""}
             self.assertEqual(outline("discard", revision=switched["revision"]), clean)
             reopened = outline("start", path=path, buffer=legacy)["outline"]
             self.assertIsNone(reopened["preset"])
@@ -3728,6 +3779,65 @@ class CliTests(unittest.TestCase):
             failed = settled(error="Plot could not complete the request", warning="History recording incomplete.")
             self.assertEqual(outline("view")["history_warnings"], [])
             self.assertEqual(outline("discard", revision=failed["revision"]), clean)
+
+            def revisions(view):
+                return {"revision": view["revision"], "state_revision": view["state_revision"]}
+
+            active = outline("start", path=path, buffer=semantic_text)["outline"]
+            active = outline("preview", **revisions(active), preset=None)["outline"]
+            outline("guide", **revisions(active), answer=semantic_answer, focus=None)
+            active = settled()
+            self.assertEqual(active["status"], "in_progress")
+            self.assertEqual(active["evaluation_state"], "current")
+            self.assertEqual(active["draft_sha256"], sha256(semantic_text.encode()).hexdigest())
+            self.assertEqual(active["evaluated_sha256"], active["draft_sha256"])
+            self.assertEqual(active["evaluation"]["overall_observation"], "Continue writing.")
+            self.assertFalse(active["evaluation_needs_refresh"])
+            self.assertEqual(active["required_remaining"], 1)
+            todo, = active["todos"]
+            self.assertEqual((todo["scope"], list(todo["related_sections"]), todo["status"]),
+                             ("overall", ["intent", "reflection"], "open"))
+            self.assertEqual(set(todo["actions"]), {"start", "complete", "defer", "exclude"})
+            self.assertEqual(active["working_context"]["intent"], "A personal essay")
+            self.assertEqual(active["current_section"], "experience")
+            proposal = active["proposed_edit"]
+            preview = outline("preview-edit", **revisions(active), proposal_id=proposal["id"])
+            self.assertIn(proposal["replacement"], preview["buffer"])
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            rejected = outline("reject-edit", **revisions(active), proposal_id=proposal["id"])["outline"]
+            self.assertIsNone(rejected["proposed_edit"])
+            self.assertEqual(rejected["revision"], active["revision"])
+            self.assertGreater(rejected["state_revision"], active["state_revision"])
+            blocked, = exchange(frame(
+                "stale-outline-state", "editor-outline", operation="decide-todo",
+                arguments={**revisions(active), "todo_id": todo["id"], "action": "defer", "reason": "Later."},
+            ))
+            self.assertFalse(blocked["ok"], blocked)
+            outline("start-todo", **revisions(rejected), todo_id=todo["id"])
+            active = settled()
+            self.assertEqual(active["current_todo_id"], todo["id"])
+            deferred = outline("decide-todo", **revisions(active), todo_id=todo["id"],
+                               action="defer", reason="Later.")["outline"]
+            self.assertEqual(deferred["status"], "required_deferred")
+            self.assertEqual(deferred["deferred_remaining"], 1)
+            outline("reevaluate", **revisions(deferred))
+            active = settled()
+            self.assertEqual(active["todos"][0]["status"], "deferred")
+            outline("close", **revisions(active))
+            changed = semantic_text + "\nIndependent editor change.\n"
+            conflict = outline("start", path=path, buffer=changed)["outline"]
+            self.assertEqual(conflict["recovery"], "conflict")
+            self.assertEqual(set(conflict["document_sources"]), {"draft", "original", "recovered", "current"})
+            self.assertEqual(outline("document", source="recovered")["buffer"], semantic_text)
+            self.assertEqual(outline("document", source="current")["buffer"], changed)
+            closed = outline("resolve-recovery", **revisions(conflict), choice="cancel", buffer=changed)
+            self.assertTrue(closed["closed"])
+            conflict = outline("start", path=path, buffer=changed)["outline"]
+            restored = outline("resolve-recovery", **revisions(conflict), choice="resume", buffer=changed)["outline"]
+            self.assertEqual(restored["recovery"], "ready")
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            outline("retry-checkpoint", **revisions(restored))
+            outline("discard", **revisions(outline("view")["outline"]))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

@@ -1253,6 +1253,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertIn("recording_error", [event.kind for event in ordinary.events])
 
                 await self._exercise_overall_outline(first, worktree)
+                self._exercise_outline_recovery(first, worktree)
+                self._assert_outline_semantic_codecs()
 
                 from subprocess import check_output
 
@@ -1334,6 +1336,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                       status.COMPLETED)
                     old_generation = isolated._history._generation
                     old_entry, = isolated.list_history().entries
+                    old_work = isolated.open_outline_help("Old generation temporary outline.")
+                    old_work.open_preview(old_work.view().revision)
+                    old_work.edit(old_work.view().revision, "Old generation must not be restored.")
+                    old_work.close()
                 # Reattach the same named branch to a new physical worktree in this disposable workspace.
                 identity = require_ready_session_resources(root, "history-other").identity
                 check_output(["git", "worktree", "remove", str(identity.worktree_root)], cwd=root)
@@ -1343,6 +1349,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertFalse(recreated.list_history().has_records)
                     with self.assertRaises(ValueError):
                         recreated.read_history(old_entry.record_id)
+                    fresh = recreated.open_outline_help("")
+                    self.assertEqual(fresh.view().text, "")
+                    fresh.discard(fresh.view().revision)
 
                 before_retirement = first.list_history().entries
 
@@ -1455,7 +1464,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents import writing_commands as commands
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.writing_outline import (
-            OutlineBusy, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
+            OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
         )
 
         calls = []
@@ -1467,6 +1476,21 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 observer("prompt", {"text": json.dumps({"purpose": request.phase, **request.payload})})
             response = responses.popleft()
             reply = await response(request) if callable(response) else response
+            if request.phase == "guide":
+                previous_review = request.payload["previous_review"] or {}
+                if reply["todo_dispositions"] is None:
+                    reply["todo_dispositions"] = {
+                        todo["id"]: {"disposition": "continuing", "reason": "Retain the existing work.", "evidence": None}
+                        for todo in previous_review.get("todos", ())
+                    }
+                updates = reply["context_updates"]
+                reply["context_updates"] = {
+                    **updates,
+                    "existing_ideas": {
+                        **{idea["id"]: None for idea in previous_review.get("working_context", {}).get("ideas", ())},
+                        **updates.get("existing_ideas", {}),
+                    },
+                }
             if observer is not None:
                 observer("raw_response", {"text": json.dumps(reply, ensure_ascii=False)})
             return reply
@@ -1476,7 +1500,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 "message": "개요에서 한 가지를 구체화해 봅시다.",
                 "question": None, "focus": None, "detail": None,
                 "assessment": {} if assessment is None else assessment,
-                "suggested_preset": None, "switch": None, **values,
+                "suggested_preset": None, "switch": None, "proposal": None,
+                "evaluation": {
+                    "coverage": "complete" if assessment else "insufficient",
+                    "reason": "Reviewed the available draft.", "overall_observation": "Continue the outline.",
+                },
+                "todo_dispositions": None, "new_todos": [], "recommended_todo_id": None,
+                "context_updates": {"intent": None, "ideas": [], "existing_ideas": {},
+                                    "open_questions": [], "next_direction": None},
+                **values,
             }
 
         def judgment(evidence):
@@ -1496,7 +1528,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 "intent": judgment(None),
                 "experience": judgment("미저장 관찰입니다."),
                 "reflection": judgment(None),
-            }, question="무엇을 쓰고 싶나요?", focus="intent"), ())
+            }, question="무엇을 쓰고 싶나요?", focus="intent", todo_dispositions={}), ())
 
         with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn):
             attached = session.open_outline_help(unsaved)
@@ -1529,6 +1561,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
             opened = await session.submit(commands.OpenDocument(commands.AuthoringTarget.PART_OUTLINES))
             self.assertIs(opened.result.status, commands.CommandStatus.COMPLETED)
+            # The next independent blank-outline fixture starts after an explicit
+            # discard. Ordinary close retains the work and its saved review.
+            resumed = session.open_outline_help(edited)
+            self.assertEqual(resumed.view().text, edited)
+            resumed.discard(resumed.view().revision)
 
         # Run the existing multi-step Plot workflows through the real session host so their
         # separate physical requests also exercise the shared history grouping.
@@ -1541,7 +1578,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(calls)
         responses.append(guide(
             question="관찰한 장면을 한 가지 골라 주세요.",
-            suggested_preset={"preset": "essay", "reason": "관찰을 중심으로 합니다."},
+            suggested_preset={"preset": "essay", "reason": "관찰을 중심으로 합니다.", "proposal": {
+                "operation": "append", "section": "experience", "detail": None,
+                "replacement": "새벽 공기가 달랐다.", "reason": "작가의 단서를 그대로 발전시킵니다.",
+            }},
         ))
         answer_text = "새벽 공기가 달랐다.\n둘째 줄도 그대로."
         from story_writing_agents import writing_history
@@ -1559,36 +1599,46 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         empty_group = session.list_history(activity="outline_guide").entries[0].group_id
         self.assertIsNotNone(empty_group)
         self.assertEqual(empty.view().text, "")
+        self.assertIsNotNone(empty.view().proposed_edit)
         self.assertTrue(empty.view().can_preview)
+        first_answer_id, = (answer.id for answer in empty.view().answers)
+        self.assertEqual(first_answer_id, "a1")
         empty.open_preview(empty.view().revision, OutlinePreset.ESSAY)
         self.assertIs(empty.view().preset, OutlinePreset.ESSAY)
         self.assertNotIn(answer_text, empty.view().text)
+        previous_assessment = empty.view().assessment
         second_answer = "낯선 감각을 기록합니다."
         responses.append(guide(
             {"intent": judgment(None), "experience": judgment(None), "reflection": judgment(second_answer)},
             question="어떤 느낌이 남았나요?", focus="experience",
         ))
-        await empty.guide(empty.view().revision, second_answer, focus="experience")
+        with self.assertRaises(OutlineError):
+            await empty.guide(empty.view().revision, second_answer, focus="experience")
         self.assertEqual(empty.take_history_warnings(), ())
         self.assertEqual(calls[-1].payload["focus_requested"], "experience")
         self.assertEqual(calls[-1].payload["required"]["reflection"]["status"], "missing")
         self.assertNotIn(second_answer, calls[-1].payload["draft"])
-        self.assertFalse(any(row.satisfied for row in empty.view().assessment))
-        self.assertEqual(empty.view().default_answer_id, "a2")
+        self.assertEqual(empty.view().assessment, previous_assessment)
+        self.assertFalse(any(row.satisfied for row in empty.view().assessment if row.section == "reflection"))
+        self.assertIsNone(empty.view().default_answer_id)
+        first_answer, second = empty.view().answers
+        self.assertEqual((first_answer.id, first_answer.text, second.text), (first_answer_id, answer_text, second_answer))
+        self.assertNotEqual(first_answer_id, second.id)
+        second_answer_id = second.id
 
         placement_started, placement_release = asyncio.Event(), asyncio.Event()
 
         async def gated_placement(request):
-            self.assertEqual(request.payload["answers"], {"a1": answer_text, "a2": second_answer})
+            self.assertEqual(request.payload["answers"], {first_answer_id: answer_text, second_answer_id: second_answer})
             placement_started.set()
             await placement_release.wait()
             return {"placements": {
-                "a1": {"section": "experience", "detail": "현장 관찰"},
-                "a2": {"section": "reflection", "detail": None},
+                first_answer_id: {"section": "experience", "detail": "현장 관찰"},
+                second_answer_id: {"section": "reflection", "detail": None},
             }}
 
         responses.append(gated_placement)
-        pending = asyncio.create_task(empty.add_answers(empty.view().revision, ("a1", "a2")))
+        pending = asyncio.create_task(empty.add_answers(empty.view().revision, (first_answer_id, second_answer_id)))
         try:
             await asyncio.wait_for(placement_started.wait(), timeout=5)
             self.assertTrue(empty.view().writing)
@@ -1597,7 +1647,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             with self.assertRaises(OutlineBusy):
                 empty.edit(empty.view().revision, "A competing edit.")
             with self.assertRaises(OutlineBusy):
-                await empty.add_answers(empty.view().revision, ("a2",))
+                await empty.add_answers(empty.view().revision, (second_answer_id,))
         finally:
             placement_release.set()
             await asyncio.wait_for(pending, timeout=5)
@@ -1607,7 +1657,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIn("## 경험 또는 관찰", empty.view().text)
         self.assertIn("### 현장 관찰", empty.view().text)
         self.assertEqual(tuple((answer.id, answer.applied) for answer in empty.view().answers),
-                         (("a1", True), ("a2", True)))
+                         ((first_answer_id, True), (second_answer_id, True)))
         self.assertIsNone(empty.view().default_answer_id)
 
         async def timeout(_request):
@@ -1616,7 +1666,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         responses.append(timeout)
         before_timeout = empty.view().text
         with self.assertRaises(OutlineUnavailable):
-            await empty.add_answers(empty.view().revision, ("a1",))
+            await empty.add_answers(empty.view().revision, (first_answer_id,))
         self.assertEqual(empty.take_history_warnings(), ())
         self.assertFalse(empty.view().writing)
         self.assertEqual(empty.view().text, before_timeout)
@@ -1743,6 +1793,29 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(deferred_record.response["displayed"], {"message": guidance.message, "question": None})
         self.assertEqual(deferred_record.response["text"], guidance.message)
         self.assertEqual(deferred_record.response["question"], deferred_reply["question"])
+        previous = invalid.view()
+        for section, evidence in (("intent", None), ("characters", "작성 예정")):
+            responses.append(guide({
+                **invalid_assessment, section: {"satisfied": True, "evidence": evidence, "reason": "False completion."},
+            }))
+            view = invalid.view()
+            with self.assertRaises(OutlineError):
+                await invalid.reevaluate(view.revision, view.state_revision)
+            self.assertEqual(invalid.view().assessment, previous.assessment)
+            self.assertEqual(invalid.view().evaluated_sha256, previous.evaluated_sha256)
+            self.assertEqual(invalid.view().text, previous.text)
+            self.assertFalse(invalid.view().complete)
+        # A substantive paragraph elsewhere in the same section does not
+        # turn a substring of a placeholder into evidence of completion.
+        invalid.open_preview(invalid.view().revision)
+        invalid.edit(invalid.view().revision, previous.text.replace("작성 예정", "작성 예정\n\n실제 인물은 편지를 보낸다."))
+        self.assertEqual(invalid.view().structure.structural_status("characters"), "present")
+        responses.append(guide({**invalid_assessment, "characters": judgment("작성")}))
+        view = invalid.view()
+        with self.assertRaises(OutlineError):
+            await invalid.reevaluate(view.revision, view.state_revision)
+        self.assertEqual(invalid.view().assessment, previous.assessment)
+        self.assertFalse(invalid.view().complete)
         invalid.discard(invalid.view().revision)
 
         legacy = "비가 오면 관찰을 멈춘다. 관찰은 새벽부터 한다.\n\n> 뒤에 확인할 메모\n"
@@ -1862,8 +1935,719 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         conversion_entries = session.list_history(conversation_id=conversion_entry.group_id).entries
         self.assertEqual({item.activity for item in conversion_entries}, {"outline_transform", "outline_guide"})
         self.assertTrue({"failed", "completed"} <= {item.status for item in conversion_entries})
+        no_preset = OutlineHelp("", provider)
+        responses.append(guide(proposal={
+            "operation": "append", "section": "experience", "detail": None,
+            "replacement": "Morning light.", "reason": "Develop the observation.",
+        }))
+        with self.assertRaises(OutlineError):
+            await no_preset.guide(no_preset.view().revision, "Morning light.")
+        self.assertEqual(no_preset.view().text, "")
+        self.assertIsNone(no_preset.view().proposed_edit)
+        no_preset.discard(no_preset.view().revision)
+        different_preset = OutlineHelp("", provider)
+        responses.append(guide(
+            suggested_preset={"preset": "essay", "reason": "Observation.", "proposal": {
+                "operation": "append", "section": "experience", "detail": None,
+                "replacement": "Morning light.", "reason": "Develop the observation.",
+            }},
+        ))
+        await different_preset.guide(different_preset.view().revision, "Morning light.")
+        rejected_preset_proposal = different_preset.view().proposed_edit
+        assert rejected_preset_proposal is not None
+        different_preset.open_preview(different_preset.view().revision, OutlinePreset.COMMENTARY)
+        with self.assertRaises(OutlineError):
+            different_preset.apply_edit(different_preset.view().revision, rejected_preset_proposal.id)
+        self.assertNotIn("Morning light.", different_preset.view().text)
+        different_preset.discard(different_preset.view().revision)
+        await self._exercise_active_outline_review(session, responses, guide, judgment, calls)
         provider_patch.stop()
         self.assertFalse(responses)
+
+    async def _exercise_active_outline_review(self, session, responses, guide, judgment, calls) -> None:
+        import asyncio
+        from hashlib import sha256
+        from pathlib import Path
+        from subprocess import check_output
+
+        from story_writing_agents import WritingSession
+        from story_writing_agents.writing_commands import AuthoringTarget
+        from story_writing_agents.writing_outline import (
+            OutlineError, OutlineStale, OutlineUnavailable, OutlineWritingStatus, decode_checkpoint, inspect_outline,
+        )
+
+        text = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+            "## 주제 및 기획 의도\n\n산책의 의미.\n\n"
+            "## 경험 또는 관찰\n\n빵 냄새.\n\n"
+            "## 성찰\n\n새로운 관점.\n"
+        )
+        assessment = {
+            "intent": judgment("산책의 의미."),
+            "experience": judgment("빵 냄새."),
+            "reflection": judgment("새로운 관점."),
+        }
+        required = {
+            "issue_key": "cross-conflict", "scope": "overall", "related_sections": ["intent", "reflection"],
+            "task": "Connect the reflection to the stated purpose.", "importance": "required",
+            "reason": "The purpose and reflection do not yet agree.", "evidence": "새로운 관점.",
+        }
+        improvement = {
+            "issue_key": "sensory-detail", "scope": "experience", "related_sections": ["experience"],
+            "task": "Add sensory detail.", "importance": "improvement",
+            "reason": "The observation could be more specific.", "evidence": "빵 냄새.",
+        }
+        proposal = {
+            "operation": "append", "section": "experience", "detail": None,
+            "replacement": "따뜻한 빵 냄새가 골목에 퍼졌다.", "reason": "Expand the existing observation.",
+        }
+        context = {"intent": "Keep the walk", "ideas": [], "open_questions": ["What changed?"], "next_direction": "Reflection"}
+        author_input = "Keep the walk. Reject an invented ending."
+        context_decisions = {
+            **context,
+            "ideas": [
+                {"idea_id": None, "text": "Keep the walk", "status": "confirmed",
+                 "reason": "Author accepted.", "author_evidence": "Keep the walk"},
+                {"idea_id": None, "text": "Maybe the narrator leaves.", "status": "pending",
+                 "reason": "Undecided alternative.", "author_evidence": None},
+                {"idea_id": None, "text": "An invented ending", "status": "rejected",
+                 "reason": "Author declined.", "author_evidence": "Reject an invented ending"},
+            ],
+        }
+        raw_marker = "Unadopted raw remark."
+        with WritingSession.create(session.root, "review-domain", codex_executable=Path("/fixture/codex")) as writer:
+            saved = writer.load_document(AuthoringTarget.GLOBAL_OUTLINE.value)
+            branch = "refs/heads/story/session/review-domain"
+            head = check_output(["git", "rev-parse", branch], cwd=writer.root)
+            checkpoint = (
+                writer.root / ".git" / "story-outline-work-v1" / writer.session_id
+                / writer._history._generation / "checkpoint.json"
+            )
+            def checkpoint_review():
+                frame = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
+                assert frame.review is not None
+                return frame.review
+
+            help_ = writer.open_outline_help(text)
+            help_.open_preview(help_.view().revision)
+            responses.append(guide(
+                assessment, new_todos=[required, improvement], context_updates=context_decisions, proposal=proposal,
+            ))
+            await help_.guide(help_.view().revision, author_input + " " + raw_marker)
+            view = help_.view()
+            self.assertEqual(view.text, text)
+            self.assertEqual(view.status, OutlineWritingStatus.IN_PROGRESS)
+            self.assertEqual((view.counts.required_remaining, view.counts.improvement_remaining,
+                              view.counts.deferred_remaining), (1, 1, 0))
+            req, opt = view.todos
+            self.assertEqual((req.scope, req.related_sections), ("overall", ("intent", "reflection")))
+            self.assertEqual({row.section for row in view.section_states if req.id in row.related_todo_ids},
+                             {"intent", "reflection"})
+            self.assertEqual(sum(row.counts.required_remaining for row in view.section_states), 0)
+            self.assertEqual({idea.status for idea in view.working_context.ideas}, {"confirmed", "pending", "rejected"})
+            self.assertNotIn(raw_marker.encode(), checkpoint.read_bytes())
+            raw = next(entry for entry in writer.list_history().entries if raw_marker in entry.title)
+            self.assertIn(raw_marker, writer.read_history(raw.record_id).request["answer"])
+
+            original_proposal = view.proposed_edit
+            assert original_proposal is not None
+            preview = help_.preview_edit(view.revision, view.state_revision, original_proposal.id)
+            self.assertIn(proposal["replacement"], preview)
+            self.assertEqual(help_.view().text, text)
+            view = help_.view()
+            help_.reject_edit(view.revision, view.state_revision, original_proposal.id)
+            self.assertEqual(help_.view().text, text)
+            with self.assertRaises(OutlineStale):
+                help_.apply_edit(help_.view().revision, original_proposal.id)
+
+            def decide(todo_id, action, reason):
+                view = help_.view()
+                before = view.revision
+                help_.decide_todo(view.revision, view.state_revision, todo_id, action, reason)
+                self.assertEqual(help_.view().revision, before)
+
+            view = help_.view()
+            responses.append(guide(assessment, context_updates=context))
+            await help_.start_todo(view.revision, view.state_revision, opt.id)
+            self.assertIsNone(calls[-1].payload["focus_requested"])
+            self.assertEqual(calls[-1].payload["previous_review"]["current_section"], "experience")
+            self.assertIsNone(calls[-1].payload["author_input"])
+            self.assertIsNone(calls[-1].writer_task["answer"])
+            self.assertEqual(help_.view().current_todo_id, opt.id)
+            decide(req.id, "deferred", "Focus on the observation.")
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.REQUIRED_DEFERRED)
+            self.assertEqual((view.counts.required_remaining, view.counts.deferred_remaining), (1, 1))
+            self.assertNotEqual(view.recommended_todo_id, req.id)
+            decide(req.id, "excluded", "Leave the reflection open.")
+            self.assertEqual(help_.view().status, OutlineWritingStatus.REQUIRED_MET)
+            decide(opt.id, "completed", "The current detail is sufficient.")
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.COMPLETE)
+            self.assertTrue(view.complete)
+            # A new label for the same normalized work cannot bypass exclusion.
+            excluded = view.todos[0]
+            responses.append(guide(assessment, context_updates=context, new_todos=[{
+                **required, "issue_key": "new-label", "task": "  CONNECT   THE REFLECTION TO THE STATED PURPOSE. ",
+            }]))
+            with self.assertRaises(OutlineError):
+                await help_.reevaluate(view.revision, view.state_revision)
+            self.assertEqual(help_.view().todos[0], excluded)
+            self.assertEqual(len(help_.view().todos), 2)
+            self.assertEqual(help_.view().counts.required_remaining, 0)
+            # A quote from a tentative current statement is not a confirmed choice.
+            pending_idea = next(idea for idea in view.working_context.ideas if idea.status == "pending")
+            responses.append(guide(assessment, context_updates={**context, "existing_ideas": {pending_idea.id: {
+                "text": pending_idea.text, "status": "confirmed",
+                "reason": "Plot inferred agreement.", "author_evidence": "the narrator leaves.",
+            }}}))
+            with self.assertRaises(OutlineError):
+                await help_.guide(help_.view().revision, pending_idea.text)
+            self.assertIn(pending_idea, help_.view().working_context.ideas)
+
+            # Existing identities are keyed exactly once. New entries cannot
+            # repeat an identity, and prior decisions cannot become pending
+            # merely because Plot supplied an update without author evidence.
+            prior_ideas = help_.view().working_context.ideas
+            protected = next(idea for idea in prior_ideas if idea.status == "confirmed")
+            unagreed = {"text": protected.text, "status": "pending",
+                        "reason": "Plot reopened this choice.", "author_evidence": None}
+            for answer, updates in (
+                (None, {"ideas": [{**unagreed, "idea_id": protected.id}] * 2}),
+                (None, {"ideas": [{**unagreed, "idea_id": None}]}),
+                (None, {"existing_ideas": {protected.id: unagreed}}),
+                ("Continue the walk.", {"existing_ideas": {protected.id: unagreed}}),
+            ):
+                responses.append(guide(assessment, context_updates={**context, **updates}))
+                view = help_.view()
+                with self.assertRaises(OutlineError):
+                    await help_.guide(view.revision, answer)
+                self.assertEqual(help_.view().working_context.ideas, prior_ideas)
+                self.assertEqual(help_.view().text, text)
+                schema = calls[-1].output_schema["properties"]["context_updates"]["properties"]["existing_ideas"]
+                self.assertEqual(set(schema["required"]), {idea.id for idea in prior_ideas})
+                self.assertFalse(schema["additionalProperties"])
+            responses.append(guide(assessment, context_updates=context))
+            view = help_.view()
+            await help_.reevaluate(view.revision, view.state_revision)
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.COMPLETE)
+            last_review = checkpoint_review()
+
+            responses.append(guide(
+                assessment, context_updates=context,
+                evaluation={"coverage": "insufficient", "reason": "Partial review only.", "overall_observation": "No new conclusion."},
+                new_todos=[{**required, "issue_key": "unsupported-new-task", "task": "Add an unsupported requirement."}],
+                todo_dispositions={
+                    req.id: {"disposition": "resolved", "reason": "Unsupported resolution.", "evidence": None},
+                    opt.id: {"disposition": "continuing", "reason": "Retain author choice.", "evidence": None},
+                },
+                recommended_todo_id=req.id,
+            ))
+            await help_.reevaluate(view.revision, view.state_revision)
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
+            self.assertEqual(checkpoint_review().evaluation, last_review.evaluation)
+            self.assertEqual(view.todos, last_review.todos)
+
+            # Insufficient coverage at the exact same digest is still stale,
+            # and the old evaluation and explicit author decisions survive.
+            responses.append(guide(
+                assessment, context_updates=context,
+                evaluation={"coverage": "insufficient", "reason": "Partial review only.", "overall_observation": "No new conclusion."},
+            ))
+            await help_.reevaluate(view.revision, view.state_revision)
+            self.assertIsNone(calls[-1].payload["author_input"])
+            self.assertIsNone(calls[-1].writer_task["answer"])
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
+            self.assertFalse(view.complete)
+            self.assertTrue(checkpoint_review().evaluation_needs_refresh)
+            self.assertEqual(checkpoint_review().evaluation, last_review.evaluation)
+            self.assertEqual(view.review.evaluation.overall_observation, last_review.evaluation.overall_observation)
+            self.assertEqual(view.evaluation_state, "insufficient")
+            self.assertEqual(checkpoint_review().evaluation.outline_sha256, sha256(text.encode()).hexdigest())
+            self.assertEqual(view.todos, last_review.todos)
+            original_answer = next(answer for answer in view.answers if raw_marker in answer.text)
+            help_.leave(view.revision, view.state_revision)
+            help_ = writer.open_outline_help(text)
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
+            self.assertEqual(checkpoint_review().evaluation, last_review.evaluation)
+            self.assertEqual(view.todos, last_review.todos)
+            self.assertEqual(view.working_context.ideas, last_review.working_context.ideas)
+            self.assertIn(original_answer, view.answers)
+            self.assertIsNone(view.default_answer_id)
+
+            correction = "Change the focus to shared moments."
+            corrected_context = {**context, "intent": "Shared moments"}
+            responses.append(guide(
+                assessment, context_updates=corrected_context, todo_dispositions={
+                    req.id: {"disposition": "reconsider", "reason": "The intention changed.", "evidence": "산책의 의미."},
+                    opt.id: {"disposition": "continuing", "reason": "Retain author choice.", "evidence": None},
+                },
+            ))
+            await help_.guide(view.revision, correction)
+            view = help_.view()
+            self.assertEqual(view.status, OutlineWritingStatus.COMPLETE)
+            self.assertEqual(view.working_context.intent, "Shared moments")
+            self.assertEqual(view.working_context.ideas, last_review.working_context.ideas)
+            self.assertEqual(view.todos[0].id, req.id)
+            self.assertEqual(view.todos[0].author_decision, last_review.todos[0].author_decision)
+            self.assertIsNotNone(view.todos[0].reopen_suggestion)
+            decide(req.id, "reopen", "Reconsider the connection.")
+            self.assertEqual(help_.view().status, OutlineWritingStatus.IN_PROGRESS)
+
+            previous_ideas = help_.view().working_context.ideas
+            confirmed = next(idea for idea in previous_ideas if idea.status == "confirmed")
+            rejected = next(idea for idea in previous_ideas if idea.status == "rejected")
+            withdrawal = ("I withdraw my earlier acceptance of the walk.",
+                          "I withdraw my rejection of the invented ending.")
+            responses.append(guide(assessment, context_updates={**corrected_context, "existing_ideas": {
+                idea.id: {"text": idea.text, "status": "pending",
+                 "reason": "Author withdrew the prior decision.", "author_evidence": quote}
+                for idea, quote in zip((confirmed, rejected), withdrawal, strict=True)
+            }}))
+            view = help_.view()
+            await help_.guide(view.revision, " ".join(withdrawal))
+            ideas = {idea.id: idea for idea in help_.view().working_context.ideas}
+            self.assertEqual(set(ideas), {idea.id for idea in previous_ideas})
+            self.assertEqual(tuple(ideas[idea.id].status for idea in (confirmed, rejected)), ("pending", "pending"))
+            self.assertEqual(tuple(ideas[idea.id].author_evidence for idea in (confirmed, rejected)), withdrawal)
+
+            # The author can change direction to a section with no open TODO.
+            # The earlier required work remains open and the new direction
+            # governs subsequent guidance even across incomplete evaluation.
+            responses.append(guide(assessment, focus="reflection", context_updates=corrected_context))
+            view = help_.view()
+            await help_.start_todo(view.revision, view.state_revision, req.id)
+            view = help_.view()
+            self.assertEqual(view.current_todo_id, req.id)
+            responses.append(guide(assessment, focus="experience", context_updates=corrected_context))
+            await help_.guide(view.revision, "I want to work on the experience now.")
+            view = help_.view()
+            self.assertEqual(view.current_section, "experience")
+            self.assertEqual(view.guidance.focus.section, "experience")
+            self.assertIsNone(view.current_todo_id)
+            self.assertEqual(view.todos[0].id, req.id)
+            self.assertEqual(view.todos[0].status.value, "open")
+            self.assertEqual(view.todos[1].status.value, "completed")
+            self.assertEqual(view.counts.required_remaining, 1)
+            responses.append(guide(
+                assessment, context_updates=corrected_context,
+                evaluation={"coverage": "insufficient", "reason": "Partial review only.", "overall_observation": "No new conclusion."},
+            ))
+            await help_.guide(view.revision)
+            view = help_.view()
+            self.assertIsNone(calls[-1].payload["focus_requested"])
+            self.assertEqual(calls[-1].payload["previous_review"]["current_section"], "experience")
+            self.assertIsNone(calls[-1].payload["author_input"])
+            self.assertEqual(view.current_section, "experience")
+            self.assertEqual(view.guidance.focus.section, "experience")
+            self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
+            help_.leave(view.revision, view.state_revision)
+            help_ = writer.open_outline_help(text)
+            view = help_.view()
+            self.assertEqual(view.current_section, "experience")
+            self.assertEqual(view.todos[0].id, req.id)
+            self.assertEqual(view.todos[0].status.value, "open")
+            self.assertEqual(view.counts.required_remaining, 1)
+
+            started, release = asyncio.Event(), asyncio.Event()
+
+            async def delayed(_request):
+                started.set()
+                await release.wait()
+                return guide(assessment, context_updates=corrected_context)
+
+            responses.append(delayed)
+            view = help_.view()
+            pending = asyncio.create_task(help_.guide(view.revision))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                decide(req.id, "deferred", "Author's newer decision.")
+                self.assertEqual(help_.view().text, text)
+            finally:
+                release.set()
+                with self.assertRaises(OutlineStale):
+                    await asyncio.wait_for(pending, timeout=5)
+            self.assertEqual(help_.view().todos[0].author_decision.reason, "Author's newer decision.")
+            self.assertEqual(help_.view().todos[0].status.value, "deferred")
+
+            prior = checkpoint_review()
+            for invalid in (
+                guide(assessment, new_todos=[{**required, "issue_key": " CROSS-CONFLICT ", "task": "Rephrased duplicate."}],
+                      context_updates=corrected_context),
+                *(guide(assessment, context_updates=corrected_context, new_todos=[{
+                    **required, "issue_key": key, "task": "A distinct task.", "reason": "Distinct reasoning.", "evidence": None,
+                }]) for key in ("bad\0key", " -_ ")),
+                guide(assessment, context_updates=corrected_context, message="Invalid\0message."),
+                guide(assessment, context_updates={**corrected_context, "ideas": [{
+                    "idea_id": None, "text": "Unagreed invention", "status": "confirmed",
+                    "reason": "Plot invented it.", "author_evidence": None,
+                }]}),
+            ):
+                responses.append(invalid)
+                view = help_.view()
+                with self.assertRaises(OutlineError):
+                    await help_.reevaluate(view.revision, view.state_revision)
+                self.assertEqual(help_.view().todos, prior.todos)
+                self.assertEqual(checkpoint_review().evaluation, prior.evaluation)
+                self.assertEqual(help_.view().text, text)
+
+            async def wrong_target(request):
+                source = next(id_ for id_, row in request.payload["editable_sources"].items()
+                              if row["current_section"] == "intent" and row["kind"] == "text")
+                return guide(assessment, context_updates=corrected_context, proposal={
+                    **proposal, "operation": "replace", "source_id": source,
+                })
+
+            for bad_proposal in (
+                wrong_target,
+                guide(assessment, context_updates=corrected_context, proposal={
+                    "operation": "replace", "source_id": "unknown-source",
+                    "replacement": "Invalid source.", "reason": "Outside selection.",
+                }),
+                guide(assessment, context_updates=corrected_context, proposal={**proposal, "preset": "commentary"}),
+            ):
+                responses.append(bad_proposal)
+                view = help_.view()
+                with self.assertRaises(OutlineError):
+                    await help_.reevaluate(view.revision, view.state_revision)
+                self.assertEqual(help_.view().text, text)
+
+            async def replace_source(request):
+                source = next(id_ for id_, row in request.payload["editable_sources"].items()
+                              if row["current_section"] == "experience" and row["kind"] == "text")
+                return guide(assessment, context_updates=corrected_context, proposal={
+                    "operation": "replace", "source_id": source, "replacement": "고소한 빵 냄새.",
+                    "reason": "Clarify the writer's wording.",
+                })
+
+            responses.append(replace_source)
+            view = help_.view()
+            await help_.reevaluate(view.revision, view.state_revision)
+            view = help_.view()
+            replace_proposal = view.proposed_edit
+            assert replace_proposal is not None
+            self.assertEqual(replace_proposal.section, "experience")
+            replacement_preview = help_.preview_edit(view.revision, view.state_revision, replace_proposal.id)
+            self.assertEqual(replacement_preview, text.replace("빵 냄새.", "고소한 빵 냄새."))
+            help_.reject_edit(view.revision, view.state_revision, replace_proposal.id)
+            self.assertEqual(help_.view().text, text)
+
+            responses.append(guide(assessment, proposal=proposal, context_updates=corrected_context))
+            view = help_.view()
+            await help_.reevaluate(view.revision, view.state_revision)
+            view = help_.view()
+            self.assertEqual(calls[-1].payload["previous_review"]["working_context"]["intent"], "Shared moments")
+            self.assertTrue(calls[-1].payload["reevaluate"])
+            renewed = view.proposed_edit
+            assert renewed is not None
+            expected = help_.preview_edit(view.revision, view.state_revision, renewed.id)
+            help_.apply_edit(help_.view().revision, renewed.id)
+            view = help_.view()
+            self.assertEqual(view.text, expected)
+            self.assertEqual(view.text.count(proposal["replacement"]), 1)
+            self.assertEqual(view.structure.section("intent").text, inspect_outline(text).section("intent").text)
+            self.assertEqual(view.structure.section("reflection").text, inspect_outline(text).section("reflection").text)
+            self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
+            with self.assertRaises(OutlineStale):
+                help_.apply_edit(view.revision, renewed.id)
+            self.assertEqual(writer.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+            self.assertIsNone(writer.read_saved_outline_review().content)
+
+            prior = checkpoint_review()
+            count = len(calls)
+            help_.edit(view.revision, view.text + "\n" + "가" * (192 * 1024 // 3 + 1))
+            view = help_.view()
+            with self.assertRaises(OutlineUnavailable):
+                await help_.reevaluate(view.revision, view.state_revision)
+            self.assertEqual(len(calls), count)
+            self.assertEqual(checkpoint_review().evaluation, prior.evaluation)
+            self.assertEqual(help_.view().todos, prior.todos)
+            self.assertEqual(help_.view().status, OutlineWritingStatus.EVALUATION_NEEDED)
+            help_.edit(help_.view().revision, expected)
+            history = writer.list_history().entries
+            help_.discard(help_.view().revision)
+            self.assertEqual(writer.list_history().entries, history)
+            await self._exercise_structural_outline_evidence(writer, responses, guide, judgment, calls)
+            self.assertEqual(writer.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+            self.assertEqual(check_output(["git", "rev-parse", branch], cwd=writer.root), head)
+
+    async def _exercise_structural_outline_evidence(self, writer, responses, guide, judgment, calls) -> None:
+        from story_writing_agents.writing_outline import OutlineUnavailable
+
+        text = (
+            "# 전체 개요\n\n- 기본 조합: 소설\n\n"
+            "## 주제 및 기획 의도\n\n선택의 의미.\n\n"
+            "## 주요 인물\n\n편지를 받은 여행자.\n\n"
+            "## 줄거리 전개\n\n여행자가 기차역에 도착한다.\n"
+        )
+        assessment = {"intent": judgment("선택의 의미."), "characters": judgment("편지를 받은 여행자."),
+                      "plot": judgment("여행자가 기차역에 도착한다."), "ending": judgment(None)}
+        context = {"intent": None, "ideas": [], "open_questions": [], "next_direction": None}
+        help_ = writer.open_outline_help(text)
+        responses.append(guide(assessment, context_updates={**context, "ideas": [{
+            "idea_id": None, "text": "An open ending", "status": "pending",
+            "reason": "An option for discussion.", "author_evidence": None,
+        }]}))
+        await help_.guide(help_.view().revision, "Let's discuss possible endings.")
+        view = help_.view()
+        ending, = view.todos
+        idea, = view.working_context.ideas
+        self.assertEqual((ending.id, ending.status.value, ending.evidence), ("structure:ending", "open", None))
+        author_choice = "I choose an open ending."
+        decision = {**context, "existing_ideas": {idea.id: {
+            "text": idea.text, "status": "confirmed", "reason": "Author chose the ending.", "author_evidence": author_choice,
+        }}}
+        disposition = {"disposition": "continuing", "reason": "The ending is unwritten.", "evidence": None}
+        responses.append(guide(assessment, context_updates=decision, todo_dispositions={
+            ending.id: {**disposition, "evidence": author_choice},
+        }))
+        with self.assertRaises(OutlineUnavailable):
+            await help_.guide(view.revision, author_choice)
+        self.assertEqual(help_.view().working_context.ideas, (idea,))
+        schema = calls[-1].output_schema
+        definition = schema["properties"]["todo_dispositions"]["properties"][ending.id]["$ref"].split("/")[-1]
+        self.assertEqual(schema["$defs"][definition]["properties"]["evidence"], {"type": "null"})
+
+        responses.append(guide(assessment, context_updates=decision, todo_dispositions={ending.id: disposition}))
+        await help_.guide(help_.view().revision, author_choice)
+        view = help_.view()
+        confirmed, = view.working_context.ideas
+        self.assertEqual((confirmed.id, confirmed.status, confirmed.author_evidence), (idea.id, "confirmed", author_choice))
+        self.assertEqual((view.text, view.todos, view.counts.required_remaining), (text, (ending,), 1))
+        help_.leave(view.revision, view.state_revision)
+        help_ = writer.open_outline_help(text)
+        self.assertEqual(help_.view().working_context.ideas, (confirmed,))
+        self.assertEqual(help_.view().todos, (ending,))
+
+        help_.open_preview(help_.view().revision)
+        evidence = "여행자가 마지막 기차를 바라본다."
+        help_.edit(help_.view().revision, text + "\n## 결말\n\n" + evidence + "\n")
+        responses.append(guide({**assessment, "ending": {**judgment(evidence), "satisfied": False}}))
+        view = help_.view()
+        await help_.reevaluate(view.revision, view.state_revision)
+        observed, = help_.view().todos
+        self.assertEqual((observed.id, observed.status.value, observed.evidence), (ending.id, "open", evidence))
+        responses.append(guide({**assessment, "ending": judgment(evidence)}))
+        view = help_.view()
+        await help_.reevaluate(view.revision, view.state_revision)
+        view = help_.view()
+        self.assertEqual((view.todos[0].id, view.todos[0].status.value), (ending.id, "completed"))
+        self.assertTrue(view.complete)
+        self.assertEqual(view.working_context.ideas, (confirmed,))
+        help_.discard(view.revision)
+
+    def _exercise_outline_recovery(self, session, worktree) -> None:
+        from pathlib import Path
+        from subprocess import check_output
+
+        from story_writing_agents import WritingSession
+        from story_writing_agents.writing_commands import AuthoringTarget
+        from story_writing_agents.writing_outline import OutlineStale
+
+        saved = session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value)
+        original = saved.text
+        assert original is not None
+        head = check_output(["git", "rev-parse", "HEAD"], cwd=worktree)
+        draft = original + "\nTemporary outline work.\n"
+        latest = original + "\nIndependent editor edit.\n"
+        newer = latest + "\nAnother editor edit.\n"
+        history = session.list_history().entries
+        saved_review = session.read_saved_outline_review()
+        checkpoint = (
+            session.root / ".git" / "story-outline-work-v1"
+            / session.session_id / session._history._generation / "checkpoint.json"
+        )
+
+        help_ = session.open_outline_help(original)
+        help_.open_preview(help_.view().revision)
+        help_.edit(help_.view().revision, draft)
+        view = help_.view()
+        help_.leave(view.revision, view.state_revision)
+        self.assertTrue(help_.closed)
+        self.assertTrue(checkpoint.is_file())
+        self.assertEqual(session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+        self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
+
+        restored = session.open_outline_help(original)
+        self.assertEqual(restored.view().text, draft)
+        self.assertEqual(restored.view().original, original)
+        restored.close()
+
+        conflict = session.open_outline_help(latest)
+        view = conflict.view()
+        self.assertEqual(view.recovery, "conflict")
+        self.assertEqual(view.recovered_text, draft)
+        self.assertEqual(view.text, draft)
+        self.assertEqual(view.original, latest)
+        conflict.resolve_recovery(view.revision, view.state_revision, "cancel", latest)
+        self.assertTrue(conflict.closed)
+        self.assertEqual(session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+
+        conflict = session.open_outline_help(latest)
+        view = conflict.view()
+        self.assertEqual(view.recovery, "conflict")
+        self.assertEqual(view.text, draft)
+        with self.assertRaises(OutlineStale):
+            conflict.resolve_recovery(view.revision, view.state_revision, "resume", newer)
+        conflict.resolve_recovery(view.revision, view.state_revision, "resume", latest)
+        view = conflict.view()
+        self.assertEqual(view.text, draft)
+        with self.assertRaises(OutlineStale):
+            conflict.apply_to_editor(view.revision, newer)
+        self.assertEqual(conflict.view().text, draft)
+        self.assertEqual(conflict.apply_to_editor(conflict.view().revision, latest), draft)
+        self.assertEqual(session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+        self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
+
+        # Opening a second attachment of the same physical session can restore
+        # the handed-off draft even when it has not reached the saved file.
+        options = {"codex_executable": Path("/fixture/codex")}
+        with WritingSession(session.root, session.session_id, **options) as reopened:
+            handed_off = reopened.open_outline_help(draft)
+            self.assertEqual(handed_off.view().text, draft)
+            self.assertEqual(reopened.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+            handed_off.close()
+            conflict = reopened.open_outline_help(newer)
+            view = conflict.view()
+            self.assertEqual(view.recovery, "conflict")
+            self.assertEqual(view.recovered_text, draft)
+            conflict.resolve_recovery(view.revision, view.state_revision, "current", newer)
+            self.assertEqual(conflict.view().text, newer)
+            conflict.discard(conflict.view().revision)
+            fresh = reopened.open_outline_help(original)
+            self.assertEqual(fresh.view().text, original)
+            fresh.discard(fresh.view().revision)
+
+        # Two live attachments have independent callback capabilities, but just
+        # one exact checkpoint revision can own the durable update.
+        with WritingSession(session.root, session.session_id, **options) as stale_writer:
+            stale = stale_writer.open_outline_help(original)
+            stale.open_preview(stale.view().revision)
+            stale.edit(stale.view().revision, draft)
+            with WritingSession(session.root, session.session_id, **options) as current_writer:
+                current = current_writer.open_outline_help(original)
+                self.assertEqual(current.view().text, draft)
+                current.edit(current.view().revision, newer)
+                authoritative = checkpoint.read_bytes()
+                stale.edit(stale.view().revision, draft + "Stale attachment edit.\n")
+                self.assertIn("checkpoint_changed", {notice.code for notice in stale.view().persistence_notices})
+                self.assertEqual(checkpoint.read_bytes(), authoritative)
+                stale.close()
+                self.assertEqual(checkpoint.read_bytes(), authoritative)
+                current.discard(current.view().revision)
+        self.assertEqual(session.read_saved_outline_review(), saved_review)
+        self.assertEqual(session.list_history().entries, history)
+        self.assertEqual(session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
+        self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
+
+    def _assert_outline_semantic_codecs(self) -> None:
+        from hashlib import sha256
+        from unittest.mock import patch
+
+        from story_writing_agents.writing_outline import (
+            OutlineAssessment, OutlineCheckpointFrame, OutlineEvaluation,
+            OutlineHistoryRef, OutlineIdea, OutlinePreset, OutlineReviewState,
+            OutlineTodo, OutlineTodoDecision, OutlineUnavailable, OutlineWorkingContext,
+            decode_checkpoint, decode_saved_review, encode_checkpoint, encode_saved_review, inspect_outline,
+        )
+        from story_writing_agents.writing_outline import _plot
+
+        original = (
+            "# 전체 개요\r\n\r\n- 기본 조합: 에세이\r\n\r\n"
+            "## 주제 및 기획 의도\r\n\r\n산책의 의미.\r\n"
+            "## 경험 또는 관찰\r\n\r\n빵 냄새.\r\n"
+            "## 성찰\r\n\r\n새로운 관점.\r\n"
+        ).encode()
+        draft = original + b"\r\nA later edit.\r\n"
+        evaluation = OutlineEvaluation(
+            sha256(original).hexdigest(), OutlinePreset.ESSAY,
+            tuple(OutlineAssessment(section, True, "Verified.", evidence) for section, evidence in (
+                ("intent", "산책의 의미."), ("experience", "빵 냄새."), ("reflection", "새로운 관점."),
+            )),
+            "Further work is optional.",
+        )
+        todo = OutlineTodo(
+            "1" * 32, "connect-reflection", "overall", ("intent", "reflection"),
+            "Connect reflection.", "improvement", "Clarify the connection.", "새로운 관점.",
+            author_decision=OutlineTodoDecision("deferred", "Keep the opening."),
+        )
+        context = OutlineWorkingContext("Personal essay", (
+            OutlineIdea("2" * 32, "Keep the walk", "confirmed", "Author chose it", "Keep the walk"),
+            OutlineIdea("3" * 32, "A second walk", "pending", "Consider later", None),
+            OutlineIdea("4" * 32, "Invented ending", "rejected", "Author declined", "No invented ending"),
+        ), ("What changed?",), "Develop the reflection.")
+        review = OutlineReviewState(evaluation, (todo,), context, None, None, current_section="reflection")
+        frame = OutlineCheckpointFrame(
+            "5" * 32, original, draft, evaluation.outline_sha256,
+            1, 3, "handed_off", True, None, review, (), "6" * 32,
+            (OutlineHistoryRef("7" * 32, "a1", True, True),),
+        )
+        encoded = encode_checkpoint(frame)
+        self.assertEqual(decode_checkpoint(encoded), frame)
+        earlier_review = {key: value for key, value in encoded["review"].items() if key != "current_section"}
+        self.assertIsNone(decode_checkpoint({**encoded, "review": earlier_review}).review.current_section)
+        self.assertEqual((encoded["original_sha256"], encoded["draft_sha256"]),
+                         (sha256(original).hexdigest(), sha256(draft).hexdigest()))
+        self.assertEqual(encoded["history_refs"],
+                         [{"record_id": "7" * 32, "answer_id": "a1", "plot_accepted": True, "applied": True}])
+        for invalid in (
+            {**encoded, "schema_version": True},
+            {**encoded, "draft_sha256": "0" * 64},
+            {**encoded, "state_revision": 0},
+            {**encoded, "history_refs": encoded["history_refs"] * 2},
+            {**encoded, "dialogue": ["Raw transcript does not belong here."]},
+        ):
+            with self.assertRaises(ValueError):
+                decode_checkpoint(invalid)
+        with self.assertRaises(ValueError):
+            encode_saved_review(frame, saved_outline_sha256=frame.original_sha256)
+        payload = encode_saved_review(frame, saved_outline_sha256=frame.draft_sha256)
+        assert payload is not None
+        saved = decode_saved_review(payload)
+        self.assertEqual(saved.outline_sha256, frame.draft_sha256)
+        self.assertEqual(saved.review, review)
+        self.assertEqual(saved.review.evaluation.outline_sha256, frame.original_sha256)
+        with self.assertRaises(ValueError):
+            decode_saved_review(json.dumps({
+                "schema_version": 1, "outline_sha256": frame.draft_sha256, "review": {"unknown": True},
+            }).encode())
+
+        # Existing ideas are now object keys. Exercise the actual Guide
+        # recommendation enum and isolate the total enum guard separately.
+        text = original.decode()
+        structure = inspect_outline(text)
+        identities = tuple(f"{index:032x}" for index in range(1001))
+        many = OutlineReviewState(todos=tuple(
+            OutlineTodo(identity, f"x{index}", "overall", (), f"x{index}", "required", "x", None)
+            for index, identity in enumerate(identities[:469])
+        ))
+
+        def guide_with_many_todos():
+            return _plot.guide_request(structure, text, (), None, (), review=many)
+
+        def total_enum_request():
+            schema = _plot._object(identities=_plot._enum(identities))
+            return _plot._request(_plot.OutlinePhase.GUIDE, {"draft": text}, schema, {})
+
+        for build, size, diagnostic in (
+            (guide_with_many_todos, 469, "character limit"),
+            (total_enum_request, 1001, "enum limit"),
+        ):
+            with patch.multiple(_plot, _MAX_SCHEMA_ENUM_VALUES=10000, _MAX_LARGE_ENUM_CHARS=100000):
+                request = build()
+            wire = json.dumps([request.payload, request.output_schema], ensure_ascii=False, separators=(",", ":")).encode()
+            self.assertLess(len(wire), 192 * 1024)
+            enums = tuple(_plot._schema_enums(request.output_schema))
+            count = sum(len(values) for values in enums)
+            longest = max(sum(len(value) for value in values if isinstance(value, str)) for values in enums)
+            self.assertGreater(longest, 15000)
+            self.assertEqual(count > 1000, size == 1001)
+            with self.assertRaisesRegex(OutlineUnavailable, diagnostic):
+                build()
 
     def test_confirmed_restart_requires_fresh_reconfirmation_without_authority(self,
     ) -> None:

@@ -110,6 +110,7 @@ class WritingAdvisoryHost:
         language_by_agent: Mapping[str, str],
         timeout_seconds: float,
         on_opened: Callable[[str, DocumentRevision], None] | None = None,
+        on_saved: Callable[[str, DocumentRevision], str | None] | None = None,
         history: AdvisoryConversationStore | None = None,
         trace_history: WritingHistoryStore | None = None,
     ) -> WritingAdvisoryHost:
@@ -125,7 +126,9 @@ class WritingAdvisoryHost:
             )
             for agent_id, profile in profiles.items()
         }
-        commands = open_session_writing_documents(binding, allow_advice=True, on_opened=on_opened)
+        commands = open_session_writing_documents(
+            binding, allow_advice=True, on_opened=on_opened, on_saved=on_saved,
+        )
         return cls(
             commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings),
             binding=binding, history=history, trace_history=trace_history, trace_profiles=bindings,
