@@ -259,6 +259,7 @@ class DesktopOutline:
                 "recommended_todo_id": view.recommended_todo_id,
                 "working_context": asdict(view.working_context),
                 "recovery": view.recovery,
+                "restored_work": view.restored_work,
                 "needs_initial_evaluation": view.needs_initial_evaluation,
                 "document_sources": [
                     "draft", "original", *(["conversion"] if view.conversion_original is not None else []),

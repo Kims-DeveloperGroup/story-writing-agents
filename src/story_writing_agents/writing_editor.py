@@ -571,6 +571,8 @@ class WritingEditor:
             return
         buffer = self._state.buffer
         help_ = None
+        failure = ""
+        persistence_warning = ""
         try:
             help_ = self._outline.open_outline_help(buffer.text, path=path)
             replacement = view.outline_help(
@@ -578,8 +580,8 @@ class WritingEditor:
                 **({"on_history_warning": self._set_history_warning} if self._history_browser is not None else {}),
             )
         except (OutlineError, ExternalViewUnavailableError) as error:
-            self._notice(str(error))
-            return
+            failure = str(error)
+            replacement = None
         finally:
             if help_ is not None:
                 help_.close()
@@ -587,7 +589,14 @@ class WritingEditor:
                 history = warning_text(take()) if callable(take) else ""
                 if history:
                     self._set_history_warning(history)
+                notices = getattr(help_, "persistence_notices", None)
+                if callable(notices):
+                    labels = {"checkpoint": "Outline checkpoint", "saved_review": "Saved review", "recovery": "Recovery"}
+                    persistence_warning = " ".join(f"{labels[item.area]}: {item.message}" for item in notices())
         if replacement is None or replacement == buffer.text:
+            warning = " ".join(part for part in (failure, persistence_warning) if part)
+            if warning:
+                self._notice(warning)
             return
         history = self._history(buffer)
         before = _EditSnapshot.capture(buffer)
@@ -597,7 +606,8 @@ class WritingEditor:
         buffer.cursor = min(before.cursor, len(buffer.text))
         history.record(before, _EditSnapshot.capture(buffer), keep_latest=True)
         self._remember_draft()
-        self._notice("Outline applied. Save to write the file.")
+        message = "Outline applied. Save to write the file."
+        self._notice(" ".join(part for part in (message, persistence_warning) if part))
 
 
     def _history(self, buffer: TextInput) -> _EditHistory:

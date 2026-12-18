@@ -2463,6 +2463,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
 
         help_ = session.open_outline_help(original)
+        self.assertFalse(help_.view().restored_work)
         help_.open_preview(help_.view().revision)
         help_.edit(help_.view().revision, draft)
         view = help_.view()
@@ -2473,6 +2474,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree), head)
 
         restored = session.open_outline_help(original)
+        self.assertTrue(restored.view().restored_work)
         self.assertEqual(restored.view().text, draft)
         self.assertEqual(restored.view().original, original)
         restored.close()
@@ -2480,6 +2482,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         conflict = session.open_outline_help(latest)
         view = conflict.view()
         self.assertEqual(view.recovery, "conflict")
+        self.assertFalse(view.restored_work)
         self.assertEqual(view.recovered_text, draft)
         self.assertEqual(view.text, draft)
         self.assertEqual(view.original, latest)
@@ -2495,6 +2498,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             conflict.resolve_recovery(view.revision, view.state_revision, "resume", newer)
         conflict.resolve_recovery(view.revision, view.state_revision, "resume", latest)
         view = conflict.view()
+        self.assertTrue(view.restored_work)
         self.assertEqual(view.text, draft)
         with self.assertRaises(OutlineStale):
             conflict.apply_to_editor(view.revision, newer)
@@ -2508,6 +2512,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         options = {"codex_executable": Path("/fixture/codex")}
         with WritingSession(session.root, session.session_id, **options) as reopened:
             handed_off = reopened.open_outline_help(draft)
+            self.assertTrue(handed_off.view().restored_work)
             self.assertEqual(handed_off.view().text, draft)
             self.assertEqual(reopened.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
             handed_off.close()
@@ -2517,8 +2522,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(view.recovered_text, draft)
             conflict.resolve_recovery(view.revision, view.state_revision, "current", newer)
             self.assertEqual(conflict.view().text, newer)
+            self.assertFalse(conflict.view().restored_work)
             conflict.discard(conflict.view().revision)
             fresh = reopened.open_outline_help(original)
+            self.assertFalse(fresh.view().restored_work)
             self.assertEqual(fresh.view().text, original)
             fresh.discard(fresh.view().revision)
 

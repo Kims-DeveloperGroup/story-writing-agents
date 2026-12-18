@@ -3702,6 +3702,8 @@ class CliTests(unittest.TestCase):
             self.assertFalse(rejected["ok"], rejected)
             started = outline("start", path=path, buffer="")["outline"]
             self.assertTrue(started["blank"])
+            self.assertFalse(started["restored_work"])
+            self.assertFalse(started["needs_initial_evaluation"])
             self.assertFalse(started["can_preview"])
             self.assertFalse({"text", "original", "conversion_original"} & started.keys())
             self.assertEqual(outline("document", source="original")["buffer"], "")
@@ -3753,6 +3755,7 @@ class CliTests(unittest.TestCase):
                              {"buffer": direct, **clean})
 
             resumed = outline("start", path=path, buffer=direct)["outline"]
+            self.assertTrue(resumed["restored_work"])
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
             outline("discard", revision=resumed["revision"])
             legacy = "저장하지 않은 관찰입니다."
@@ -3784,11 +3787,14 @@ class CliTests(unittest.TestCase):
                 return {"revision": view["revision"], "state_revision": view["state_revision"]}
 
             active = outline("start", path=path, buffer=semantic_text)["outline"]
+            self.assertFalse(active["restored_work"])
+            self.assertTrue(active["needs_initial_evaluation"])
             active = outline("preview", **revisions(active), preset=None)["outline"]
             outline("guide", **revisions(active), answer=semantic_answer, focus=None)
             active = settled()
             self.assertEqual(active["status"], "in_progress")
             self.assertEqual(active["evaluation_state"], "current")
+            self.assertFalse(active["needs_initial_evaluation"])
             self.assertEqual(active["draft_sha256"], sha256(semantic_text.encode()).hexdigest())
             self.assertEqual(active["evaluated_sha256"], active["draft_sha256"])
             self.assertEqual(active["evaluation"]["overall_observation"], "Continue writing.")
@@ -3827,6 +3833,8 @@ class CliTests(unittest.TestCase):
             changed = semantic_text + "\nIndependent editor change.\n"
             conflict = outline("start", path=path, buffer=changed)["outline"]
             self.assertEqual(conflict["recovery"], "conflict")
+            self.assertFalse(conflict["restored_work"])
+            self.assertFalse(conflict["needs_initial_evaluation"])
             self.assertEqual(set(conflict["document_sources"]), {"draft", "original", "recovered", "current"})
             self.assertEqual(outline("document", source="recovered")["buffer"], semantic_text)
             self.assertEqual(outline("document", source="current")["buffer"], changed)
@@ -3835,6 +3843,8 @@ class CliTests(unittest.TestCase):
             conflict = outline("start", path=path, buffer=changed)["outline"]
             restored = outline("resolve-recovery", **revisions(conflict), choice="resume", buffer=changed)["outline"]
             self.assertEqual(restored["recovery"], "ready")
+            self.assertTrue(restored["restored_work"])
+            self.assertFalse(restored["needs_initial_evaluation"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             outline("retry-checkpoint", **revisions(restored))
             outline("discard", **revisions(outline("view")["outline"]))

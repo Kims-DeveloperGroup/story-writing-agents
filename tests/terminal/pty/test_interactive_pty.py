@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -2088,7 +2089,13 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             screen.write(re.sub(r"\x1b(?:\[[056] q|\](?:12;#[0-9A-Fa-f]{6}|112)\x07)", "", stream))
             return ["".join(row) for row in screen.screen]
 
+        def cell_text(text: str) -> str:
+            # PortableTerminalScreen stores a spacer in each wide character's second cell.
+            return "".join(character + (" " if unicodedata.east_asian_width(character) in "WF" else "")
+                           for character in text)
+
         def wait(expected: str, *, after: int = 0) -> str:
+            expected_cells = cell_text(expected)
             wide = columns >= 74 and height >= 23
             width, count, segment = (44, 7, 12) if wide else (32, 6, 8)
             left, top = (columns - width) // 2, (height - count) // 2
@@ -2099,7 +2106,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
                 pending = frame[top][left:left + width] == border and (
                     "━" * segment in frame[top + count - 2][left + 2:left + width - 2]
                 )
-                return not pending and any(expected in row for row in frame)
+                return not pending and any(expected_cells in row for row in frame)
 
             return process.wait_for_text(expected, after=after, readiness=controls_ready)
 
@@ -2111,7 +2118,8 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         def click(label: str, expected: str | None = None, *, hold: float = 0) -> str:
             wait(label)
             frame = rows()
-            locations = [(row.index(label) + 1, index) for index, row in enumerate(frame, 1) if label in row]
+            label_cells = cell_text(label)
+            locations = [(row.index(label_cells) + 1, index) for index, row in enumerate(frame, 1) if label_cells in row]
             self.assertEqual(len(locations), 1, frame)
             column, row = locations[0]
             press, release = _mouse_report(0, column, row), _mouse_report(0, column, row, "m")
@@ -2408,7 +2416,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
+        import asyncio
+
         from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.writing_commands import CommandStatus, SaveDocument
         from story_writing_agents.writing_session import WritingSession
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
@@ -2419,6 +2430,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         preference = config / "story-writing-agents" / "appearance"
         lobby = "Workspace lobby"
         editor_ready = "<Ctrl+S>"
+        review_outline = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+            "## 주제 및 기획 의도\n\nWalk slowly.\n\n"
+            "## 경험 또는 관찰\n\nBread scent.\n\n"
+            "## 성찰\n\nAwareness grew.\n"
+        )
 
         transition_source = _WRITING_WAIT_GATE + """
 from story_writing_agents import writing_session as writing_session_module
@@ -2426,9 +2443,21 @@ from story_writing_agents.agents import LEAD_ORCHESTRATOR
 from story_writing_agents.cli import main
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
+from story_writing_agents.writing_outline_session_state import OutlineSessionState
 from story_writing_agents.writing_session import WritingSession
 
 attach, editor_event = WritingSession.__init__, WritingEditor.handle
+persist_outline = OutlineSessionState._persist
+def fixture_checkpoint(self, access, record):
+    gate = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"])
+    try:
+        fail = gate.read_text() == "outline-checkpoint-failure"
+    except FileNotFoundError:
+        fail = False
+    if fail:
+        raise OSError("Fixture checkpoint unavailable.")
+    return persist_outline(self, access, record)
+
 def delayed_attach(self, *args, **kwargs):
     hold_writing_operation("attach")
     attach(self, *args, **kwargs)
@@ -2451,9 +2480,67 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
 
 async def fixture_outline(turn, *, observer=None, **_):
     if turn.phase == "guide":
+        payload = turn.payload
+        previous = payload["previous_review"] or {}
+        review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
+        if review_fixture:
+            hold_writing_operation("outline-review-guide")
+        if review_fixture and payload["author_input"] == "Fixture failure":
+            raise RuntimeError("Fixture evaluation unavailable.")
+        if review_fixture:
+            context = previous.get("working_context", {})
+            ideas = context.get("ideas", ())
+            assessment = {
+                key: {"satisfied": True, "evidence": phrase, "reason": "Verified text."}
+                for key, phrase in (("intent", "Walk slowly."), ("experience", "Bread scent."),
+                                    ("reflection", "Awareness grew."))
+            }
+            correction = payload["author_input"] == "Keep the walk."
+            idea_updates = {
+                idea["id"]: {
+                    "text": idea["text"], "status": "confirmed", "reason": "Author chose it.",
+                    "author_evidence": "Keep the walk.",
+                } if correction else None for idea in ideas
+            }
+            return {
+                "message": "Connect purpose and experience.", "question": None,
+                "focus": "experience", "detail": None, "assessment": assessment,
+                "suggested_preset": None,
+                "switch": {
+                    "preset": "commentary", "reason": "Changed writing purpose.", "evidence": "Argue city policy.",
+                    "purpose_changed": True, "current_unsuitable": True, "alternative_better": True,
+                } if payload["author_input"] == "Argue city policy." else None,
+                "proposal": None if "Warm bread." in payload["draft"] else {
+                    "operation": "append", "section": "experience", "detail": None,
+                    "replacement": "Warm bread.", "reason": "Clarify the observation.",
+                },
+                "evaluation": {
+                    "coverage": "insufficient" if payload["author_input"] == "Partial assessment" else "complete",
+                    "reason": "Reviewed the draft.", "overall_observation": "A focused essay.",
+                },
+                "todo_dispositions": {
+                    todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                    for todo in previous.get("todos", ())
+                },
+                "new_todos": [] if previous.get("todos") else [
+                    {"issue_key": "connection", "scope": "overall", "related_sections": ["intent", "reflection"],
+                     "task": "Connect scenes", "importance": "required",
+                     "reason": "Explain the connection.", "evidence": "Awareness grew."},
+                    {"issue_key": "texture", "scope": "experience", "related_sections": ["experience"],
+                     "task": "Add texture", "importance": "improvement",
+                     "reason": "An optional detail.", "evidence": "Bread scent."},
+                ],
+                "recommended_todo_id": None,
+                "context_updates": {
+                    "intent": "A walking essay", "existing_ideas": idea_updates,
+                    "ideas": [] if ideas else [{"idea_id": None, "text": "Keep the walk", "status": "pending",
+                                               "reason": "Consider this direction.", "author_evidence": None}],
+                    "open_questions": ["What changed?"], "next_direction": "A reflection.",
+                },
+            }
         if observer is not None:
             observer("recording_error", {"stage": "copy", "kind": "tool_result"})
-        return {
+        reply = {
             "message": "Choose a detail from the scene.", "question": "What stood out?",
             "focus": None, "detail": None, "assessment": {
                 key: {"satisfied": False, "evidence": None, "reason": "Write more."}
@@ -2477,10 +2564,24 @@ async def fixture_outline(turn, *, observer=None, **_):
                 },
             },
         }
+        if payload["preset"] is None and payload["author_input"] == "Direct clue":
+            reply["suggested_preset"]["proposal"] = {
+                "operation": "append", "section": "experience", "detail": None,
+                "replacement": "Direct sentence.", "reason": "Develop the clue.",
+            }
+        return reply
     if turn.phase == "placement":
         hold_writing_operation("outline-placement")
         return {"placements": {
             key: {"section": "experience", "detail": None} for key in turn.payload["answers"]
+        }}
+    if turn.phase == "transform":
+        destination = "evidence" if turn.payload["target"] == "commentary" else "experience"
+        return {"units": {
+            key: {"action": "place" if row["kind"] == "text" else "keep",
+                  "section": destination if row["kind"] == "text" else None, "detail": None,
+                  "replacement": None, "merge_into": None}
+            for key, row in turn.payload["source"].items()
         }}
     raise RuntimeError(f"Unexpected outline fixture phase {turn.phase}")
 
@@ -2488,6 +2589,7 @@ WritingSession.__init__, WritingEditor.handle = delayed_attach, delayed_event
 WritingAdviceService.explain = fixture_explain
 WritingAdviceService.advise = fixture_advise
 writing_session_module.run_plot_outline = fixture_outline
+OutlineSessionState._persist = fixture_checkpoint
 raise SystemExit(main())
 """
 
@@ -2878,6 +2980,15 @@ raise SystemExit(main())
         notes = require_ready_session_resources(root, "notes").identity.worktree_root
         self._exercise_outline_help_pty(process, notes / selected, gate)
         self._exercise_session_history_pty(process, notes / selected)
+        with workspace_git_identity(), WritingSession.create(root, "outline-review") as review_session:
+            before = review_session.load_document(selected)
+            saved = asyncio.run(review_session.submit(SaveDocument(selected, before.sha256, review_outline)))
+            self.assertIs(saved.result.status, CommandStatus.COMPLETED)
+        select(b"\x12", "Writing session")
+        click("Writing session", "Writing sessions")
+        self._resume_writing_editor(process, lambda: click("outline-review"), wait)
+        review_tree = require_ready_session_resources(root, "outline-review").identity.worktree_root
+        self._exercise_outline_review_pty(process, review_tree / selected, review_outline, gate)
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
         assert_direct_outline(self._resume_writing_editor(process, lambda: click("draft"), wait, "123ABC"))
@@ -2983,6 +3094,23 @@ raise SystemExit(main())
         )
         self.assertFalse(self.provider_log.exists())
 
+    def _choose_outline_action_pty(self, label, expected, *, wait, select, rows):
+        select(b"\x1b[19~", "Outline actions")
+        wait("   " + label)
+        frame = rows()
+        locations = [(row.index(label) + 1, index) for index, row in enumerate(frame, 1) if row.strip() == label]
+        self.assertEqual(len(locations), 1, frame)
+        column, row = locations[0]
+        select(_mouse_report(0, column, row) + _mouse_report(0, column, row, "m"), expected)
+
+    def _wait_pty_pane(self, process: PtyCliProcess, read_pane: Callable[[], str], expected: str,
+                       *, absent: str | None = None, after: int = 0) -> str:
+        def ready() -> bool:
+            text = read_pane()
+            return expected in text and (absent is None or absent not in text)
+
+        return process.wait_for_text(expected, after=after, readiness=ready)
+
     def _exercise_outline_help_pty(self, process: PtyCliProcess, document: Path, gate: Path) -> None:
         """Drive Outline Help through the existing editor, including one Undo."""
         original = document.read_bytes()
@@ -2993,14 +3121,20 @@ raise SystemExit(main())
 
         process.resize(100, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+
+        def outline_text():
+            return "\n".join(row[23:62] for row in rows())
+
         wait(editor)
         select(tools, "Get outline help")
-        click("Get outline help", "Write a line about your idea to get started.")
-        self.assertTrue(rows()[1].startswith(" Outline help"))
+        click("Get outline help", "Write a line about your idea")
+        wait("started.")
+        self.assertTrue(rows()[0].startswith(" Outline help"))
         select((clue + "\r").encode(), "What stood out?")
         wait("History recording incomplete.")
         select(draft, "Choose preset")
         select(b"\r", "Preset · Essay")
+        wait("기본 조합: 에세이")
         select(tools, "Outline actions")
         click("Add answers", "[ ] " + clue)
         select(b" ", "[x] " + clue)
@@ -3016,19 +3150,22 @@ raise SystemExit(main())
             process.resize(38, 12)
             narrow_wait, narrow_select, _, narrow_rows = self._v3_pty_controls(process, columns=38, height=12)
             narrow_wait("Plot is updating", after=resize_mark)
-            narrow_select(draft, "[Draft]")
+            narrow_select(draft, "[Outline]")
             process.send_bytes(rejected.encode())
-            narrow_select(original_tab, "[Original]")
+            narrow_select(original_tab, "Starting outline")
+            self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Starting outline", absent=clue)
             self.assertNotIn(clue, "\n".join(narrow_rows()))
-            narrow_select(draft, "[Draft]")
-            narrow_wait("Plot is updating")
-            self.assertTrue(narrow_rows()[1].startswith(" Outline help"))
+            narrow_select(draft, "[Outline]")
+            self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Plot is updating", absent=rejected)
+            self.assertTrue(narrow_rows()[0].startswith(" Outline help"))
             self.assertNotIn(rejected, "\n".join(narrow_rows()))
         finally:
             gate.unlink(missing_ok=True)
             gate.with_suffix(".started").unlink(missing_ok=True)
 
+        mark = process.output_mark()
         process.resize(100, 30)
+        self._wait_pty_pane(process, outline_text, clue, absent=rejected, after=mark)
         settled = wait(clue)
         self.assertNotIn(rejected, settled)
         self._resume_writing_editor(process, lambda: process.send_bytes(confirm), wait)
@@ -3037,19 +3174,277 @@ raise SystemExit(main())
         select(tools, "Get outline help")
         click("Edit", "Edit manuscript")
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
+        self._wait_pty_pane(process, lambda: "\n".join(rows()), editor, absent=clue)
         self.assertNotIn(clue, "\n".join(rows()))
-        # Apply followed by Undo leaves the recoverable guide draft intact.
-        # This legacy terminal action explicitly discards it before a fresh start.
+        # Apply followed by Undo leaves a recoverable guide draft. Ordinary
+        # Close preserves it; the separate Discard confirmation retires it.
         select(tools, "Get outline help")
-        click("Get outline help", "Outline help")
-        select(draft, "[Draft]")
-        wait(clue)
+        click("Get outline help", "Restored temporary draft")
+        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        wait("[Outline]")
+        self._wait_pty_pane(process, outline_text, clue)
+        mark = process.output_mark()
+        process.resize(38, 12)
+        compact_wait, _, _, _ = self._v3_pty_controls(process, columns=38, height=12)
+        compact_wait("Restored draft · Save in editor", after=mark)
+        mark = process.output_mark()
+        process.resize(100, 30)
+        wait("Restored temporary draft", after=mark)
+        self._wait_pty_pane(process, outline_text, clue, after=mark)
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
         select(tools, "Get outline help")
-        click("Get outline help", "Write a line about your idea to get started.")
+        click("Get outline help", "Restored temporary draft")
+        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        self._wait_pty_pane(process, outline_text, clue)
+        select(tools, "Outline actions")
+        click("Discard temporary work", "Discard temporary work?")
+        select(b"\x1b[B", "> Discard temporary work")
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
+        select(tools, "Get outline help")
+        click("Get outline help", "Write a line about your idea")
+        wait("started.")
         select(original_tab, "Starting outline · Read only")
-        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        select(b"\x1bOQ", "[Plot]")
+        mark = process.output_mark()
+        select(b"Direct clue\r", "Suggested edit")
+        wait("History recording incomplete.", after=mark)
+        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        self._choose_outline_action_pty("Apply suggestion", "Choose proposal preset", wait=wait, select=select, rows=rows)
+        click("Use Essay", "Suggestion applied to temporary draft")
+        self._wait_pty_pane(process, outline_text, "Direct sentence.")
+        select(tools, "Outline actions")
+        click("Discard temporary work", "Discard temporary work?")
+        select(b"\x1b[B", "> Discard temporary work")
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
         self.assertEqual(document.read_bytes(), original)
+        process.resize(112, 24)
+
+    def _exercise_outline_review_pty(self, process: PtyCliProcess, document: Path, original: str, gate: Path) -> None:
+        """Use the actual guide panes and actions on a saved substantive essay."""
+        guide, draft, original_tab = b"\x1bOQ", b"\x1bOR", b"\x1bOS"
+        todos, tools, confirm = b"\x1b[17~", b"\x1b[19~", b"\x1b[20~"
+        saved = original.encode()
+        head = subprocess.check_output(("git", "-C", str(document.parent), "rev-parse", "HEAD"))
+        process.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+
+        def open_help():
+            select(tools, "Get outline help")
+            click("Get outline help", "Outline help")
+
+        def pane_text():
+            return "\n".join(rows())
+
+        def outline_text():
+            return "\n".join(row[23:62] for row in rows())
+
+        def plot_text():
+            return "\n".join(row[63:] for row in rows())
+
+        def settled():
+            process.wait_for_text("", readiness=lambda: not any(
+                "Plot is preparing" in row or "Plot is updating" in row for row in rows()
+            ))
+
+        def action(label, expected):
+            select(tools, "Outline actions")
+            click(label, expected)
+            settled()
+
+        def answer(text, expected):
+            if "[Plot]" not in rows()[3]:
+                select(guide, "[Plot]")
+            wait("[Plot]")
+            gate.with_suffix(".started").unlink(missing_ok=True)
+            gate.write_text("outline-review-guide", encoding="utf-8")
+            try:
+                mark = process.output_mark()
+                process.send_bytes((text + "\r").encode())
+                process.wait_for_text("Plot is preparing", after=mark, readiness=gate.with_suffix(".started").exists)
+            finally:
+                gate.unlink(missing_ok=True)
+                gate.with_suffix(".started").unlink(missing_ok=True)
+            settled()
+            wait(expected)
+
+        def decide(label, reason, expected):
+            select(b"\r", "TODO actions")
+            click(label, label + " TODO")
+            select((reason + "\r").encode(), expected)
+
+        def counts(required, improvement, held):
+            for label in (f"Required {required}", f"Improve {improvement}", f"Held {held}"):
+                wait(label)
+
+        open_help()
+        wait("In progress")
+        counts(1, 1, 0)
+        wait("Items and TODOs")
+        wait("Working outline")
+        wait("Intent complete")
+        wait("Experience met I1")
+        wait("Overall · R1")
+        wait("Experience · I1")
+        wait("Connect scenes")
+        wait("Reason: Explain the")
+        self._wait_pty_pane(process, plot_text, "Warm bread.")
+        wide = next(row for row in rows() if "Items and TODOs" in row and "Working outline" in row)
+        self.assertEqual((wide.index("Items and TODOs"), wide.index("Working outline"), wide.index("Plot")), (1, 23, 63))
+        self.assertEqual((wide[22], wide[62]), ("│", "│"))
+        select(todos, "Working outline")
+        collapsed = next(row for row in rows() if "Working outline" in row and "Plot" in row)
+        self.assertEqual((collapsed.index("Working outline"), collapsed.index("Plot")), (1, 63))
+        self.assertEqual(collapsed[62], "│")
+        click("TODO <F6>", "Items and TODOs")
+        click("[TODO] <F6>", "Working outline")
+        select(todos, "Items and TODOs")
+
+        mark = process.output_mark()
+        process.resize(38, 12)
+        narrow_wait, narrow_select, _, narrow_rows = self._v3_pty_controls(process, columns=38, height=12)
+        narrow_wait("Required 1", after=mark)
+        narrow_wait("Connect scenes", after=mark)
+        narrow_select(draft, "[Outline]")
+        narrow_select(b"\x1b[B" * 6, "Walk slowly.")
+        narrow_select(guide, "[Plot]")
+        narrow_select(b"\x1b[6~", "Warm bread.")
+        self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Warm bread.", absent="Items and TODOs")
+        self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Warm bread.", absent="Working outline")
+        self.assertNotIn("Items and TODOs", "\n".join(narrow_rows()))
+        self.assertNotIn("Working outline", "\n".join(narrow_rows()))
+        mark = process.output_mark()
+        process.resize(100, 30)
+        self._wait_pty_pane(process, plot_text, "Warm bread.", after=mark)
+
+        # Preview and rejection cannot change the actual outline draft.
+        wait("Suggested edit · Experience")
+        wait("Clarify the observation.")
+        click("[Preview]", "Before · Read only")
+        self._wait_pty_pane(process, outline_text, "Bread scent.", absent="Warm bread.")
+        self.assertNotIn("Warm bread.", outline_text())
+        click("[After]", "After · Read only")
+        self._wait_pty_pane(process, outline_text, "Warm bread.")
+        self.assertIn("Warm bread.", outline_text())
+        select(draft, "Working outline")
+        self._wait_pty_pane(process, outline_text, "Bread scent.", absent="Warm bread.")
+        self.assertNotIn("Warm bread.", outline_text())
+        click("[Reject]", "Rejected suggestion")
+        self._wait_pty_pane(process, plot_text, "Rejected suggestion", absent="[Apply suggestion]")
+        self.assertNotIn("[Apply suggestion]", pane_text())
+        action("Reevaluate", "Suggested edit")
+        # A direct edit invalidates the outstanding proposal even if the
+        # author removes that edit before requesting a fresh proposal.
+        wait("[Outline]")
+        select(b" ", "Stale suggestion")
+        self._wait_pty_pane(process, plot_text, "Stale suggestion", absent="[Apply suggestion]")
+        self.assertNotIn("[Apply suggestion]", pane_text())
+        process.send_bytes(b"\x7f")
+        action("Reevaluate", "Suggested edit")
+        click("[Apply suggestion]", "Evaluation needed")
+        wait("[Outline]")
+        self._wait_pty_pane(process, outline_text, "Warm bread.")
+        self.assertIn("Warm bread.", outline_text())
+        self.assertEqual(document.read_bytes(), saved)
+        action("Reevaluate", "In progress")
+
+        # A cross-linked overall task is counted once; author choices change
+        # only review state and keep the substantive draft.
+        click("Items and TODOs", "[TODO]")
+        wait("Reason: Retain work.")
+        wait("Related: Intent,")
+        select(b"\r", "TODO actions")
+        click("Start", "[Plot]")
+        settled()
+        click("Items and TODOs", "[TODO]")
+        decide("Hold", "Later.", "Required work held")
+        counts(1, 1, 1)
+        wait("Overall · R1 held")
+        decide("Reopen", "Reconsider.", "In progress")
+        counts(1, 1, 0)
+        decide("Exclude", "Author chose.", "Required met")
+        counts(0, 1, 0)
+        select(b"\x1b[B", "> I Add texture")
+        decide("Complete", "Enough detail.", "Complete")
+        counts(0, 0, 0)
+        wait("Writer: completed")
+
+        action("Working context", "A walking essay")
+        wait("Pending: Keep the walk")
+        click("[Correct with Plot]", "[Plot]")
+        answer("Keep the walk.", "Complete")
+        action("Working context", "Confirmed: Keep the walk")
+        wait("Author evidence: Keep the walk.")
+        answer("Partial assessment", "Evaluation incomplete")
+        counts(0, 0, 0)
+        action("Reevaluate", "Complete")
+        answer("Fixture failure", "Plot could not complete")
+        action("Reevaluate", "Complete")
+
+        gate.write_text("outline-checkpoint-failure", encoding="utf-8")
+        try:
+            action("Reevaluate", "Temporary work:")
+        finally:
+            gate.unlink(missing_ok=True)
+        self._choose_outline_action_pty("Retry checkpoint", "Temporary draft kept", wait=wait, select=select, rows=rows)
+        self.assertEqual(document.read_bytes(), saved)
+        gate.write_text("outline-checkpoint-failure", encoding="utf-8")
+        try:
+            self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait, "checkpoint")
+        finally:
+            gate.unlink(missing_ok=True)
+
+        open_help()
+        wait("Restored temporary draft")
+        wait("[Outline]")
+        self._wait_pty_pane(process, outline_text, "Warm bread.")
+        self.assertIn("Warm bread.", outline_text())
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        select(b"\x1b[B" * 6 + b"\x05 Current edit.", "Modified")
+        open_help()
+        wait("Source changed")
+        select(original_tab, "Current edit.")
+        self._wait_pty_pane(process, pane_text, "Current edit.", absent="Warm bread.")
+        self.assertNotIn("Warm bread.", pane_text())
+        select(draft, "Warm bread.")
+        self._wait_pty_pane(process, pane_text, "Warm bread.", absent="Current edit.")
+        self.assertNotIn("Current edit.", pane_text())
+        self._resume_writing_editor(process, lambda: click("[Cancel]"), wait, "Modified")
+        self.assertEqual(document.read_bytes(), saved)
+        open_help()
+        click("[Resume previous draft]", "Restored temporary draft")
+        wait("[Outline]")
+        self._wait_pty_pane(process, outline_text, "Warm bread.")
+        self.assertIn("Warm bread.", outline_text())
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait, "Modified")
+        select(b" More.", "Current edit. More.")
+        open_help()
+        click("[Start latest]", "Current edit. More.")
+        wait("Suggested edit")
+        settled()
+        self._wait_pty_pane(process, outline_text, "Current edit. More.", absent="Warm bread.")
+        self.assertNotIn("Warm bread.", outline_text())
+        click("[Apply suggestion]", "Evaluation needed")
+        wait("[Outline]")
+        self._wait_pty_pane(process, outline_text, "Warm bread.")
+        self.assertIn("Warm bread.", outline_text())
+        self._resume_writing_editor(process, lambda: process.send_bytes(confirm), wait, "Modified")
+        self.assertEqual(document.read_bytes(), saved)
+        select(b"\x13", "Saved")
+        self.assertEqual(document.read_text().count("Warm bread."), 1)
+        self.assertIn("Current edit. More.", document.read_text())
+        self.assertEqual(subprocess.check_output(("git", "-C", str(document.parent), "rev-parse", "HEAD")), head)
+        saved_after_apply = document.read_bytes()
+        open_help()
+        wait("In progress")
+        settled()
+        answer("Argue city policy.", "Change preset")
+        action("Change preset", "기본 조합: 논평")
+        action("Show before conversion", "Before conversion · Read only")
+        self._wait_pty_pane(process, outline_text, "Warm bread.")
+        self.assertEqual(document.read_bytes(), saved_after_apply)
+        action("Discard temporary work", "Discard temporary work?")
+        select(b"\x1b[B", "> Discard temporary work")
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
         process.resize(112, 24)
 
     def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path) -> None:

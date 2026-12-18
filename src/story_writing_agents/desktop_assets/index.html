@@ -181,53 +181,104 @@
   <dialog id="outline-help" aria-labelledby="outline-title">
     <header class="outline-header">
       <h2 id="outline-title">Outline help</h2>
-      <nav aria-label="Outline help views">
-        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">Guide</button>
-        <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">Draft</button>
-        <button type="button" class="quiet" data-outline-view="original" aria-keyshortcuts="F4">Original</button>
+      <div class="outline-summary" aria-live="polite">
+        <strong id="outline-writing-status">Evaluation needed</strong>
+        <p id="outline-counts"></p>
+      </div>
+      <button type="button" id="outline-toggle-todo" data-outline-action="toggle-todo"
+              aria-controls="outline-todo-panel" aria-expanded="true" aria-keyshortcuts="F6">Hide TODO</button>
+      <nav class="outline-pane-tabs" aria-label="Outline help views">
+        <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">Outline</button>
+        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">Plot</button>
+        <button type="button" class="quiet" data-outline-view="todo" aria-keyshortcuts="F6">TODO</button>
+        <button type="button" class="quiet" data-outline-view="context">Context</button>
       </nav>
     </header>
-    <p id="outline-status" role="status" hidden></p>
-    <p id="outline-history-warning" class="history-recording-warning" role="alert" hidden></p>
+    <div class="outline-warnings">
+      <p id="outline-status" role="status" hidden></p>
+      <p id="outline-review-warning" class="outline-warning" role="alert" hidden></p>
+      <p id="outline-recovery-warning" class="outline-warning" role="alert" hidden></p>
+      <button type="button" data-outline-action="retry-checkpoint" hidden>Retry checkpoint</button>
+      <p id="outline-history-warning" class="history-recording-warning" role="alert" hidden></p>
+    </div>
     <div class="outline-layout">
-      <section class="outline-document" aria-label="Outline document">
-        <div id="outline-draft-prompt">
+      <aside id="outline-todo-panel" class="outline-todo" aria-labelledby="outline-todo-heading">
+        <h3 id="outline-todo-heading">Items and TODOs</h3>
+        <div id="outline-todo-list"></div>
+        <section id="outline-todo-details" aria-label="Selected task" hidden>
+          <h4>Selected task</h4>
+          <p id="outline-todo-reason"></p>
+          <p id="outline-todo-evidence" hidden></p>
+          <p id="outline-todo-related" hidden></p>
+          <p id="outline-todo-reconsideration" class="outline-warning" hidden></p>
+          <button type="button" id="outline-todo-decision" class="quiet" data-outline-action="todo-reason"
+                  aria-controls="outline-todo-decision-reason" aria-expanded="false">Writer decision: none</button>
+          <input id="outline-todo-decision-reason" aria-label="Decision reason (optional)" placeholder="Reason (optional)" hidden>
+          <div id="outline-todo-actions" class="outline-todo-actions"></div>
+        </section>
+        <button type="button" id="outline-show-resolved" class="quiet" data-outline-action="show-resolved" aria-pressed="false">Show resolved</button>
+      </aside>
+      <section id="outline-document-panel" class="outline-document" aria-labelledby="outline-document-title">
+        <h3 id="outline-document-title">Working outline</h3>
+        <p id="outline-draft-status">Temporary draft · kept automatically · Save in editor</p>
+        <div id="outline-section-review">
+          <div id="outline-section-states" aria-label="Section writing states"></div>
+          <div id="outline-assessment-detail" hidden></div>
+        </div>
+        <div id="outline-draft-prompt" hidden>
           <p>Open the draft to edit the whole outline.</p>
           <button type="button" data-outline-action="preview" hidden>Open draft</button>
         </div>
         <textarea id="outline-draft" aria-label="Working outline" spellcheck="false" hidden></textarea>
-        <select id="outline-original-source" aria-label="Original version" hidden>
-          <option value="original">When help opened</option>
-          <option value="conversion">Before conversion</option>
-        </select>
-        <textarea id="outline-original" aria-label="Original outline" readonly hidden></textarea>
+        <div id="outline-reader-controls" class="outline-reader-controls" hidden>
+          <select id="outline-original-source" aria-label="Original version" hidden>
+            <option value="original">When help opened</option>
+            <option value="conversion">Before conversion</option>
+          </select>
+          <div id="outline-comparison-controls" class="outline-actions" hidden>
+            <button type="button" data-outline-compare="before" aria-pressed="true">Before</button>
+            <button type="button" data-outline-compare="after" aria-pressed="false">After</button>
+          </div>
+          <button type="button" data-outline-action="return-draft">Working outline</button>
+        </div>
+        <section id="outline-recovery" class="outline-recovery" aria-label="Recover outline work" hidden>
+          <p>The original changed since this work was kept. Compare both versions and choose where to continue.</p>
+          <div class="outline-actions">
+            <button type="button" data-outline-recovery-source="recovered" aria-pressed="true">Previous draft</button>
+            <button type="button" data-outline-recovery-source="current" aria-pressed="false">Current original</button>
+          </div>
+        </section>
+        <textarea id="outline-original" aria-label="Outline comparison" readonly hidden></textarea>
+        <div id="outline-recovery-actions" class="outline-actions" hidden>
+          <button type="button" class="primary" data-outline-recovery-choice="resume">Resume previous draft</button>
+          <button type="button" data-outline-recovery-choice="current">Start from latest</button>
+          <button type="button" class="quiet" data-outline-recovery-choice="cancel">Cancel</button>
+        </div>
+        <section id="outline-context" class="outline-context" aria-label="Working context" hidden>
+          <div id="outline-context-content"></div>
+          <button type="button" data-outline-action="correct-context">Discuss a correction</button>
+        </section>
       </section>
-      <section class="outline-guide" aria-labelledby="outline-guide">
+      <section id="outline-plot-panel" class="outline-guide" aria-labelledby="outline-guide">
         <h3 id="outline-guide">Plot</h3>
         <p class="eyebrow" id="outline-focus" hidden></p>
         <p id="outline-message" hidden></p>
         <p id="outline-question" hidden></p>
-        <label class="editor-field">
-          <span class="eyebrow">Your reply</span>
-          <textarea id="outline-reply" rows="3" maxlength="32768"></textarea>
-        </label>
-        <div class="outline-actions">
-          <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">Ask Plot</button>
-          <button type="button" data-outline-action="propose" hidden>Request edit</button>
-        </div>
-        <fieldset id="outline-answer-picker">
-          <legend class="eyebrow">Your answers</legend>
-          <div id="outline-answers" hidden></div>
-          <button type="button" data-outline-action="add" hidden>Add answers</button>
-        </fieldset>
         <section id="outline-edit-review" aria-label="Suggested edit" hidden>
           <p class="eyebrow" id="outline-edit-label">Suggested edit</p>
-          <del id="outline-edit-before"></del>
-          <ins id="outline-edit-after"></ins>
-          <button type="button" data-outline-action="apply-edit" hidden>Apply suggestion</button>
+          <p class="outline-proposal-target" id="outline-edit-target" hidden></p>
+          <p id="outline-edit-reason" hidden></p>
+          <div id="outline-edit-before" hidden></div>
+          <p id="outline-edit-after"></p>
+          <div class="outline-actions">
+            <button type="button" class="primary" data-outline-action="apply-edit" hidden>Apply suggestion</button>
+            <button type="button" data-outline-action="preview-edit" hidden>Preview</button>
+            <button type="button" data-outline-action="discuss-edit" hidden>Discuss further</button>
+            <button type="button" class="quiet" data-outline-action="reject-edit" hidden>Reject</button>
+          </div>
         </section>
-        <div id="outline-conversion">
-          <div id="outline-preset-fields" hidden>
+        <div id="outline-conversion" hidden>
+          <div id="outline-preset-fields">
             <label class="editor-field">
               <span class="eyebrow">Outline preset</span>
               <select id="outline-preset">
@@ -245,13 +296,50 @@
           <button type="button" data-outline-action="switch" hidden>Change preset</button>
           <button type="button" data-outline-action="keep" hidden>Keep current preset</button>
         </div>
-        <button type="button" class="quiet" data-outline-action="defer" hidden>Defer this section</button>
-        <div id="outline-deferred" class="outline-actions"></div>
+        <label class="editor-field outline-reply-field">
+          <span class="eyebrow" id="outline-reply-label">Your reply</span>
+          <textarea id="outline-reply" rows="2" maxlength="32768"></textarea>
+        </label>
+        <div class="outline-actions">
+          <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">Ask Plot</button>
+          <button type="button" data-outline-action="propose" hidden>Request edit</button>
+          <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>Add answers</button>
+        </div>
+        <fieldset id="outline-answer-picker" hidden>
+          <legend class="eyebrow">Your answers</legend>
+          <div id="outline-answers"></div>
+          <button type="button" data-outline-action="add">Add selected answers</button>
+        </fieldset>
       </section>
     </div>
     <footer class="outline-footer">
-      <button type="button" class="quiet" data-outline-action="discard" aria-keyshortcuts="Escape">Cancel</button>
-      <button type="button" class="primary" data-outline-action="apply" aria-keyshortcuts="F9">Apply to editor</button>
+      <div class="outline-footer-tools">
+        <button type="button" class="outline-wide-action" data-outline-action="working-context">Working context</button>
+        <button type="button" class="outline-wide-action" data-outline-action="original" aria-keyshortcuts="F4">Original</button>
+        <button type="button" class="outline-wide-action" data-outline-action="reevaluate">Reassess</button>
+        <div class="outline-more-wrap">
+          <button type="button" class="quiet" data-outline-action="more" aria-expanded="false"
+                  aria-controls="outline-more-menu" aria-keyshortcuts="F8">More</button>
+          <div id="outline-more-menu" class="outline-more-menu" aria-label="Outline actions" hidden>
+            <button type="button" class="quiet outline-compact-action" data-outline-action="more-original">Original</button>
+            <button type="button" class="quiet outline-compact-action" data-outline-action="more-reevaluate">Reassess</button>
+            <button type="button" class="quiet" data-outline-action="choose-preset">Choose preset / Convert</button>
+            <button type="button" class="quiet" data-outline-action="request-edit">Request edit</button>
+            <button type="button" class="quiet" data-outline-action="defer" hidden>Defer this section</button>
+            <div id="outline-deferred"></div>
+            <button type="button" class="quiet outline-discard" data-outline-action="discard">Discard temporary work</button>
+          </div>
+        </div>
+      </div>
+      <div class="outline-discard-confirmation" id="outline-discard-confirmation" hidden>
+        <p>Discard this temporary draft and its unsaved review?</p>
+        <button type="button" data-outline-action="confirm-discard">Discard work</button>
+        <button type="button" class="quiet" data-outline-action="cancel-discard">Keep working</button>
+      </div>
+      <div class="outline-footer-end">
+        <button type="button" data-outline-action="close" aria-keyshortcuts="Escape">Close</button>
+        <button type="button" class="primary" data-outline-action="apply" aria-keyshortcuts="F9">Apply to editor</button>
+      </div>
     </footer>
   </dialog>
   <p id="app-notice" class="app-notice" role="alert" hidden></p>

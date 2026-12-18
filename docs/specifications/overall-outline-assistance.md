@@ -4,7 +4,7 @@
 
 [전체 개요 도움 요구사항 v1](https://github.com/Kims-DeveloperGroup/story-writing-agents/blob/412371e03134ca87759592dcff536e86406f7bb9/docs/requirements/overall-outline-assistance.md)과 [코어 설계 스냅샷](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1336#issuecomment-7792663949)을 따른다. [코어와 API](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1336)는 대화 요청, 미리보기의 작업 상태, 문서 변경 제안과 명시적 반영을 소유한다. [WebKit과 터미널 UI](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1337)는 화면에 상태를 표시하고 편집기 동작에 연결한다.
 
-[전체 개요 작성 지원 v2.0](https://github.com/Kims-DeveloperGroup/story-writing-agents/blob/ae52aca0290f6d84490b1923e7504c11af72d6aa/docs/requirements/overall-outline-assistance.md)은 새 가이드의 작성 지원과 작업 상태 요구사항을 확장한다. [#1347 합의 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1347#issuecomment-7845544115), [#1348 선행 Git 계약](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1348#issuecomment-7845739652), [#1349 공통 가이드](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1349#issuecomment-7845638620), [#1350 화면](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1350#issuecomment-7845639180)의 전달 단위를 따른다. 선행 Git 계약은 SPEC-5에 추가한다. 공통 가이드는 SPEC-6을 따른다. [공통 가이드 기술 설계](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1349#issuecomment-7845971089)는 상세 전달 기준이다. 화면의 세부 설계는 #1350에서 갱신한다.
+[전체 개요 작성 지원 v2.0](https://github.com/Kims-DeveloperGroup/story-writing-agents/blob/ae52aca0290f6d84490b1923e7504c11af72d6aa/docs/requirements/overall-outline-assistance.md)은 새 가이드의 작성 지원과 작업 상태 요구사항을 확장한다. [#1347 합의 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1347#issuecomment-7845544115), [#1348 선행 Git 계약](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1348#issuecomment-7845739652), [#1349 공통 가이드](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1349#issuecomment-7845638620), [#1350 화면](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1350#issuecomment-7845639180)의 전달 단위를 따른다. 선행 Git 계약은 SPEC-5에 추가한다. 공통 가이드는 SPEC-6을 따른다. [공통 가이드 기술 설계](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1349#issuecomment-7845971089)는 상세 전달 기준이다. 화면의 세부 설계는 SPEC-7 및 [#1350의 UI 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1350#issuecomment-7846415333)을 따른다.
 
 ## 책임과 인터페이스
 
@@ -49,11 +49,11 @@ Plot은 글의 주된 목적이 달라졌고 현재 기본 조합이 덜 적합�
 
 ## 편집기 연결
 
-[UI 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1337#issuecomment-7795607321)을 따른다. 전체 개요의 Tools에서 현재 버퍼로 도움을 연다. 한 작업에서 Guide, Draft, Original을 제공한다. 빈 개요의 Guide는 첫 줄을 받고, 기존 개요의 Guide는 현재 내용으로 시작한다. Draft를 처음 열 때 권장 조합과 설명을 볼 수 있고, 변환과 조합 변경은 별도 조작으로 선택한다. Original은 진입 당시 내용과 변환 직전 사본에 대한 읽기 전용 보기다.
+[UI 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1337#issuecomment-7795607321)을 따른다. 전체 개요의 Tools에서 현재 버퍼로 도움을 연다. 한 작업에서 Plot 가이드, 임시 개요, 원본, 잔여 TODO와 작업 맥락을 제공한다. 빈 개요의 Guide는 첫 줄을 받고, 기존 개요의 Guide는 현재 내용으로 시작한다. Draft를 처음 열 때 권장 조합과 설명을 볼 수 있고, 변환과 조합 변경은 별도 조작으로 선택한다. Original은 진입 당시 내용과 변환 직전 사본에 대한 읽기 전용 보기다.
 
 편집기가 열린 동안 각 화면은 하나의 현재 작업 상태를 표시한다. WebKit의 비공개 편집기 브리지는 문서 하나와 상태를 별도 메시지로 가져온다. 터미널과 WebKit은 Plot 응답을 기다리는 동안 화면을 계속 처리한다. 일반 안내나 수정안 생성을 기다리는 중에도 직접 수정할 수 있다. 자동 쓰기 중에는 화면 전환과 본문 읽기를 유지하고 직접 수정의 제한 이유를 표시한다. 각 편집기는 현재 리비전과 변환·수정안의 식별자를 함께 보내며, 실패하면 코어가 보존한 현재 초안으로 이어간다.
 
-편집기 반영은 진입 시점의 버퍼와 현재 버퍼가 일치할 때만 가능하다. WebKit은 제목까지 포함하는 전체 교체를 기존 Markdown Source 이력에 추가하고 해당 편집기로 포커스를 옮긴다. 터미널은 기존 편집 이력에 전체 교체를 하나의 항목으로 기록한다. 취소 후에는 진입 전 편집 내용과 포커스로 돌아간다. 저장과 Commit은 기존 편집기 액션이다.
+편집기 반영은 진입 시점의 버퍼와 현재 버퍼가 일치할 때만 가능하다. WebKit은 제목까지 포함하는 전체 교체를 기존 Markdown Source 이력에 추가하고 해당 편집기로 포커스를 옮긴다. 터미널은 기존 편집 이력에 전체 교체를 하나의 항목으로 기록한다. 일반 닫기 후에는 진입 전 편집 내용과 포커스로 돌아가며 임시 작업을 보존한다. 명시적인 폐기만 임시 작업을 복원 대상에서 제외한다. 저장과 Commit은 기존 편집기 액션이다.
 
 
 ## SPEC-5. 저장된 검토 정보의 버전 관리와 main 계승
@@ -101,3 +101,15 @@ Plot은 현재 임시본과 구조, 이전 평가 및 TODO, 요약 맥락과 관
 ### 화면 연결 계약
 
 공통 view에서 현재 원본·초안, draft/state revision, 평가 유효성 및 근거, 전체·항목별 작성 상태와 작업 수, TODO와 결정, 작업 맥락, 현재·추천 작업, 확인할 제안, 복구·오류와 기존 Guide·조합·답변 정보를 제공한다. 화면은 동일한 코어의 제안 확인·반영·거절, 직접 재평가, TODO 시작·결정·다시 열기, 원본과 임시본 비교·선택, 보관 재시도, 닫기·폐기 및 기존 수정/변환 액션에 연결한다. 구조화 응답, 실제 출처와 revision, 입력·응답의 실패 경계는 SPEC-4와 공동으로 검증한다.
+
+## SPEC-7. WebKit과 Terminal 작성 가이드
+
+FR-48–51과 #1350 UI-01–12 기준에 따라 기존 전체 개요 편집기의 Tools에서 현재 버퍼로 도움을 연다. 두 화면은 하나의 SPEC-6 코어 상태와 액션을 사용한다. 현재 작성 상태, 평가 최신성, 필수·개선·보류 수를 확인하고 필요한 경우 TODO 목록과 상세 근거 및 이전 결정, 현재/추천 작업과 작업 맥락을 열람한다. 현재 실제 개요의 문서 내용과 평가·TODO 주석은 분리되어 직접 편집으로 주석이 삽입되지 않는다.
+
+WebKit의 넓은 화면(1360×860 기준)은 Plot 343px와 개요, 접고 펼칠 수 있는 TODO 240px 목록을 제공한다. 650×740에서는 상태 요약과 각 pane을 선택하여 작업하며 주요 행동이 접근 가능해야 한다. Terminal 100×30의 기존 97 content columns는 펼친 경우 `21 + 1 + 39 + 1 + 35`, 접힌 경우 `61 + 1 + 35`의 TODO/개요/Plot 구성을 사용한다. 38×12에서는 한 pane 및 상태·action을 사용하고 호스트의 resize, scroll, focus와 NO_COLOR에서 접근 가능하다. UI 가이드 내부 F2 Plot, F3 개요, F4 원본, F6 TODO, F8 action picker, F9 편집기에 반영을 유지한다.
+
+Plot 가이드의 작성 제안에서 대상, 이유, 본문을 보고 필요에 따라 Before/After의 전체 개요를 읽기 전용으로 비교한다. 추가 논의는 대화로 이어가며 거절은 현재 임시본을 보존한다. 선택한 작성안의 반영은 현재 제안, source 및 revision을 확인하여 임시 개요에 적용한다. 빈 개요에서 조합 선택이 필요하면 작가의 선택을 받은 뒤 갱신된 제안으로 반영한다. 기존 사용자 원문 답변 추가, 조합 전환/변환은 별도 액션에서 유지한다.
+
+처음 도움을 열어 현재 개요의 평가가 필요한 경우 재평가를 시작한다. 이후 직접 편집과 반영에서 갱신 필요 상태를 표시하고 다음 Guide 또는 작가의 재평가로 갱신한다. 두 화면은 대기 중 로컬 편집, exclusivity가 요구되는 쓰기, stale proposal과 회복 가능한 실패를 코어 snapshot에 따라 처리한다. 복원된 작업과 원본이 다르면 두 소스를 읽고 기존 작업 재개, 현재 원본에서 시작, 또는 취소를 선택한다. 일반 닫기와 명시적인 임시 작업 폐기를 구별하며 파일 저장 또는 Commit은 기존 작가의 선택에 맡긴다. 저장 경고, 복원 경고와 History의 기록 경고를 각각 전달한다.
+
+UI-01–12 검증은 실제 native WebKit과 Terminal의 현재 빌드에서 독립 designer가 승인 기준과 비교한다. 기존 registered WebKit rail/menu visual 계약 5개와 canonical runtime 및 전체 package CI를 보존해 회귀를 검사한다.

@@ -61,6 +61,12 @@ Ctrl+O opens More. F9 activates the primary form action and Esc returns one leve
 In [38×12 host colors](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33322),
 Advice shares the terminal with the document title and a line of manuscript text.
 
+The [WebKit Overall Outline Guide](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1040-33554)
+and [Terminal Overall Outline Guide](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1044-47353)
+present the shared evaluation, outstanding TODOs, working outline, and Plot guidance.
+Both surfaces support reviewing a proposed section edit, restoring temporary work,
+and opening the working context. Compact layouts provide one pane at a time.
+
 ## Waiting states
 
 The current lobby, manuscript, or Advice form stays visible while Story opens a
