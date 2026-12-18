@@ -28,4 +28,10 @@ FR-05, NFR-01·03 및 명세 AC-18. 공통 Git/session/generation 저장 경계�
 
 ## UI 설계 참조
 
-[UI 승인 계획 v3](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1343#issuecomment-7831382342)는 기존 [History WIP](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1056-33554)와 [공식 v3-r15](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)를 재사용한다. UI 전달에서 신규 상태와 결과의 독립 비교를 확인한다.
+[UI 승인 계획 v3](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1343#issuecomment-7831382342)는 기존 [History WIP](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1056-33554)와 [공식 v3-r15](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=364-30848)를 재사용한다. [추가 상태 38개](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1343#issuecomment-7831714339)는 부분 조회, 전송 및 접수 상태, 자료 전달 증거, Lead 결정, legacy 대기 상태와 작업 결과별 경고의 기준이다.
+
+양 편집기는 기존 More Advice options에서 History를 열고 현재 세션의 대화·에이전트·활동별 조건과 cursor를 사용한다. 목록은 기록이 비어 있는 상태, 조건과 일치하는 기록 없음, 일부 기록을 읽지 못한 상태 및 전체 조회 실패를 구별한다. Transcript는 저장된 제출 내용과 표시 응답을 읽고, Exchanges는 개별 이벤트의 실제 ordinal로 긴 원문을 열며, related call과 Lead 결정 상태를 탐색한다. 두 renderer는 공통 표시 projection의 상태 이름을 사용하며 실제 기록의 원문을 실행하거나 현재 파일로 대체하지 않는다. Back/Esc로 관련 화면과 기존 편집 문맥에 복귀한다.
+
+Advice·Conversation·Lead 및 Outline의 실행 결과와 오류 화면에는 해당 operation의 기록 경고만 별도로 표시한다. 새 실제 요청을 시작할 때 이전 경고를 정리하고, 취소가 발생하면 worker 종료와 해당 경고 소비를 확인한다. 필터·탐색과 응답 열기는 offline read API를 사용한다. 사용자가 기존 승인 또는 작성 진행을 우회하지 않도록 More의 기존 진입 경계를 유지한다.
+
+비교 기준은 [WebKit 상태](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1068-33863)와 [Terminal 상태](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1068-33864)이다. 실제 구현의 독립 design QA 및 기존 등록 WebKit 시각 검증을 각각 수행한다.

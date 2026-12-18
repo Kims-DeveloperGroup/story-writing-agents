@@ -1,0 +1,227 @@
+"""Inert display data for both writing-session history browsers."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import datetime
+
+from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+from .writing_history import HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning
+
+
+AGENT_LABELS = {
+    LEAD_ORCHESTRATOR: "Lead Orchestrator", PLOT_ARCHITECT: "Plot Architect",
+    CHARACTER_CUSTODIAN: "Character Custodian", EXECUTION_SPECIALIST: "Execution Specialist",
+}
+ACTIVITY_LABELS = {
+    "ask": "Ask", "review": "Review", "workflow_advice": "Lead warning",
+    "outline_guide": "Outline guide", "outline_placement": "Outline placement",
+    "outline_edit": "Outline edit", "outline_transform": "Outline transform",
+}
+STATUS_LABELS = {
+    "completed": "Completed", "failed": "Failed", "cancelled": "Cancelled",
+    "interrupted": "Interrupted", "in_progress": "In progress", "reserved": "Pending preparation",
+    "submitted": "Submitted · result pending", "unsent": "Unsent",
+}
+TRANSMISSION_LABELS = {
+    "not_sent": "Not sent", "unknown": "Transmission unconfirmed", "handed_off": "Handed to transport",
+}
+ACCEPTANCE_LABELS = {
+    "not_applicable": "Not applicable", "unknown": "Acceptance unconfirmed", "accepted": "Accepted by provider",
+}
+EVENT_LABELS = {
+    "instructions": "Role instructions", "prompt": "Submitted prompt", "tool_call": "Tool call",
+    "tool_result": "Model tool result observed", "source_read": "Matched source frame",
+    "raw_response": "Raw response", "outcome": "Observed outcome", "turn_started": "Provider accepted turn",
+    "agent_message": "Agent message", "agent_message_delta": "Response fragment",
+    "recording_error": "Recording error", "turn_submit_attempt": "Transmission attempted",
+    "host_snapshot": "Host read snapshot", "tool_return": "Tool return observed",
+    "source_delivery": "Source delivery confirmed",
+}
+_READ_ISSUE_LABELS = {
+    "unreadable_record": "Record unavailable", "unreadable_section": "Section unavailable",
+    "unconfirmed_publication": "Publication unconfirmed",
+}
+_WARNING_LABELS = {
+    "unavailable": "History recording unavailable.",
+    "incomplete": "History recording incomplete.",
+}
+
+
+def _started_label(value: str | None) -> str:
+    if value is None:
+        return "Time unknown"
+    try:
+        return datetime.fromisoformat(value).isoformat(sep=" ", timespec="seconds").replace("+00:00", " UTC")
+    except ValueError:
+        return "Time unavailable"
+
+
+def entry_payload(entry: HistoryEntry) -> dict[str, object]:
+    """Keep stable query identities alongside human-readable state labels."""
+    legacy = entry.sequence is None
+    if legacy:
+        recording = "Legacy details unavailable"
+    elif entry.status == "in_progress":
+        recording = "Recording in progress"
+    else:
+        recording = "Recorded" if entry.recording_complete else "Recording incomplete"
+    return {
+        **asdict(entry),
+        "agent_label": AGENT_LABELS[entry.agent_id],
+        "activity_label": ACTIVITY_LABELS[entry.activity],
+        "status_label": STATUS_LABELS.get(entry.status, entry.status),
+        "transmission_label": TRANSMISSION_LABELS[entry.transmission],
+        "acceptance_label": ACCEPTANCE_LABELS[entry.acceptance],
+        "recording_label": recording,
+        "started_label": _started_label(entry.started_at),
+        "group_label": entry.group_title or entry.group_id or "No conversation",
+    }
+
+
+def _read_issue_payload(issue: HistoryReadIssue) -> dict[str, object]:
+    return {**asdict(issue), "message": _READ_ISSUE_LABELS.get(issue.code, "History detail unavailable")}
+
+
+def page_payload(page: HistoryPage) -> dict[str, object]:
+    return {
+        "entries": [entry_payload(entry) for entry in page.entries],
+        "next_cursor": page.next_cursor,
+        "read_issues": [_read_issue_payload(issue) for issue in page.read_issues],
+        "has_records": page.has_records,
+        "recording_unavailable": page.recording_unavailable,
+    }
+
+
+def _literal(value: object) -> str:
+    text = value if isinstance(value, str) else json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(", ", ": "),
+    )
+    # Preserve valid text and make an isolated surrogate visible as a literal escape.
+    return text.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def _record_text(values: dict[str, object]) -> str:
+    return "\n\n".join(f"{name.replace('_', ' ').capitalize()}\n{_literal(value)}" for name, value in values.items())
+
+
+def _delivery_key(event: HistoryEvent) -> tuple[object, ...] | None:
+    content = event.content
+    fields = tuple(content.get(name) for name in (
+        "execution_id", "read_id", "path", "sha256", "selected_sha256",
+    ))
+    if not all(type(value) is str for value in fields):
+        return None
+    if "line_range" not in content:
+        return None
+    span = content.get("line_range")
+    if span is not None and (type(span) is not list or len(span) != 2 or any(type(line) is not int for line in span)):
+        return None
+    return (*fields, tuple(span) if span is not None else None)
+
+
+def _deliveries(detail: HistoryDetail) -> set[tuple[object, ...]]:
+    return {key for event in detail.events if event.kind == "source_delivery"
+            if (key := _delivery_key(event)) is not None}
+
+
+def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str:
+    if event.kind == "tool_return" and event.content.get("status") == "denied":
+        return "Tool return · denied"
+    if event.kind in ("tool_return", "source_read"):
+        confirmed = _delivery_key(event) in delivered
+        state = "delivery confirmed" if confirmed else "delivery unconfirmed"
+        return f"{EVENT_LABELS[event.kind]} · {state}"
+    if event.kind == "instructions" and event.content.get("inherited") is True:
+        return "Inherited role instructions"
+    return EVENT_LABELS[event.kind]
+
+
+def _range_label(content: dict[str, object], key: str) -> str:
+    if key not in content:
+        return "Range unavailable"
+    span = content[key]
+    if span is None:
+        return "Whole document"
+    if type(span) is list and len(span) == 2 and all(type(line) is int for line in span):
+        return f"Lines {span[0]}–{span[1]}"
+    return "Range unavailable"
+
+
+def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> list[dict[str, object]]:
+    references = []
+    request = detail.request or {}
+    sources = request.get("sources")
+    if isinstance(sources, list):
+        for source in sources:
+            if type(source) is dict and type(source.get("path")) is str:
+                references.append({"path": source["path"], "line_range": source.get("line_range"),
+                                   "range_label": _range_label(source, "line_range"),
+                                   "sha256": None, "label": "Selected reference", "ordinal": None})
+    target = request.get("target_path")
+    if type(target) is str:
+        references.append({"path": target, "line_range": request.get("target_range"),
+                           "range_label": _range_label(request, "target_range"),
+                           "sha256": request.get("expected_sha256"), "label": "Selected review target", "ordinal": None})
+    for event in detail.events:
+        if event.kind not in ("host_snapshot", "tool_return", "source_read", "source_delivery"):
+            continue
+        content = event.content
+        if type(content.get("path")) is str:
+            references.append({
+                "path": content["path"], "line_range": content.get("line_range"), "sha256": content.get("sha256"),
+                "range_label": _range_label(content, "line_range"),
+                "label": _event_label(event, delivered), "ordinal": event.ordinal,
+            })
+    return references
+
+
+def detail_payload(detail: HistoryDetail) -> dict[str, object]:
+    """Describe the stored transcript and list exchange sections without copying their bodies."""
+    transcript = [{"label": "Submitted request", "text": _record_text(detail.request)
+                   if detail.request is not None else "Request detail unavailable."}]
+    if detail.response is None:
+        transcript.append({"label": "Displayed response", "text": "No recorded displayed response."})
+    else:
+        displayed = detail.response.get("text")
+        if isinstance(displayed, str):
+            transcript.append({"label": "Displayed response", "text": _literal(displayed)})
+            metadata = {name: value for name, value in detail.response.items() if name != "text"}
+            if metadata:
+                transcript.append({"label": "Response details", "text": _record_text(metadata)})
+        else:
+            transcript.append({"label": "Recorded response", "text": _record_text(detail.response)})
+    delivered = _deliveries(detail)
+    return {
+        "entry": entry_payload(detail.entry),
+        "transcript": transcript,
+        "events": [{"ordinal": event.ordinal, "kind": event.kind, "label": _event_label(event, delivered)}
+                   for event in detail.events],
+        "reference_evidence": _reference_evidence(detail, delivered),
+        "related_entries": [entry_payload(entry) for entry in detail.related_entries],
+        "disposition": asdict(detail.disposition) if detail.disposition is not None else None,
+        "authoritative_state": detail.authoritative_state,
+        "read_issues": [_read_issue_payload(issue) for issue in detail.read_issues],
+    }
+
+
+def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
+    """Reveal the exact selected event by its persisted ordinal, even when other sections were lost."""
+    if type(ordinal) is not int or ordinal < 0:
+        raise ValueError("Choose a history exchange.")
+    event = next((item for item in detail.events if item.ordinal == ordinal), None)
+    if event is None:
+        raise ValueError("The selected exchange is unavailable.")
+    return {
+        "ordinal": event.ordinal, "kind": event.kind, "label": _event_label(event, _deliveries(detail)),
+        "text": _record_text(event.content), "content": event.content,
+    }
+
+
+def warning_payload(warnings: tuple[HistoryWarning, ...]) -> list[dict[str, object]]:
+    return [{**asdict(warning), "message": _WARNING_LABELS[warning.code]} for warning in warnings]
+
+
+def warning_text(warnings: tuple[HistoryWarning, ...]) -> str:
+    return " ".join(dict.fromkeys(_WARNING_LABELS[warning.code] for warning in warnings))

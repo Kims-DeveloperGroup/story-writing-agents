@@ -52,6 +52,21 @@ and your current references. Re-review shows the earlier revision and the
 current saved revision before sending the request. **Retry** lets you review
 an interrupted request and submit it again.
 
+In either writing editor, open **More → History** to find earlier activities
+in the current writing session, including questions, reviews, conversation turns,
+Lead warnings and Outline help. Filter by conversation, agent or activity, and
+select a record to open its **Transcript**. **Exchanges** opens the observed
+request, tool and response details, and **References and evidence** shows the
+recorded scope of selected or delivered materials. The status labels distinguish
+transmission, provider acceptance, result and recording completeness. Older
+conversation records may have unknown dates or unavailable exchange details.
+The browser works offline. Use **Back** or Esc to return to the previous list,
+filter or editing state. In Terminal, use PgUp/PgDn to read long details.
+
+When an operation's History record cannot be saved completely, a separate
+recording warning appears with the result. **Current advice** still lets you
+read the retained response in that editor when it is available.
+
 
 **Settings** changes the theme and advice preferences and checks Codex sign-in.
 Light and Dark share the terminal preference file. Use `story --terminal` to
@@ -150,7 +165,7 @@ cursor is in the draft. Each button shows its primary key beside its name.
 
 F1 opens Help. F3 selects a specialist, F4 asks for advice, F5 reviews a saved
 revision, F6 chooses saved references, and F7 shows or hides Advice.
-The Advice area holds these selectors, questions, reviews, conversations, and Codex sign-in.
+The Advice area holds these selectors, questions, reviews, conversations, History, and Codex sign-in.
 Use F6 from a question to select references, F9 to apply them, or Esc to return with
 the previous selection. In Advice forms, F9 activates the labeled action. Follow-ups and
 retries show the question before you confirm sending. Collapsing and reopening Advice

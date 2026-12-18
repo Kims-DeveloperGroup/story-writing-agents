@@ -1,12 +1,20 @@
 "use strict";
 
 function createAdvicePanel({ element, button, request, getDocument, openDocument, documentName,
-  captureFocus, focusWriter, reveal, visible, updateControls }) {
+  captureFocus, focusWriter, reveal, visible, updateControls, clearHistoryWarning }) {
   const rail = element("editor-advice");
   const panel = element("advice-panel");
   const fields = element("advice-panel-fields");
   const actions = element("advice-panel-actions");
   const error = element("advice-panel-error");
+  const scroll = panel.querySelector(".advice-panel-scroll");
+  const panelWarning = element("advice-panel-history-warning");
+  const readyWarning = element("advice-ready-history-warning");
+  let operationWarnings = [];
+  let warningConversationId = null;
+  let warningRequestId = null;
+  let warningResultCompleted = false;
+  let moreReturn;
   let attachment = 0;
   let revision = 0;
   let writerFocus;
@@ -71,11 +79,41 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     error.hidden = !text;
   }
 
+  function renderHistoryWarning(text) {
+    readyWarning.textContent = operationWarnings.join(" ");
+    readyWarning.hidden = !readyWarning.textContent;
+    const resultView = ["advice-warning", "advice-error"].includes(rail.dataset.view);
+    const current = text ?? (resultView ? operationWarnings.join(" ") : "");
+    panelWarning.textContent = current;
+    panelWarning.hidden = !current || rail.dataset.view?.startsWith("history-");
+  }
+
+  function showHistoryWarning(text) {
+    operationWarnings = text ? [text] : [];
+    warningConversationId = null;
+    warningRequestId = null;
+    warningResultCompleted = false;
+    renderHistoryWarning();
+  }
+
+  function collectHistoryWarnings(result) {
+    const warnings = result.history_warnings || result.historyWarnings || [];
+    for (const warning of warnings) {
+      const stage = { workflow_advice: "Lead explanation", ask: "Ask", review: "Review" }[warning.activity];
+      const text = stage ? stage + ": " + warning.message : warning.message;
+      if (text && !operationWarnings.includes(text)) operationWarnings.push(text);
+    }
+    const fallback = result.history_warning || result.historyWarning;
+    if (!warnings.length && fallback && !operationWarnings.includes(fallback)) operationWarnings.push(fallback);
+    renderHistoryWarning();
+  }
+
   function ready(restore = true) {
     revision++;
     updateSubmit = undefined;
     panel.hidden = true;
     delete rail.dataset.view;
+    renderHistoryWarning();
     fields.replaceChildren();
     actions.replaceChildren();
     panelFocus = undefined;
@@ -103,7 +141,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       commit.disabled = Boolean(disabled);
       actions.append(commit);
     }
-    panel.querySelector(".advice-panel-scroll").scrollTop = 0;
+    scroll.scrollTop = 0;
+    renderHistoryWarning();
     panelFocus = focus || fields.querySelector("button:not(:disabled), input, textarea") || goBack;
     if (visible() && !document.querySelector("dialog:modal")) focusControl(panelFocus);
     return actions.lastElementChild;
@@ -172,6 +211,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     selected = { id: "execution_specialist", label: "Execution Specialist" };
     references = new Set();
     history = [];
+    moreReturn = undefined;
+    showHistoryWarning("");
     ready(false);
     updateReady();
   }
@@ -236,7 +277,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       if (!input.value.trim()) return;
       const data = { agent_id: expert.id, question: input.value, sources: [...references],
         mode: retry ? retry.mode : getDocument()?.mode ?? null };
-      if (target) data.conversation_id = target.id;
+      if (target) Object.assign(data, { conversation_id: target.id,
+        retry_of_request_id: retry ? thread.pending?.request_id ?? null : null });
       return submit(target ? "editor-conversation-ask" : "editor-ask", data, {
         expert: expert.label,
         back: backTo, done: target ? () => openThread(target.id) : ready
@@ -307,7 +349,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       function send(span) {
         const data = { agent_id: target?.agent_id || selected.id, path, expected_sha256: saved.sha256,
           sources: [...references], line_range: span };
-        if (target) Object.assign(data, { conversation_id: target.id, prior_review_id: prior?.request_id ?? null });
+        if (target) Object.assign(data, { conversation_id: target.id, prior_review_id: prior?.request_id ?? null,
+          retry_of_request_id: retry ? thread.pending?.request_id ?? null : null });
         return submit(target ? "editor-conversation-review" : "editor-review", data, {
           expert, back: display,
           done: target ? () => openThread(target.id) : ready
@@ -359,9 +402,43 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
   }
 
+  function openMore() {
+    if (sending || decision) return;
+    if (panel.hidden) {
+      moreReturn = ready;
+    } else {
+      // A tucked-away panel can still hold an unsent form. Return its live
+      // controls, values and selection instead of rebuilding the form.
+      const saved = { view: rail.dataset.view, title: element("advice-panel-title").textContent,
+        items: [...fields.childNodes], controls: [...actions.childNodes], focus: panelFocus,
+        top: scroll.scrollTop, error: error.textContent, submit: updateSubmit };
+      if (!visible()) writerFocus = captureFocus() || writerFocus;
+      moreReturn = () => {
+        revision++;
+        rail.dataset.view = saved.view;
+        element("advice-panel-title").textContent = saved.title;
+        fields.replaceChildren(...saved.items);
+        actions.replaceChildren(...saved.controls);
+        message(saved.error);
+        updateSubmit = saved.submit;
+        panelFocus = saved.focus;
+        scroll.scrollTop = saved.top;
+        if (visible() && panelFocus?.isConnected) focusControl(panelFocus);
+        renderHistoryWarning();
+      };
+      if (!visible()) reveal();
+    }
+    more();
+  }
+
   function more() {
-    page({ view: "advice-more", title: "More Advice options", items: [
-      option("Conversations", conversations), option("Advice history", adviceHistory), option("Sign-in status", signIn)
+    const leave = () => {
+      const restore = moreReturn || ready;
+      moreReturn = undefined;
+      restore();
+    };
+    page({ view: "advice-more", title: "More Advice options", back: leave, items: [
+      option("Conversations", conversations), option("History", sessionHistory), option("Sign-in status", signIn)
     ] });
   }
 
@@ -430,6 +507,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       option(previous ? "Review revised passage" : "Review saved", () => review(thread, previous), "F5"));
     if (pending) items.push(option(pendingTitle(pending), () => pendingPage(thread)));
     page({ view: "conversation", title: conversation.title, items, back: conversations });
+    renderHistoryWarning(warningConversationId === conversation.id && warningResultCompleted && warningRequestId === latest?.request_id
+      ? operationWarnings.join(" ") : "");
   }
 
   function pendingTitle(pending) {
@@ -454,6 +533,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }, "F8"));
     else items.push(option("Refresh status", () => openThread(thread.conversation.id), "F8"));
     page({ view: "conversation-pending", title: pendingTitle(pending), items, back: () => threadPage(thread) });
+    renderHistoryWarning(warningConversationId === thread.conversation.id && !warningResultCompleted && warningRequestId === pending.request_id
+      ? operationWarnings.join(" ") : "");
   }
 
   async function submit(action, data, context) {
@@ -461,6 +542,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const owner = attachment;
     const ticket = Symbol();
     sending = ticket;
+    showHistoryWarning("");
+    clearHistoryWarning?.();
+    warningConversationId = data.conversation_id ?? null;
     const documentPath = getDocument()?.path;
     const waiting = {
       title: "Waiting for advice",
@@ -469,9 +553,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const submitted = revision;
     async function resolve(result, shown) {
       if (owner !== attachment || sending !== ticket) return;
+      collectHistoryWarnings(result);
       if (result.status === "awaiting_decision") {
         if (shown !== revision) {
-          await request("editor-decide", { pending_id: result.pending_id, choice: "cancel" });
+          const cancelled = await request("editor-decide", { pending_id: result.pending_id, choice: "cancel" });
+          if (owner !== attachment || sending !== ticket) return;
+          collectHistoryWarnings(cancelled);
           sending = undefined;
           updateSubmit?.();
           return;
@@ -493,6 +580,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
             await resolve(await request("editor-decide", pending, choice === "ignore" ? waiting : undefined), shown);
           } catch (problem) {
             if (owner !== attachment || sending !== ticket) return;
+            collectHistoryWarnings(problem);
             decision.busy = false;
             if (shown === revision) showWarning(problem.message);
           }
@@ -507,11 +595,21 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         showWarning();
         return;
       }
+      if (warningConversationId && operationWarnings.length) {
+        warningRequestId = result.recorded_advice?.request_id ?? result.request_id ?? null;
+        warningResultCompleted = result.status === "completed";
+      }
       decision = sending = undefined;
       updateControls();
       updateSubmit?.();
       const current = shown === revision;
-      if (result.status === "cancelled") { if (current) context.back(); return; }
+      if (result.status === "cancelled") {
+        if (current) {
+          context.back();
+          renderHistoryWarning(operationWarnings.join(" "));
+        }
+        return;
+      }
       if (result.status !== "completed") {
         if (current) {
           page({ view: "advice-error", title: result.status === "stale" ? "Saved revision changed" : "Request could not finish",
@@ -521,7 +619,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       if (result.advice) {
         const review = action.endsWith("review");
-        const item = { ...result.advice, documentPath, review, expert: context.expert, title: review ? nameOf(data.path) : data.question };
+        const item = { ...result.advice, documentPath, review, expert: context.expert, title: review ? nameOf(data.path) : data.question,
+          historyWarning: operationWarnings.join(" ") };
         history.unshift(item);
         updateReady();
         if (current && !data.conversation_id) return answer(item, context.done);
@@ -532,6 +631,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       await resolve(await request(action, data, waiting), submitted);
     } catch (problem) {
       if (owner === attachment && sending === ticket) {
+        collectHistoryWarnings(problem);
         decision = sending = undefined;
         updateControls();
         updateSubmit?.();
@@ -541,11 +641,241 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
   }
 
-  function adviceHistory() {
-    const items = history.map(item => option((item.review ? "Review · " : "Question · ") + item.title,
-      () => answer(item, adviceHistory)));
-    if (!items.length) items.push(note("No advice in this editor yet."));
-    page({ view: "advice-history", title: "Advice history", items, back: more });
+  function sessionHistory() {
+    const filters = { conversation_id: null, agent_id: null, activity: null };
+    const labels = { conversation_id: "All conversations", agent_id: "All agents", activity: "All activities" };
+    let cursors = [null];
+    const limit = 20;
+    const selection = () => ({ ...filters, limit, before: cursors.at(-1) });
+
+    function position(draw, focus) {
+      const top = scroll.scrollTop;
+      return () => {
+        draw(focus);
+        scroll.scrollTop = top;
+      };
+    }
+
+    function drawPage(view, title, items, back, focusKey) {
+      const focus = items.find(item => focusKey && item.dataset.historyKey === focusKey);
+      page({ view: "history-" + view, title, items, back, focus });
+    }
+
+    function query(view, title, back, run, draw) {
+      drawPage(view + "-loading", title, [note("Loading…")], back);
+      const shown = revision;
+      return run().then(data => {
+        if (shown === revision) draw(data);
+      }).catch(problem => {
+        if (shown !== revision) return;
+        const retry = () => query(view, title, back, run, draw);
+        const items = [node("p", "History could not be read.", "history-recording-warning"),
+          note(problem.message), option("Try again", retry, "F8")];
+        currentAdvice(items, () => drawPage(view + "-error", title, items, back));
+        drawPage(view + "-error", title, items, back);
+      });
+    }
+
+    function keyed(label, run, key, pressed) {
+      const row = option(label, run, undefined, pressed);
+      row.dataset.historyKey = key;
+      return row;
+    }
+
+    function recordRow(entry, run) {
+      const row = keyed("", run, entry.record_id);
+      row.classList.add("history-record-row");
+      const title = entry.activity_label + " · " + (entry.title || entry.agent_label);
+      row.append(node("strong", title), node("span",
+        [entry.agent_label, entry.group_id ? entry.group_label : "", entry.status_label, entry.started_label]
+          .filter(Boolean).join(" · "), "history-row-meta"));
+      row.title = entry.group_label;
+      return row;
+    }
+
+    function readIssues(items, issues, unavailable = false) {
+      if (unavailable) items.push(node("p", "History recording is unavailable for some activity.", "history-recording-warning"));
+      if (issues.length) {
+        items.push(node("p", "Some history records or details could not be read.", "history-recording-warning"));
+        for (const issue of issues) {
+          items.push(note([issue.message, issue.section, issue.record_id].filter(Boolean).join(" · ")));
+        }
+      }
+    }
+
+    function currentAdvice(items, back) {
+      const latest = history[0];
+      if (latest) items.push(keyed("Current advice (editor)", () => answer(latest, back, true), "current-advice"));
+    }
+
+    function choose(filter, label, value) {
+      filters[filter] = value;
+      labels[filter] = label;
+      cursors = [null];
+      return loadList(filter);
+    }
+
+    function pickFilter(filter, title, choices, all, back) {
+      const items = [keyed(all, () => choose(filter, all, null), "all", filters[filter] === null)];
+      for (const [id, label] of Object.entries(choices)) {
+        items.push(keyed(label, () => choose(filter, label, id), id, filters[filter] === id));
+      }
+      drawPage("filter", title, items, back, filters[filter] ?? "all");
+    }
+
+    function pickConversation(back) {
+      const groups = new Map();
+      let cursor = null;
+      let issues = [];
+      let unavailable = false;
+      function next() {
+        return query("groups", "Conversation", back, () => request("editor-history-list", {
+          conversation_id: null, agent_id: null, activity: null, limit, before: cursor
+        }), data => {
+          for (const entry of data.entries) {
+            if (entry.group_id) groups.set(entry.group_id, entry.group_label);
+          }
+          cursor = data.next_cursor;
+          issues = data.read_issues;
+          unavailable ||= data.recording_unavailable;
+          draw();
+        });
+      }
+      function draw(focusKey) {
+        const items = [keyed("All conversations", () => choose("conversation_id", "All conversations", null),
+          "all", filters.conversation_id === null)];
+        readIssues(items, issues, unavailable);
+        for (const [id, label] of groups) {
+          const row = keyed("", () => choose("conversation_id", label + " · " + id, id), id, filters.conversation_id === id);
+          row.classList.add("history-record-row");
+          row.append(node("strong", label), node("span", id, "history-row-meta"));
+          items.push(row);
+        }
+        if (!groups.size && !cursor) items.push(note("No recorded conversations."));
+        if (cursor) items.push(keyed("More conversations", next, "more"));
+        drawPage("groups", "Conversation", items, back, focusKey || filters.conversation_id || "all");
+      }
+      next();
+    }
+
+    function loadList(focusKey) {
+      return query("list", "History", more, () => request("editor-history-list", selection()),
+        data => drawList(data, focusKey));
+    }
+
+    function drawList(data, focusKey) {
+      const items = [
+        keyed("Conversation · " + labels.conversation_id, () => pickConversation(position(draw, "conversation_id")), "conversation_id"),
+        keyed("Agent · " + labels.agent_id, () => pickFilter("agent_id", "Agent", data.agent_options, "All agents",
+          position(draw, "agent_id")), "agent_id"),
+        keyed("Activity · " + labels.activity, () => pickFilter("activity", "Activity", data.activity_options, "All activities",
+          position(draw, "activity")), "activity")
+      ];
+      function draw(key) { drawList(data, key); }
+      if (Object.values(filters).some(value => value !== null)) items.push(keyed("Clear filters", () => {
+        Object.assign(filters, { conversation_id: null, agent_id: null, activity: null });
+        Object.assign(labels, { conversation_id: "All conversations", agent_id: "All agents", activity: "All activities" });
+        cursors = [null];
+        loadList();
+      }, "clear"));
+      readIssues(items, data.read_issues, data.recording_unavailable);
+      items.push(eyebrow("Recorded activity"));
+      if (!data.entries.length) {
+        const filtered = Object.values(filters).some(value => value !== null);
+        const text = data.read_issues.length
+          ? (filtered ? "No matching readable records." : "No verified records are available on this page.")
+          : data.has_records ? "No matching records."
+          : data.recording_unavailable ? "No recorded history in this session." : "No history in this session yet.";
+        items.push(note(text));
+      } else {
+        items.push(...data.entries.map(entry => recordRow(entry,
+          () => openRecord(entry.record_id, position(draw, entry.record_id)))));
+      }
+      if (data.recording_unavailable || data.read_issues.length || !data.has_records || operationWarnings.length) {
+        const latest = history[0];
+        if (latest) items.push(keyed("Current advice (editor)",
+          () => answer(latest, position(draw, "current-advice"), true), "current-advice"));
+      }
+      if (cursors.length > 1) items.push(keyed("Newer activity", () => { cursors.pop(); loadList(); }, "newer"));
+      if (data.next_cursor) items.push(keyed("Older activity", () => { cursors.push(data.next_cursor); loadList(); }, "older"));
+      drawPage("list", "History", items, more, focusKey);
+    }
+
+    function openRecord(recordId, back) {
+      return query("transcript", "Transcript", back, () => request("editor-history-read", { record_id: recordId }),
+        data => transcript(data, back));
+    }
+
+    function transcript(data, back, focusKey) {
+      const entry = data.entry;
+      function draw(key) { transcript(data, back, key); }
+      const items = [eyebrow(entry.agent_label + " · " + entry.activity_label),
+        keyed("References and evidence", () => referencesPage(data, position(draw, "references")), "references"),
+        keyed("Exchanges", () => exchanges(data, position(draw, "exchanges")), "exchanges"),
+        detail("Activity", entry.title || entry.activity_label),
+        detail("Conversation", entry.group_label), detail("Submitted", entry.started_label),
+        detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
+        detail("Result", entry.status_label), detail("History recording", entry.recording_label)];
+      if (entry.provider || entry.model || entry.effort || entry.language) items.push(
+        detail("Execution", [entry.provider, entry.model, entry.effort, entry.language].filter(Boolean).join(" · ")));
+      if (data.authoritative_state) items.push(detail("Saved conversation state", data.authoritative_state.replaceAll("_", " ")));
+      if (data.disposition) items.push(detail("Decision", data.disposition.choice),
+        detail("Decision outcome", data.disposition.outcome.replaceAll("_", " ")),
+        detail("Command result", data.disposition.command_status.replaceAll("_", " ")));
+      readIssues(items, data.read_issues);
+      if (data.related_entries.length) {
+        items.push(eyebrow("Related activity"), ...data.related_entries.map(related => recordRow(related,
+          () => openRecord(related.record_id, position(draw, related.record_id)))));
+      }
+      for (const section of data.transcript) {
+        items.push(eyebrow(section.label), node("p", section.text, "advice-copy"));
+      }
+      drawPage("transcript", "Transcript", items, back, focusKey);
+    }
+
+    function exchanges(data, back, focusKey) {
+      const { entry, events } = data;
+      function draw(key) { exchanges(data, back, key); }
+      const items = [eyebrow(entry.activity_label + " · " + entry.agent_label),
+        keyed("References and evidence", () => referencesPage(data, position(draw, "references")), "references"),
+        detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
+        detail("History recording", entry.recording_label)];
+      readIssues(items, data.read_issues);
+      if (!events.length) {
+        const noDetails = entry.sequence === null ? "Legacy communication details are unavailable."
+          : entry.status === "in_progress" ? "Exchange details are not yet available."
+          : (!entry.recording_complete || data.read_issues.length || entry.has_exchange)
+            ? "Recorded exchange details are unavailable." : "No exchange was observed.";
+        items.push(note(noDetails));
+      }
+      for (const event of events) items.push(keyed((event.ordinal + 1) + " · " + event.label,
+        () => openEvent(entry.record_id, event.ordinal, position(draw, String(event.ordinal))), String(event.ordinal)));
+      drawPage("exchanges", "Exchanges", items, back, focusKey);
+    }
+
+    function referencesPage(data, back, focusKey) {
+      const items = [];
+      function draw(key) { referencesPage(data, back, key); }
+      for (const [index, reference] of data.reference_evidence.entries()) {
+        items.push(eyebrow(reference.label), detail("Path", reference.path),
+          detail("Range", reference.range_label),
+          detail("Revision", reference.sha256 || "Unavailable"));
+        if (reference.ordinal !== null) items.push(keyed("View observed event",
+          () => openEvent(data.entry.record_id, reference.ordinal, position(draw, String(index))), String(index)));
+      }
+      if (!items.length) items.push(note("No verified reference details are available."));
+      readIssues(items, data.read_issues);
+      drawPage("references", "References and evidence", items, back, focusKey);
+    }
+
+    function openEvent(recordId, ordinal, back) {
+      return query("event", "Exchange detail", back, () => request("editor-history-event", {
+        record_id: recordId, event_index: ordinal
+      }), event => drawPage("event", "Exchange detail", [eyebrow(event.label),
+        node("p", event.text, "advice-copy")], back));
+    }
+
+    return loadList();
   }
 
   function receiptView(receipt) {
@@ -553,7 +883,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     return detail(nameOf(receipt.path), receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "Saved revision " + sha);
   }
 
-  function answer(item, back) {
+  function answer(item, back, historyOnly = false) {
     const receipts = item.cited_sources || [];
     let chosen = receipts[0];
     function read(backTo = display) {
@@ -574,7 +904,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         () => { chosen = receipt; cited(); }, undefined, chosen === receipt)));
       items.push(option("Read sources", () => read(cited), "2"));
       page({ view: "advice-citations", title: "Cited evidence", items, back: display,
-        primary: chosen ? ["Open cited file", () => open(cited)] : undefined });
+        primary: chosen && !historyOnly ? ["Open cited file", () => open(cited)] : undefined });
     }
     function open(backTo = display) {
       if (!chosen) return;
@@ -593,13 +923,14 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       if (item.review) {
         items.push(option("Cited evidence", cited), option("Read sources", read));
         if (chosen) items.push(receiptView(chosen));
-        if (item.compare) items.push(option("Review revised passage", item.compare, "F5"));
+        if (item.compare && !historyOnly) items.push(option("Review revised passage", item.compare, "F5"));
       } else {
         items.push(eyebrow("Cited evidence"), ...(receipts.length ? receipts.map(receiptView) : [note("No source records.")]),
           option("Cited evidence", cited), option("Read sources", read, "F8"));
       }
       page({ view: item.review ? "advice-evidence" : "advice-answer", title: item.review ? "Advice and evidence" : "Advice response",
-        items, back, primary: item.review && chosen ? ["Open cited file", open] : undefined });
+        items, back, primary: item.review && chosen && !historyOnly ? ["Open cited file", open] : undefined });
+      renderHistoryWarning(item.historyWarning ?? "");
     }
     display();
   }
@@ -641,6 +972,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     updateReady();
   }
 
-  return { reset, ready, documentChanged, ask, review, pickSpecialist, pickReferences, more, suspend, resume,
+  return { reset, ready, documentChanged, ask, review, pickSpecialist, pickReferences, more: openMore, suspend, resume,
+    showHistoryWarning,
     deciding: () => Boolean(decision), active: () => !panel.hidden };
 }

@@ -2408,6 +2408,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
+        from story_writing_agents.agents import PLOT_ARCHITECT
         from story_writing_agents.writing_session import WritingSession
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
@@ -2439,8 +2440,19 @@ async def fixture_explain(self, _warnings, **_):
     # This local UI fixture uses the real warning decision and synthetic wording.
     return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review the writing prerequisites.")
 
-async def fixture_outline(turn, **_):
+async def fixture_advise(self, arguments, *, observer=None, **_):
+    if observer is not None:
+        observer("turn_submit_attempt", {})
+        observer("prompt", {"text": arguments.question})
+        observer("turn_started", {"turn_id": "fixture-turn"})
+        observer("raw_response", {"text": "Stored advice"})
+        observer("recording_error", {"stage": "copy", "kind": "tool_result"})
+    return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Stored advice")
+
+async def fixture_outline(turn, *, observer=None, **_):
     if turn.phase == "guide":
+        if observer is not None:
+            observer("recording_error", {"stage": "copy", "kind": "tool_result"})
         return {
             "message": "Choose a detail from the scene.", "question": "What stood out?",
             "focus": None, "detail": None, "assessment": {
@@ -2458,6 +2470,7 @@ async def fixture_outline(turn, **_):
 
 WritingSession.__init__, WritingEditor.handle = delayed_attach, delayed_event
 WritingAdviceService.explain = fixture_explain
+WritingAdviceService.advise = fixture_advise
 writing_session_module.run_plot_outline = fixture_outline
 raise SystemExit(main())
 """
@@ -2507,7 +2520,7 @@ raise SystemExit(main())
             assert_inline(restored, context, screen)
 
         def assert_more_focus(column: int, initial: str) -> None:
-            history = next(line for line in rows() if "Advice history" in line[column:])
+            history = next(line for line in rows() if "History" in line[column:])
             self.assertEqual(history[column], initial)
             process.send_bytes(b"\t")
             process.wait_for_text("", readiness=lambda: any(
@@ -2671,7 +2684,7 @@ raise SystemExit(main())
         assert_more_focus(87, ">")
         assert_inline(click("Sign-in status", "Codex connected"), editor_context)
         select(b"\x1b", "Conversations")
-        assert_inline(click("Advice history", "No advice yet"), editor_context)
+        assert_inline(click("History", "No history yet."), editor_context)
         select(b"\x1b", "Conversations")
         assert_inline(click("Conversations", "New conversation"), editor_context)
         click("New conversation", "Create")
@@ -2776,7 +2789,7 @@ raise SystemExit(main())
         compact_select(b"\x0f", "Conversations")
         more_rows = compact_rows()
         self.assertEqual(more_rows[4].strip(" │"), "Provider · Codex · Signed in")
-        self.assertEqual(more_rows[6].strip(" │"), "Advice history · No advice yet")
+        self.assertEqual(more_rows[6].strip(" │"), "Current advice · No advice yet")
         compact_select(b"\x1b", "<F4>")
         assert_inline(compact_click("<F4>", "Ask a specialist"), "Story / Global outline", compact_rows)
         compact_select(b"nested?", "nested?")
@@ -2836,8 +2849,8 @@ raise SystemExit(main())
         self.assertNotIn("Opening document", "\n".join(rows()))
         self._exercise_document_rail(process, first_path, last_path, gate)
         self._exercise_advice_docking(process, document)
-        with workspace_git_identity(), WritingSession.create(root, "notes"):
-            pass
+        with workspace_git_identity(), WritingSession.create(root, "notes") as notes_session:
+            notes_session.create_advisory_conversation(PLOT_ARCHITECT, "Unrelated")
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
         mark = self._observe_writing_wait(
@@ -2848,6 +2861,7 @@ raise SystemExit(main())
         self.assertNotIn("Opening session", "\n".join(rows()))
         notes = require_ready_session_resources(root, "notes").identity.worktree_root
         self._exercise_outline_help_pty(process, notes / selected, gate)
+        self._exercise_session_history_pty(process, notes / selected)
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
         assert_direct_outline(self._resume_writing_editor(process, lambda: click("draft"), wait, "123ABC"))
@@ -2968,6 +2982,7 @@ raise SystemExit(main())
         click("Get outline help", "Write a line about your idea to get started.")
         self.assertTrue(rows()[1].startswith(" Outline help"))
         select((clue + "\r").encode(), "What stood out?")
+        wait("History recording incomplete.")
         select(draft, "Choose preset")
         select(b"\r", "Preset · Essay")
         select(tools, "Outline actions")
@@ -3010,6 +3025,67 @@ raise SystemExit(main())
         click("Get outline help", "Write a line about your idea to get started.")
         select(original_tab, "Starting outline · Read only")
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        self.assertEqual(document.read_bytes(), original)
+        process.resize(112, 24)
+
+    def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path) -> None:
+        original = document.read_bytes()
+        process.resize(112, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=112, height=30)
+        wait("<Ctrl+S>")
+
+        def check_response() -> None:
+            wait("! History")
+            if not any("Stored advice" in line for line in rows()):
+                wait("<PgDn>")
+                select(b"\x1b[6~", "Stored advice")
+            self.assertTrue(any("Stored advice" in line for line in rows()))
+            self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), r"! History (?:recording )?incomplete")
+
+        select(b"HISTORY-DRAFT", "Modified")
+        select(b"\x1bOS", "Ask a specialist")
+        select(b"Archive probe", "Archive probe")
+        select(b"\x1b[20~", "Advice response")
+        check_response()
+        select(b"\x1b", "Choose references")
+        select(b"\x0f", "Sign-in status")
+        click("History", "Current advice")
+        click("Current advice", "Advice response")
+        check_response()
+        select(b"\x1b", "Current advice")
+        click("Archive probe", "Transcript")
+        click("Exchanges", "Recording incomplete")
+        select(b"\x1b", "Transcript")
+        select(b"\x1b", "Filters")
+        click("Filters", "Conversation")
+        click("Activity", "Review")
+        click("Review", "Filters")
+        select(b"\x1b", "No matching activities")
+        click("Filters", "Conversation")
+        select(b"\x1b[6~", "Clear filters")
+        click("Clear filters")
+        select(b"\x1b", "Archive probe")
+        resize_mark = process.output_mark()
+        process.resize(38, 12)
+        compact_wait, compact_select, _, compact_rows = self._v3_pty_controls(process, columns=38, height=12)
+        compact_wait("Filters", after=resize_mark)
+        self.assertTrue(any("Back" in row and "Esc" in row for row in compact_rows()))
+        compact_select(b"\x1b", "Conversations")
+        compact_select(b"\x1b", "Show advice")
+        resize_mark = process.output_mark()
+        process.resize(112, 30)
+        wait("HISTORY-DRAFT", after=resize_mark)
+        select(b"\x0f", "Sign-in status")
+        click("Conversations", "Unrelated")
+        click("Unrelated", "Saved turns")
+        self.assertNotIn("! History", "\n".join(row[87:] for row in rows()))
+        click("Saved turns", "No turns yet.")
+        self.assertNotIn("! History", "\n".join(row[87:] for row in rows()))
+        select(b"\x1b", "Follow-up")
+        select(b"\x1b", "Sign-in status")
+        select(b"\x1b", "Choose references")
+        self.assertEqual(document.read_bytes(), original)
+        select(b"\x7f" * len("HISTORY-DRAFT"), "Saved")
         self.assertEqual(document.read_bytes(), original)
         process.resize(112, 24)
 

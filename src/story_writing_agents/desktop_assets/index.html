@@ -89,6 +89,7 @@
         <div class="writing-paper" id="writing-paper" hidden>
           <p class="path" id="current-document-path"></p>
           <p class="writing-status" id="writing-status" role="status"></p>
+          <p id="editor-history-warning" class="history-recording-warning" role="alert" hidden></p>
           <input class="manuscript-title" id="manuscript-title" aria-label="Manuscript title" autocomplete="off" spellcheck="true" hidden>
           <div class="manuscript-body" id="manuscript-body" contenteditable="plaintext-only" role="textbox" aria-label="Manuscript body" aria-multiline="true" spellcheck="true"></div>
           <textarea class="manuscript-body" id="manuscript-plain-body" aria-label="Manuscript body" spellcheck="true" rows="12" hidden></textarea>
@@ -130,8 +131,9 @@
         <button id="editor-reference-picker" aria-describedby="editor-references" aria-controls="advice-panel" aria-keyshortcuts="F6">Choose references</button>
         <p id="editor-references">No references selected</p>
         <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">More</button>
+        <p id="advice-ready-history-warning" class="history-recording-warning" role="alert" hidden></p>
         <div class="advice-history">
-          <h3 class="eyebrow">Advice history</h3>
+          <h3 class="eyebrow">Current advice</h3>
           <div id="advice-history-results" aria-live="polite">
             <p>No advice in this editor yet.</p>
             <p>Questions use saved references. Reviews use the selected saved document or line range.</p>
@@ -143,6 +145,7 @@
         <section id="advice-panel" aria-labelledby="advice-panel-title" hidden>
           <div class="advice-panel-scroll">
             <h3 id="advice-panel-title"></h3>
+            <p id="advice-panel-history-warning" class="history-recording-warning" role="alert" hidden></p>
             <div id="advice-panel-fields"></div>
             <p class="error" id="advice-panel-error" role="alert" hidden></p>
           </div>
@@ -171,6 +174,7 @@
     <h2 id="editor-dialog-title"></h2>
     <p class="editor-dialog-description" id="editor-dialog-description" hidden></p>
     <div id="editor-dialog-content"></div>
+    <p id="editor-dialog-history-warning" class="history-recording-warning" role="alert" hidden></p>
     <p class="error" id="editor-dialog-error" role="alert" hidden></p>
     <div class="dialog-actions" id="editor-dialog-actions"></div>
   </dialog>
@@ -184,6 +188,7 @@
       </nav>
     </header>
     <p id="outline-status" role="status" hidden></p>
+    <p id="outline-history-warning" class="history-recording-warning" role="alert" hidden></p>
     <div class="outline-layout">
       <section class="outline-document" aria-label="Outline document">
         <div id="outline-draft-prompt">

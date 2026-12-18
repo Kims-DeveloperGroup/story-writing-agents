@@ -50,6 +50,8 @@ from .writing_commands import (
 
 from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
 from .writing_outline import OutlineError, OutlineHelp
+from .writing_history_presentation import warning_text
+from .writing_history_terminal import HistoryBrowser, HistoryQuery
 
 if TYPE_CHECKING:
     from asyncio import Runner
@@ -129,7 +131,7 @@ class WritingEditorConversations(Protocol):
 
     def submit_advisory_turn(
         self, conversation_id: str, arguments: AskSpecialist | ReviewDocument,
-        *, prior_review_id: str | None = None,
+        *, prior_review_id: str | None = None, retry_of_request_id: str | None = None,
     ) -> AdvisoryCommandOutcome: ...
 
 
@@ -274,6 +276,13 @@ class WritingEditor:
         self._workspace = workspace
         self._conversations = conversations
         self._outline = commands if isinstance(commands, WritingEditorOutline) else None
+        self._history_browser = HistoryBrowser(commands) if isinstance(commands, HistoryQuery) else None
+        self._history_warning = ""
+        self._result_history_warning = ""
+        self._advice_recording_warning: tuple[Advice, str] | None = None
+        self._history_warning_conversation_id: str | None = None
+        self._history_warning_request_id: str | None = None
+        self._active_conversation_id: str | None = None
         self._conversation_id: str | None = None
         self._advice_history: deque[tuple[str, Advice]] = deque(maxlen=64)
         self._initial: OpenDocument | None = initial
@@ -378,6 +387,9 @@ class WritingEditor:
     def _receive(self, event: EditorEvent, reply: EditorReply) -> None:
         self._remember_draft()
         self._state.receive(event, reply)
+        if reply.advice is not None and self._state.advice is reply.advice:
+            warning = self._result_history_warning
+            self._advice_recording_warning = (reply.advice, warning) if warning else None
         if reply.advice is not None and reply.status is self._api.ReplyStatus.COMPLETED:
             if isinstance(event, self._api.Ask):
                 self._advice_history.appendleft((event.question, reply.advice))
@@ -452,6 +464,7 @@ class WritingEditor:
                 manuscripts=manuscripts,
                 can_manage_files=self._can_manage_files, observe_edit=self._observe_edit,
                 has_outline_help=self._outline is not None and self._state.document.path == AuthoringTarget.GLOBAL_OUTLINE,
+                history_warning=lambda: self._history_warning,
             )
             if action is None or action is EditorAction.EXIT_CONFIRMED:
                 return
@@ -469,7 +482,7 @@ class WritingEditor:
             while True:
                 selected = view.actions(
                     action, focused=self._focused, can_review=self._state.revision is not None,
-                    has_advice=self._state.advice is not None,
+                    has_advice=self._state.advice is not None or self._history_browser is not None,
                     advice_open=self._advice_open,
                     has_conversations=self._conversations is not None,
                 )
@@ -560,13 +573,20 @@ class WritingEditor:
         help_ = None
         try:
             help_ = self._outline.open_outline_help(buffer.text, path=path)
-            replacement = view.outline_help(help_, lambda: self._state.buffer.text)
+            replacement = view.outline_help(
+                help_, lambda: self._state.buffer.text,
+                **({"on_history_warning": self._set_history_warning} if self._history_browser is not None else {}),
+            )
         except (OutlineError, ExternalViewUnavailableError) as error:
             self._notice(str(error))
             return
         finally:
             if help_ is not None:
                 help_.close()
+                take = getattr(help_, "take_history_warnings", None)
+                history = warning_text(take()) if callable(take) else ""
+                if history:
+                    self._set_history_warning(history)
         if replacement is None or replacement == buffer.text:
             return
         history = self._history(buffer)
@@ -676,16 +696,20 @@ class WritingEditor:
             )
             self._receive(event, reply)
             if reply.status is self._api.ReplyStatus.COMPLETED and isinstance(command, DeleteManuscript):
-                view.page("Manuscript deleted", f"Manuscript · {command.path}")
+                warning = self._result_history_warning
+                view.page("Manuscript deleted", f"Manuscript · {command.path}",
+                          **({"history_warning": warning} if warning else {}))
                 self._dispatch(view, self._api.ChangeMode(AuthoringTarget.GLOBAL_OUTLINE.value))
 
         try:
             reply = self._submit(command)
         except KeyboardInterrupt:
-            self._notice("Operation interrupted. The editor kept the current draft.")
+            warning = self._drain_history_warning(clear=True)
+            self._notice(_with_warning("Operation interrupted. The editor kept the current draft.", warning))
             return
         except Exception:
-            self._notice("The host operation failed. The editor kept the current draft.")
+            warning = self._drain_history_warning()
+            self._notice(_with_warning("The host operation failed. The editor kept the current draft.", warning))
             return
         self._deliver(view, reply, receive)
 
@@ -751,9 +775,11 @@ class WritingEditor:
             before = state.advice
             self._dispatch(view, event)
             if state.advice is not None and state.advice is not before:
-                self._read_advice(view, state.advice)
+                self._read_advice(view, state.advice, history_warning=self._warning_for_advice(state.advice))
             elif state.status is not self._api.ReplyStatus.COMPLETED and state.message:
-                view.page("Advice", state.message)
+                warning = self._result_history_warning
+                view.page("Advice", _without_warning(state.message, warning),
+                          **({"history_warning": warning} if warning else {}))
         else:
             self._dispatch(view, event)
 
@@ -789,7 +815,21 @@ class WritingEditor:
 
         return view.review_scope(path, revision, line_count=line_count, validate_range=valid_range)
 
+    def _warning_for_advice(self, advice: Advice | None) -> str:
+        retained = self._advice_recording_warning
+        return retained[1] if retained is not None and retained[0] is advice else ""
+
     def _show_advice(self, view: WritingEditorView) -> None:
+        if self._history_browser is not None:
+            advice = self._state.advice
+            warning = self._warning_for_advice(advice)
+            if warning and advice is not None:
+                self._history_browser.open(view, current_advice=lambda: self._read_advice(
+                    view, advice, read_only=True, history_warning=warning,
+                ))
+            else:
+                self._history_browser.open(view)
+            return
         entries = list(self._advice_history)
         seen = {id(entry) for _, entry in entries}
         prior = (self._state.advice, *reversed(self._state.previous_reviews))
@@ -808,13 +848,16 @@ class WritingEditor:
             if self._read_advice(view, entries[int(selected)][1]):
                 return
 
-    def _read_advice(self, view: WritingEditorView, advice: Advice) -> bool:
+    def _read_advice(
+        self, view: WritingEditorView, advice: Advice, *, read_only: bool = False, history_warning: str = "",
+    ) -> bool:
         while True:
             group = view.choose(
                 "Advice response" if advice.kind == "Advice" else advice.kind,
                 (("cited", f"Cited evidence ({len(advice.citations)})"),
                  ("read", f"Read sources ({len(advice.reads)})")),
                 note="\n".join(filter(None, (advice.specialist, advice.text))),
+                **({"history_warning": history_warning} if history_warning else {}),
             )
             if group is None:
                 return False
@@ -828,7 +871,8 @@ class WritingEditor:
                 continue
             source = sources[int(selected)]
             detail = f"{source.label}\nSaved revision · {source.revision or 'Unavailable'}"
-            if view.page(title, detail, confirm="Open file"):
+            open_file = view.page(title, detail, confirm=None if read_only else "Open file")
+            if not read_only and open_file:
                 mode = next((item for item in AuthoringTarget if item.value == source.path), AuthoringTarget.MANUSCRIPT)
                 self._dispatch(view, self._api.ChangeMode(mode.value, source.path))
                 if self._state.document.path == source.path and self._state.status is self._api.ReplyStatus.COMPLETED:
@@ -863,6 +907,9 @@ class WritingEditor:
                 actions = _conversation_actions(conversation, pending, latest_review, busy=busy)
                 if history:
                     actions += (("turns", "Earlier turns"),)
+                history_warning = (self._history_warning if open_history and conversation is not None
+                                   and self._history_warning_conversation_id == conversation.conversation_id else "")
+                saved_turn_warning = (history_warning if history and history[-1].request_id == self._history_warning_request_id else "")
                 choice = view.conversation(
                     tuple(
                         (item.conversation_id, item.title, dict(_SPECIALIST_LABELS)[item.agent_id])
@@ -874,6 +921,8 @@ class WritingEditor:
                     specialist=dict(_SPECIALIST_LABELS)[conversation.agent_id] if conversation else "",
                     history=transcript,
                     actions=actions,
+                    **({"history_warning": history_warning} if history_warning else {}),
+                    **({"saved_turn_warning": saved_turn_warning} if saved_turn_warning else {}),
                 )
                 if choice is None:
                     return
@@ -893,10 +942,16 @@ class WritingEditor:
                 elif conversation is not None:
                     self._run_conversation_action(view, host, conversation, history, pending, latest_review, choice)
             except ValueError as error:
-                view.page("Advice / Conversations", str(error))
+                warning = self._drain_history_warning()
+                view.page("Advice / Conversations", str(error), **({"history_warning": warning} if warning else {}))
             except (OSError, RuntimeError):
-                view.page("Advice / Conversations", "The conversation could not be opened. Edits kept.")
+                warning = self._drain_history_warning()
+                view.page("Advice / Conversations", "The conversation could not be opened. Edits kept.",
+                          **({"history_warning": warning} if warning else {}))
                 return
+            finally:
+                # Keep the request scope through outcome and error handling, never across browsing.
+                self._active_conversation_id = None
 
     def _create_conversation(
         self, view: WritingEditorView, host: WritingEditorConversations,
@@ -959,24 +1014,36 @@ class WritingEditor:
             return
         if arguments is None:
             return
+        self._history_warning_conversation_id = None
+        self._history_warning_request_id = None
+        self._active_conversation_id = conversation.conversation_id
         try:
             waiting = ("Waiting for advice", conversation.title)
             result = view.wait(
                 *waiting, lambda: host.submit_advisory_turn(
                     conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
+                    **({"retry_of_request_id": pending.request_id} if action == "retry" and pending is not None else {}),
                 ),
             )
             if result.recorded_advice is not None and result.advice is None:
+                self._capture_history_warning(result)
                 return
             reply = self._project(arguments, result)
             self._deliver(view, reply, lambda final: self._show_conversation_outcome(view, final), waiting=waiting)
         except KeyboardInterrupt:
-            view.page("Advice / Conversations", "Operation interrupted. Edits kept.")
+            warning = self._drain_history_warning(clear=True)
+            view.page("Advice / Conversations", "Operation interrupted. Edits kept.",
+                      **({"history_warning": warning} if warning else {}))
 
     def _show_conversation_outcome(self, view: WritingEditorView, reply: EditorReply) -> None:
-        if reply.status not in (self._api.ReplyStatus.COMPLETED, self._api.ReplyStatus.CANCELLED) and reply.message:
+        warning = self._result_history_warning
+        if reply.status is self._api.ReplyStatus.CANCELLED and warning:
+            message = _without_warning(reply.message, warning) or "Operation cancelled. Edits kept."
+            view.page("Advice / Conversations", message, history_warning=warning)
+        elif reply.status not in (self._api.ReplyStatus.COMPLETED, self._api.ReplyStatus.CANCELLED) and reply.message:
             message = _advice_text(reply.advice) if reply.advice is not None else reply.message
-            view.page("Advice / Conversations", message)
+            view.page("Advice / Conversations", _without_warning(message, warning),
+                      **({"history_warning": warning} if warning else {}))
 
     def _conversation_question(
         self, view: WritingEditorView, conversation: AdvisoryConversation, previous_question: str | None = None,
@@ -1140,7 +1207,9 @@ class WritingEditor:
             return
         ignore = False
         try:
-            ignore = view.page("Review this warning", reply.message, confirm="Ignore once")
+            warning = self._result_history_warning
+            ignore = view.page("Review this warning", _without_warning(reply.message, warning), confirm="Ignore once",
+                               **({"history_warning": warning} if warning else {}))
         finally:
             decision = self._api.Decide(reply.pending_id, ignore)
             if ignore and waiting:
@@ -1148,13 +1217,38 @@ class WritingEditor:
             else:
                 receive(self._guarded_reply(decision))
 
+    def _set_history_warning(self, text: str) -> None:
+        self._history_warning = text
+        self._history_warning_conversation_id = self._active_conversation_id if text else None
+        self._history_warning_request_id = None
+
+    def _capture_history_warning(self, outcome: AdvisoryCommandOutcome) -> str:
+        text = warning_text(outcome.history_warnings)
+        self._result_history_warning = text
+        if outcome.history_started or text:
+            self._set_history_warning(text)
+            if (text and self._active_conversation_id is not None and outcome.result.status is CommandStatus.COMPLETED
+                    and outcome.advice is not None and outcome.recorded_advice is not None):
+                self._history_warning_request_id = outcome.recorded_advice.request_id
+        return text
+
+    def _drain_history_warning(self, *, clear: bool = False) -> str:
+        take = getattr(self._commands, "take_history_warnings", None)
+        text = warning_text(take()) if callable(take) else ""
+        self._result_history_warning = text
+        if text or clear:
+            self._set_history_warning(text)
+        return text
+
     def _guarded_reply(self, event: EditorEvent) -> EditorReply:
         try:
             return self.handle(event)
         except KeyboardInterrupt:
-            return self._api.EditorReply(self._api.ReplyStatus.CANCELLED, "Operation interrupted. Edits kept.")
+            warning = self._drain_history_warning(clear=True)
+            return self._api.EditorReply(self._api.ReplyStatus.CANCELLED, _with_warning("Operation interrupted. Edits kept.", warning))
         except Exception:
-            return self._api.EditorReply(self._api.ReplyStatus.FAILED, "The host operation failed. Edits kept.")
+            warning = self._drain_history_warning()
+            return self._api.EditorReply(self._api.ReplyStatus.FAILED, _with_warning("The host operation failed. Edits kept.", warning))
 
     def handle(self, event: EditorEvent) -> EditorReply:
         """Implement the editor host with exact scoped Story command submissions."""
@@ -1168,7 +1262,8 @@ class WritingEditor:
                 return self._open_mode(AuthoringTarget(event.mode), event.path)
             return self._submit(self._editor_arguments(event))
         except (TypeError, ValueError) as failure:
-            return self._api.EditorReply(self._api.ReplyStatus.NEEDS_INPUT, str(failure))
+            warning = self._drain_history_warning()
+            return self._api.EditorReply(self._api.ReplyStatus.NEEDS_INPUT, _with_warning(str(failure), warning))
 
     def _open_mode(self, mode: AuthoringTarget, path: str | None) -> EditorReply:
         if mode is AuthoringTarget.MANUSCRIPT:
@@ -1262,12 +1357,16 @@ class WritingEditor:
             result.message, *(_warning_text(warning) for warning in result.warnings), lead_explanation,
         ))) or None
         advice = self._display_advice(arguments, native, message) if native is not None else None
+        history_warning = self._capture_history_warning(native) if native is not None else ""
+        if native is None:
+            self._result_history_warning = ""
+        message = _with_warning(message, history_warning)
         if result.status is CommandStatus.AWAITING_DECISION:
             assert result.pending_id is not None
             self._pending = (result.pending_id, arguments)
             return self._api.EditorReply(status, message, pending_id=result.pending_id, advice=advice)
         if result.status is not CommandStatus.COMPLETED:
-            footer = "Advice unavailable · F7" if advice is not None else message
+            footer = _with_warning("Advice unavailable · F7", history_warning) if advice is not None else message
             return self._api.EditorReply(status, footer, advice=advice)
         if result.request_id is None:
             return self._missing_projection()
@@ -1299,12 +1398,12 @@ class WritingEditor:
             if advice is None:
                 return self._api.EditorReply(
                     self._api.ReplyStatus.FAILED,
-                    "Advice unavailable · F7",
+                    _with_warning("Advice unavailable · F7", history_warning),
                     advice=self._api.Advice(
                         "No matching advice was returned for this request.", kind="Advice unavailable"
                     ),
                 )
-            return self._api.EditorReply(status, "Advice available · F7", advice=advice)
+            return self._api.EditorReply(status, _with_warning("Advice available · F7", history_warning), advice=advice)
         advice = self._workspace.advice_for(result.request_id)
         if not isinstance(advice, self._api.Advice):
             return self._missing_projection()
@@ -1368,6 +1467,19 @@ class WritingEditor:
         return self._api.EditorReply(
             self._api.ReplyStatus.FAILED, "No matching result is available for the completed writing command."
         )
+
+
+def _with_warning(message: str | None, warning: str) -> str | None:
+    if not warning or (message and warning in message):
+        return message
+    return "\n\n".join(filter(None, (message, warning)))
+
+
+def _without_warning(message: str | None, warning: str) -> str:
+    text = message or ""
+    if warning and text == warning:
+        return ""
+    return text.removesuffix("\n\n" + warning) if warning else text
 
 
 def _review_target(request: dict[str, object]) -> ArtifactReference | None:

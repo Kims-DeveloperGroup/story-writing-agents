@@ -768,15 +768,22 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     getDocument: () => active,
     isDirty: () => Boolean(active && source !== active.text),
     hasDrafts: () => unsavedDrafts().length > 0,
-    openDocument, applyDocument, save, pause: pauseSession, returnToLobby, quitStory, formatDocumentName, captureFocus, report
+    openDocument, applyDocument, save, pause: pauseSession, returnToLobby, quitStory, formatDocumentName, captureFocus, report,
+    reportHistoryWarning
   });
+  function reportHistoryWarning(text) {
+    const warning = element("editor-history-warning");
+    warning.textContent = text || "";
+    warning.hidden = !text;
+  }
   const outline = createOutlineHelp({
-    element, button, request, editorBuffer, replaceEditorBuffer, report
+    element, button, request, editorBuffer, replaceEditorBuffer, report, reportHistoryWarning
   });
   const advice = createAdvicePanel({
     element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
     captureFocus, focusWriter: () => { if (active) (view === "source" ? sourceBuffer : writer).focus(); },
-    visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus
+    visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus,
+    clearHistoryWarning: () => reportHistoryWarning("")
   });
   const menubar = createEditorMenubar(toolbar, element("editor-dropdown"), {
     options: {
@@ -1106,6 +1113,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
         flows.reset();
         outline.reset();
         advice.reset();
+        reportHistoryWarning("");
         applyDocument(null);
       }
       return false;
@@ -1120,6 +1128,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     flows.reset();
     outline.reset();
     advice.reset();
+    reportHistoryWarning("");
     dock.reset();
     root.dataset.advice = "";
     setLayout("");
