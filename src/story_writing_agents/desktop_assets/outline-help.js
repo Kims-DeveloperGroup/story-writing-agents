@@ -10,133 +10,482 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const chooser = element("outline-preset");
   const presetFields = element("outline-preset-fields");
   const answers = element("outline-answers");
+  const todoList = element("outline-todo-list");
+  const sectionList = element("outline-section-states");
+  const decisionReason = element("outline-todo-decision-reason");
   const controls = Object.fromEntries(
     [...dialog.querySelectorAll("[data-outline-action]")].map(control => [control.dataset.outlineAction, control])
   );
   const views = [...dialog.querySelectorAll("[data-outline-view]")];
+  const compareButtons = [...dialog.querySelectorAll("[data-outline-compare]")];
+  const recoverySources = [...dialog.querySelectorAll("[data-outline-recovery-source]")];
+  const recoveryChoices = [...dialog.querySelectorAll("[data-outline-recovery-choice]")];
+  const compact = window.matchMedia("(max-width: 900px)");
   const presetLabels = { novel: "Novel", essay: "Essay", commentary: "Commentary" };
   const sectionLabels = {
-    intent: "주제 및 기획 의도", characters: "주요 인물", plot: "줄거리 전개", ending: "결말",
-    world: "세계관 개요", experience: "경험 또는 관찰", reflection: "성찰", issue: "쟁점",
-    claim: "주장", evidence: "근거", background: "배경", analysis: "분석", implications: "시사점"
+    overall: "Overall outline", intent: "Intent", characters: "Characters", plot: "Plot development",
+    ending: "Ending", world: "World overview", experience: "Experience / observation",
+    reflection: "Reflection", issue: "Issue", claim: "Claim", evidence: "Evidence",
+    background: "Background", analysis: "Analysis", implications: "Implications"
   };
+  const writingLabels = {
+    evaluation_needed: "Evaluation needed", in_progress: "In progress",
+    required_deferred: "Required work held", required_met: "Requirements met · Improvements possible",
+    complete: "Complete"
+  };
+  const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded" };
+  const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen" };
+  const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
+  const automaticWrites = new Set(["add", "transform"]);
   let current;
 
   const call = (operation, args = {}) => request("editor-outline", { operation, arguments: args });
-  const pendingWrite = s => s.loadingDraft || s.view?.writing || ["add", "transform"].includes(s.pending || s.action);
   const live = s => current === s;
+  const writing = s => Boolean(s.view?.writing || automaticWrites.has(s.pending) || automaticWrites.has(s.action));
+  const conflict = s => s.view?.recovery === "conflict";
+  const busy = s => Boolean(!s.view || s.opening || s.action || s.loadingDraft || writing(s));
+  const qualified = s => ({ revision: s.view.revision, state_revision: s.view.state_revision });
+  const sectionName = key => sectionLabels[key] || key || "";
+  const remaining = todo => todo.status === "open" || todo.status === "deferred";
   const put = (id, text) => {
     const item = element(id);
     if (item.textContent !== (text || "")) item.textContent = text || "";
     item.hidden = !text;
   };
+  const node = (tag, content, className) => {
+    const item = document.createElement(tag);
+    if (className) item.className = className;
+    if (content) item.textContent = content;
+    return item;
+  };
+
+  function proposalCurrent(s, id = s.view?.proposed_edit?.id) {
+    const proposal = s.view?.proposed_edit;
+    return Boolean(proposal && proposal.id === id && !s.dirty && !s.edit && !conflict(s) &&
+      proposal.basis_revision === s.view.revision && proposal.basis_sha256 === s.view.draft_sha256);
+  }
+
+  function countsText(counts, small = false) {
+    const labels = small ? ["R", "I", "Held"] : ["Required", "Improvements", "Held"];
+    const values = [counts.required_remaining, counts.improvement_remaining, counts.deferred_remaining];
+    return values.map((count, i) => count ? labels[i] + " " + count : "").filter(Boolean).join(" · ");
+  }
+
+  function visibleTodos(s) {
+    return (s.view?.todos || []).filter(todo => s.showResolved || remaining(todo));
+  }
+
+  function selectTodo(s, identity, focus = false) {
+    if (s.selectedTodoId !== identity) {
+      s.selectedTodoId = identity;
+      s.reasonOpen = false;
+      decisionReason.value = "";
+    }
+    render(s);
+    if (focus) todoList.querySelectorAll("[data-outline-todo-id]").forEach(row => {
+      if (row.dataset.outlineTodoId === identity) row.focus();
+    });
+  }
+
+  function renderTodos(s) {
+    const visible = visibleTodos(s);
+    const selected = visible.find(todo => todo.id === s.selectedTodoId);
+    const listKey = JSON.stringify([s.todoSignature, s.showResolved, s.selectedTodoId]);
+    if (listKey !== s.todoListKey) {
+      s.todoListKey = listKey;
+      const active = document.activeElement?.dataset.outlineTodoId;
+      const groups = new Map();
+      for (const todo of visible) {
+        if (!groups.has(todo.scope)) groups.set(todo.scope, []);
+        groups.get(todo.scope).push(todo);
+      }
+      const rows = [];
+      for (const scope of ["overall", ...Object.keys(sectionLabels).filter(key => key !== "overall")]) {
+        const todos = groups.get(scope);
+        if (!todos?.length) continue;
+        const group = node("section", null, "outline-todo-group");
+        group.toggleAttribute("data-selected", todos.some(todo => todo.id === s.selectedTodoId));
+        const activeTodos = todos.filter(remaining);
+        const required = activeTodos.filter(todo => todo.importance === "required").length;
+        const improvements = activeTodos.length - required;
+        const held = activeTodos.filter(todo => todo.status === "deferred").length;
+        const count = countsText({
+          required_remaining: required, improvement_remaining: improvements, deferred_remaining: held
+        });
+        group.append(node("h4", sectionName(scope) + (scope !== "overall" && count ? " · " + count : "")));
+        if (scope === "overall" && count) {
+          const summary = node("p", count);
+          summary.toggleAttribute("data-held", held > 0);
+          group.append(summary);
+        }
+        for (const todo of todos) {
+          const importance = todo.importance === "required" ? "Required" : "Improvement";
+          const row = button(todo.task + " · " + importance + " · " + todoLabels[todo.status], () => selectTodo(s, todo.id, true), "quiet outline-todo-row");
+          row.dataset.outlineTodoId = todo.id;
+          row.dataset.importance = todo.importance;
+          row.setAttribute("aria-pressed", String(todo.id === s.selectedTodoId));
+          row.toggleAttribute("data-held", todo.status === "deferred");
+          group.append(row);
+        }
+        rows.push(group);
+      }
+      if (!rows.length) rows.push(node("p", "No remaining tasks.", "outline-todo-empty"));
+      todoList.replaceChildren(...rows);
+      if (active) {
+        [...todoList.querySelectorAll("[data-outline-todo-id]")].find(row => row.dataset.outlineTodoId === active)?.focus();
+      }
+    }
+    element("outline-todo-details").hidden = !selected;
+    controls["show-resolved"].textContent = s.showResolved ? "Hide resolved" : "Show resolved";
+    controls["show-resolved"].setAttribute("aria-pressed", String(s.showResolved));
+    controls["show-resolved"].disabled = !s.view;
+    if (!selected) return;
+    put("outline-todo-reason", "Reason: " + selected.reason);
+    put("outline-todo-evidence", selected.evidence ? "Evidence: " + selected.evidence : "");
+    put("outline-todo-related", selected.related_sections?.length ? "Related: " + selected.related_sections.map(sectionName).join(", ") : "");
+    const reconsider = selected.reopen_suggestion;
+    put("outline-todo-reconsideration", reconsider ? "Reconsider: " + reconsider.reason : "");
+    const decision = selected.author_decision;
+    controls["todo-reason"].textContent = "Writer decision: " + (decision ?
+      (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "none");
+    controls["todo-reason"].setAttribute("aria-expanded", String(s.reasonOpen));
+    controls["todo-reason"].title = "Add an optional reason for your next decision";
+    controls["todo-reason"].disabled = busy(s) || conflict(s);
+    decisionReason.hidden = !s.reasonOpen;
+    decisionReason.disabled = busy(s) || conflict(s);
+    const actions = element("outline-todo-actions");
+    const actionKey = JSON.stringify([selected.id, selected.actions]);
+    if (actionKey !== s.todoActionKey) {
+      s.todoActionKey = actionKey;
+      actions.replaceChildren(...selected.actions.map(action => {
+        const control = button(actionLabels[action], () => {
+          if (action === "start") perform("start-todo", { todo_id: selected.id });
+          else perform("decide-todo", { todo_id: selected.id, action, reason: decisionReason.value.trim() || null });
+        }, action === "start" ? "primary" : "");
+        control.dataset.outlineTodoAction = action;
+        return control;
+      }));
+    }
+    for (const control of actions.querySelectorAll("button")) {
+      control.disabled = busy(s) || conflict(s) || (control.dataset.outlineTodoAction === "start" && Boolean(s.pending));
+    }
+  }
+
+  function focusSection(s, key) {
+    s.selectedSection = key;
+    s.requestedSection = key;
+    s.reader = "draft";
+    s.pane = "draft";
+    render(s);
+    const section = s.view?.sections?.find(item => item.key === key);
+    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty) return;
+    const caret = normalizeLineEndings([...s.raw].slice(0, section.start).join("")).length;
+    draft.focus();
+    draft.setSelectionRange(caret, caret);
+  }
+
+  function renderSections(s, currentEvaluation) {
+    const key = JSON.stringify([s.sectionSignature, s.todoSignature, s.selectedSection, currentEvaluation]);
+    if (key !== s.sectionListKey) {
+      s.sectionListKey = key;
+      sectionList.replaceChildren(...(s.view?.section_states || []).map(item => {
+        const row = button("", () => focusSection(s, item.section), "quiet outline-section-row");
+        row.dataset.outlineSection = item.section;
+        row.dataset.state = currentEvaluation ? item.status : "evaluation_needed";
+        const unwritten = item.content_status !== "present";
+        row.toggleAttribute("data-unwritten", unwritten);
+        row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
+        const label = unwritten ? "Unwritten" : currentEvaluation ? writingLabels[item.status] : "Evaluation needed";
+        const counts = countsText(item.counts, true);
+        const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo));
+        const links = related.length ? " · Related " + related.length : "";
+        row.append(node("span", sectionName(item.section)), node("span", label + (counts ? " · " + counts : "") + links));
+        return row;
+      }));
+    }
+    const assessment = s.view?.assessment?.find(item => item.section === s.selectedSection);
+    const detail = element("outline-assessment-detail");
+    const relatedIds = s.view?.section_states?.find(item => item.section === s.selectedSection)?.related_todo_ids || [];
+    const related = (s.view?.todos || []).filter(todo => relatedIds.includes(todo.id) && remaining(todo));
+    const assessmentKey = JSON.stringify([assessment, currentEvaluation, s.view?.evaluation?.overall_observation, related]);
+    if (assessmentKey !== s.assessmentKey) {
+      s.assessmentKey = assessmentKey;
+      const children = [];
+      if (assessment) {
+        children.push(node("strong", sectionName(assessment.section) + (currentEvaluation ? " · Assessment" : " · Previous assessment")));
+        children.push(node("p", assessment.reason));
+        if (assessment.evidence) children.push(node("p", "Evidence: " + assessment.evidence));
+      }
+      for (const todo of related) {
+        const link = button("Overall TODO · " + todo.task, () => {
+          s.todosOpen = true;
+          s.pane = "todo";
+          selectTodo(s, todo.id, true);
+        }, "quiet");
+        children.push(link);
+      }
+      if (s.view?.evaluation?.overall_observation) {
+        children.push(node("strong", currentEvaluation ? "Overall review" : "Previous overall review"));
+        children.push(node("p", s.view.evaluation.overall_observation));
+      }
+      detail.replaceChildren(...children);
+    }
+    detail.hidden = !s.selectedSection || !detail.childElementCount;
+  }
+
+  function renderContext(s) {
+    const key = s.contextSignature;
+    if (key === s.contextKey) return;
+    s.contextKey = key;
+    const context = s.view?.working_context;
+    const sections = [];
+    const add = (title, content) => {
+      if (!content.length) return;
+      const section = node("section");
+      section.append(node("h4", title), ...content);
+      sections.push(section);
+    };
+    if (context?.intent) add("Intent", [node("p", context.intent)]);
+    for (const [status, title] of [["confirmed", "Confirmed"], ["pending", "Undecided"], ["rejected", "Rejected"]]) {
+      const items = (context?.ideas || []).filter(idea => idea.status === status);
+      add(title, items.map(idea => {
+        const item = node("div");
+        item.append(node("p", idea.text), node("small", idea.reason));
+        if (idea.author_evidence) item.append(node("p", "Author evidence: " + idea.author_evidence, "outline-context-evidence"));
+        return item;
+      }));
+    }
+    add("Open questions", (context?.open_questions || []).map(question => node("p", question)));
+    if (context?.next_direction) add("Next direction", [node("p", context.next_direction)]);
+    if (!sections.length) sections.push(node("p", "No working context yet."));
+    element("outline-context-content").replaceChildren(...sections);
+  }
 
   function render(s) {
     const view = s.view;
-    const writing = pendingWrite(s);
-    const blocked = Boolean(!view || s.action || writing);
-    const reviewing = Boolean(blocked || s.pending);
-    const hasDraft = Boolean(view?.preview_open);
-    const currentDraft = s.loadedRevision === view?.revision;
-    const proposal = !s.dirty && view?.proposed_edit;
-    const change = !s.dirty && view?.switch_suggestion;
-    const firstPreset = Boolean(view?.blank && !hasDraft && view.can_preview);
-    const choicePanel = firstPreset ? element("outline-draft-prompt") : element("outline-conversion");
-    if (presetFields.parentElement !== choicePanel) choicePanel.insertBefore(presetFields, choicePanel.lastElementChild);
+    const locked = busy(s);
+    const reviewing = locked || Boolean(s.pending);
+    const write = writing(s);
+    const recovering = conflict(s);
+    const opened = Boolean(view?.preview_open);
+    const loaded = s.draftLoaded && s.loadedRevision === view?.revision;
+    const fresh = view?.evaluation_state === "current" && !s.dirty && !s.edit && !recovering;
+    const currentStatus = fresh ? view.status : "evaluation_needed";
+    const intro = Boolean(view?.blank && !opened && !view.can_preview && !recovering && s.pane === "guide");
+    const currentProposal = proposalCurrent(s);
+    const proposal = view?.proposed_edit || s.lastProposal;
+    const presetNeeded = Boolean(view?.blank && !view.preset && !opened && view.can_preview && !recovering);
+    const draftPrompt = element("outline-draft-prompt");
+    const conversion = element("outline-conversion");
+    const chooseInDraft = presetNeeded && (!compact.matches || s.pane === "draft");
+    const presetPanel = chooseInDraft ? draftPrompt : conversion;
+    if (presetFields.parentElement !== presetPanel) presetPanel.insertBefore(presetFields, presetPanel.lastElementChild);
+
     dialog.dataset.pane = s.pane;
-    dialog.toggleAttribute("data-intro", Boolean(view?.blank && !hasDraft && s.pane === "guide" && s.reader === "draft"));
+    dialog.dataset.view = s.pane; // existing shortcut observer reacts to pane changes
+    dialog.dataset.todos = s.todosOpen ? "open" : "closed";
+    dialog.dataset.recovery = view?.recovery || "ready";
+    dialog.toggleAttribute("data-intro", intro);
+    put("outline-writing-status", recovering ? "Recovery needed" : writingLabels[currentStatus] || "Evaluation needed");
+    if (view) {
+      const count = "Required " + view.required_remaining + " · Improvements " +
+        view.improvement_remaining + " · Held " + view.deferred_remaining;
+      put("outline-counts", count + (!fresh && view.evaluation ? " · Previous review" : ""));
+    } else put("outline-counts", "");
+    controls["toggle-todo"].textContent = s.todosOpen ? "Hide TODO" : "Show TODO";
+    controls["toggle-todo"].setAttribute("aria-expanded", String(s.todosOpen));
+    controls["toggle-todo"].disabled = !view || recovering;
     for (const control of views) {
-      control.disabled = control.dataset.outlineView === "draft" && !view?.can_preview && !writing;
-    }
-    draft.hidden = s.reader !== "draft" || !s.draftLoaded;
-    draft.readOnly = !hasDraft || !currentDraft || writing || ["apply", "apply-edit", "defer"].includes(s.action);
-    original.hidden = s.reader !== "original";
-    originalSource.hidden = s.reader !== "original" || !view?.has_conversion_original;
-    element("outline-draft-prompt").hidden = s.reader !== "draft" || s.draftLoaded;
-    controls.preview.hidden = !view || hasDraft || !view.can_preview || s.reader !== "draft" || s.draftLoaded;
-    controls.preview.disabled = blocked;
-    for (const control of views) {
+      control.disabled = !view || recovering;
       control.setAttribute("aria-pressed", String(control.dataset.outlineView === s.pane));
     }
 
-    reply.disabled = !view;
-    reply.placeholder = view?.blank && !view.answers.length ? "Write a line about your idea" : "Reply to Plot";
-    controls.guide.disabled = reviewing || (Boolean(view?.blank && !view.answers.length) && !reply.value.trim());
-    controls.propose.hidden = !hasDraft;
-    controls.propose.disabled = reviewing || !reply.value.trim();
-    controls.add.hidden = !hasDraft || !view.answers.length;
-    controls.add.disabled = reviewing || !s.selected.size;
-    for (const check of answers.querySelectorAll("input")) check.disabled = reviewing;
-    presetFields.hidden = !view || (view.blank && !firstPreset);
-    chooser.disabled = blocked;
-    controls.transform.hidden = !view || view.blank;
-    controls.transform.disabled = reviewing || chooser.value === view?.preset;
-    controls.keep.hidden = !change;
-    controls.keep.disabled = blocked;
-    controls.switch.hidden = !change;
-    controls.switch.disabled = reviewing;
-    controls.switch.textContent = change ? "Change to " + presetLabels[change.preset] : "Change preset";
-    controls["apply-edit"].hidden = !proposal;
-    controls["apply-edit"].disabled = blocked;
-    controls.apply.disabled = blocked || !hasDraft || !currentDraft;
-    controls.discard.disabled = !view || writing || Boolean(s.action);
-    const focus = !s.dirty && view?.guidance?.focus;
-    controls.defer.hidden = !hasDraft || !focus || view.deferred?.includes(focus.section);
-    controls.defer.disabled = blocked;
-    element("outline-deferred").querySelectorAll("button").forEach(control => { control.disabled = blocked; });
+    const draftReader = s.reader === "draft";
+    const isContext = s.reader === "context";
+    const isOriginal = s.reader === "original";
+    const isComparison = s.reader === "comparison";
+    put("outline-document-title", recovering ? "Recover outline" : isContext ? "Working context" :
+      isComparison ? "Compare suggestion" : isOriginal ? "Original outline" : "Working outline");
+    const storageWarning = s.recoveryWarning || s.reviewWarning;
+    put("outline-draft-status", recovering ? "" : isContext ? "" : isComparison ?
+      (s.comparison?.stale ? "Previous suggestion · draft changed" : "Read only · Apply explicitly to change the draft") :
+      isOriginal ? "Read only" :
+      (view?.restored_work ? "Restored temporary draft" : "Temporary draft") +
+        (storageWarning ? " · Storage needs attention" : s.dirty || s.edit ? " · Keeping local changes…" : " · kept automatically") + " · Save in editor");
+    element("outline-section-review").hidden = !draftReader || recovering || !view?.section_states?.length;
+    draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened;
+    draft.readOnly = !opened || !loaded || write || s.loadingDraft || recovering ||
+      ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery"].includes(s.action);
+    draftPrompt.hidden = !draftReader || (opened && loaded) || recovering;
+    draftPrompt.querySelector("p").textContent = opened ? "Load the current working outline." : "Open the draft to edit the whole outline.";
+    controls.preview.textContent = opened ? "Reload draft" : "Open draft";
+    controls.preview.hidden = !view || (opened ? loaded : !view.can_preview) || recovering;
+    controls.preview.disabled = locked || s.dirty;
+    original.hidden = !(isOriginal || isComparison || recovering);
+    originalSource.hidden = !isOriginal || !view?.has_conversion_original || recovering;
+    element("outline-reader-controls").hidden = recovering || (!isOriginal && !isComparison);
+    element("outline-comparison-controls").hidden = !isComparison || recovering;
+    controls["return-draft"].disabled = !view || recovering;
+    for (const control of compareButtons) {
+      control.disabled = !s.comparison;
+      control.setAttribute("aria-pressed", String(control.dataset.outlineCompare === s.comparisonSide));
+    }
+    element("outline-recovery").hidden = !recovering;
+    element("outline-recovery-actions").hidden = !recovering;
+    for (const control of recoverySources) {
+      control.disabled = !view || s.loadingDraft || Boolean(s.action);
+      control.setAttribute("aria-pressed", String(control.dataset.outlineRecoverySource === s.recoverySource));
+    }
+    for (const control of recoveryChoices) control.disabled = locked;
+    element("outline-context").hidden = !isContext || recovering;
+    controls["correct-context"].disabled = locked || recovering;
 
-    const focusName = s.guidance?.focus && [
-      sectionLabels[s.guidance.focus.section], s.guidance.focus.detail
-    ].filter(Boolean).join(" › ");
-    put("outline-focus", focusName);
+    const activeTodo = (view?.todos || []).find(todo => todo.id === view.current_todo_id);
+    const recommended = (view?.todos || []).find(todo => todo.id === view.recommended_todo_id);
+    const focus = view?.current_section || activeTodo?.scope || view?.guidance?.focus?.section || recommended?.scope;
+    const focusDetail = s.guidance?.focus?.section === focus ? s.guidance?.focus?.detail : null;
+    put("outline-focus", focus ? (view.current_section || activeTodo || view.guidance?.focus ? "Current task · " : "Recommended · ") +
+      [sectionName(focus), activeTodo?.scope === focus ? activeTodo.task : focusDetail].filter(Boolean).join(" › ") : "");
     put("outline-message", s.guidance?.message);
     put("outline-question", s.guidance?.question);
+    put("outline-edit-label", currentProposal ? "Suggested edit" : s.lastProposalState ||
+      (proposal && (s.dirty || proposal.basis_sha256 !== view?.draft_sha256) ? "Stale suggestion · draft changed" : "Previous suggestion"));
+    put("outline-edit-target", proposal?.section ?
+      "Target · " + sectionName(proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
+    const matchingPreset = !proposal?.preset || view?.preset === proposal.preset ||
+      (!view?.preset && chooser.value === proposal.preset);
+    put("outline-edit-reason", proposal ? proposal.message + (currentProposal && !matchingPreset ?
+      " Choose " + presetLabels[proposal.preset] + " to apply this suggestion." : "") : "");
+    put("outline-edit-before", proposal?.original);
+    put("outline-edit-after", proposal?.replacement);
+    const proposalCard = element("outline-edit-review");
+    proposalCard.hidden = !proposal || recovering;
+    proposalCard.toggleAttribute("data-previous", !currentProposal);
+    for (const action of ["apply-edit", "preview-edit", "discuss-edit", "reject-edit"]) {
+      controls[action].hidden = !currentProposal || recovering;
+      controls[action].disabled = locked || recovering || (action === "apply-edit" && !matchingPreset);
+    }
+    // Preview is read-only, including during an exclusive automatic write.
+    controls["preview-edit"].disabled = !currentProposal || recovering || s.opening || s.loadingDraft || Boolean(s.action);
+
+    const change = !s.dirty && view?.switch_suggestion;
     put("outline-preset-reason", view?.preset_suggestion?.reason);
     put("outline-switch-reason", change?.reason);
-    put("outline-edit-label", proposal ? "Suggested edit" : "Previous suggestion");
-    put("outline-edit-before", s.editAdvice?.original);
-    put("outline-edit-after", s.editAdvice?.replacement);
-    element("outline-edit-review").hidden = !s.editAdvice;
-    const info = writing ? "Plot is updating the outline. You can continue editing when it finishes." :
+    presetFields.hidden = !view || !(presetNeeded || s.showConversion) || recovering;
+    conversion.hidden = recovering || !view || !(s.showConversion || (presetNeeded && !chooseInDraft));
+    chooser.disabled = locked || recovering;
+    controls.transform.hidden = !s.showConversion || !view || recovering;
+    controls.transform.textContent = view?.blank ? "Use preset" : "Convert outline";
+    controls.transform.disabled = reviewing || recovering || !view?.can_preview || (!view?.blank && chooser.value === view?.preset);
+    controls.keep.hidden = !change || recovering;
+    controls.keep.disabled = locked || recovering;
+    controls.switch.hidden = !change || recovering;
+    controls.switch.disabled = reviewing || recovering;
+    controls.switch.textContent = change ? "Change to " + presetLabels[change.preset] : "Change preset";
+
+    reply.disabled = !view || recovering;
+    reply.placeholder = view?.blank && !view.answers.length ? "Write a line about your idea" : "Reply to Plot";
+    put("outline-reply-label", s.requestEdit ? "Your edit request" : "Your reply");
+    controls.guide.disabled = reviewing || recovering || (Boolean(view?.blank && !view.answers.length) && !reply.value.trim());
+    controls.propose.hidden = !s.requestEdit || !opened || recovering;
+    controls.propose.disabled = reviewing || recovering || !reply.value.trim();
+    controls["toggle-answers"].hidden = !opened || !view?.answers?.length || recovering;
+    controls["toggle-answers"].disabled = reviewing || recovering;
+    controls["toggle-answers"].setAttribute("aria-expanded", String(s.showAnswers));
+    element("outline-answer-picker").hidden = !opened || !s.showAnswers || !view?.answers?.length || recovering;
+    controls.add.disabled = reviewing || recovering || !s.selected.size;
+    for (const check of answers.querySelectorAll("input")) check.disabled = reviewing || recovering;
+
+    const viewDisabled = !view || recovering;
+    for (const action of ["working-context", "original", "more-original"]) controls[action].disabled = viewDisabled;
+    for (const action of ["reevaluate", "more-reevaluate"]) controls[action].disabled = reviewing || recovering;
+    controls["choose-preset"].disabled = locked || recovering || (!view?.can_preview && view?.blank);
+    controls["request-edit"].disabled = reviewing || recovering || !opened;
+    const deferral = view?.current_section || view?.guidance?.focus?.section;
+    controls.defer.hidden = !opened || !deferral || deferral === "overall" || view.deferred?.includes(deferral) || recovering;
+    controls.defer.disabled = locked || recovering;
+    element("outline-deferred").querySelectorAll("button").forEach(control => { control.disabled = locked || recovering || !opened; });
+    controls.more.disabled = !view || recovering;
+    controls.more.setAttribute("aria-expanded", String(s.more && !recovering));
+    element("outline-more-menu").hidden = !s.more || recovering;
+    controls.discard.disabled = locked || recovering;
+    element("outline-discard-confirmation").hidden = !s.confirmDiscard;
+    controls["confirm-discard"].disabled = locked || recovering;
+    controls.close.disabled = locked;
+    controls.apply.disabled = locked || !opened || !loaded || recovering || s.confirmDiscard;
+    controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
+    controls["retry-checkpoint"].disabled = locked || recovering;
+
+    const info = write ? "Plot is updating the outline. You can continue editing when it finishes." :
       s.error || (s.pending ? "Plot is preparing guidance…" : view?.notice);
-    if (status.textContent !== (info || "")) status.textContent = info || "";
-    status.classList.toggle("error", Boolean(s.error && !writing));
-    status.hidden = !info;
+    put(status.id, info);
+    status.classList.toggle("error", Boolean(s.error && !write));
+    put("outline-review-warning", s.reviewWarning);
+    put("outline-recovery-warning", s.recoveryWarning);
     put("outline-history-warning", s.historyWarning);
-    if (writing) draft.setAttribute("aria-describedby", status.id);
+    if (write) draft.setAttribute("aria-describedby", status.id);
     else draft.removeAttribute("aria-describedby");
+    renderTodos(s);
+    renderSections(s, fresh);
+    renderContext(s);
   }
 
-  function retainWarning(s, result) {
+  function retainHistory(s, result) {
     const text = result.history_warning || result.historyWarning;
     if (text && !s.historyWarning?.includes(text)) {
       s.historyWarning = s.historyWarning ? s.historyWarning + " " + text : text;
     }
   }
 
+  function retainPersistence(s, result) {
+    if (Object.hasOwn(result, "review_warning")) s.reviewWarning = result.review_warning;
+    if (Object.hasOwn(result, "recovery_warning")) s.recoveryWarning = result.recovery_warning;
+    if (Object.hasOwn(result, "persistence_notices")) s.persistenceNotices = result.persistence_notices;
+  }
+
   function snapshot(s, result) {
-    retainWarning(s, result);
+    retainHistory(s, result);
     const old = s.view;
     const view = result.outline;
-    if (old && view.revision < old.revision) return;
+    if (!view || (old && (view.revision < old.revision || view.state_revision < old.state_revision))) return false;
+    retainPersistence(s, result);
     s.view = view;
+    if (old && old.current_section !== view.current_section) s.requestedSection = undefined;
     s.pending = result.pending;
     if (result.error) s.error = result.error;
     if (view.guidance) s.guidance = view.guidance;
-    if (view.proposed_edit) s.editAdvice = view.proposed_edit;
+    if (view.proposed_edit) {
+      if (s.lastProposal?.id !== view.proposed_edit.id) s.lastProposalState = "";
+      s.lastProposal = view.proposed_edit;
+      s.lastProposalState = "";
+    }
+    if (s.comparison && (view.proposed_edit?.id !== s.comparison.id || view.draft_sha256 !== s.comparison.digest)) {
+      s.comparison.stale = true;
+    }
     if (!old || old.preset !== view.preset || old.preset_suggestion?.preset !== view.preset_suggestion?.preset) {
-      chooser.value = view.preset_suggestion?.preset || view.preset || "novel";
+      chooser.value = view.preset || view.preset_suggestion?.preset || "novel";
     }
-    if (!old || old.default_answer_id !== view.default_answer_id) {
-      s.selected = new Set(view.default_answer_id ? [view.default_answer_id] : []);
+    const visible = visibleTodos(s);
+    if (!visible.some(todo => todo.id === s.selectedTodoId)) {
+      s.selectedTodoId = [view.current_todo_id, view.recommended_todo_id, visible[0]?.id]
+        .find(id => visible.some(todo => todo.id === id));
+      s.reasonOpen = false;
+      decisionReason.value = "";
     }
-    if (!old || old.answers.length !== view.answers.length ||
-        old.answers.some((answer, index) => answer.applied !== view.answers[index].applied)) {
+    s.todoSignature = JSON.stringify(view.todos);
+    s.sectionSignature = JSON.stringify(view.section_states);
+    s.contextSignature = JSON.stringify(view.working_context);
+    const answerKey = JSON.stringify(view.answers);
+    if (answerKey !== s.answerKey) {
+      s.answerKey = answerKey;
+      const available = new Set(view.answers.map(answer => answer.id));
+      s.selected = new Set([...s.selected].filter(id => available.has(id)));
       const fields = view.answers.map(answer => {
         const label = document.createElement("label");
         label.className = "editor-check";
         const check = document.createElement("input");
         check.type = "checkbox";
+        check.dataset.outlineAnswerId = answer.id;
         check.checked = s.selected.has(answer.id);
         check.addEventListener("change", () => {
           if (check.checked) s.selected.add(answer.id);
@@ -147,38 +496,58 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         return label;
       });
       answers.replaceChildren(...fields);
-      answers.hidden = !fields.length;
     }
     if (!old || old.deferred?.join() !== view.deferred?.join()) {
       element("outline-deferred").replaceChildren(...(view.deferred || []).map(section =>
-        button("Resume " + sectionLabels[section], () => perform("defer", { section, deferred: false }), "quiet")
+        button("Resume " + sectionName(section), () => perform("defer", { section, deferred: false }), "quiet")
       ));
     }
     render(s);
+    return true;
   }
 
-  async function loadDocument(s, source) {
-    const result = await call("document", { source });
-    if (!live(s)) return;
-    if (source === "draft") {
-      if (s.dirty || (s.view && result.revision < s.view.revision)) return;
+  async function loadDraft(s) {
+    if (!live(s) || s.dirty || s.edit || s.loadingDraft || conflict(s) || !s.view.preview_open) return;
+    if (s.draftLoaded && s.loadedRevision === s.view.revision) return;
+    s.loadingDraft = true;
+    render(s);
+    try {
+      const result = await call("document", { source: "draft" });
+      if (!live(s) || s.dirty || s.edit || result.revision !== s.view.revision) return;
       s.raw = result.buffer;
       s.draftLoaded = true;
       s.loadedRevision = result.revision;
       if (draft.value !== normalizeLineEndings(result.buffer)) draft.value = result.buffer;
-    } else if (s.reader === "original" && originalSource.value === source) {
+    } finally {
+      s.loadingDraft = false;
+      if (live(s)) render(s);
+    }
+  }
+
+  async function readVersion(s, source) {
+    const read = ++s.readSerial;
+    const result = await call("document", { source });
+    if (!live(s) || read !== s.readSerial || result.revision !== s.view.revision) return;
+    if ((s.reader === "original" && originalSource.value === source) ||
+        (s.reader === "recovery" && s.recoverySource === source)) {
       original.value = result.buffer;
     }
-    render(s);
   }
 
   async function flushDraft(s) {
     clearTimeout(s.editTimer);
     if (s.edit) await s.edit;
     if (!live(s) || !s.dirty) return;
+    if (s.composingDraft) throw new Error("Finish composing the outline before continuing.");
+    if (s.loadedRevision !== s.view.revision) {
+      throw new Error("The outline changed. Your newer local text is kept; reopen the current draft before replacing it.");
+    }
     const raw = s.raw;
+    const revision = s.loadedRevision;
     s.dirty = false;
-    s.edit = call("edit", { revision: s.view.revision, buffer: raw }).then(result => {
+    // Text edits are qualified by the document revision. A state-only Plot
+    // snapshot may advance without removing the author's right to edit.
+    s.edit = call("edit", { revision, buffer: raw }).then(result => {
       if (live(s)) {
         s.loadedRevision = result.outline.revision;
         snapshot(s, result);
@@ -189,107 +558,267 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }).finally(() => { s.edit = undefined; });
     await s.edit;
     if (s.dirty && s.raw !== raw) await flushDraft(s);
+    if (live(s)) render(s);
+  }
+
+  async function refresh(s) {
+    const prior = s.pending;
+    const result = await call("view");
+    if (!live(s) || !snapshot(s, result)) return;
+    if (!s.pending && s.sent) {
+      const { text, answerCount } = s.sent;
+      if (reply.value === text && (!result.error || s.view.answers.length > answerCount)) reply.value = "";
+      if (!result.error && s.requestEdit) s.requestEdit = false;
+      s.sent = undefined;
+    }
+    if (!s.pending && automaticWrites.has(prior) && !s.dirty) {
+      s.reader = "draft";
+      s.pane = "draft";
+    }
+    if (!s.dirty && !s.edit && !writing(s) && s.view.preview_open) await loadDraft(s);
+    if (live(s)) render(s);
+  }
+
+  function schedulePoll(s) {
+    clearTimeout(s.poll);
+    if (live(s) && s.pending) s.poll = setTimeout(() => observe(s), 250);
   }
 
   async function observe(s) {
     if (!live(s) || !s.pending) return;
+    if (s.edit || s.action) {
+      schedulePoll(s);
+      return;
+    }
     try {
-      if (s.edit || s.action) {
-        s.poll = setTimeout(() => observe(s), 250);
-        return;
-      }
-      const prior = s.pending;
-      const result = await call("view");
-      if (!live(s)) return;
-      const changed = !result.pending && result.outline.preview_open &&
-        result.outline.revision !== s.loadedRevision && ["add", "transform"].includes(prior);
-      s.loadingDraft = changed;
-      snapshot(s, result);
-      if (!s.pending && s.sent) {
-        const { text, answerCount } = s.sent;
-        if (reply.value === text && (!result.error || s.view.answers.length > answerCount)) {
-          reply.value = "";
-          render(s);
-        }
-        s.sent = undefined;
-      }
-      if (changed) {
-        try {
-          await loadDocument(s, "draft");
-        } catch (error) {
-          s.draftLoaded = false;
-          throw error;
-        } finally {
-          s.loadingDraft = false;
-          if (live(s)) render(s);
-        }
-        if (prior === "transform" && live(s) && s.pane === "guide") select("draft");
-      }
+      await refresh(s);
     } catch (error) {
       if (live(s)) {
-        retainWarning(s, error);
+        retainHistory(s, error);
         s.error = error.message;
         render(s);
       }
+    } finally {
+      schedulePoll(s);
     }
-    if (live(s) && s.pending) s.poll = setTimeout(() => observe(s), 250);
+  }
+
+  async function openPreview(s, preset) {
+    const result = await call("preview", { ...qualified(s), preset });
+    if (!live(s) || !snapshot(s, result)) return false;
+    await loadDraft(s);
+    return true;
+  }
+
+  async function opened(s) {
+    if (!live(s)) return;
+    const needsInitial = s.view.needs_initial_evaluation;
+    s.opening = true;
+    render(s);
+    try {
+      if (conflict(s)) {
+        s.reader = "recovery";
+        s.pane = "draft";
+        s.recoverySource = "recovered";
+        render(s);
+        await readVersion(s, "recovered");
+      } else {
+        if (!s.view.preview_open && s.view.can_preview && (!s.view.blank || s.view.preset)) {
+          await openPreview(s, null);
+        } else if (s.view.preview_open) await loadDraft(s);
+        if (!live(s)) return;
+        s.reader = "draft";
+        s.pane = s.view.blank && !s.view.preview_open ? "guide" : "draft";
+      }
+    } finally {
+      s.opening = false;
+      if (live(s)) render(s);
+    }
+    if (!live(s)) return;
+    if (conflict(s)) {
+      recoverySources[0]?.focus();
+      return;
+    }
+    if (s.pane === "guide") reply.focus();
+    else if (!draft.hidden) draft.focus();
+    if (needsInitial && s.view.needs_initial_evaluation && !s.initialEvaluationStarted) {
+      s.initialEvaluationStarted = true;
+      await perform("reevaluate");
+    }
+  }
+
+  async function acceptProposal(s, identity) {
+    if (!proposalCurrent(s, identity)) throw new Error("This suggestion is stale. Ask Plot for a new proposal.");
+    if (!s.view.preview_open) {
+      const preset = s.view.proposed_edit.preset || s.view.preset;
+      if (s.view.proposed_edit.preset && !s.view.preset && chooser.value !== preset) {
+        throw new Error("Choose the suggestion's preset before applying it.");
+      }
+      if (!await openPreview(s, preset || null)) return;
+    }
+    if (!proposalCurrent(s, identity)) throw new Error("The draft changed while opening the preview. Ask Plot for a new proposal.");
+    const result = await call("apply-edit", { ...qualified(s), proposal_id: identity });
+    if (!live(s) || !snapshot(s, result)) return;
+    s.lastProposalState = "Applied suggestion";
+    s.comparison = undefined;
+    s.reader = "draft";
+    s.pane = "draft";
+    await loadDraft(s);
+    render(s);
+    draft.focus();
+  }
+
+  async function compareProposal(s, identity) {
+    if (!proposalCurrent(s, identity)) throw new Error("This suggestion is stale. Ask Plot for a new proposal.");
+    const basis = qualified(s);
+    const digest = s.view.draft_sha256;
+    const before = await call("document", { source: "draft" });
+    if (!live(s) || before.revision !== basis.revision || before.state_revision !== basis.state_revision) {
+      if (live(s)) throw new Error("The outline changed. Open the current suggestion again.");
+      return;
+    }
+    const after = await call("preview-edit", { ...basis, proposal_id: identity });
+    if (!live(s)) return;
+    if (after.revision !== basis.revision || after.state_revision !== basis.state_revision ||
+        after.proposal_id !== identity || !proposalCurrent(s, identity)) {
+      throw new Error("The outline changed. Open the current suggestion again.");
+    }
+    s.comparison = { id: identity, digest, before: before.buffer, after: after.buffer, stale: false };
+    s.comparisonSide = "after";
+    s.reader = "comparison";
+    s.pane = "draft";
+    original.value = after.buffer;
+    render(s);
+    compareButtons.find(control => control.dataset.outlineCompare === "after")?.focus();
+  }
+
+  function reportClosed(s, result) {
+    retainHistory(s, result);
+    retainPersistence(s, result);
+    if (s.historyWarning) reportHistoryWarning?.(s.historyWarning);
+    const warning = [s.reviewWarning, s.recoveryWarning].filter(Boolean).join(" ");
+    if (warning) report(warning);
   }
 
   async function perform(action, args = {}) {
     const s = current;
-    if (!s?.view || s.action || pendingWrite(s)) return;
+    if (!s?.view || s.opening || s.action || s.loadingDraft ||
+        (writing(s) && action !== "preview-edit") || (providerActions.has(action) && s.pending)) return;
+    if (conflict(s) && !["resolve-recovery", "close"].includes(action)) return;
+    if (s.composingDraft || s.composingReply) {
+      s.error = "Finish composing before continuing.";
+      render(s);
+      return;
+    }
+    const chosenTodo = args.todo_id ? s.view.todos.find(todo => todo.id === args.todo_id) : null;
     s.action = action;
     s.error = "";
-    if (["guide", "add", "propose", "transform"].includes(action)) {
+    if (providerActions.has(action)) {
       s.historyWarning = "";
       reportHistoryWarning?.("");
     }
     render(s);
+    let openAfterRecovery = false;
     try {
       if (action !== "discard") await flushDraft(s);
       if (!live(s)) return;
+      // An ordinary Plot turn can advance review state while an action is
+      // being selected. Refresh before using its expected state revision.
+      if (s.pending) await refresh(s);
+      if (!live(s) || (providerActions.has(action) && s.pending)) return;
+      if (chosenTodo) {
+        const latest = s.view.todos.find(todo => todo.id === chosenTodo.id);
+        if (JSON.stringify(latest) !== JSON.stringify(chosenTodo)) {
+          throw new Error("This TODO changed. Review its current details before choosing an action.");
+        }
+      }
+      if (action === "apply-edit") {
+        await acceptProposal(s, args.proposal_id);
+        return;
+      }
+      if (action === "preview-edit") {
+        await compareProposal(s, args.proposal_id);
+        return;
+      }
+      if (action === "reject-edit" && !proposalCurrent(s, args.proposal_id)) {
+        throw new Error("This suggestion is stale.");
+      }
+      if (action === "apply" || action === "resolve-recovery") {
+        const entry = editorBuffer();
+        if (entry.path !== s.entry.path || entry.session !== s.entry.session) {
+          throw new Error("Return to the overall outline before applying this work.");
+        }
+        args = action === "apply" ? { path: entry.path, buffer: entry.buffer } : { ...args, buffer: entry.buffer };
+      }
       const answerCount = s.view.answers.length;
-      if (action === "guide" && args.answer === null) args = { ...args, focus: draftFocus(s) };
-      const result = await call(action, { revision: s.view.revision, ...args });
+      const result = await call(action, { ...qualified(s), ...args });
       if (!live(s)) return;
-      retainWarning(s, result);
-      if (action === "discard") {
+      if (action === "close" || action === "discard" || result.closed) {
         close(s, true);
-        if (s.historyWarning) reportHistoryWarning?.(s.historyWarning);
+        reportClosed(s, result);
       } else if (action === "apply") {
         close(s, false);
         replaceEditorBuffer(s.entry, result.buffer);
-        if (s.historyWarning) reportHistoryWarning?.(s.historyWarning);
+        reportClosed(s, result);
       } else {
         snapshot(s, result);
-        if (["preview", "apply-edit", "defer"].includes(action)) {
-          await loadDocument(s, "draft");
-          if (action === "preview") {
-            s.pane = s.reader = "draft";
-            render(s);
-            draft.focus();
-          }
+        if (action === "guide") s.requestedSection = undefined;
+        if (action === "reject-edit") {
+          s.lastProposalState = "Rejected suggestion";
+          s.comparison = undefined;
+          if (s.reader === "comparison") s.reader = "draft";
+        }
+        if (action === "decide-todo") {
+          s.reasonOpen = false;
+          decisionReason.value = "";
+        }
+        if (action === "start-todo") { s.requestedSection = undefined; select("guide"); }
+        if (action === "resolve-recovery") {
+          s.draftLoaded = false;
+          s.loadedRevision = undefined;
+          s.reader = "draft";
+          s.pane = "draft";
+          s.initialEvaluationStarted = false;
+          s.requestedSection = undefined;
+          s.selectedSection = undefined;
+          original.value = "";
+          openAfterRecovery = true;
+        }
+        if (action === "preview" || action === "defer") {
+          s.reader = "draft";
+          s.pane = "draft";
+          s.showConversion = false;
+          await loadDraft(s);
+          render(s);
+          draft.focus();
         }
         if (s.pending) {
           const text = args.answer ?? args.request;
           if (text !== undefined && text !== null) s.sent = { text, answerCount };
-          clearTimeout(s.poll);
-          s.poll = setTimeout(() => observe(s), 250);
+          schedulePoll(s);
         }
       }
     } catch (error) {
       if (live(s)) {
-        retainWarning(s, error);
+        retainHistory(s, error);
         s.error = error.message;
+        try { await refresh(s); } catch (_) { /* Preserve the original action error and local input. */ }
+        render(s);
       } else report(error.message);
     } finally {
       s.action = undefined;
-      if (live(s)) render(s);
+      if (live(s)) {
+        render(s);
+        schedulePoll(s);
+      }
+    }
+    if (openAfterRecovery && live(s)) {
+      try { await opened(s); } catch (error) { s.error = error.message; render(s); }
     }
   }
 
   function draftFocus(s) {
-    if (!s.draftLoaded || s.loadedRevision !== s.view.revision) return null;
+    if (!s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || s.reader !== "draft") return null;
     const offset = rawOffset(s.raw, draft.selectionStart);
     const cursor = [...s.raw.slice(0, offset)].length;
     const section = (s.view.sections || []).find(item => item.start <= cursor &&
@@ -297,33 +826,45 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return section && !s.view.deferred.includes(section.key) ? section.key : null;
   }
 
-  function select(pane) {
+  async function select(pane) {
     const s = current;
-    if (!s?.view) return;
+    if (!s?.view || conflict(s)) return;
     s.pane = pane;
-    if (pane !== "guide") s.reader = pane;
+    if (pane === "draft" || pane === "context") s.reader = pane;
+    if (pane === "todo" && !compact.matches) s.todosOpen = true;
     render(s);
     if (pane === "guide") reply.focus();
-    if (pane === "draft" && s.view.can_preview && !s.view.preview_open && !pendingWrite(s)) {
-      if (s.view.blank) chooser.focus();
+    else if (pane === "todo") {
+      [...todoList.querySelectorAll("[data-outline-todo-id]")].find(row => row.dataset.outlineTodoId === s.selectedTodoId)?.focus();
+    } else if (pane === "context") controls["correct-context"].focus();
+    else if (pane === "draft" && s.view.preview_open) {
+      try { await loadDraft(s); draft.focus(); }
+      catch (error) { s.error = error.message; render(s); }
+    } else if (pane === "draft" && s.view.can_preview && !busy(s)) {
+      if (s.view.blank && !s.view.preset) chooser.focus();
       else perform("preview", { preset: null });
-    } else if (pane === "draft" && (s.view.preview_open || pendingWrite(s))) {
-      if (s.draftLoaded && (pendingWrite(s) || s.loadedRevision === s.view.revision)) draft.focus();
-      else read(s, "draft", draft);
     }
-    if (pane === "original") read(s, originalSource.value, original);
   }
 
-  async function read(s, source, target) {
-    try {
-      await loadDocument(s, source);
-      if (live(s) && !target.hidden) target.focus();
-    } catch (error) {
-      if (live(s)) {
-        s.error = error.message;
-        render(s);
-      }
-    }
+  async function showOriginal() {
+    const s = current;
+    if (!s?.view || conflict(s)) return;
+    s.reader = "original";
+    s.pane = "draft";
+    originalSource.value = "original";
+    original.value = "";
+    render(s);
+    try { await readVersion(s, "original"); if (live(s)) original.focus(); }
+    catch (error) { if (live(s)) { s.error = error.message; render(s); } }
+  }
+
+  function showMore(s, open = !s.more) {
+    if (!s.view || conflict(s)) return;
+    s.more = open;
+    render(s);
+    if (open) [...element("outline-more-menu").querySelectorAll("button:not([hidden]):not(:disabled)")]
+      .find(control => control.getClientRects().length)?.focus();
+    else controls.more.focus();
   }
 
   function close(s, restore) {
@@ -336,8 +877,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function open(entry, restore) {
     if (current) return;
-    const s = current = { entry, restore, pane: "guide", reader: "draft", selected: new Set() };
-    reply.value = draft.value = original.value = "";
+    const s = current = {
+      entry, restore, pane: "guide", reader: "draft", selected: new Set(),
+      todosOpen: true, raw: "", readSerial: 0
+    };
+    reply.value = draft.value = original.value = decisionReason.value = "";
     originalSource.value = "original";
     answers.replaceChildren();
     dialog.showModal();
@@ -346,30 +890,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const result = await call("start", { path: entry.path, buffer: entry.buffer });
       if (!live(s)) return;
       snapshot(s, result);
-      reply.focus();
-      if (!s.view.blank) await perform("guide", { answer: null, focus: null });
     } catch (error) {
-      if (live(s)) {
-        close(s, true);
-        report(error.message);
-      }
+      if (live(s)) { close(s, true); report(error.message); }
+      return;
+    }
+    try {
+      await opened(s);
+    } catch (error) {
+      if (live(s)) { s.error = error.message; render(s); }
     }
   }
-
-  views.forEach(control => control.addEventListener("click", () => select(control.dataset.outlineView)));
-  chooser.addEventListener("change", () => { if (current) render(current); });
-  originalSource.addEventListener("change", () => { if (current) read(current, originalSource.value, original); });
-  reply.addEventListener("input", () => { if (current) render(current); });
-  draft.addEventListener("input", event => {
-    const s = current;
-    if (!s || draft.readOnly) return;
-    s.raw = preserveLineEndings(s.raw, draft.value);
-    s.dirty = true;
-    clearTimeout(s.editTimer);
-    if (!event.isComposing) scheduleEdit(s);
-    render(s);
-  });
-  draft.addEventListener("compositionend", () => { if (current?.dirty) scheduleEdit(current); });
 
   function scheduleEdit(s) {
     clearTimeout(s.editTimer);
@@ -381,35 +911,190 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }), 160);
   }
 
-  controls.guide.addEventListener("click", () => perform("guide", { answer: reply.value || null, focus: null }));
-  controls.propose.addEventListener("click", () => perform("propose", { request: reply.value }));
-  controls.preview.addEventListener("click", () => perform("preview", {
-    preset: current.view.blank ? chooser.value : null
+  function normalClose() {
+    const s = current;
+    if (!s?.view) return;
+    if (s.more) { showMore(s, false); return; }
+    if (s.confirmDiscard) { s.confirmDiscard = false; render(s); controls.more.focus(); return; }
+    if (conflict(s)) perform("resolve-recovery", { choice: "cancel" });
+    else perform("close");
+  }
+
+  views.forEach(control => control.addEventListener("click", () => select(control.dataset.outlineView)));
+  controls["toggle-todo"].addEventListener("click", () => {
+    if (!current) return;
+    current.todosOpen = !current.todosOpen;
+    render(current);
+  });
+  controls["show-resolved"].addEventListener("click", () => {
+    const s = current;
+    if (!s) return;
+    s.showResolved = !s.showResolved;
+    if (!visibleTodos(s).some(todo => todo.id === s.selectedTodoId)) {
+      selectTodo(s, visibleTodos(s)[0]?.id);
+    } else render(s);
+  });
+  controls["todo-reason"].addEventListener("click", () => {
+    const s = current;
+    if (!s) return;
+    s.reasonOpen = !s.reasonOpen;
+    render(s);
+    if (s.reasonOpen) decisionReason.focus();
+  });
+  chooser.addEventListener("change", () => { if (current) render(current); });
+  originalSource.addEventListener("change", async () => {
+    const s = current;
+    if (!s) return;
+    original.value = "";
+    try { await readVersion(s, originalSource.value); }
+    catch (error) { if (live(s)) { s.error = error.message; render(s); } }
+  });
+  compareButtons.forEach(control => control.addEventListener("click", () => {
+    const s = current;
+    if (!s?.comparison) return;
+    s.comparisonSide = control.dataset.outlineCompare;
+    original.value = s.comparison[s.comparisonSide];
+    render(s);
   }));
+  recoverySources.forEach(control => control.addEventListener("click", async () => {
+    const s = current;
+    if (!s || !conflict(s)) return;
+    s.recoverySource = control.dataset.outlineRecoverySource;
+    original.value = "";
+    render(s);
+    try { await readVersion(s, s.recoverySource); }
+    catch (error) { if (live(s)) { s.error = error.message; render(s); } }
+  }));
+  recoveryChoices.forEach(control => control.addEventListener("click", () =>
+    perform("resolve-recovery", { choice: control.dataset.outlineRecoveryChoice })
+  ));
+
+  reply.addEventListener("compositionstart", () => { if (current) current.composingReply = true; });
+  reply.addEventListener("compositionend", () => { if (current) current.composingReply = false; });
+  reply.addEventListener("input", () => { if (current) render(current); });
+  draft.addEventListener("compositionstart", () => { if (current) current.composingDraft = true; });
+  draft.addEventListener("input", event => {
+    const s = current;
+    if (!s || draft.readOnly) return;
+    s.raw = preserveLineEndings(s.raw, draft.value);
+    s.dirty = true;
+    clearTimeout(s.editTimer);
+    if (!event.isComposing && !s.composingDraft) scheduleEdit(s);
+    render(s);
+  });
+  draft.addEventListener("compositionend", () => {
+    if (!current) return;
+    current.composingDraft = false;
+    if (current.dirty) scheduleEdit(current);
+  });
+
+  controls.guide.addEventListener("click", () => {
+    const s = current;
+    if (!s?.view) return;
+    const answer = reply.value.trim() ? reply.value : null;
+    const focus = answer ? null : s.requestedSection || (!s.view.current_section ? draftFocus(s) : null);
+    perform("guide", { answer, focus });
+  });
+  controls.propose.addEventListener("click", () => perform("propose", { request: reply.value }));
+  controls.preview.addEventListener("click", async () => {
+    const s = current;
+    if (!s?.view) return;
+    if (!s.view.preview_open) {
+      perform("preview", { preset: s.view.blank ? chooser.value : null });
+      return;
+    }
+    try { await refresh(s); if (live(s) && !draft.hidden) draft.focus(); }
+    catch (error) { if (live(s)) { s.error = error.message; render(s); } }
+  });
+  controls["toggle-answers"].addEventListener("click", () => {
+    if (!current) return;
+    current.showAnswers = !current.showAnswers;
+    render(current);
+    if (current.showAnswers) answers.querySelector("input")?.focus();
+  });
   controls.add.addEventListener("click", () => perform("add", {
     answer_ids: current.view.answers.filter(answer => current.selected.has(answer.id)).map(answer => answer.id)
   }));
-  controls["apply-edit"].addEventListener("click", () => perform("apply-edit", {
-    proposal_id: current.view.proposed_edit.id
-  }));
-  controls.defer.addEventListener("click", () => perform("defer", {
-    section: current.view.guidance.focus.section, deferred: true
-  }));
-  controls.transform.addEventListener("click", () => perform("transform", { preset: chooser.value, proposal_id: null }));
+  for (const action of ["apply-edit", "preview-edit", "reject-edit"]) {
+    controls[action].addEventListener("click", () => {
+      if (current?.view?.proposed_edit) perform(action, { proposal_id: current.view.proposed_edit.id });
+    });
+  }
+  controls["discuss-edit"].addEventListener("click", () => { if (current) { current.requestEdit = false; select("guide"); } });
+  controls["correct-context"].addEventListener("click", () => { if (current) { current.requestEdit = false; select("guide"); } });
+  controls["working-context"].addEventListener("click", () => select("context"));
+  controls.original.addEventListener("click", showOriginal);
+  controls["more-original"].addEventListener("click", () => { showMore(current, false); showOriginal(); });
+  controls["return-draft"].addEventListener("click", () => select("draft"));
+  controls.reevaluate.addEventListener("click", () => perform("reevaluate"));
+  controls["more-reevaluate"].addEventListener("click", () => { showMore(current, false); perform("reevaluate"); });
+  controls["retry-checkpoint"].addEventListener("click", () => perform("retry-checkpoint"));
+  controls.more.addEventListener("click", () => { if (current) showMore(current); });
+  controls["choose-preset"].addEventListener("click", () => {
+    const s = current;
+    if (!s) return;
+    showMore(s, false);
+    s.showConversion = true;
+    select("guide");
+    render(s);
+    chooser.focus();
+  });
+  controls["request-edit"].addEventListener("click", () => {
+    if (!current) return;
+    showMore(current, false);
+    current.requestEdit = true;
+    select("guide");
+  });
+  controls.defer.addEventListener("click", () => {
+    const s = current;
+    const section = s?.view.current_section || s?.view.guidance?.focus?.section;
+    if (section && section !== "overall") {
+      showMore(s, false);
+      perform("defer", { section, deferred: true });
+    }
+  });
+  controls.transform.addEventListener("click", () => {
+    if (current.view.blank) perform("preview", { preset: chooser.value });
+    else perform("transform", { preset: chooser.value, proposal_id: null });
+  });
   controls.switch.addEventListener("click", () => {
     const suggestion = current.view.switch_suggestion;
     perform("transform", { preset: suggestion.preset, proposal_id: suggestion.id });
   });
   controls.keep.addEventListener("click", () => perform("decline", { proposal_id: current.view.switch_suggestion.id }));
-  controls.apply.addEventListener("click", () => {
-    const { path, buffer } = editorBuffer();
-    perform("apply", { path, buffer });
+  controls.apply.addEventListener("click", () => perform("apply"));
+  controls.close.addEventListener("click", normalClose);
+  controls.discard.addEventListener("click", () => {
+    if (!current) return;
+    showMore(current, false);
+    current.confirmDiscard = true;
+    render(current);
+    controls["cancel-discard"].focus();
   });
-  controls.discard.addEventListener("click", () => perform("discard"));
-  dialog.addEventListener("cancel", event => {
+  controls["confirm-discard"].addEventListener("click", () => perform("discard"));
+  controls["cancel-discard"].addEventListener("click", () => {
+    if (!current) return;
+    current.confirmDiscard = false;
+    render(current);
+    controls.more.focus();
+  });
+  dialog.addEventListener("cancel", event => { event.preventDefault(); normalClose(); });
+  dialog.addEventListener("keydown", event => {
+    const s = current;
+    if (!s?.view || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        s.composingDraft || s.composingReply || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const actions = {
+      F2: () => select("guide"), F3: () => select("draft"), F4: showOriginal,
+      F5: () => { select("guide"); controls.guide.click(); },
+      F6: () => compact.matches ? select("todo") : controls["toggle-todo"].click(),
+      F8: () => controls.more.click(), F9: () => controls.apply.click(), Escape: normalClose
+    };
+    const action = actions[event.key];
+    if (!action) return;
     event.preventDefault();
-    perform("discard");
+    action();
   });
+  compact.addEventListener("change", () => { if (current) render(current); });
 
   return { open, showing: () => Boolean(current), reset: () => { if (current) close(current, false); } };
 }

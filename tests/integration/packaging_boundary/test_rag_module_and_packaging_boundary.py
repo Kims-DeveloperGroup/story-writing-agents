@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 529)
-        self.assertEqual(len(edges), 3315)
+        self.assertEqual(len(modules), 532)
+        self.assertEqual(len(edges), 3327)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2636,7 +2636,9 @@ class RagModuleBoundaryTests(unittest.TestCase):
                  'writing_outline._plot', 'writing_outline._review'),
                 (
                     'writing_commands._readiness', 'writing_desktop_outline', 'writing_editor',
-                    'writing_outline_session_state', 'writing_outline_terminal', 'writing_session',
+                    'writing_outline_session_state', 'writing_outline_terminal',
+                    'writing_outline_terminal_layout', 'writing_outline_terminal_review',
+                    'writing_outline_terminal_view', 'writing_session',
                 ),
             ),
             'writing_outline._help': (
@@ -2666,8 +2668,22 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_desktop_editor',),
             ),
             'writing_outline_terminal': (
-                ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_history_presentation', 'writing_outline'),
+                ('interactive_terminal', 'writing_history_presentation', 'writing_outline',
+                 'writing_outline_terminal_layout', 'writing_outline_terminal_review', 'writing_outline_terminal_view'),
                 ('writing_editor_view',),
+            ),
+            'writing_outline_terminal_layout': (
+                ('writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline'),
+                ('writing_outline_terminal', 'writing_outline_terminal_review', 'writing_outline_terminal_view'),
+            ),
+            'writing_outline_terminal_review': (
+                ('writing_outline', 'writing_outline_terminal_layout'),
+                ('writing_outline_terminal', 'writing_outline_terminal_view'),
+            ),
+            'writing_outline_terminal_view': (
+                ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline',
+                 'writing_outline_terminal_layout', 'writing_outline_terminal_review'),
+                ('writing_outline_terminal',),
             ),
         }
         prefix = "story_writing_agents."

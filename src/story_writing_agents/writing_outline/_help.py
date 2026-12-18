@@ -130,6 +130,7 @@ class OutlineView:
     needs_initial_evaluation: bool = False
     persistence_notices: tuple[OutlinePersistenceNotice, ...] = ()
     review: OutlineReviewState = field(default_factory=OutlineReviewState)
+    restored_work: bool = False
 
     @property
     def current_section(self) -> str | None:
@@ -233,6 +234,7 @@ class OutlineHelp:
         self._saved_review: OutlineReviewState | None = None
         self._review: OutlineReviewState | None = None
         self._recovery: OutlineCheckpointFrame | None = None
+        self._restored_work = False
         self._restored_history = ()
         self._persistence_notices: dict[str, OutlinePersistenceNotice] = {}
         if restore is not None:
@@ -298,6 +300,7 @@ class OutlineHelp:
         self._dialogue = self._dialogue[-_RECENT_DIALOGUE:]
         self._restored_history = ()
         self._recovery = None
+        self._restored_work = True
         self._workflow = "active"
         self._state_revision += 1
 
@@ -362,7 +365,7 @@ class OutlineHelp:
                 not current and self._recovery is None and (
                     not self._structure.blank or self._structure.preset is not None
                 ),
-                tuple(self._persistence_notices.values()), review,
+                tuple(self._persistence_notices.values()), review, self._restored_work,
             )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -735,6 +738,7 @@ class OutlineHelp:
             elif choice == "current":
                 self._review = self._saved_review
                 self._recovery = None
+                self._restored_work = False
                 self._restored_history = ()
                 self._state_revision += 1
                 self._revision += 1

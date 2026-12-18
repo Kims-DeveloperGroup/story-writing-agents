@@ -144,19 +144,33 @@ different file.
 
 In Global outline, open **Tools → Get outline help** to bring the current editor
 buffer into a temporary working copy. Give Plot a line about your idea, or ask
-about the outline you already have. Use **Guide**, **Draft**, and **Original**
-(F2, F3, and F4 while help is open) to discuss, edit, and compare the document.
-A new outline opens with an outline preset choice. From Guide, choose replies
-to add, request a specific edit, or review a proposed change. Terminal puts
-these commands in **Actions** (F8). You can read the draft and the original
-while Plot writes and resume editing when it finishes.
+about an outline you already have. Plot can propose a small draft or a revision
+to one section, explain the reason, and identify the next required or optional
+work. The current evaluation, writing status and remaining TODO counts appear
+in the guide. Open the TODO panel to choose work, read its reason and record a
+completion, deferral, exclusion or reopening decision. The working context shows
+confirmed, pending and rejected ideas and open questions. Ask Plot to correct it.
 
-**Apply to editor** replaces the current editor buffer in one undoable edit.
-In the graphical window it returns to editable Markdown Source so the entire
-replacement, including the title, shares one Undo entry. Use the existing
-**Save** and **Commit** commands when you want to persist the change. Press Esc
-or choose **Cancel** from the help screen to discard the working copy when it
-is available to edit.
+While help is open, F2 opens Plot, F3 the working outline, F4 the original and F6
+the TODO panel. Use F8 for additional actions. On narrower screens, switch the
+visible pane to reach the same work. Use the proposed change's preview to compare
+before and after, or apply the chosen proposal to the temporary outline. A blank
+outline can start with a recommended preset. Selecting the matching preset and
+accepting the proposal is enough to add the suggested text. You can also choose
+your own replies for verbatim placement or use the existing outline conversion.
+You can read the outline and original during exclusive Plot writes, and edit when
+the operation finishes. After editing, request an evaluation directly or continue
+with the next guide turn to refresh the review.
+
+**Apply to editor** replaces the current editor buffer in one undoable edit (F9
+while help is open). In the graphical window it returns to editable Markdown
+Source so the entire replacement, including the title, shares one Undo entry.
+Use **Save** to persist the Markdown and **Commit** to select saved work for Git.
+Normal Close or Esc preserves recoverable guide work for the same session. Use
+its explicit discard action to retire the temporary work. When the original has
+changed, compare the previous working draft and current original and choose how
+to proceed. The guide shows storage or evaluation warnings and available retry
+actions.
 
 Choose **Quit Story** from the lobby or the editor's **File** menu to confirm
 quitting. In the terminal lobby, Esc opens the same confirmation. **Close editor**

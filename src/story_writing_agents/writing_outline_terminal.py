@@ -5,24 +5,26 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from concurrent.futures import CancelledError, Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
 
-from terminal_text_input import TextInput, input_text_units
+from terminal_text_input import TextInput
 
 from .interactive_terminal import MenuTheme
-from .writing_editor_advice_panel import history_warning_lines, split_cells
-from .writing_editor_canvas import EditorCanvas, cells, clean
-from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineView
+from .writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineView
 from .writing_history_presentation import warning_text
+from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
+from .writing_outline_terminal_review import ordered_todos, selected_todo, todo_actions
+from .writing_outline_terminal_view import OutlinePresentation
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import EditorTerminal
 
 
 _Move = frozenset(("left", "right", "up", "down", "home", "end", "page_up", "page_down", "ctrl_a", "ctrl_e"))
-_TABS = (("guide", "Guide", "F2"), ("draft", "Draft", "F3"), ("original", "Original", "F4"))
+_DOCUMENT_PANES = frozenset(("draft", "original", "conversion", "before", "after", "recovered",
+                             "context", "sections", "warnings"))
 
 
 class _PlotWorker:
@@ -68,53 +70,16 @@ class _Job:
     answer_count: int = 0
 
 
-@dataclass(slots=True)
-class _Picker:
-    kind: str
-    title: str
-    choices: tuple[tuple[str, str], ...]
-    view: OutlineView
-    focus: int = 0
-    marked: set[str] = field(default_factory=set)
+def _revisions(view: OutlineView) -> tuple[int, int]:
+    return view.revision, view.state_revision
 
 
-@dataclass(slots=True)
-class _Frame:
-    canvas: EditorCanvas
-    bounds: tuple[int, int]
-    view: OutlineView
-    keys: dict[str, str] = field(default_factory=dict)
-    cursor: tuple[int, int] | None = None
-    field: tuple[TextInput, int] | None = None
-
-    @property
-    def width(self) -> int:
-        return max(0, self.canvas.width - 2)
-
-    def control(
-        self, row: int, left: int, label: str, target: str, key: str = "", *,
-        enabled: bool = True, selected: bool = False, compact_key: bool = False,
-    ) -> int:
-        caption = label
-        if key:
-            caption += f" {key}" if compact_key else f" <{key}>"
-        width = min(cells(caption), self.canvas.width - left - 1)
-        if width < 1:
-            return left
-        tone = "accent" if selected else "ink" if enabled else "muted"
-        self.canvas.put(row, left, caption, width, ink=tone, bold=selected)
-        if enabled:
-            self.canvas.hit(row, left, width, target)
-            if key and cells(caption) <= width:
-                self.keys[f"key\t{key.lower()}"] = target
-        return left + width + 1
-
-    def event_target(self, column: int, row: int) -> str | None:
-        return next((target for start, end, target in self.canvas.hits.get(row, ()) if start <= column < end), None)
+def _expected(view: OutlineView) -> dict[str, int]:
+    return {"state_revision": view.state_revision}
 
 
 class _OutlineScreen:
-    """Project current core state into one Guide, Draft or Original pane."""
+    """Own responsive guide presentation, focus, and revision-qualified user actions."""
 
     def __init__(
         self, host: EditorTerminal, theme: MenuTheme, help_: OutlineHelp, current_buffer: Callable[[], str],
@@ -125,33 +90,47 @@ class _OutlineScreen:
         self._on_history_warning = on_history_warning or (lambda _text: None)
         self.history_warning = ""
         view = self.help.view()
-        self.tab = "guide"
+        self.tab = "guide" if view.structure.blank else "draft"
+        self.document_tab = "draft"
+        self.todo_expanded = True
         self.draft = TextInput(view.text)
-        self.original = TextInput(view.original)
-        self.before_conversion = False
+        self.readers = {"original": TextInput(view.original)}
         self.reply = TextInput(multiline=False)
         self.request_edit = False
-        self.picker: _Picker | None = None
-        self.opinion: OutlineGuidance | None = view.guidance
+        self.picker: OutlinePicker | None = None
         self.previous_edit = view.proposed_edit
-        self.scroll = 0
+        self.previous_status = "Previous suggestion"
+        self.comparison_id: str | None = None
+        self.comparison_revision: int | None = None
+        self.scroll: dict[str, int] = {}
+        self.selected_todo: str | None = None
+        self.reveal_todo = True
         self.notice: str | None = None
-        self.pressed: tuple[tuple[int, int], str] | None = None
+        self.pressed: tuple[tuple[int, int], tuple[int, int], str] | None = None
         self.result: str | None = None
         self.finished = False
         self.worker = _PlotWorker()
         self.job: _Job | None = None
+        self.last_guidance = view.guidance
 
     def run(self) -> str | None:
         try:
-            view = self.help.view()
-            if not view.structure.blank:
-                self._ask(view)
+            self._open(self.help.view())
             while not self.finished:
                 self._settle()
                 view = self.help.view()
                 self._synchronize(view)
-                frame = self._paint(view)
+                presentation = OutlinePresentation(
+                    tab=self.tab, document_tab=self.document_tab, todo_expanded=self.todo_expanded,
+                    draft=self.draft, readers=self.readers, reply=self.reply, request_edit=self.request_edit,
+                    picker=self.picker, previous_edit=self.previous_edit, previous_status=self.previous_status,
+                    scroll=self.scroll, selected_todo=self.selected_todo, reveal_todo=self.reveal_todo,
+                    history_warning=self.history_warning, warnings=self._warnings(view),
+                    mutable=self._mutable(view), pending=self.job is not None,
+                )
+                frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
+                if any(pane.name == "todo" for pane in frame.panes):
+                    self.reveal_todo = False
                 present = getattr(self.host, "present_editor_frame", None)
                 if callable(present):
                     if not present(frame.canvas.render(), size=frame.bounds, cursor=frame.cursor):
@@ -170,251 +149,190 @@ class _OutlineScreen:
             self.worker.close()
         return self.result
 
+    def _open(self, view: OutlineView) -> None:
+        """Initial evaluation belongs to opening a chosen source, never to painting/editing."""
+        if view.recovery == "conflict":
+            self._set_pane("recovered")
+            return
+        try:
+            if view.can_preview and not view.preview_open and not view.structure.blank:
+                view = self.help.open_preview(view.revision, **_expected(view))
+            self._set_pane("draft" if view.preview_open else "guide")
+            if view.needs_initial_evaluation:
+                self._reevaluate(view)
+        except ValueError as error:
+            self.notice = str(error)
+
+    def _set_pane(self, pane: str) -> None:
+        self.tab = pane
+        if pane in _DOCUMENT_PANES:
+            self.document_tab = pane
+        if pane == "todo":
+            self.todo_expanded = True
+
     def _synchronize(self, view: OutlineView) -> None:
         if view.text != self.draft.text:
             self.draft = TextInput(view.text, min(self.draft.cursor, len(view.text)))
-        original = view.conversion_original if self.before_conversion else view.original
-        if original is not None and original != self.original.text:
-            self.original = TextInput(original)
-        if view.proposed_edit is not None:
+        for name, text in (("original", view.original), ("conversion", view.conversion_original),
+                           ("recovered", view.recovered_text)):
+            if text is not None and (name not in self.readers or self.readers[name].text != text):
+                self.readers[name] = TextInput(text)
+        if view.proposed_edit is not None and view.proposed_edit != self.previous_edit:
             self.previous_edit = view.proposed_edit
-        if view.guidance is not None and view.guidance != self.opinion:
-            self.opinion = view.guidance
-            self.scroll = 0
+            self.previous_status = "Previous suggestion"
+        if self.comparison_id is not None and (
+            view.proposed_edit is None or view.proposed_edit.id != self.comparison_id
+            or view.revision != self.comparison_revision
+        ):
+            self.comparison_id = None
+            self.comparison_revision = None
+            self.readers.pop("before", None)
+            self.readers.pop("after", None)
+            if self.document_tab in ("before", "after"):
+                self.document_tab = "draft"
+            if self.tab in ("before", "after"):
+                self.tab = "draft"
+        if view.guidance != self.last_guidance:
+            self.last_guidance = view.guidance
+            self.scroll["guide"] = 0
+        if self.selected_todo not in {todo.id for todo in view.todos}:
+            self.selected_todo = view.current_todo_id or view.recommended_todo_id or (
+                view.todos[0].id if view.todos else None
+            )
+            self.reveal_todo = True
 
     def _locked(self, view: OutlineView) -> bool:
         job = self.job
         return view.writing or (job is not None and job.writing and view.revision == job.revision)
 
-    def _status(self, view: OutlineView) -> str:
+    def _mutable(self, view: OutlineView) -> bool:
+        return view.recovery != "conflict" and not self._locked(view)
+
+    def _warnings(self, view: OutlineView) -> list[str]:
+        messages = []
         if self._locked(view):
-            return "Plot is updating the outline. Editing resumes when it finishes."
-        if self.job is not None:
-            return "Plot is preparing guidance…"
-        if self.notice is not None:
-            return self.notice
-        if self.tab == "original":
-            return "Before conversion · Read only" if self.before_conversion else "Starting outline · Read only"
-        if self.tab == "draft" and view.preset is not None:
-            suggestion = view.preset_suggestion
-            label = f"Preset · {view.preset.value.title()}"
-            return f"{label} · {suggestion.reason}" if suggestion and suggestion.preset == view.preset else label
-        return ""
+            messages.append("Plot is updating the outline. Editing resumes when it finishes.")
+        elif self.job is not None:
+            messages.append("Plot is preparing guidance…")
+        for notice in (self.notice, view.notice):
+            if notice and notice not in messages and not (self._locked(view) and notice.startswith("Plot is updating")):
+                messages.append(notice)
+        for item in view.persistence_notices:
+            label = {"checkpoint": "Temporary work", "saved_review": "Saved review", "recovery": "Recovery"}[item.area]
+            messages.append(f"{label}: {item.message}")
+        return messages
 
-    def _paint(self, view: OutlineView) -> _Frame:
-        columns, rows = self.host.terminal_size()
-        canvas = EditorCanvas(max(1, columns - 1), rows, self.theme, self.host.color_enabled())
-        frame = _Frame(canvas, (columns, rows), view)
-        if rows < 9 or columns < 34:
-            canvas.put(0, 0, "Outline help")
-            canvas.put(1, 0, "Resize for outline help · Esc to leave")
-            frame.keys["key\tescape"] = "close"
-            return frame
-        width = frame.width
-        canvas.put(1, 1, "Outline help", width, ink="accent", bold=True)
-        left = 1
-        for tab, label, key in _TABS:
-            selected = tab == self.tab
-            if selected and not canvas.color:
-                label = f"[{label}]"
-            left = frame.control(
-                2, left, label, tab, key,
-                enabled=self.picker is None and (tab != "draft" or view.can_preview),
-                selected=selected, compact_key=not canvas.color and columns < 56,
-            )
-        status = self._status(view)
-        status_lines = split_cells(clean(status), width, wrap_words=True)[:2] if status else ()
-        for row, line in enumerate(status_lines, 3):
-            canvas.put(row, 1, line, width, ink="warning" if self._locked(view) or self.notice else "muted")
-        top = 4 + max(0, len(status_lines) - 1)
-        if self.history_warning:
-            warnings = history_warning_lines(self.history_warning, width, max_rows=2 if rows >= 16 else 1)
-            for line in warnings:
-                canvas.put(top, 1, line, width, ink="warning")
-                top += 1
-        footer = rows - 2
-        if self.picker is not None:
-            self._paint_picker(frame, top, footer)
-        elif self.tab == "guide":
-            self._paint_guide(frame, view, top, footer)
-        else:
-            self._paint_text(frame, view, top, footer)
-        return frame
-
-    def _paint_guide(self, frame: _Frame, view: OutlineView, top: int, footer: int) -> None:
-        canvas, width = frame.canvas, frame.width
-        label_row = footer - 2
-        field_row = footer - 1
-        content = []
-        if self.opinion is not None:
-            content.extend((self.opinion.message, self.opinion.question or ""))
-        elif view.structure.blank:
-            content.append("Write a line about your idea to get started.")
-        if view.preset_suggestion is not None:
-            item = view.preset_suggestion
-            content.append(f"Suggested preset · {item.preset.value.title()}\n{item.reason}")
-        if view.switch_suggestion is not None:
-            item = view.switch_suggestion
-            content.append(f"Change preset · {item.preset.value.title()}\n{item.reason}")
-        if view.proposed_edit is not None:
-            item = view.proposed_edit
-            content.extend(("Current text", item.original, "Proposed text", item.replacement))
-        elif self.previous_edit is not None:
-            item = self.previous_edit
-            content.extend(("Previous suggestion", "Original text", item.original, "Proposed text", item.replacement))
-        lines = [
-            piece
-            for part in content if part
-            for line in part.splitlines()
-            for piece in (split_cells(clean(line), width, wrap_words=True) or [""])
-        ]
-        height = max(1, label_row - top)
-        self.scroll = min(self.scroll, max(0, len(lines) - height))
-        for row, line in enumerate(lines[self.scroll:self.scroll + height], top):
-            if row < label_row:
-                canvas.put(row, 1, line, width)
-        if len(lines) > height:
-            canvas.put(label_row, max(1, canvas.width - 12), "PgUp / PgDn", 11, ink="muted")
-        canvas.put(label_row, 1, "Request edit" if self.request_edit else "Reply", width, ink="muted")
-        canvas.fill(1, field_row, width, 1, "surface")
-        visible = self.reply.render(width, 1, native_caret=True)
-        canvas.put(field_row, 1, visible.rows[0], width)
-        canvas.hit(field_row, 1, width, "field")
-        frame.field = (self.reply, field_row)
-        if visible.cursor is not None:
-            frame.cursor = (field_row, 1 + visible.cursor[1])
-        left = frame.control(footer, 1, "Actions", "actions", "F8")
-        left = frame.control(
-            footer, left, "Send", "send", "F9", enabled=self.job is None and bool(self.reply.text.strip()),
-        )
-        frame.control(footer, left, "Back", "close", "Esc")
-
-    def _paint_text(self, frame: _Frame, view: OutlineView, top: int, footer: int) -> None:
-        draft = self.tab == "draft"
-        value = self.draft if draft else self.original
-        height = max(1, footer - top)
-        width = frame.width
-        visible = value.render(width, height, native_caret=True)
-        for row, line in enumerate(visible.rows, top):
-            frame.canvas.put(row, 1, line, width)
-            frame.canvas.hit(row, 1, width, "field")
-        frame.field = (value, top)
-        editable = draft and not self._locked(view)
-        if editable and visible.cursor is not None:
-            frame.cursor = (top + visible.cursor[0], 1 + visible.cursor[1])
-        left = frame.control(footer, 1, "Actions", "actions", "F8")
-        if editable:
-            label = "Apply to editor" if frame.bounds[0] >= 56 else "Apply"
-            left = frame.control(footer, left, label, "apply", "F9")
-        frame.control(footer, left, "Back", "close", "Esc")
-
-    def _paint_picker(self, frame: _Frame, top: int, footer: int) -> None:
-        picker = self.picker
-        assert picker is not None
-        width = frame.width
-        frame.canvas.put(top, 1, picker.title, width, ink="accent", bold=True)
-        height = max(1, footer - top - 1)
-        first = min(max(0, picker.focus - height + 1), max(0, len(picker.choices) - height))
-        for index, (identity, label) in enumerate(picker.choices[first:first + height], first):
-            marker = "> " if index == picker.focus else "  "
-            if picker.kind == "answers":
-                marker += "[x] " if identity in picker.marked else "[ ] "
-            frame.control(top + 1 + index - first, 1, marker + clean(label), f"choice:{index}",
-                          selected=index == picker.focus)
-        left = 1
-        if picker.kind == "answers":
-            left = frame.control(footer, left, "Add", "submit_answers", "F9", enabled=bool(picker.marked))
-        if picker.choices:
-            left = frame.control(footer, left, "Select", "choose", "Enter")
-        frame.control(footer, left, "Back", "close", "Esc")
-
-    def _input(self, event: str, frame: _Frame) -> None:
+    def _input(self, event: str, frame: OutlineFrame) -> None:
+        if event == "idle":
+            return
         pointer = event.startswith("pointer\t")
         target = self._pointer(event, frame) if pointer else frame.keys.get(event)
-        if not pointer and event != "idle":
+        if not pointer:
             self.pressed = None
         view = self.help.view()
-        if view.revision != frame.view.revision:
-            # A write may finish while the Terminal is waiting for input.
-            # Commands from the earlier paint cannot use the new revision.
+        if _revisions(view) != _revisions(frame.view):
             self.pressed = None
-            self.picker = None
-            return
+            if self.picker is not None:
+                self.picker = None
+                self.notice = "The outline changed. Open the action again."
+                return
+            # Background guidance can change review state while the author types.
+            # Qualify buffer edits by draft revision and keep the local reply.
+            if (pointer or target is not None or view.revision != frame.view.revision
+                    or self.tab not in ("draft", "guide")
+                    or not (event.startswith(("text\t", "line\t")) or event in _CHANGE_EVENTS)):
+                return
         try:
-            if target == "field":
-                self._move_caret(event, frame)
+            if target is not None and target.startswith("field:"):
+                pane = target.removeprefix("field:")
+                if pane != "reason":
+                    self._set_pane(pane)
+                _, _, column, row, _ = event.split("\t")
+                frame.move_caret(pane, int(column), int(row))
             elif target is not None:
-                self._activate(target, frame.view)
+                self._activate(target, view)
+            elif pointer:
+                return
             elif self.picker is not None:
                 self._picker_input(event, view)
             elif event in ("key\tinterrupt", "key\tescape"):
-                self._activate("close", view)
+                self._close(view)
             elif event in ("key\ttab", "key\tshift_tab"):
-                available = [tab for tab, _, _ in _TABS if tab != "draft" or view.can_preview]
-                delta = -1 if event == "key\tshift_tab" else 1
-                self._activate(available[(available.index(self.tab) + delta) % len(available)], view)
+                self._cycle_focus(frame, view, backwards=event == "key\tshift_tab")
             elif self.tab == "guide":
                 if event == "key\tenter":
-                    self._activate("send", view)
+                    self._send(view)
                 elif event in ("key\tpage_up", "key\tpage_down"):
-                    self.scroll = max(0, self.scroll + (4 if event.endswith("down") else -4))
+                    self._scroll_pane("guide", 4 if event.endswith("down") else -4)
                 else:
-                    _edit_field(self.reply, event, writable=True, multiline=False)
-            elif self.tab == "original":
-                _edit_field(self.original, event, writable=False, multiline=True)
-            else:
+                    _edit_field(self.reply, event, writable=view.recovery != "conflict", multiline=False)
+            elif self.tab == "todo":
+                if event in ("key\tup", "key\tdown"):
+                    self._move_todo(view, 1 if event.endswith("down") else -1)
+                elif event == "key\tenter":
+                    self._open_todo_actions(view)
+                elif event in ("key\tpage_up", "key\tpage_down"):
+                    self._scroll_pane("todo", 4 if event.endswith("down") else -4)
+            elif self.tab == "draft":
                 self._draft_input(event, view)
-        except ValueError as error:
+            elif self.tab in self.readers:
+                _edit_field(self.readers[self.tab], event, writable=False, multiline=True)
+            elif event in ("key\tup", "key\tdown", "key\tpage_up", "key\tpage_down"):
+                amount = 4 if "page_" in event else 1
+                self._scroll_pane(self.tab, amount if event.endswith("down") else -amount)
+        except (ValueError, OSError, RuntimeError) as error:
             self.notice = str(error)
 
-    def _pointer(self, event: str, frame: _Frame) -> str | None:
+    def _cycle_focus(self, frame: OutlineFrame, view: OutlineView, *, backwards: bool) -> None:
+        if view.recovery == "conflict":
+            panes = ["recovered", "original"]
+        elif frame.width >= 97 and frame.bounds[1] >= 20:
+            panes = (["todo"] if self.todo_expanded else []) + [self.document_tab, "guide"]
+        else:
+            panes = ["draft", "guide", "todo", "original", "context"]
+            if self.tab not in panes:
+                panes.insert(0, self.tab)
+        index = panes.index(self.tab) if self.tab in panes else 0
+        self._set_pane(panes[(index + (-1 if backwards else 1)) % len(panes)])
+
+    def _pointer(self, event: str, frame: OutlineFrame) -> str | None:
         parts = event.split("\t")
         if len(parts) != 5 or not (parts[2].isdigit() and parts[3].isdigit()):
             self.pressed = None
             return None
         _, button, x, y, edge = parts
         if button in {"64", "65"}:
-            return "scroll_up" if button == "64" else "scroll_down"
+            if self.picker is not None:
+                return "picker_scroll:" + ("-1" if button == "64" else "1")
+            pane = frame.pane_at(int(x), int(y))
+            return f"scroll:{pane}:{-1 if button == '64' else 1}" if pane else None
         target = frame.event_target(int(x), int(y))
         if button == "0" and edge == "M":
-            self.pressed = (frame.bounds, target) if target is not None else None
+            self.pressed = (frame.bounds, _revisions(frame.view), target) if target is not None else None
         elif button == "0" and edge == "m":
             previous, self.pressed = self.pressed, None
-            return target if previous == (frame.bounds, target) else None
+            return target if previous == (frame.bounds, _revisions(frame.view), target) else None
         return None
 
-    def _move_caret(self, event: str, frame: _Frame) -> None:
-        if frame.field is None:
-            return
-        field, top = frame.field
-        _, _, x, y, _ = event.split("\t")
-        row, column = int(y) - 1, int(x) - 2
-        viewport = field.viewport_state()
-        lines = field.lines()
-        start, end, _ = lines[min(len(lines) - 1, viewport.first_line + row - top)]
-        target = max(0, column + viewport.horizontal)
-        if frame.cursor is not None and row == frame.cursor[0] and int(x) - 1 > frame.cursor[1]:
-            target -= 1
-        offset, used = end, 0
-        for unit in input_text_units(field.text[start:end]):
-            grapheme = field.text[start + unit.start:start + unit.end]
-            span = 4 if grapheme == "\t" else cells(clean(grapheme))
-            if used + span > target:
-                offset = start + unit.start
-                break
-            used += span
-        field.cursor = offset
-        field.anchor = None
 
+    def _scroll_pane(self, pane: str, amount: int) -> None:
+        value = self.draft if pane == "draft" else self.readers.get(pane)
+        if value is not None:
+            value.move(("page_" if abs(amount) > 1 else "") + ("down" if amount > 0 else "up"))
+        else:
+            self.scroll[pane] = max(0, self.scroll.get(pane, 0) + amount)
 
     def _draft_input(self, event: str, view: OutlineView) -> None:
-        locked = self._locked(view)
-        if locked and (event.startswith(("text\t", "line\t")) or event in _CHANGE_EVENTS):
-            self.notice = "Plot is updating the outline. Editing resumes when it finishes."
-            return
-        _edit_field(self.draft, event, writable=not locked, multiline=True)
+        writable = self._mutable(view) and view.preview_open
+        _edit_field(self.draft, event, writable=writable, multiline=True)
         if self.draft.text != view.text:
-            self.help.edit(view.revision, self.draft.text)
+            # Core validates the draft revision. State-only evaluation changes must
+            # not reject characters typed into the same document.
+            try:
+                self.help.edit(view.revision, self.draft.text)
+            except ValueError:
+                self.draft = TextInput(view.text, min(self.draft.cursor, len(view.text)))
+                raise
             self.notice = None
 
     def _picker_input(self, event: str, view: OutlineView) -> None:
@@ -422,11 +340,30 @@ class _OutlineScreen:
         assert picker is not None
         if event in ("key\tescape", "key\tinterrupt"):
             self.picker = None
+        elif picker.reason is not None:
+            if event in ("key\tenter", "key\tf9"):
+                self._submit_reason(view)
+            else:
+                _edit_field(picker.reason, event, writable=True, multiline=False)
         elif event in ("key\tup", "key\tdown", "key\tpage_up", "key\tpage_down") and picker.choices:
             step = {"key\tup": -1, "key\tdown": 1, "key\tpage_up": -4, "key\tpage_down": 4}[event]
             picker.focus = max(0, min(len(picker.choices) - 1, picker.focus + step))
         elif event in ("key\tenter", "text\t ") and picker.choices:
-            self._activate("choose", view)
+            self._choose(view)
+
+    def _move_todo(self, view: OutlineView, direction: int) -> None:
+        ids = [todo.id for todo in ordered_todos(view)]
+        if ids:
+            index = ids.index(self.selected_todo) if self.selected_todo in ids else 0
+            self.selected_todo = ids[min(len(ids) - 1, max(0, index + direction))]
+            self.reveal_todo = True
+
+    def _open_todo_actions(self, view: OutlineView) -> None:
+        choices = todo_actions(
+            view, self.selected_todo, mutable=self._mutable(view), pending=self.job is not None,
+        )
+        if choices:
+            self.picker = OutlinePicker("actions", "TODO actions", choices, view)
 
     def _activate(self, target: str, view: OutlineView) -> None:
         if target.startswith("choice:"):
@@ -437,71 +374,89 @@ class _OutlineScreen:
             self._choose(view)
         elif target == "submit_answers":
             self._place_answers(view)
+        elif target == "submit_reason":
+            self._submit_reason(view)
         elif target == "close":
             self._close(view)
         elif target == "send":
             self._send(view)
         elif target == "actions":
             self._actions(view)
-        elif target == "apply":
-            if not self._locked(view):
-                self.result = self.help.apply_to_editor(view.revision, self.current_buffer())
-                self.finished = True
-        elif target.startswith("scroll_"):
-            direction = 1 if target.endswith("down") else -1
-            if self.picker is not None and self.picker.choices:
-                self.picker.focus = min(len(self.picker.choices) - 1, max(0, self.picker.focus + direction))
-            elif self.tab == "guide":
-                self.scroll = max(0, self.scroll + direction)
+        elif target.startswith("picker_scroll:") and self.picker is not None:
+            self.picker.focus = min(max(0, len(self.picker.choices) - 1),
+                                    max(0, self.picker.focus + int(target.rsplit(":", 1)[1])))
+        elif target.startswith("scroll:"):
+            _, pane, amount = target.split(":")
+            self._scroll_pane(pane, int(amount))
+        elif target.startswith("focus:"):
+            self._set_pane(target.removeprefix("focus:"))
+        elif target.startswith("todo:"):
+            self.selected_todo = target.removeprefix("todo:")
+            self._set_pane("todo")
+            self.reveal_todo = True
+        elif target == "toggle_todo":
+            if self.todo_expanded:
+                self.todo_expanded = False
+                self.tab = self.document_tab
             else:
-                (self.draft if self.tab == "draft" else self.original).move("down" if direction > 0 else "up")
-        elif target in {"guide", "draft", "original"}:
-            if target == "draft" and not view.preview_open:
-                if self._locked(view):
-                    return
-                if view.structure.blank:
-                    self._choose_action("preset", view)
-                    return
-                self.help.open_preview(view.revision)
-            self.tab = target
+                self._set_pane("todo")
+        elif target == "collapse_todo":
+            self.todo_expanded = False
+            if self.tab == "todo":
+                self.tab = self.document_tab
+        elif target in _DOCUMENT_PANES or target in ("guide", "todo"):
+            if target == "draft" and not view.preview_open and self._mutable(view) and view.can_preview:
+                self._open_draft(view)
+            else:
+                self._set_pane(target)
+        else:
+            self._choose_action(target, view)
 
     def _close(self, view: OutlineView) -> None:
         if self.picker is not None:
             self.picker = None
-        elif self.request_edit:
-            self.request_edit = False
-            self.reply = TextInput(multiline=False)
-        elif not self._locked(view):
-            self.help.discard(view.revision)
+        elif self._locked(view):
+            self.notice = "Plot is updating the outline. Editing resumes when it finishes."
+        else:
+            self.help.leave(*_revisions(view))
             self.finished = True
 
     def _focus(self, view: OutlineView, *, include_deferred: bool = False) -> str | None:
         active = None
-        if view.preview_open:
+        if view.preview_open and self.tab == "draft":
             position = self.draft.cursor
             active = next((
                 section.key for section in view.structure.sections
                 if section.start <= position < section.end or position == len(view.text) == section.end
             ), None)
-        if active is None and self.opinion is not None and self.opinion.focus is not None:
-            active = self.opinion.focus.section
+        if active is None:
+            active = view.current_section
+        if active is None and view.guidance is not None and view.guidance.focus is not None:
+            active = view.guidance.focus.section
         return active if include_deferred or active not in view.structure.deferred else None
 
     def _actions(self, view: OutlineView) -> None:
+        if view.recovery == "conflict":
+            choices = (("recovered", "View previous temporary draft"), ("original", "View current original"),
+                       ("recovery:resume", "Resume previous draft"), ("recovery:current", "Start latest"),
+                       ("recovery:cancel", "Cancel"))
+            self.picker = OutlinePicker("actions", "Choose outline source", choices, view)
+            return
         choices: list[tuple[str, str]] = []
-        if view.can_preview and not view.preview_open:
-            choices.append(("draft", "Open draft"))
-        if self.job is None:
+        if view.can_preview and not view.preview_open and self._mutable(view):
+            choices.append(("open_draft", "Open draft"))
+        if self.job is None and self._mutable(view):
             if view.preview_open and view.answers and view.preset is not None and not view.structure.problems:
                 choices.append(("answers", "Add answers"))
-            choices.append(("ask", "Ask Plot"))
+            choices.extend((("ask", "Ask Plot"), ("reevaluate", "Reevaluate")))
             if view.preview_open:
                 choices.append(("request_edit", "Request edit"))
             if not view.structure.blank and (view.preset is None or view.structure.problems):
                 choices.append(("convert", "Convert outline"))
-        if not self._locked(view):
+        if self._mutable(view):
             if view.proposed_edit is not None:
-                choices.append(("apply_edit", "Apply edit"))
+                choices.extend((("apply_edit", "Apply suggestion"), ("preview_edit", "Preview Before/After"),
+                                ("discuss", "Discuss further"), ("reject_edit", "Reject suggestion")))
             if view.switch_suggestion is not None:
                 if self.job is None:
                     choices.append(("switch", "Change preset"))
@@ -509,113 +464,217 @@ class _OutlineScreen:
             if view.structure.blank and view.can_preview:
                 choices.append(("preset", "Choose preset"))
             focus = self._focus(view, include_deferred=True)
-            if view.preview_open and view.preset is not None and focus is not None:
+            if view.preview_open and view.preset is not None and focus not in (None, "overall"):
                 choices.append(("defer", "Resume section" if focus in view.structure.deferred else "Defer section"))
             if view.preview_open:
                 choices.append(("apply", "Apply to editor"))
+            if self.tab == "todo":
+                choices.extend(todo_actions(
+                    view, self.selected_todo, mutable=self._mutable(view), pending=self.job is not None,
+                ))
+        choices.extend((("todo", "Items and TODOs"), ("sections", "Section status"),
+                        ("context", "Working context"), ("original", "Starting outline")))
+        if self.tab == "context":
+            choices.append(("correct_context", "Correct context with Plot"))
+        columns, rows = self.host.terminal_size()
+        if columns >= 100 and rows >= 20:
+            choices.append(("collapse_todo", "Hide TODO rail") if self.todo_expanded else ("todo", "Show TODO rail"))
         if view.conversion_original is not None:
-            choices.append(("comparison", "Show starting outline" if self.before_conversion else "Show before conversion"))
-        if choices:
-            self.picker = _Picker("actions", "Outline actions", tuple(choices), view)
+            choices.append(("conversion", "Show before conversion"))
+        if self.comparison_id is not None:
+            choices.extend((("before", "Show Before"), ("after", "Show After")))
+        if self._warnings(view) or self.history_warning:
+            choices.append(("warnings", "Warnings"))
+        if any(item.retryable for item in view.persistence_notices) and not self._locked(view):
+            choices.append(("retry", "Retry checkpoint"))
+        if self._mutable(view):
+            choices.append(("discard", "Discard temporary work"))
+        self.picker = OutlinePicker("actions", "Outline actions", tuple(choices), view)
 
     def _choose(self, view: OutlineView) -> None:
         picker = self.picker
         if picker is None or not picker.choices:
             return
-        if picker.view.revision != view.revision:
-            self.picker = None
-            raise OutlineError("The outline changed. Open the action again.")
+        self._check_picker(picker, view)
         choice = picker.choices[picker.focus][0]
         if picker.kind == "answers":
             if choice in picker.marked:
                 picker.marked.remove(choice)
             else:
                 picker.marked.add(choice)
-        elif picker.kind == "actions":
-            self.picker = None
-            self._choose_action(choice, picker.view)
-        elif picker.kind in {"preset", "convert"}:
-            self.picker = None
+            return
+        self.picker = None
+        if picker.kind == "actions":
+            self._activate(choice, view)
+        elif picker.kind in ("preset", "convert"):
             preset = OutlinePreset(choice)
             if picker.kind == "preset":
-                self.help.open_preview(view.revision, preset)
-                self.tab = "draft"
-            elif not self._locked(view):
+                self.help.open_preview(view.revision, preset, **_expected(view))
+                self._set_pane("draft")
+            elif self._mutable(view):
                 if not view.preview_open:
-                    view = self.help.open_preview(view.revision)
-                self.tab = "draft"
-                self._launch("convert", view, lambda: self.help.transform(view.revision, preset), writing=True)
+                    view = self.help.open_preview(view.revision, **_expected(view))
+                self._set_pane("draft")
+                self._launch("convert", view, lambda: self.help.transform(view.revision, preset, **_expected(view)),
+                             writing=True)
+        elif picker.kind == "proposal_preset" and choice != "cancel":
+            self._accept_proposal(view, preset=OutlinePreset(choice))
+        elif picker.kind == "discard" and choice == "discard":
+            self.help.discard(view.revision, **_expected(view))
+            self.finished = True
+
+    def _check_picker(self, picker: OutlinePicker, view: OutlineView) -> None:
+        if _revisions(picker.view) != _revisions(view):
+            self.picker = None
+            raise OutlineError("The outline changed. Open the action again.")
+
+    def _open_draft(self, view: OutlineView) -> None:
+        if view.structure.blank and view.preset is None:
+            self._choose_action("preset", view)
+        else:
+            self.help.open_preview(view.revision, **_expected(view))
+            self._set_pane("draft")
 
     def _choose_action(self, choice: str, view: OutlineView) -> None:
-        if choice == "answers":
+        if choice.startswith("recovery:"):
+            result = self.help.resolve_recovery(*_revisions(view), choice.removeprefix("recovery:"),
+                                                self.current_buffer())
+            if result is None:
+                self.finished = True
+            else:
+                self._open(result)
+        elif choice == "open_draft":
+            if self._mutable(view):
+                self._open_draft(view)
+        elif choice == "answers":
             items = tuple((answer.id, ("Applied · " if answer.applied else "") + answer.text) for answer in view.answers)
             default = view.default_answer_id
             focus = next((index for index, (identity, _) in enumerate(items) if identity == default), 0)
-            self.picker = _Picker("answers", "Add answers", items, view, focus, {default} if default else set())
+            self.picker = OutlinePicker("answers", "Add answers", items, view, focus, {default} if default else set())
         elif choice in ("preset", "convert"):
             items = tuple((preset.value, preset.value.title()) for preset in OutlinePreset)
             suggested = view.preset_suggestion.preset if view.preset_suggestion else view.preset
             focus = next((index for index, (identity, _) in enumerate(items) if identity == suggested), 0)
-            self.picker = _Picker(
-                choice, "Convert outline" if choice == "convert" else "Choose preset", items, view, focus,
-            )
+            self.picker = OutlinePicker(choice, "Convert outline" if choice == "convert" else "Choose preset", items, view, focus)
         elif choice == "ask":
-            self.tab = "guide"
-            self._ask(view)
-        elif choice == "request_edit":
-            self.tab, self.request_edit = "guide", True
-            self.reply = TextInput(multiline=False)
-        elif choice == "apply_edit" and view.proposed_edit is not None:
-            self.help.apply_edit(view.revision, view.proposed_edit.id)
-            self.tab = "draft"
-        elif choice in {"switch", "decline"} and view.switch_suggestion is not None:
+            focus = self._focus(view)
+            self._set_pane("guide")
+            self._launch("guide", view, lambda: self.help.guide(view.revision, focus=focus, **_expected(view)))
+        elif choice == "reevaluate":
+            self._reevaluate(view)
+        elif choice in ("request_edit", "discuss", "correct_context"):
+            self._set_pane("guide")
+            self.request_edit = choice == "request_edit"
+        elif choice == "apply_edit":
+            if self._mutable(view):
+                self._accept_proposal(view)
+        elif choice == "preview_edit" and view.proposed_edit is not None:
+            proposal = view.proposed_edit
+            after = self.help.preview_edit(*_revisions(view), proposal.id)
+            self.comparison_id, self.comparison_revision = proposal.id, view.revision
+            self.readers["before"], self.readers["after"] = TextInput(view.text), TextInput(after)
+            self._set_pane("before")
+        elif choice == "reject_edit" and view.proposed_edit is not None:
+            self.help.reject_edit(*_revisions(view), view.proposed_edit.id)
+            self.previous_status = "Rejected suggestion"
+            self.notice = "Suggestion rejected. Draft kept."
+        elif choice in ("switch", "decline") and view.switch_suggestion is not None:
             suggestion = view.switch_suggestion
             assert suggestion.id is not None
             if choice == "switch":
                 self._launch("convert", view, lambda: self.help.transform(
-                    view.revision, suggestion.preset, suggestion.id,
+                    view.revision, suggestion.preset, suggestion.id, **_expected(view),
                 ), writing=True)
             else:
-                self.help.decline_transform(view.revision, suggestion.id)
+                self.help.decline_transform(view.revision, suggestion.id, **_expected(view))
         elif choice == "defer":
             focus = self._focus(view, include_deferred=True)
-            if focus is not None:
-                self.help.defer(view.revision, focus, focus not in view.structure.deferred)
+            if focus not in (None, "overall"):
+                self.help.defer(view.revision, focus, focus not in view.structure.deferred, **_expected(view))
                 self.notice = "Section deferred." if focus not in view.structure.deferred else "Section resumed."
-        elif choice == "comparison":
-            self.tab = "original"
-            self.before_conversion = not self.before_conversion
-        else:
-            self._activate(choice, view)
+        elif choice.startswith("todo_"):
+            self._todo_action(choice, view)
+        elif choice == "retry":
+            self.help.retry_checkpoint(*_revisions(view))
+        elif choice == "discard":
+            self.picker = OutlinePicker("discard", "Discard temporary work?",
+                                  (("cancel", "Keep temporary work"), ("discard", "Discard temporary work")), view)
+        elif choice == "apply" and view.preview_open and self._mutable(view):
+            self.result = self.help.apply_to_editor(view.revision, self.current_buffer(), **_expected(view))
+            self.finished = True
 
-    def _ask(self, view: OutlineView) -> None:
-        focus = self._focus(view)
-        self._launch("guide", view, lambda: self.help.guide(view.revision, focus=focus))
+    def _accept_proposal(self, view: OutlineView, *, preset: OutlinePreset | None = None) -> None:
+        proposal = view.proposed_edit
+        if proposal is None:
+            return
+        if proposal.preset is not None and view.preset != proposal.preset and preset is None:
+            self.picker = OutlinePicker("proposal_preset", "Choose proposal preset",
+                                  ((proposal.preset.value, f"Use {proposal.preset.value.title()}"),
+                                   ("cancel", "Cancel")), view)
+            return
+        # Verify source before opening a preview; a chosen preset can advance
+        # the draft and requalify this exact proposal.
+        self.help.preview_edit(*_revisions(view), proposal.id)
+        if not view.preview_open or preset is not None:
+            view = self.help.open_preview(view.revision, preset, **_expected(view))
+        if view.proposed_edit is None or view.proposed_edit.id != proposal.id:
+            raise OutlineError("The suggestion changed. Request a new proposal.")
+        self.help.apply_edit(view.revision, proposal.id, **_expected(view))
+        self.previous_status = "Applied suggestion"
+        self.notice = "Suggestion applied to temporary draft."
+        self._set_pane("draft")
+
+    def _todo_action(self, choice: str, view: OutlineView) -> None:
+        todo = selected_todo(view, self.selected_todo)
+        available = todo_actions(view, self.selected_todo, mutable=self._mutable(view), pending=self.job is not None)
+        if todo is None or choice not in {target for target, _ in available}:
+            return
+        action = choice.removeprefix("todo_")
+        if action == "start":
+            self._set_pane("guide")
+            self._launch("todo", view, lambda: self.help.start_todo(*_revisions(view), todo.id))
+        else:
+            label = "Hold" if action == "defer" else action.title()
+            self.picker = OutlinePicker("reason", f"{label} TODO", (), view, reason=TextInput(multiline=False),
+                                  todo_id=todo.id, decision=action)
+
+    def _submit_reason(self, view: OutlineView) -> None:
+        picker = self.picker
+        if picker is None or picker.reason is None or picker.todo_id is None or picker.decision is None:
+            return
+        self._check_picker(picker, view)
+        reason = picker.reason.text.strip() or None
+        self.help.decide_todo(*_revisions(view), picker.todo_id, picker.decision, reason)
+        self.picker = None
+        self.notice = None
+
+    def _reevaluate(self, view: OutlineView) -> None:
+        self._launch("reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)))
 
     def _send(self, view: OutlineView) -> None:
         text = self.reply.text
-        if self.job is not None or not text.strip():
+        if self.job is not None or not text.strip() or not self._mutable(view):
             return
         if self.request_edit:
-            self._launch("edit", view, lambda: self.help.propose_edit(view.revision, text), sent=text)
+            self._launch("edit", view, lambda: self.help.propose_edit(view.revision, text, **_expected(view)), sent=text)
         else:
-            self._launch("guide", view, lambda: self.help.guide(view.revision, text), sent=text)
+            self._launch("guide", view, lambda: self.help.guide(view.revision, text, **_expected(view)), sent=text)
 
     def _place_answers(self, view: OutlineView) -> None:
         picker = self.picker
         if picker is None or picker.kind != "answers" or not picker.marked or self.job is not None:
             return
+        self._check_picker(picker, view)
         selected = tuple(answer.id for answer in picker.view.answers if answer.id in picker.marked)
         self.picker = None
-        if picker.view.revision != view.revision:
-            raise OutlineError("The outline changed. Select the answers again.")
-        self._launch("placement", view, lambda: self.help.add_answers(view.revision, selected), writing=True)
+        self._launch("placement", view, lambda: self.help.add_answers(view.revision, selected, **_expected(view)),
+                     writing=True)
 
     def _launch(
         self, action: str, view: OutlineView, operation: Callable[[], Coroutine[Any, Any, OutlineView]], *,
         writing: bool = False, sent: str | None = None,
     ) -> None:
-        if self.job is not None:
+        if self.job is not None or not self._mutable(view):
             return
         self.notice = None
         self.history_warning = ""
@@ -631,11 +690,11 @@ class _OutlineScreen:
             job.future.result()
         except (CancelledError, asyncio.CancelledError):
             self.notice = "Plot request interrupted. Edits kept."
-        except ValueError as error:
+        except (ValueError, OSError, RuntimeError) as error:
             self.notice = str(error)
         else:
             if job.writing and self.tab == "guide":
-                self.tab = "draft"
+                self._set_pane("draft")
             if self.reply.text == job.sent:
                 self.reply = TextInput(multiline=False)
             if job.action == "edit":
