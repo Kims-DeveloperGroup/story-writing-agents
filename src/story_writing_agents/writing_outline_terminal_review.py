@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from .writing_outline import OutlineSectionState, OutlineTodo, OutlineTodoStatus, OutlineView, OutlineWritingStatus
+from .writing_outline import (
+    OutlineSectionState, OutlineTodo, OutlineTodoEvidence, OutlineTodoStatus, OutlineView, OutlineWritingStatus,
+)
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, wrapped
 
 
@@ -102,6 +104,15 @@ def _group_summary(todos: list[OutlineTodo], statuses: dict[str, OutlineTodoStat
     return counts + (f" H{held}" if held else "")
 
 
+def _evidence_lines(evidence: OutlineTodoEvidence, width: int) -> list[OutlineLine]:
+    if isinstance(evidence, str):
+        return wrapped(f"Evidence: {evidence}", width)
+    lines = []
+    for item in evidence or ():
+        lines += wrapped(f"Evidence · {section_name(item.section)}: {item.quote}", width)
+    return lines
+
+
 def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None, focused: bool,
                 scroll: dict[str, int], reveal: bool, mutable: bool, pending: bool) -> None:
     view = frame.view
@@ -128,8 +139,7 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
         lines += wrapped(f"  {status_text}{current}", pane.width, target=f"todo:{todo.id}", ink="muted")
         if selected:
             lines += wrapped(f"Importance: {todo.importance}\nReason: {todo.reason}", pane.width)
-            if todo.evidence:
-                lines += wrapped(f"Evidence: {todo.evidence}", pane.width)
+            lines += _evidence_lines(todo.evidence, pane.width)
             if todo.related_sections:
                 lines += wrapped("Related: " + ", ".join(map(section_name, todo.related_sections)), pane.width)
             decision = todo.author_decision
@@ -137,8 +147,7 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
                                             if decision else "No decision"), pane.width)
             if todo.reopen_suggestion:
                 lines += wrapped(f"Reconsider: {todo.reopen_suggestion.reason}", pane.width, ink="warning")
-                if todo.reopen_suggestion.evidence:
-                    lines += wrapped(todo.reopen_suggestion.evidence, pane.width)
+                lines += _evidence_lines(todo.reopen_suggestion.evidence, pane.width)
             available = todo_actions(view, identity, mutable=mutable, pending=pending)
             actions = tuple((target, f"[{label}]") for target, label in available)
             lines.extend(OutlineLine(actions=actions[index:index + 2]) for index in range(0, len(actions), 2))

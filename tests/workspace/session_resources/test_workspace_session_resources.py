@@ -600,7 +600,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
         from story_writing_agents.writing_commands import AuthoringTarget
         from story_writing_agents.writing_artifacts.outline_review import OutlineReviewError
         from story_writing_agents.writing_outline import (
-            OutlineAssessment, OutlineCheckpointFrame, OutlineEvaluation, OutlineIdea, OutlinePreset,
+            OutlineAssessment, OutlineCheckpointFrame, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlinePreset,
             OutlineReviewState, OutlineTodo, OutlineTodoDecision, OutlineWorkingContext, decode_saved_review, encode_saved_review,
         )
 
@@ -616,14 +616,21 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             )),
             "The essential outline is complete.",
         )
-        todo = OutlineTodo("8" * 32, "reflect", "reflection", ("reflection",),
-                           "Develop the reflection.", "improvement", "Optional depth.", "평범한 하루도 달라질 수 있다.")
+        evidence = (
+            OutlineEvidenceQuote("intent", "산책에서 발견한 변화."),
+            OutlineEvidenceQuote("reflection", "평범한 하루도 달라질 수 있다."),
+        )
+        todo = OutlineTodo("8" * 32, "reflect", "reflection", ("intent", "reflection"),
+                           "Develop the reflection.", "improvement", "Optional depth.", evidence)
+        withdrawn = OutlineTodo("9" * 32, "invalid-connection", "overall", ("intent", "reflection"),
+                                "Explain an assumed connection.", "required", "The assumption was invalid.",
+                                evidence, withdrawn=True)
         context = OutlineWorkingContext("A personal essay", (
             OutlineIdea("1" * 32, "Keep the walk", "confirmed", "Writer's choice.", "Keep the walk"),
             OutlineIdea("2" * 32, "Second walk", "pending", "Consider later.", None),
             OutlineIdea("3" * 32, "Invented ending", "rejected", "Writer declined.", "No invented ending"),
         ), ("What changed?",), "Develop the reflection.")
-        review = OutlineReviewState(evaluation, (todo,), context, todo.id, todo.id)
+        review = OutlineReviewState(evaluation, (todo, withdrawn), context, todo.id, todo.id)
         frame = OutlineCheckpointFrame(
             "4" * 32, v2.encode(), v2.encode(), v2_digest, 0, 0, "active", True,
             None, review, (), "5" * 32, (),
@@ -649,7 +656,9 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             view = help_.view()
             self.assertEqual(view.evaluation_state, "current")
             self.assertEqual(view.status, "required_met")
-            self.assertEqual(view.todos, (todo,))
+            self.assertEqual(view.todos, (todo, withdrawn))
+            self.assertEqual((view.counts.required_remaining, view.counts.improvement_remaining), (0, 1))
+            self.assertEqual(view.todos[1].status.value, "withdrawn")
             self.assertEqual(view.working_context, context)
             help_.decide_todo(view.revision, view.state_revision, todo.id, "deferred", "Writer chose to postpone it.")
             view = help_.view()
@@ -661,6 +670,8 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertEqual(semantic.review.todos[0].id, todo.id)
             self.assertEqual(semantic.review.todos[0].author_decision,
                              OutlineTodoDecision("deferred", "Writer chose to postpone it."))
+            self.assertEqual(semantic.review.todos[0].evidence, evidence)
+            self.assertEqual(semantic.review.todos[1], withdrawn)
             self.assertEqual(author.load_document(outline_path).text, v2)
             self.assertEqual(tuple(candidate.path for candidate in author.commit_candidates()), (review_path,))
             self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").stdout, before)
@@ -722,6 +733,8 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                     self.assertEqual(view.evaluation_state, "current")
                     self.assertEqual(view.evaluated_sha256, v2_digest)
                     self.assertEqual(view.todos, semantic.review.todos)
+                    self.assertEqual((view.todos[1].status.value, view.todos[1].reason),
+                                     ("withdrawn", withdrawn.reason))
                     self.assertEqual(view.working_context, context)
                     self.assertEqual(inherited.list_history().entries, ())
                     inherited_help.discard(inherited_help.view().revision)

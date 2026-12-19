@@ -22,7 +22,10 @@ from ._document import (
     OutlineStructure,
     suggested_destination,
 )
-from ._review import ISSUE_KEY_PATTERN, OutlineReviewState, evaluation_keys, review_payload
+from ._review import (
+    ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
+    OutlineReviewState, evaluation_keys, review_payload,
+)
 
 
 class OutlinePhase(StrEnum):
@@ -81,7 +84,7 @@ _SUPPORT = {
         "optional improvements. focus_requested is an explicit writer selection; current_section "
         "in previous_review is the continuing work context. For a new author request to change "
         "sections, reply with that section even if it has no TODO; use overall for an explicit "
-        "whole-outline direction. Do not recommend deferred, completed or excluded tasks. "
+        "whole-outline direction. Do not recommend deferred, completed, excluded or withdrawn tasks. "
         "Creative discussion can propose alternatives, but use only supplied or author-confirmed "
         "facts in a writing proposal. Keep undecided ideas distinct from confirmed facts. "
         "Only author_input is the current author statement. Earlier dialogue, review and draft are "
@@ -110,10 +113,21 @@ _SUPPORT = {
         "It may retain valid working context and the author's new section direction. "
         "The host creates required-section and structural TODOs for missing "
         "sections itself. For each known "
-        "TODO ID explicitly describe whether the same issue continues, is resolved or merits "
-        "reconsideration; do not rename/recreate it as a new issue. One cross-section issue belongs "
-        "to overall with its related sections. Use required importance only for consequential "
-        "omissions or contradictions. Optional improvements are improvement tasks. "
+        "TODO ID explicitly account for the same issue; do not rename/recreate it as a new issue. "
+        "One cross-section issue belongs to overall with its related sections. Use required importance "
+        "only for consequential omissions or contradictions in the actual outline. Describe the problem "
+        "and what needs to be addressed; present unconfirmed creative ideas as optional alternatives, "
+        "without making adoption of a particular idea a required task. Optional improvements are "
+        "improvement tasks. For a non-structural TODO with an incorrect task, importance or related "
+        "sections, return disposition corrected with the revised task, importance, related_sections, "
+        "reason and evidence under its existing ID. Keep its issue key and scope. If the assumption "
+        "behind the problem was mistaken and the issue does not exist, return withdrawn with reason "
+        "and evidence (or null for absence). Use resolved when actual outline changes addressed the "
+        "problem. In previous_review, an absent withdrawn flag means false. Keep a withdrawn judgment "
+        "withdrawn while the problem is absent; use continuing "
+        "or corrected under the same ID if it recurs. For any explicit author completed, deferred or "
+        "excluded decision, use reconsider to suggest changing the decision, never corrected or "
+        "withdrawn; an author reopen permits reevaluation. "
         "After a complete evaluation, if no required TODO remains (held required TODOs still count), "
         "explicitly tell the author they can proceed to drafting and distinguish optional improvements. "
         "If no meaningful work remains, declare the outline complete and ready to draft; do not offer "
@@ -126,8 +140,18 @@ _SUPPORT = {
         "spaces, underscores, dots or hyphens, and containing at least one letter or digit. "
         "For prior TODO IDs beginning structure:, return evidence null; the host derives structural "
         "evidence from the actual draft assessment. Still provide the disposition and reason, including "
-        "reconsideration when needed. For every other TODO, use an exact quote from the current draft "
-        "or null for documented absence. Never cite author dialogue or working context as TODO evidence. "
+        "reconsideration when needed. For every other TODO, use null for documented absence, "
+        "a single exact quote for one passage, or a nonempty array of objects with section and quote. "
+        "When a problem relies on passages from multiple sections, use the array with each quote "
+        "independently copied exactly from its named current draft section. For new or corrected TODOs, "
+        "declare any additional related sections in related_sections; the host automatically associates "
+        "every independently verified named quote section and the scope of a section-scoped TODO. "
+        "For other dispositions the array may cite only the existing related sections. If continuing "
+        "work has newly related sections, use corrected when allowed. For a resolution, withdrawal or "
+        "reconsideration that relies on a newly implicated section, use one exact string quote from that "
+        "section and name the section in the reason; this also supports protected author decisions "
+        "without changing their related sections. Do not concatenate separate passages into one string. "
+        "Never cite author dialogue or working context as TODO evidence. "
         "Suggest a preset for a new outline with a reason when enough evidence exists. Recommend "
         "a different preset only for changed primary purpose, unsuitable current preset and a "
         "clearly better alternative; cite a new author clue and honor declines. Before preset "
@@ -206,20 +230,43 @@ def _array(items: dict[str, object], maximum: int) -> dict[str, object]:
     return {"type": "array", "items": items, "maxItems": maximum}
 
 
+def _todo_evidence_schema(sections: tuple[str, ...]) -> dict[str, object]:
+    variants = [_guide_text(), _NULL]
+    if sections:
+        variants.append({
+            **_array(_object(section=_enum(sections), quote=_guide_text(MAX_TODO_QUOTE_LENGTH)),
+                     MAX_TODO_EVIDENCE_QUOTES),
+            "minItems": 1,
+        })
+    return {"anyOf": variants}
+
+
 def _guide_schema(
     structure: OutlineStructure, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
     author_input: str | None,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
+    evidence = {"$ref": "#/$defs/todoEvidence"}
+    sections = _array(_enum(SECTION_TITLES), len(SECTION_TITLES))
+    evidence_sections = tuple(key for key in SECTION_TITLES if structure.section(key) is not None)
     definitions = {
+        "todoEvidence": _todo_evidence_schema(evidence_sections),
         "unsatisfied": _object(satisfied={"type": "boolean", "enum": [False]},
                                evidence=_nullable(_guide_text()), reason=_guide_text()),
         "satisfied": _object(satisfied={"type": "boolean", "enum": [True]},
                              evidence=_guide_text(), reason=_guide_text()),
         "todoDisposition": _object(
             disposition=_enum(("continuing", "resolved", "reconsider")),
-            reason=_guide_text(), evidence=_nullable(_guide_text()),
+            reason=_guide_text(), evidence=evidence,
+        ),
+        "correctedTodoDisposition": _object(
+            disposition=_enum(("corrected",)), task=_guide_text(),
+            importance=_enum(("required", "improvement")), related_sections=sections,
+            reason=_guide_text(), evidence=evidence,
+        ),
+        "withdrawnTodoDisposition": _object(
+            disposition=_enum(("withdrawn",)), reason=_guide_text(), evidence=evidence,
         ),
         "structuralTodoDisposition": _object(
             disposition=_enum(("continuing", "resolved", "reconsider")),
@@ -245,6 +292,38 @@ def _guide_schema(
         alternative_better={"type": "boolean"},
     )
     todos = () if review is None else review.todos
+    dispositions = {}
+    # Share definitions for TODOs with the same eligible section set. New and
+    # corrected TODOs use the current draft's section keys; reconciliation
+    # associates each independently validated quote's section with that TODO.
+    scoped_suffixes = {evidence_sections: ""}
+    for todo in todos:
+        if todo.id.startswith("structure:"):
+            dispositions[todo.id] = {"$ref": "#/$defs/structuralTodoDisposition"}
+            continue
+        related = tuple(key for key in evidence_sections if key in todo.related_sections)
+        if related not in scoped_suffixes:
+            suffix = f"Scoped{len(scoped_suffixes)}"
+            scoped_suffixes[related] = suffix
+            definitions["todoEvidence" + suffix] = _todo_evidence_schema(related)
+            scoped_evidence = {"$ref": "#/$defs/todoEvidence" + suffix}
+            for name in ("todoDisposition", "withdrawnTodoDisposition"):
+                definitions[name + suffix] = _object(
+                    **{**definitions[name]["properties"], "evidence": scoped_evidence},
+                )
+        suffix = scoped_suffixes[related]
+        continuing = {"$ref": "#/$defs/todoDisposition" + suffix}
+        if todo.author_protected:
+            dispositions[todo.id] = continuing
+        else:
+            name = "mutableTodo" + suffix
+            if name not in definitions:
+                definitions[name] = {"anyOf": [
+                    continuing,
+                    {"$ref": "#/$defs/correctedTodoDisposition"},
+                    {"$ref": "#/$defs/withdrawnTodoDisposition" + suffix},
+                ]}
+            dispositions[todo.id] = {"$ref": "#/$defs/" + name}
     previous_ideas = () if review is None else review.working_context.ideas
     idea_fields = {"text": _guide_text(), "reason": _guide_text()}
     pending_fields = {
@@ -300,16 +379,12 @@ def _guide_schema(
                 coverage=_enum(("complete", "insufficient")) if structure.preset is not None else _enum(("insufficient",)),
                 reason=_guide_text(), overall_observation=_guide_text(),
             ),
-            todo_dispositions=_object(**{
-                todo.id: {"$ref": "#/$defs/structuralTodoDisposition" if todo.id.startswith("structure:")
-                          else "#/$defs/todoDisposition"}
-                for todo in todos
-            }),
+            todo_dispositions=_object(**dispositions),
             new_todos=_array(_object(
                 issue_key={**_text(160), "pattern": ISSUE_KEY_PATTERN}, scope=_enum(("overall", *SECTION_TITLES)),
-                related_sections=_array(_enum(SECTION_TITLES), len(SECTION_TITLES)),
+                related_sections=sections,
                 task=_guide_text(), importance=_enum(("required", "improvement")),
-                reason=_guide_text(), evidence=_nullable(_guide_text()),
+                reason=_guide_text(), evidence=evidence,
             ), 64),
             context_updates=_object(
                 intent=_nullable(_guide_text()), ideas=_array(ideas, 64), existing_ideas=_object(**existing_ideas),

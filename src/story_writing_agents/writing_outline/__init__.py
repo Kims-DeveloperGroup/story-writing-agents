@@ -15,8 +15,8 @@ from ._persistence import (
     OutlineSavedReview, decode_checkpoint, decode_saved_review, encode_checkpoint, encode_saved_review,
 )
 from ._review import (
-    OutlineAssessment, OutlineEvaluation, OutlineIdea, OutlineReviewState, OutlineSectionState,
-    OutlineTodo, OutlineTodoCounts, OutlineTodoDecision, OutlineTodoReconsideration, OutlineTodoStatus,
+    OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineReviewState, OutlineSectionState,
+    OutlineTodo, OutlineTodoCounts, OutlineTodoDecision, OutlineTodoEvidence, OutlineTodoReconsideration, OutlineTodoStatus,
     OutlineWorkingContext, OutlineWritingStatus,
 )
 from ._plot import (
@@ -43,12 +43,14 @@ __all__ = [
     "encode_checkpoint",
     "encode_saved_review",
     "OutlineEvaluation",
+    "OutlineEvidenceQuote",
     "OutlineIdea",
     "OutlineReviewState",
     "OutlineSectionState",
     "OutlineTodo",
     "OutlineTodoCounts",
     "OutlineTodoDecision",
+    "OutlineTodoEvidence",
     "OutlineTodoReconsideration",
     "OutlineTodoStatus",
     "OutlineWorkingContext",

@@ -3600,6 +3600,8 @@ class CliTests(unittest.TestCase):
             "## 성찰\n\n새로운 관점.\n"
         )
         semantic_answer = "Fixture active proposal"
+        semantic_evidence = [{"section": "intent", "quote": "산책의 의미."},
+                             {"section": "reflection", "quote": "새로운 관점."}]
 
         async def plot(turn, *, observer=None, **_):
             if turn.phase == "guide":
@@ -3654,9 +3656,20 @@ class CliTests(unittest.TestCase):
                         reply["new_todos"] = [{
                             "issue_key": "connection", "scope": "overall", "related_sections": ["intent", "reflection"],
                             "task": "Connect purpose and reflection.", "importance": "required",
-                            "reason": "Clarify the relationship.", "evidence": "새로운 관점.",
+                            "reason": "Clarify the relationship.", "evidence": semantic_evidence,
                         }]
                         reply["context_updates"]["intent"] = "A personal essay"
+                    for todo in payload["previous_review"]["todos"]:
+                        choice = todo["author_decision"]
+                        judgment = {"disposition": "continuing", "reason": "Retain work.", "evidence": semantic_evidence}
+                        if choice and choice["action"] == "reopen" and payload["reevaluate"]:
+                            if todo["importance"] == "required":
+                                judgment.update(disposition="corrected", task="Clarify the optional connection.",
+                                                importance="improvement", related_sections=["intent", "reflection"],
+                                                reason="The connection is optional.")
+                            else:
+                                judgment.update(disposition="withdrawn", reason="The prior judgment was invalid.")
+                        reply["todo_dispositions"][todo["id"]] = judgment
                 return reply
             if turn.phase == "placement":
                 selected, = turn.payload["answers"]
@@ -3803,6 +3816,7 @@ class CliTests(unittest.TestCase):
             todo, = active["todos"]
             self.assertEqual((todo["scope"], list(todo["related_sections"]), todo["status"]),
                              ("overall", ["intent", "reflection"], "open"))
+            self.assertEqual(list(todo["evidence"]), semantic_evidence)
             self.assertEqual(set(todo["actions"]), {"start", "complete", "defer", "exclude"})
             self.assertEqual(active["working_context"]["intent"], "A personal essay")
             self.assertEqual(active["current_section"], "experience")
@@ -3847,7 +3861,26 @@ class CliTests(unittest.TestCase):
             self.assertFalse(restored["needs_initial_evaluation"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             outline("retry-checkpoint", **revisions(restored))
-            outline("discard", **revisions(outline("view")["outline"]))
+            restored = outline("view")["outline"]
+            self.assertEqual(list(restored["todos"][0]["evidence"]), semantic_evidence)
+            reopened = outline("decide-todo", **revisions(restored), todo_id=todo["id"],
+                               action="reopen", reason="Consider again.")["outline"]
+            outline("reevaluate", **revisions(reopened))
+            corrected = settled()
+            updated, = corrected["todos"]
+            self.assertEqual((updated["id"], updated["task"], updated["importance"], updated["reason"]),
+                             (todo["id"], "Clarify the optional connection.", "improvement", "The connection is optional."))
+            self.assertEqual((corrected["required_remaining"], corrected["improvement_remaining"]), (0, 1))
+            self.assertEqual(list(updated["evidence"]), semantic_evidence)
+            outline("reevaluate", **revisions(corrected))
+            withdrawn = settled()
+            retired, = withdrawn["todos"]
+            self.assertEqual((retired["id"], retired["status"], retired["reason"], list(retired["actions"])),
+                             (todo["id"], "withdrawn", "The prior judgment was invalid.", ["reopen"]))
+            self.assertEqual((withdrawn["status"], withdrawn["required_remaining"], withdrawn["improvement_remaining"]),
+                             ("complete", 0, 0))
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            outline("discard", **revisions(withdrawn))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

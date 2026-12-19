@@ -2496,6 +2496,9 @@ async def fixture_outline(turn, *, observer=None, **_):
                                     ("reflection", "Awareness grew."))
             }
             correction = payload["author_input"] == "Keep the walk."
+            connection_evidence = [
+                {"section": section, "quote": assessment[section]["evidence"]} for section in ("intent", "reflection")
+            ]
             idea_updates = {
                 idea["id"]: {
                     "text": idea["text"], "status": "confirmed", "reason": "Author chose it.",
@@ -2519,13 +2522,14 @@ async def fixture_outline(turn, *, observer=None, **_):
                     "reason": "Reviewed the draft.", "overall_observation": "A focused essay.",
                 },
                 "todo_dispositions": {
-                    todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                    todo["id"]: {"disposition": "continuing", "reason": "Retain work.",
+                                 "evidence": connection_evidence if todo["issue_key"] == "connection" else None}
                     for todo in previous.get("todos", ())
                 },
                 "new_todos": [] if previous.get("todos") else [
                     {"issue_key": "connection", "scope": "overall", "related_sections": ["intent", "reflection"],
                      "task": "Connect scenes", "importance": "required",
-                     "reason": "Explain the connection.", "evidence": "Awareness grew."},
+                     "reason": "Explain the connection.", "evidence": connection_evidence},
                     {"issue_key": "texture", "scope": "experience", "related_sections": ["experience"],
                      "task": "Add texture", "importance": "improvement",
                      "reason": "An optional detail.", "evidence": "Bread scent."},
@@ -3287,6 +3291,8 @@ raise SystemExit(main())
         wait("Experience · I1")
         wait("Connect scenes")
         wait("Reason: Explain the")
+        for quote in ("Intent: Walk slowly.", "Reflection: Awareness grew."):
+            process.wait_for_text("", readiness=lambda: quote in " ".join(row[:22].strip() for row in rows()))
         self._wait_pty_pane(process, plot_text, "Warm bread.")
         wide = next(row for row in rows() if "Items and TODOs" in row and "Working outline" in row)
         self.assertEqual((wide.index("Items and TODOs"), wide.index("Working outline"), wide.index("Plot")), (1, 23, 63))

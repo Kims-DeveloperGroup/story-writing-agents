@@ -33,7 +33,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     required_deferred: "Required work held", required_met: "Requirements met · Improvements possible",
     complete: "Complete"
   };
-  const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded" };
+  const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded", withdrawn: "Withdrawn" };
   const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
   const automaticWrites = new Set(["add", "transform"]);
@@ -47,6 +47,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const qualified = s => ({ revision: s.view.revision, state_revision: s.view.state_revision });
   const sectionName = key => sectionLabels[key] || key || "";
   const remaining = todo => todo.status === "open" || todo.status === "deferred";
+  const evidenceText = evidence => Array.isArray(evidence)
+    ? evidence.map(item => "Evidence · " + sectionName(item.section) + ": " + item.quote).join("\n")
+    : evidence ? "Evidence: " + evidence : "";
   const put = (id, text) => {
     const item = element(id);
     if (item.textContent !== (text || "")) item.textContent = text || "";
@@ -141,10 +144,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["show-resolved"].disabled = !s.view;
     if (!selected) return;
     put("outline-todo-reason", "Reason: " + selected.reason);
-    put("outline-todo-evidence", selected.evidence ? "Evidence: " + selected.evidence : "");
+    put("outline-todo-evidence", evidenceText(selected.evidence));
     put("outline-todo-related", selected.related_sections?.length ? "Related: " + selected.related_sections.map(sectionName).join(", ") : "");
     const reconsider = selected.reopen_suggestion;
-    put("outline-todo-reconsideration", reconsider ? "Reconsider: " + reconsider.reason : "");
+    put("outline-todo-reconsideration", reconsider ?
+      ["Reconsider: " + reconsider.reason, evidenceText(reconsider.evidence)].filter(Boolean).join("\n") : "");
     const decision = selected.author_decision;
     controls["todo-reason"].textContent = "Writer decision: " + (decision ?
       (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "none");
