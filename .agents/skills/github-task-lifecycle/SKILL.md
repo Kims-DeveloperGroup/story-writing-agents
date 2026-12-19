@@ -63,11 +63,13 @@ verification, docs, diff, base, and Development/Project links are current. Use `
 and the matching `Delivery` under the [acceptance gate](../../../GITHUB_WORKFLOW.md#acceptance-gate).
 
 At ready-for-review, follow [review routing and closure](../../../GITHUB_WORKFLOW.md#asynchronous-review-and-ci):
-record the rationale, choose one provider selector, and request through the managed workflow
+record the rationale, apply `review:codex` and `workflow:managed`, and request through the managed workflow
 while affected CI starts. Reconcile numbered rounds before requesting another. Medium
 feedback is optional through round 2; round 3 onward accepts only confirmed High/Critical
 defects. Stop at verified closure without requiring another clean AI review. Preserve review
-history across head/base changes and provider switches; never routinely request both providers.
+history across head/base changes and historical Copilot reconciliation. Codex is the
+sole provider for new reviews. Follow [Browser access](../../../GITHUB_WORKFLOW.md#browser-access)
+for web UI operations.
 Mutating automation requires `workflow:managed`. Recheck current base/head, final-diff
 inspection, blocker dispositions, approvals, checks, and mergeability before manual GitHub
 squash merge. Do not enable auto-merge or merge queue. Include the owning Issue in the squash
@@ -80,12 +82,12 @@ evidence. Runtime and test changes require full CI under TEST_POLICY.md.
 Policy/docs/templates/skills/development-agent configuration/module-index-only changes use
 static checks and diff review only.
 
-Confirmed Actions non-execution runs the same selected CI locally without another confirmation;
-explicit Copilot budget exhaustion falls back to Codex after non-delivery reconciliation.
+Confirmed Actions non-execution runs the same selected CI locally without another confirmation.
+Direct AI review requests during outages use Codex only.
 Use the canonical [fallback](../../../GITHUB_WORKFLOW.md#actions-non-execution-fallback) for
 source identity, complete evidence, direct root review requests/manual closure, and preserved
 numbered history. Local evidence never rewrites hosted failures or waives enforced checks and
-approvals. Unknown request outcomes remain outstanding and prevent another provider request.
+approvals. Unknown request outcomes remain outstanding and prevent another Codex request.
 
 Use the acceptance gate before merge and verify the integrated evidence before closing the Issue.
 After merge, verify the merged SHA, review closure, current-head checks, Issue closure,

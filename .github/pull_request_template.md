@@ -76,11 +76,11 @@ See docs/design/figma-workflow.md. -->
 
 {{Results mapped to the applicable specification and criterion IDs, with exact runtime IDs or named static checks.}}
 
-**Review selection:** {{One of copilot-lite, copilot-balanced, codex; matching selector label.}}
+**Review selection:** codex (matching `review:codex` label).
 
-**Review rationale:** {{Risk and affected behavior that justify the selected tier.}}
+**Review rationale:** {{Concrete scope, affected behavior, and risk for Codex review.}}
 
-**Review rounds:** {{Number, provider/actual effort, reviewed base/head, reconciliation links, and state.}}
+**Review rounds:** {{Number, Codex (historical provider/actual effort when applicable), reviewed base/head, reconciliation links, and state.}}
 
 **Verified closure:** {{Blocking finding dispositions, final base/head and diff inspection,
 current checks/approvals, later local verification, and closure record; or remaining work.}}

@@ -295,7 +295,7 @@ For review evidence, follow GITHUB_WORKFLOW.md: identify each round, its selecte
 and actual effort, reviewed base/head, finding dispositions, remaining High/Critical defects,
 later diff inspection, current checks/approvals, and closure. Medium feedback is nonblocking;
 from round 3 it cannot justify more repair work. Keep historical review evidence separate
-from current verification. Never imply both providers or a clean extra review are required.
+from current verification. Preserve historical Copilot evidence. New reviews use Codex only; a clean extra review is unnecessary.
 
 Evidence names its repository/worktree, base and head, relevant environment, literal commands
 or static checks, outcome, failures/gaps, and assessment. Keep the supported conclusion and
