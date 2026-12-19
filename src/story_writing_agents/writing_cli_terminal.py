@@ -302,6 +302,7 @@ class _WritingMenu:
         opening = WritingSession.create if create else WritingSession
         session = opening(
             self.root, name, profiles=self.settings.profiles(self.root), language_by_agent=self.settings.languages(),
+            timeout_seconds=self.settings.timeout_seconds,
         )
         self._replace_session(session)
         return session
@@ -311,7 +312,9 @@ class _WritingMenu:
 
     def _replace_advice_settings(self, settings: AdviceSettings) -> None:
         if settings != self.settings and self.session is not None:
-            self.session.update_advice_settings(settings.profiles(self.root), settings.languages())
+            self.session.update_advice_settings(
+                settings.profiles(self.root), settings.languages(), timeout_seconds=settings.timeout_seconds,
+            )
         self.settings = settings
 
     def _set_appearance(self, theme: MenuTheme) -> str:
@@ -416,6 +419,7 @@ class _WritingMenu:
                 settings=LobbySettings(
                     "Korean (ko)" if language.lower() == "ko" else language,
                     not self.ui.terminal.progress_frame_collapsed,
+                    self.settings.timeout_seconds,
                 ),
                 first=first, notice=notice, focus=focus,
             )
@@ -436,6 +440,10 @@ class _WritingMenu:
                             notice = "Open a v3 writing workspace for agent settings."
                     case "language":
                         self._show_reply_language()
+                    case "timeout":
+                        value = self.ui.ask("Response timeout (seconds)")
+                        if value is not None:
+                            self._replace_advice_settings(self.settings.update_timeout(value))
                     case "auth":
                         if allow_auth:
                             self._show_auth()

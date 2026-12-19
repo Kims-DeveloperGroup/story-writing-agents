@@ -3288,13 +3288,17 @@ class CliTests(unittest.TestCase):
                     self.assertTrue(started.wait(5))
                     loading = request(lobby)
                     self.assertEqual((loading["catalogState"], loading["models"]), ("loading", []))
+                    self.assertEqual(loading["timeoutSeconds"], 60)
                     self.assertEqual(request(lobby), loading)
+                    request(lobby, "timeout", value="173")
+                    self.assertEqual(request(lobby), {**loading, "timeoutSeconds": 173})
                 finally:
                     release.set()
                 self.assertIs(await_snapshot(lobby._catalog), ready)
                 self.assertIs(lobby._catalog.snapshot(), ready)
                 defaults = request(lobby)
                 self.assertEqual(defaults["catalogState"], "ready")
+                self.assertEqual(defaults["timeoutSeconds"], 173)
                 self.assertEqual([model["identity"] for model in defaults["models"]], [model.identity for model in models])
                 choose(lobby, "provider", "codex")
                 choose(lobby, "model", "fixture-story")
@@ -3313,6 +3317,22 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(request(lobby), defaults)
                 request(lobby, "workspace-open", path=str(worktree))
                 self.assertEqual(request(lobby), defaults)
+                attached = lobby._session
+                self.assertIsNotNone(attached)
+                self.assertEqual({binding.timeout_seconds for binding in attached._commands._service._bindings.values()}, {173})
+                request(lobby, "timeout", value="137")
+                self.assertIs(lobby._session, attached)
+                self.assertEqual(request(lobby)["timeoutSeconds"], 137)
+                self.assertEqual({binding.timeout_seconds for binding in attached._commands._service._bindings.values()}, {137})
+                host = attached._commands
+                for invalid in ("", "0", "-1", "1.5", "abc", "9007199254740992", "9" * 400, True):
+                    self.assertTrue(request(lobby, "timeout", value=invalid, ok=False))
+                    self.assertEqual(request(lobby), {**defaults, "timeoutSeconds": 137})
+                    self.assertIs(attached._commands, host)
+                request(lobby, "back")
+                request(lobby, "create-session", name="timeout-proof")
+                self.assertEqual(lobby._session.session_id, "timeout-proof")
+                self.assertEqual({binding.timeout_seconds for binding in lobby._session._commands._service._bindings.values()}, {137})
                 self.assertNotIn("required_codex_version", service.call_args.kwargs)
                 discover.assert_called_once_with("codex")
                 find.assert_called_once_with(root)
@@ -3324,6 +3344,11 @@ class CliTests(unittest.TestCase):
                 self.assertIn("model list", choose(lobby, "model", "fixture-story", ok=False))
                 failed = request(lobby)
                 self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], defaults["agents"]))
+                self.assertEqual(failed["timeoutSeconds"], 60)
+                request(lobby, "timeout", value="9007199254740991")
+                self.assertEqual(request(lobby), {**failed, "timeoutSeconds": 9007199254740991})
+                request(lobby, "timeout", value="173")
+                self.assertEqual(request(lobby), {**failed, "timeoutSeconds": 173})
                 self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
 
     def _assert_graphical_editor_bridge(self, root: Path) -> None:
@@ -3356,16 +3381,33 @@ class CliTests(unittest.TestCase):
         content = "".join(f"장면 {number} 글쓰기\r\n중간\rDraft {number}\n" for number in range(600))
         payload = content.encode("utf-8")
         saved_sha, saved_snapshot = sha256(payload).hexdigest(), (head_before, index_before, payload)
+        unopened = root.parent / "unselected-for-timeout"
         with (
             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root.parent / "desktop-config")}),
             mock.patch("story_writing_agents.writing_desktop_auth._find_codex", return_value=None) as find_codex,
             mock.patch("story_writing_agents.writing_advice_catalog.find_story_codex", return_value=None),
-            contextlib.closing(desktop._DesktopLobby(root / ".." / root.name, None)) as lobby,
+            contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby,
             mock.patch.object(writing_advice, "run_codex_native_advice") as provider,
         ):
+            initial, = exchange(frame("initial", "state"))
+            self.assertEqual((initial["state"]["workspace"]["kind"], initial["state"]["timeoutSeconds"]),
+                             ("uninitialized", 60))
+            selected, = exchange(frame("lobby-timeout", "timeout", value="137"))
+            self.assertEqual((selected["ok"], selected["state"]["timeoutSeconds"]), (True, 137))
+            invalid, = exchange(frame("invalid-lobby-timeout", "timeout", value="9007199254740992"))
+            self.assertEqual((invalid["ok"], invalid["state"]["timeoutSeconds"]), (False, 137))
+            self.assertTrue(invalid["error"])
+            self.assertFalse(unopened.exists())
+            request("workspace-open", path=str(root))
             self.assertEqual(request("auth")["status"], "indeterminate")
             attached, = exchange(frame("attach", "open-session", name="proof"))
             self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"], lobby.root), ("attach", True, "proof", root))
+            self.assertEqual(attached["state"]["timeoutSeconds"], 137)
+            self.assertEqual(request("advice-settings")["timeoutSeconds"], 137)
+            updated, = exchange(frame("timeout", "timeout", value="173"))
+            self.assertTrue(updated["ok"], updated)
+            self.assertEqual(updated["state"]["timeoutSeconds"], 173)
+            self.assertEqual(request("advice-settings")["timeoutSeconds"], 173)
             opened = request("editor-open", mode=path, path=None)
             self.assertEqual(opened["status"], "completed", opened)
             original = opened["document"]
@@ -3441,6 +3483,8 @@ class CliTests(unittest.TestCase):
             with contextlib.closing(desktop._DesktopLobby(worktree, None)) as lobby:
                 attached, = exchange(frame("linked-start", "state"))
                 self.assertEqual((attached["ok"], attached["state"]["session"]), (True, "proof"))
+                self.assertEqual(attached["state"]["timeoutSeconds"], 60)
+                self.assertEqual(request("advice-settings")["timeoutSeconds"], 60)
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
                 self.assertEqual(request("editor-history-read", record_id=remembered["entry"]["record_id"]), remembered)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
@@ -3470,6 +3514,7 @@ class CliTests(unittest.TestCase):
 
         async def advise(_service, arguments, *, turn=None, observer=None):
             nonlocal lost
+            self.assertEqual(_service._bindings[arguments.agent_id].timeout_seconds, 173)
             if arguments.question == "Selected only":
                 raise OSError("Fixture before provider")
             if turn is not None:
@@ -3499,6 +3544,7 @@ class CliTests(unittest.TestCase):
 
         async def explain(_service, _warnings, *, observer=None):
             from story_writing_agents.agents import LEAD_ORCHESTRATOR
+            self.assertEqual(_service._bindings[LEAD_ORCHESTRATOR].timeout_seconds, 173)
             if observer is not None:
                 observer("recording_error", {"stage": "copy", "kind": "tool_result"})
             return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review missing sections.")
@@ -3603,7 +3649,8 @@ class CliTests(unittest.TestCase):
         semantic_evidence = [{"section": "intent", "quote": "산책의 의미."},
                              {"section": "reflection", "quote": "새로운 관점."}]
 
-        async def plot(turn, *, observer=None, **_):
+        async def plot(turn, *, timeout_seconds, observer=None, **_):
+            self.assertEqual(timeout_seconds, 173)
             if turn.phase == "guide":
                 payload = turn.payload
                 if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):

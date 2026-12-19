@@ -53,6 +53,7 @@ _ACTION_FIELDS = {
     "theme": {"value"},
     "model": {"value"},
     "language": {"value"},
+    "timeout": {"value"},
     "advice-settings": set(),
     "advice-setting": {"agent", "field", "value"},
     "progress": {"value"},
@@ -139,6 +140,7 @@ class _DesktopLobby:
             root, name,
             profiles=self._advice.profiles(root),
             language_by_agent=self._advice.languages(),
+            timeout_seconds=self._advice.timeout_seconds,
         )
 
     def _switch_workspace(self, location: DesktopLocation) -> None:
@@ -197,7 +199,9 @@ class _DesktopLobby:
 
     def _apply_advice(self, updated: AdviceSettings) -> None:
         if updated != self._advice and self._session is not None:
-            self._session.update_advice_settings(updated.profiles(self.root), updated.languages())
+            self._session.update_advice_settings(
+                updated.profiles(self.root), updated.languages(), timeout_seconds=updated.timeout_seconds,
+            )
         self._advice = updated
 
     def _advice_settings(self) -> dict[str, object]:
@@ -206,6 +210,7 @@ class _DesktopLobby:
         catalog = discovery.catalog if discovery is not None else None
         return {
             "agents": self._advice.agent_choices(root),
+            "timeoutSeconds": self._advice.timeout_seconds,
             "catalogState": discovery.state.value if discovery is not None else "loading",
             "models": [{
                 "identity": model.identity, "label": model.label, "defaultEffort": model.default_effort,
@@ -253,6 +258,8 @@ class _DesktopLobby:
                 self._theme, self._appearance_notice = theme, None
             case "model" | "language":
                 self._apply_advice(self._advice.update([action, _short_text(data["value"])]))
+            case "timeout":
+                self._apply_advice(self._advice.update_timeout(data["value"]))
             case "advice-settings":
                 return self._advice_settings()
             case "advice-setting":
@@ -300,6 +307,7 @@ class _DesktopLobby:
             "language": language,
             "modelOverride": self._advice.model_override or self._advice.launch_model,
             "languageOverride": self._advice.language_override,
+            "timeoutSeconds": self._advice.timeout_seconds,
             "progress": self._progress,
             "notice": notice,
         }

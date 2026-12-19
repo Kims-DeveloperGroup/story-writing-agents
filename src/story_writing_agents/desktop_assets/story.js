@@ -2,6 +2,8 @@
 
 const byId = id => document.getElementById(id);
 const settings = byId("settings");
+const timeoutInput = byId("settings-timeout");
+const timeoutStatus = byId("timeout-status");
 const prompt = byId("prompt");
 const calls = new Map();
 const waitingLabels = {
@@ -22,6 +24,8 @@ let sequence = 0;
 let current;
 let submitPrompt;
 let modalBusy = false;
+let timeoutDirty = false;
+let timeoutPending;
 let activeArchive;
 const writingEditor = createStoryEditor({
   request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
@@ -200,6 +204,7 @@ function render(state) {
   language.textContent = value === "default" ? "Default" : value.toLowerCase() === "ko" ? "Korean (ko)" : value;
   language.title = state.language;
   agentSettings.sync();
+  syncTimeoutInput();
   byId("progress").setAttribute("aria-checked", String(state.progress));
   for (const choice of document.querySelectorAll("[data-theme-value]")) {
     choice.setAttribute("aria-pressed", String(choice.dataset.themeValue === state.theme));
@@ -246,9 +251,53 @@ async function runPrompt(run) {
 function showHelp() {
   if (current) shared.help();
 }
+function effectiveTimeout() {
+  return String(current?.timeoutSeconds ?? 60);
+}
+
+function syncTimeoutInput() {
+  if (!timeoutDirty && !timeoutPending) timeoutInput.value = effectiveTimeout();
+}
+
+function timeoutFeedback(message = "") {
+  timeoutStatus.textContent = message;
+  timeoutStatus.hidden = !message;
+  timeoutInput.setAttribute("aria-invalid", String(Boolean(message)));
+}
+
+function cancelTimeoutEdit() {
+  timeoutDirty = false;
+  timeoutInput.value = effectiveTimeout();
+  timeoutFeedback();
+}
+
+function applyTimeout() {
+  if (timeoutPending) return timeoutPending;
+  if (timeoutInput.value === effectiveTimeout()) {
+    timeoutDirty = false;
+    return Promise.resolve(true);
+  }
+  timeoutInput.readOnly = true;
+  timeoutFeedback();
+  timeoutPending = request("timeout", { value: timeoutInput.value }).then(
+    () => true,
+    error => {
+      timeoutFeedback(error.message);
+      return false;
+    }
+  ).finally(() => {
+    timeoutPending = undefined;
+    timeoutDirty = false;
+    timeoutInput.readOnly = false;
+    syncTimeoutInput();
+  });
+  return timeoutPending;
+}
+
 function showSettings(field) {
   if (!current) return;
   if (!settings.open) settings.showModal();
+  syncTimeoutInput();
   agentSettings.sync();
   if (field) byId(field).focus();
   else if (current.workspace.kind === "writing") byId("settings-agent").focus();
@@ -269,14 +318,38 @@ byId("quit-story").addEventListener("click", workspaceFlows.quit);
 byId("archive").addEventListener("click", () => workspaceFlows.chooseWorkspace(true));
 byId("help").addEventListener("click", showHelp);
 byId("language").addEventListener("click", () => shared.preference(current?.languageOverride));
+timeoutInput.addEventListener("input", () => {
+  timeoutDirty = true;
+  timeoutFeedback();
+});
+timeoutInput.addEventListener("change", applyTimeout);
+timeoutInput.addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    event.stopPropagation();
+    applyTimeout();
+  } else if (event.key === "Escape" && (timeoutDirty || timeoutInput.value !== effectiveTimeout())) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!timeoutPending) cancelTimeoutEdit();
+  }
+});
+settings.addEventListener("cancel", event => {
+  if (timeoutPending) event.preventDefault();
+  else cancelTimeoutEdit();
+});
+settings.addEventListener("close", cancelTimeoutEdit);
 byId("progress").addEventListener("click", () => action("progress", { value: !current.progress }));
 byId("auth").addEventListener("click", shared.signIn);
 for (const choice of document.querySelectorAll("[data-theme-value]")) {
   choice.addEventListener("click", () => action("theme", { value: choice.dataset.themeValue }));
 }
 for (const close of document.querySelectorAll("[data-close]")) {
-  close.addEventListener("click", () => {
-    if (!modalBusy) byId(close.dataset.close).close();
+  close.addEventListener("click", async () => {
+    if (modalBusy) return;
+    if (close.dataset.close === "settings" && !await applyTimeout()) return;
+    const dialog = byId(close.dataset.close);
+    if (dialog.open) dialog.close();
   });
 }
 prompt.addEventListener("cancel", event => {

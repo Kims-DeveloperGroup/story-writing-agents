@@ -384,6 +384,12 @@
       <label id="language-label" class="eyebrow">Reply language</label>
       <button class="selector" id="language" aria-labelledby="language-label language-value" aria-haspopup="dialog"><span id="language-value">Default</span><span class="chevron" aria-hidden="true">⌄</span></button>
     </div>
+    <div class="setting setting-timeout">
+      <label for="settings-timeout" class="eyebrow">Response timeout (seconds)</label>
+      <input id="settings-timeout" type="number" inputmode="numeric" min="1" max="9007199254740991" step="1"
+             value="60" aria-describedby="timeout-status">
+      <p id="timeout-status" role="alert" hidden></p>
+    </div>
     <div class="settings-progress">
       <button class="progress-switch quiet" id="progress" role="switch" aria-checked="true">
         <span>Keep shell advice progress</span><span class="switch" aria-hidden="true"></span>

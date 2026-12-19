@@ -935,6 +935,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         status = commands.CommandStatus
         observed = []
+        conversation_timeouts = []
 
         def observe_submission(observer, invocation, user_request, stage="accepted"):
             if observer is None or stage == "before":
@@ -951,11 +952,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             def abort(self):
                 self.is_open = False
 
-            async def run(self, invocation, *, user_request, on_submit, model, effort=None, observer=None, **_):
+            async def run(self, invocation, *, user_request, on_submit, model, timeout_seconds, effort=None, observer=None, **_):
                 self.is_open = True
                 request = json.loads(user_request)
                 question = request.get("question")
                 observed.append((self, invocation.call_id, request, model, effort))
+                conversation_timeouts.append(timeout_seconds)
                 on_submit()
                 first_loss = question == "Lost" and sum(call[2].get("question") == "Lost" for call in observed) == 1
                 observe_submission(observer, invocation, user_request, "sent" if first_loss else "accepted")
@@ -995,16 +997,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertNotEqual(observed[0][1], observed[1][1])
                 self.assertNotIn("historical_context", observed[1][2])
                 self.assertEqual([call[3:] for call in observed], [("gpt-example", "medium")] * 2)
-                first.update_advice_settings({PLOT_ARCHITECT: replace(profile, effort="high")}, None)
+                self.assertEqual(conversation_timeouts, [60, 60])
+                first.update_advice_settings({PLOT_ARCHITECT: replace(profile, effort="high")}, None, timeout_seconds=173)
                 self.assertFalse(observed[1][0].is_open)
                 self.assertIs((await submit(first, "Tuned", 3)).result.status, status.COMPLETED)
                 self.assertIsNot(observed[1][0], observed[-1][0])
                 self.assertEqual(observed[-1][3:], ("gpt-example", "high"))
+                self.assertEqual(conversation_timeouts[-1], 173)
                 self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B"])
                 with WritingSession(root, "draft", **session_options) as second:
                     self.assertEqual(second.read_advisory_conversation(key)[0], conversation)
                     self.assertIs((await submit(second, "C", 4)).result.status, status.COMPLETED)
                     self.assertEqual(observed[-1][3:], (None, None))
+                    self.assertEqual(conversation_timeouts[-1], 60)
                     self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned"])
                 self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
                 self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
@@ -1012,6 +1017,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 first.update_advice_settings(None, None)
                 self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
                 self.assertEqual(observed[-1][3:], (None, None))
+                self.assertEqual(conversation_timeouts[-1], 173)
                 self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned", "C"])
                 self.assertIsNot(observed[0][0], observed[-1][0])
                 self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
@@ -1120,8 +1126,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     "Accepted then failed": ("accepted", "handed_off", "accepted"),
                 }
 
-                async def one_shot(invocation, *, user_request, observer=None, **_):
+                ordinary_timeouts = []
+
+                async def one_shot(invocation, *, user_request, timeout_seconds, observer=None, **_):
                     request = json.loads(user_request)
+                    ordinary_timeouts.append(timeout_seconds)
                     if request.get("question") in transmission_cases:
                         stage, _, _ = transmission_cases[request["question"]]
                         observe_submission(observer, invocation, user_request, stage)
@@ -1251,6 +1260,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(ordinary.request["question"], "Ordinary question")
                 self.assertEqual((ordinary.entry.status, ordinary.entry.recording_complete), ("completed", False))
                 self.assertIn("recording_error", [event.kind for event in ordinary.events])
+                self.assertTrue(ordinary_timeouts)
+                self.assertEqual(set(ordinary_timeouts), {173})
 
                 await self._exercise_overall_outline(first, worktree)
                 self._exercise_outline_recovery(first, worktree)
@@ -1334,6 +1345,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
                         self.assertIs((await isolated.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Old generation"))).result.status,
                                       status.COMPLETED)
+                        self.assertEqual(ordinary_timeouts[-1], 60)
                     old_generation = isolated._history._generation
                     old_entry, = isolated.list_history().entries
                     old_work = isolated.open_outline_help("Old generation temporary outline.")
@@ -1519,22 +1531,30 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         head = check_output(["git", "rev-parse", "HEAD"], cwd=worktree)
         unsaved = "# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\n미저장 관찰입니다.\n"
         native_requests = []
+        plot_timeouts = []
 
-        async def native_turn(invocation, *, user_request, output_schema, observer=None, **_):
-            native_requests.append((invocation, json.loads(user_request), output_schema))
+        async def native_turn(invocation, *, user_request, output_schema, timeout_seconds, observer=None, **_):
+            payload = json.loads(user_request)
+            native_requests.append((invocation, payload, output_schema))
+            plot_timeouts.append(timeout_seconds)
             if observer is not None:
                 observer("prompt", {"text": user_request})
             return CodexNativeAdviceResult(guide({
                 "intent": judgment(None),
                 "experience": judgment("미저장 관찰입니다."),
                 "reflection": judgment(None),
-            }, question="무엇을 쓰고 싶나요?", focus="intent", todo_dispositions={}), ())
+            }, question="무엇을 쓰고 싶나요?", focus="intent", todo_dispositions={
+                todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                for todo in (payload["previous_review"] or {}).get("todos", ())
+            }), ())
 
         with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn):
+            session.update_advice_settings(None, None, timeout_seconds=60)
             attached = session.open_outline_help(unsaved)
             self.assertEqual(attached.view().original, unsaved)
             await attached.guide(attached.view().revision)
             self.assertEqual(len(native_requests), 1)
+            self.assertEqual(plot_timeouts, [60])
             invocation, request, schema = native_requests[0]
             self.assertEqual(invocation.source_proofs, ())
             self.assertIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
@@ -1546,6 +1566,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(json.loads(sent), request)
             self.assertEqual(session.list_history(conversation_id=outline_entry.group_id).entries, (outline_entry,))
             self.assertEqual(attached.view().guidance.focus.section, "intent")
+            session.update_advice_settings(None, None, timeout_seconds=173)
+            await attached.guide(attached.view().revision)
+            self.assertEqual(plot_timeouts, [60, 173])
+            self.assertEqual(attached.view().original, unsaved)
             attached.open_preview(attached.view().revision)
             attached.edit(attached.view().revision, unsaved + "\n## 성찰\n\n새로운 발견입니다.\n")
             edited = attached.view().text
