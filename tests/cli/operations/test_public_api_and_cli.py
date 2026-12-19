@@ -3398,7 +3398,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual((invalid["ok"], invalid["state"]["timeoutSeconds"]), (False, 137))
             self.assertTrue(invalid["error"])
             self.assertFalse(unopened.exists())
-            request("workspace-open", path=str(root / ".." / root.name))
+            request("workspace-open", path=str(root))
             self.assertEqual(request("auth")["status"], "indeterminate")
             attached, = exchange(frame("attach", "open-session", name="proof"))
             self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"], lobby.root), ("attach", True, "proof", root))
