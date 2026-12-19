@@ -122,8 +122,13 @@ choose an agent to see its provider, model, and reasoning level. In Terminal, op
 **Agent settings** and navigate the selection lists with the arrow keys, Enter,
 and Esc. Codex model and reasoning choices use the catalog loaded at startup.
 Choose a model to see its supported reasoning levels. Use the default entry to
-clear an override. Antigravity appears as unsupported. Agent settings last until
-Story closes. **Done** returns to the current view.
+clear an override. Antigravity appears as unsupported. Enter a positive whole
+number in **Response timeout (seconds)** to set the request limit for all agents.
+The default is 60 seconds. In Terminal, select the response timeout row and enter
+the number directly. Invalid input and cancelling preserve the existing value.
+The limit applies to subsequent Advice and overall-outline assistance requests,
+including continuations and sessions opened during the same Story launch. Agent
+settings and the timeout last until Story closes. **Done** returns to the current view.
 
 Story remembers the appearance in its local preferences and uses
 Light when the saved value is missing or invalid. With `NO_COLOR`, focus and

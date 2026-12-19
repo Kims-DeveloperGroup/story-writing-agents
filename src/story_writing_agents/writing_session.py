@@ -208,7 +208,7 @@ class WritingSession:
         profile = profiles[PLOT_ARCHITECT]
         language = self._languages.get(PLOT_ARCHITECT)
         explicit_executable = self._explicit_codex_executable
-        root, timeout = self.root, self._timeout_seconds
+        root = self.root
         current_call: ContextVar[_OutlineCallRecording | None] = ContextVar("outline_call", default=None)
 
         @contextmanager
@@ -254,7 +254,7 @@ class WritingSession:
                 model=profile.model,
                 effort=profile.effort,
                 language=language,
-                timeout_seconds=timeout,
+                timeout_seconds=self._timeout_seconds,
                 **({"observer": observer} if observer is not None else {}),
             )
             call.require_current()
@@ -525,20 +525,26 @@ class WritingSession:
         language_by_agent: Mapping[str, str] | None,
         *,
         codex_model_override: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> None:
-        """Apply terminal preferences between completed operations, retaining the editor."""
+        """Apply launch preferences between completed operations, retaining the editor."""
         self._ensure_binding()
         workspace = require_writing_workspace(self.root)
         resolved, languages = resolve_writing_advice_profiles(
             workspace, profiles, language_by_agent, codex_model_override=codex_model_override,
         )
-        replacement = self._open_commands_with(resolved, languages)
-        self._commands.close()
-        self._profiles, self._languages = resolved, languages
+        timeout = self._timeout_seconds if timeout_seconds is None else timeout_seconds
+        replacement = self._open_commands_with(resolved, languages, timeout_seconds=timeout)
+        try:
+            self._commands.close()
+        except BaseException:
+            replacement.close()
+            raise
+        self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
         self._commands = replacement
 
     def _open_commands(self) -> WritingAdvisoryHost:
-        return self._open_commands_with(self._profiles, self._languages)
+        return self._open_commands_with(self._profiles, self._languages, timeout_seconds=self._timeout_seconds)
 
     def _open_advisory_history(self) -> AdvisoryConversationStore:
         return AdvisoryConversationStore(
@@ -551,14 +557,14 @@ class WritingSession:
         )
 
     def _open_commands_with(
-        self, profiles: Mapping[str, AgentExecutionProfile], languages: Mapping[str, str],
+        self, profiles: Mapping[str, AgentExecutionProfile], languages: Mapping[str, str], *, timeout_seconds: float,
     ) -> WritingAdvisoryHost:
         return WritingAdvisoryHost.open_session(
             self._binding,
             profiles,
             codex_executable=_codex_path(self._explicit_codex_executable, profiles, self.root),
             language_by_agent=languages,
-            timeout_seconds=self._timeout_seconds,
+            timeout_seconds=timeout_seconds,
             on_opened=self._workspace.remember_opened,
             on_saved=self._outline_state.saved,
             history=self._advisory_history, trace_history=self._history,

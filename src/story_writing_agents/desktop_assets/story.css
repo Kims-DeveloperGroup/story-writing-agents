@@ -171,12 +171,14 @@ dialog {
 }
 dialog::backdrop { background: var(--scrim); }
 dialog h2 { font-size: 23px; line-height: 30px; }
-#settings { height: 580px; padding: 22px 27px 20px; overflow: auto; }
-#settings:has(#agent-settings-status:not([hidden])) { height: 604px; }
+#settings { height: 650px; padding: 22px 27px 20px; overflow: auto; }
+#settings:has(#agent-settings-status:not([hidden])),
+#settings:has(#timeout-status:not([hidden])) { height: 674px; }
+#settings:has(#agent-settings-status:not([hidden])):has(#timeout-status:not([hidden])) { height: 698px; }
 .settings-intro { margin-top: 12px; color: var(--muted); }
 .setting { display: grid; gap: 8px; }
 .agent-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
-.agent-settings select {
+.agent-settings select, #settings-timeout {
   width: 100%;
   min-width: 0;
   height: 40px;
@@ -192,6 +194,8 @@ dialog h2 { font-size: 23px; line-height: 30px; }
 .agent-settings select:disabled { color: var(--muted); opacity: .65; }
 #agent-settings-status { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
 .setting-language { margin-top: 21px; }
+.setting-timeout { margin-top: 16px; }
+#timeout-status { color: var(--danger); font-size: 12px; line-height: 18px; }
 .setting .eyebrow { color: var(--subtle); }
 .selector { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
 .selector span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -279,7 +283,10 @@ dialog h2 { font-size: 23px; line-height: 30px; }
   .topbar nav button:nth-child(n) { width: auto; margin-left: 0; }
   aside, .sessions { padding-inline: 18px; }
   .session-intro { grid-template-columns: 1fr; }
-  #settings, #settings:has(#agent-settings-status:not([hidden])) {
+  #settings,
+  #settings:has(#agent-settings-status:not([hidden])),
+  #settings:has(#timeout-status:not([hidden])),
+  #settings:has(#agent-settings-status:not([hidden])):has(#timeout-status:not([hidden])) {
     height: auto;
     min-height: min(725px, calc(100vh - 32px));
     padding: 20px 15px;

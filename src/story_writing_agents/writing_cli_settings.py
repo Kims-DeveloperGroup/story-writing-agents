@@ -43,6 +43,22 @@ class AdviceSettings:
     model_override: str | None = None
     language_override: str | None = None
     _agents: tuple[_AgentAdviceOptions, ...] = ()
+    timeout_seconds: int = 60
+
+    def update_timeout(self, value: object) -> AdviceSettings:
+        """Accept positive seconds representable exactly by the shared UI and runtime."""
+        text = value.strip() if type(value) is str else ""
+        if not text.isascii() or not text.isdecimal():
+            raise ValueError("Enter positive whole seconds.")
+        try:
+            seconds = int(text)
+        except ValueError:
+            raise ValueError("Timeout cannot be represented.") from None
+        if seconds <= 0:
+            raise ValueError("Enter positive whole seconds.")
+        if seconds > 9_007_199_254_740_991:
+            raise ValueError("Timeout cannot be represented.")
+        return replace(self, timeout_seconds=seconds)
 
     def _launch_profiles(self) -> dict[str, AgentExecutionProfile] | None:
         model = self.launch_model

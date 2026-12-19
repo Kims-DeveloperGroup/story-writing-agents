@@ -47,6 +47,7 @@ class LobbySelection:
 class LobbySettings:
     language: str
     progress: bool
+    timeout_seconds: int = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -747,7 +748,10 @@ def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuT
 
 def _settings_progress(frame: _Frame, row: int, column: int, enabled: bool) -> None:
     marker = "x" if enabled else " "
-    label = "Keep shell advice progress" if frame.width - column >= 36 else "Shell advice progress"
+    label = "Keep shell advice progress"
+    badge = frame.shortcuts.label("Space")
+    if column + _cells(f"[{marker}] {label} <{badge}>") > frame.width:
+        label = "Shell advice progress"
     frame.control(row, column, f"[{marker}] {label}", "progress", key="Space", toggle=True)
 
 
@@ -768,12 +772,13 @@ def _settings_panel(
     frame.button(8, 7, "Agent settings", "agents", edge=width - 6)
     frame.text(9, 7, "REPLY LANGUAGE", "muted")
     frame.button(10, 7, settings.language, "language", edge=width - 6)
-    _settings_progress(frame, 11, 7, settings.progress)
-    frame.text(12, 7, "The editor always shows progress while it waits for advice.", "muted")
-    frame.text(13, 7, "Appearance")
-    _theme_controls(frame, 13, 19, 36, theme)
-    frame.button(14, 7, "Codex sign-in status", "auth")
-    frame.button(14, 39, "Done", "done", "Esc")
+    frame.button(11, 7, f"Response timeout · {settings.timeout_seconds} s", "timeout", edge=width - 6)
+    _settings_progress(frame, 12, 7, settings.progress)
+    frame.text(13, 7, "The editor always shows progress while it waits for advice.", "muted")
+    frame.text(14, 7, "Appearance")
+    _theme_controls(frame, 14, 19, 36, theme)
+    frame.button(15, 7, "Codex sign-in status", "auth")
+    frame.button(15, 39, "Done", "done", "Esc")
     frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
 
@@ -788,8 +793,14 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.button(3, 1, "Agent settings", "agents", edge=frame.width - 1)
     frame.text(4, 1, "REPLY LANGUAGE", "muted")
     frame.button(4, 16, settings.language, "language", edge=frame.width - 1)
-    _settings_progress(frame, 5, 1, settings.progress)
-    frame.text(6, 1, "Progress stays on in the editor.", "muted")
+    timeout = f"Response timeout · {settings.timeout_seconds} s"
+    badge = frame.shortcuts.label()
+    if _cells(ActionShortcuts.caption(timeout, badge)) > frame.width - 2:
+        timeout = f"Timeout · {settings.timeout_seconds} s"
+        if _cells(ActionShortcuts.caption(timeout, badge)) > frame.width - 2:
+            timeout = f"Timeout {settings.timeout_seconds} s"
+    frame.button(5, 1, timeout, "timeout", edge=frame.width - 1)
+    _settings_progress(frame, 6, 1, settings.progress)
     frame.text(7, 1, "Appearance")
     _theme_controls(frame, 8, 1, min(20, frame.width - 15), theme)
     done_left = frame.width - 12

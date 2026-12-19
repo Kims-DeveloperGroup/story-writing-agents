@@ -2467,9 +2467,11 @@ def delayed_event(self, event):
     return editor_event(self, event)
 async def fixture_explain(self, _warnings, **_):
     # This local UI fixture uses the real warning decision and synthetic wording.
+    assert self._bindings[LEAD_ORCHESTRATOR].timeout_seconds == 173
     return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review the writing prerequisites.")
 
 async def fixture_advise(self, arguments, *, observer=None, **_):
+    assert self._bindings[arguments.agent_id].timeout_seconds == 173
     if observer is not None:
         observer("turn_submit_attempt", {})
         observer("prompt", {"text": arguments.question})
@@ -2478,7 +2480,8 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
     return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Stored advice")
 
-async def fixture_outline(turn, *, observer=None, **_):
+async def fixture_outline(turn, *, timeout_seconds, observer=None, **_):
+    assert timeout_seconds == 173
     if turn.phase == "guide":
         payload = turn.payload
         previous = payload["previous_review"] or {}
@@ -2671,7 +2674,7 @@ raise SystemExit(main())
         process.resize(35, 12)
         _, narrow_select, narrow_click, _ = self._v3_pty_controls(process, columns=35, height=12)
         self.assertIn("[Quit Story]", narrow_select(b"\t", "[Settings] <3>"))
-        compact_settings = narrow_select(b"3", "[Sign-in] <5>")
+        compact_settings = narrow_select(b"3", "[Sign-in] <6>")
         for label in ("[Agent settings]", "REPLY LANGUAGE", "Shell advice progress"):
             self.assertIn(label, compact_settings)
         narrow_click("[Done] <Esc>", lobby)
@@ -2680,6 +2683,33 @@ raise SystemExit(main())
         name_wait, name_select, name_click, name_rows = self._v3_pty_controls(process, columns=38, height=12)
         name_wait("Tab/Arrows · Enter · Esc", after=name_resize_mark)
         name_click("[Settings]", "[Agent settings]")
+
+        def timeout_row(seconds, screen):
+            return next((row for row in screen() if "timeout" in row.lower()
+                         and re.search(rf"\b{seconds}\s*(?:s|seconds)\b", row, re.IGNORECASE)), "")
+
+        def enter_timeout(seconds, screen, select):
+            self.assertTrue(timeout_row(seconds, screen), screen())
+            for _ in range(10):
+                if re.search(r">\s*\[", timeout_row(seconds, screen)):
+                    break
+                before = screen()
+                mark = process.output_mark()
+                process.send_bytes(b"\t")
+                process.wait_for_text("", after=mark, readiness=lambda: screen() != before)
+            else:
+                self.fail(f"Response timeout is unreachable by keyboard: {screen()}")
+            select(b"\r", "Response timeout (seconds)")
+
+        enter_timeout(60, name_rows, name_select)
+        name_select(b"123456789012\r", "[Agent settings]")
+        self.assertTrue(timeout_row(123456789012, name_rows), name_rows())
+        enter_timeout(123456789012, name_rows, name_select)
+        name_select(b"9007199254740991\r", "[Agent settings]")
+        self.assertTrue(timeout_row(9007199254740991, name_rows), name_rows())
+        enter_timeout(9007199254740991, name_rows, name_select)
+        name_select(b"137\r", "137 s")
+        self.assertTrue(timeout_row(137, name_rows), name_rows())
         name_click("[Agent settings]", "[Lead Orchestrator]")
         name_select(b"\r", "[Model · Configured default]")
 
@@ -2733,6 +2763,16 @@ raise SystemExit(main())
         settings_wait, settings_select, settings_click, settings_rows = self._v3_pty_controls(process, columns=100, height=30)
         settings_wait("Browse v2 archive", after=settings_mark)
         settings_click("[Settings]", "[Done] <Esc>")
+        enter_timeout(137, settings_rows, settings_select)
+        settings_select(b"0\r", "positive")
+        self.assertTrue(timeout_row(137, settings_rows), settings_rows())
+        enter_timeout(137, settings_rows, settings_select)
+        settings_select(b"999", "999")
+        settings_select(b"\x1b", "137 s")
+        self.assertTrue(timeout_row(137, settings_rows), settings_rows())
+        enter_timeout(137, settings_rows, settings_select)
+        settings_select(b"173\r", "173 s")
+        self.assertTrue(timeout_row(173, settings_rows), settings_rows())
         self.assertEqual(preference.read_bytes(), b"dark\ninvalid")
         settings_click("[ ] Dark ", "Appearance · Dark")
         settings_click("[x] Keep shell advice progress <Space>", "[ ] Keep shell advice progress <Space>")
@@ -3075,6 +3115,7 @@ raise SystemExit(main())
         self.assertIn("draft", dark_lobby)
         self.assertIn("\x1b[38;5;255;48;5;234m", dark_lobby)
         click("[Settings]", "[x] Dark ")
+        self.assertTrue(timeout_row(60, rows), rows())
         light = click("[ ] Light ", "[x] Light ")
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
