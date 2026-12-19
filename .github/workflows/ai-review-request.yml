@@ -43,7 +43,7 @@ on:
         description: Native provider review ID; omit for a clean Codex reaction or response comment
         type: string
       observed_effort:
-        description: Actual Copilot effort observed in the linked overview/timeline evidence
+        description: Historical Copilot review effort observed in linked evidence (reconciliation/adoption only)
         default: none
         type: choice
         options: [none, lite, balanced]
@@ -58,20 +58,16 @@ concurrency:
   group: >-
     ai-review-${{ github.event.pull_request.number || inputs.pr_number }}-${{
       github.event.action == 'labeled' && github.event.label.name != 'workflow:managed' &&
-      github.event.label.name != 'review:copilot-lite' &&
-      github.event.label.name != 'review:copilot-balanced' &&
       github.event.label.name != 'review:codex' && github.run_id || 'managed' }}
   cancel-in-progress: false
 
 jobs:
   review:
-    name: Manage one provider and numbered review rounds
+    name: Manage Codex requests and numbered review history
     if: >-
       (github.event_name != 'workflow_dispatch' ||
        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
       (github.event.action != 'labeled' || github.event.label.name == 'workflow:managed' ||
-       github.event.label.name == 'review:copilot-lite' ||
-       github.event.label.name == 'review:copilot-balanced' ||
        github.event.label.name == 'review:codex')
     runs-on: ubuntu-24.04
     steps:
@@ -90,6 +86,7 @@ jobs:
             const actor = process.env.TRIGGERING_ACTOR || context.actor;
             const fail = message => { throw new Error(message); };
             const note = message => core.notice(message);
+            // Copilot profiles are retained solely for reconciling historical records.
             const knownProfiles = ['copilot-lite', 'copilot-balanced', 'codex'];
             const states = ['reserved', 'awaiting_ui', 'requested', 'uncertain', 'completed', 'failed', 'closed'];
             const isCodex = user => user?.type === 'Bot' &&
@@ -125,10 +122,14 @@ jobs:
             }
             const selected = knownProfiles.filter(profile => labels.includes(`review:${profile}`));
             if (selected.length !== 1) {
-              if (!explicit && selected.length === 0) return note('Select exactly one review provider before requesting.');
-              fail('Exactly one review:copilot-lite, review:copilot-balanced, or review:codex label is required.');
+              if (!explicit && selected.length === 0) return note('Select review:codex before requesting.');
+              fail('Exactly one review selector is required: review:codex for requests, or the original historical selector for record reconciliation.');
             }
             const profile = selected[0];
+            if (operation === 'request' && profile !== 'codex') {
+              if (!explicit) return note('New review requests require review:codex; no request reserved.');
+              fail('Codex is the sole provider for new review requests. Reconcile historical Copilot records before changing the selector.');
+            }
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number: number, per_page: 100,
             });
@@ -181,9 +182,7 @@ jobs:
               delete record.comment_id;
               const marker = Buffer.from(JSON.stringify(record)).toString('base64');
               const guidance = record.status === 'awaiting_ui'
-                ? record.profile === 'codex'
-                  ? 'A personal GitHub account with repository write access must post the Codex review trigger once for this reserved round/attempt and base/head. Follow GITHUB_WORKFLOW.md; bots only record state. Reconcile the response before requesting again.'
-                  : `Request **${record.profile}** once in the Reviewers UI, then reconcile the provider response and actual effort. Do not request another provider.`
+                ? 'A personal GitHub account with repository write access must post the Codex review trigger once for this reserved round/attempt and base/head. Follow GITHUB_WORKFLOW.md; bots only record state. Reconcile the response before requesting again.'
                 : record.status === 'uncertain'
                 ? 'Delivery is uncertain. Inspect the request and provider before explicitly reconciling; do not resend.'
                 : record.status === 'closed'
@@ -378,7 +377,7 @@ jobs:
               return;
             }
             if (last && !['completed', 'failed', 'closed'].includes(last.status)) {
-              fail('An outstanding/uncertain request must be reconciled before either provider is requested.');
+              fail('An outstanding/uncertain request must be reconciled before another Codex review is requested.');
             }
             if (pending) fail('A native AI review is already pending; do not issue another request.');
             const retry = last?.status === 'failed' && !last.adopted;
@@ -395,27 +394,10 @@ jobs:
               }
             }
             const attempt = retry ? last.attempt + 1 : 1;
-            const priorCopilot = [...ledger].reverse().find(row => row.profile.startsWith('copilot-'));
-            const needsUI = profile === 'codex' || profile === 'copilot-balanced' ||
-              (profile === 'copilot-lite' && priorCopilot && priorCopilot.profile !== profile);
             const marker = `<!-- ai-review-request:v1:${number}:${round}:${attempt} -->`;
-            await assertSnapshot();
-            let state = await write({round, attempt, profile, status: needsUI ? 'awaiting_ui' : 'reserved',
+            const fresh = await assertSnapshot();
+            if (fresh.requested_reviewers?.some(isAI)) fail('A native AI request appeared before reservation.');
+            await write({round, attempt, profile, status: 'awaiting_ui',
               base_sha: pr.base.sha, head_sha: pr.head.sha, opened_at: new Date().toISOString(),
-              request_mode: profile === 'codex' ? 'personal' : 'native',
-              finding_severity: severity, finding_url: finding, request_marker: marker});
-            if (needsUI) return;
-            try {
-              const fresh = await assertSnapshot();
-              if (fresh.requested_reviewers?.some(isAI)) fail('A native AI request appeared before dispatch.');
-              const {data: bot} = await github.rest.users.getByUsername({username: 'copilot-pull-request-reviewer[bot]'});
-              if (!isCopilot(bot) || !bot.node_id) fail('Copilot identity is unavailable.');
-              await github.graphql(`mutation($pr: ID!, $bot: ID!) {
-                requestReviews(input: {pullRequestId: $pr, botIds: [$bot], union: true}) { pullRequest { id } }
-              }`, {pr: pr.node_id, bot: bot.node_id});
-              await write({...state, status: 'requested'});
-            } catch (error) {
-              // A network error can occur after a remote send. Never retry it blindly.
-              await write({...state, status: 'uncertain'});
-              throw error;
-            }
+              request_mode: 'personal', finding_severity: severity, finding_url: finding,
+              request_marker: marker});

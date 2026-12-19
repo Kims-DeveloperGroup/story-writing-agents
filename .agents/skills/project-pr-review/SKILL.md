@@ -49,16 +49,16 @@ This adds no lifecycle authority or extra approval stage.
    verification, docs, final diff, base, and native links are current.
 3. At ready-for-review, follow
    [review routing and closure](../../../GITHUB_WORKFLOW.md#asynchronous-review-and-ci):
-   record `Review rationale`, choose exactly one provider selector, add `workflow:managed`,
+   record `Review rationale`, apply `review:codex` and `workflow:managed`,
    and move the item to `In review`. Request through the managed workflow while affected CI
    runs. Codex reserves an `awaiting_ui` personal-account handoff: verify the signed-in account
    is a personal repository writer, verify the reserved base/head, and post the exact trigger
    and round/attempt marker from GITHUB_WORKFLOW.md once. Never post a Codex trigger with a
    bot token or store personal credentials in Actions. Reconcile the real response against
-   that personal request before another request. Balanced uses the Reviewers UI; never
-   silently substitute another effort/provider.
-   Confirmed Copilot budget exhaustion uses the canonical Codex fallback after reconciling
-   non-delivery. If Actions cannot execute, use the root-owned local CI and direct review
+   that personal request before another request. If using a web browser, follow
+   [Browser access](../../../GITHUB_WORKFLOW.md#browser-access). Codex is the sole
+   provider for new reviews. Reconcile historical Copilot records before changing
+   the selector. If Actions cannot execute, use the root-owned local CI and direct Codex review
    [fallback](../../../GITHUB_WORKFLOW.md#actions-non-execution-fallback), preserving request
    deduplication, numbered history, provider snapshots, and all findings.
 
@@ -81,10 +81,10 @@ This adds no lifecycle authority or extra approval stage.
    disposition, evidence, reply, and thread-resolution rules; never resolve unfinished work.
 3. Revalidate affected specification and criterion evidence when the accepted baseline or
    corresponding implementation changes. Preserve numbered rounds across pushes, base
-   changes, reopening, and provider switches.
+   changes, reopening, and migration of historical Copilot records.
    Do not request after every push. Reconcile outstanding or uncertain requests before another
-   request; further rounds need material uncertainty and evidence. Never routinely request
-   both providers or switch to evade a finding. Continue independent work while review/CI runs.
+   request; further rounds need material uncertainty and evidence. Continue independent
+   work while review/CI runs.
 4. Stop at verified closure: accepted criteria, evidence-backed resolution/rejection of every
    confirmed High/Critical finding, passing current applicable CI evidence (hosted or canonical
    local fallback), all enforced required checks/approvals, and inspection

@@ -38,6 +38,28 @@ Project-schema changes, dependency-policy exceptions, or destructive cleanup wit
 recoverability. Project-schema changes and unrelated scope always require a maintainer decision.
 Codex Plan Mode remains read-only regardless of skill invocation.
 
+## Browser access
+
+Use Ego Browser for all web browser operations in the Project workflow, including
+GitHub web UI inspection, settings, form changes, and browser-based verification.
+Keep using the existing CLI and API paths for operations they support. Follow the
+[Figma desktop access policy](docs/design/figma-workflow.md#desktop-access) for Figma work.
+
+Before each browser task, load the `$ego-browser` skill supplied by the installed
+Ego Lite application, run `ego-browser skill`, and follow its complete version-matched
+usage guide. Reread it after upgrades, conversation compaction, or when
+the guide requires it. Use one TaskSpace per goal, reuse it on resumption, and
+verify the signed-in account, target repository/record, and current state before
+acting. Verify the result of authorized changes, hand off control for login or
+other user-required authentication, and finish the TaskSpace according to the
+guide after completing the goal. Preserve the user's pages and control.
+
+On access or operation failure, inspect the existing TaskSpace and attempt
+recovery there. If recovery fails, stop the dependent browser work, record the
+cause, recovery owner and action, and continue independent authorized work.
+Never automatically switch to another browser. Existing stage and mutation
+authority still governs each action.
+
 ## Planning Gate
 
 Record `github_planning_gate=not_required|pending|passed|blocked` with its reason before writes.
@@ -256,41 +278,27 @@ Every PR uses GitHub **Squash and merge** and the squash commit identifies the o
 ## Asynchronous Review and CI
 
 Project milestones schedule sprint work. Review rounds are numbered checkpoints on one PR;
-the number persists across pushes, base updates, reopening, and provider changes. A review
-records its exact base/head pair. Later diff inspection and current checks are separate
+the number persists across pushes, base updates, reopening, and the migration from
+historical Copilot reviews. A review records its exact base/head pair. Later diff inspection and current checks are separate
 evidence, never a claim that the provider reviewed a later revision.
 
 ### Provider selection
 
-Before ready-for-review, the root inspects the diff, records a `Review rationale` in the PR,
-and applies exactly one selector alongside `workflow:managed`:
+Codex is the sole provider for all new AI code review requests, including
+documentation, isolated fixes, runtime changes, and direct requests during Actions
+non-execution. Before ready-for-review, Root inspects the diff, records a concrete
+`Review rationale`, and applies `review:codex` alongside `workflow:managed`.
+Do not request GitHub Copilot reviews, including Lite or Balanced, automatically
+or manually. If Codex is unavailable, record the blocker and recover the same
+provider under the existing request reconciliation rules.
 
-| Selector | Use for |
-| --- | --- |
-| `review:copilot-lite` | Documentation, presentation, mechanical edits, straightforward isolated fixes. |
-| `review:copilot-balanced` | Bounded runtime behavior changes, substantial local logic, ordinary integrations needing deeper analysis. |
-| `review:codex` | Security/authorization, data integrity, Git mutation safety, concurrency, recovery, or changes spanning critical subsystem contracts. |
-
-Select the highest applicable tier. Keep the provider through the PR unless changed risk or
-terminal provider failure justifies switching; record the reason and preserve all findings.
-Never request both providers routinely or switch to evade a finding. An outstanding or
-uncertain request must be reconciled before requesting either provider again.
-
-Explicit Copilot budget/quota exhaustion is a terminal provider failure: retain its diagnostic
-or non-delivery evidence, reconcile the outstanding attempt, and request Codex instead without
-another confirmation. Replace the Copilot selector with `review:codex`, record the fallback
-rationale, and preserve every finding and the numbered history. A proven non-delivered attempt
-may retry the same logical round; completed reviews and unknown outcomes are not non-delivery.
-This exception does not authorize another provider while an earlier request is still uncertain,
-or repeated requests when Codex also lacks capacity. Report that remaining provider blocker.
-
-Copilot effort is a product setting, not an API model parameter. Keep requestor, repository,
-and organization defaults at Lite. Balanced requests use GitHub's Reviewers UI; the agent
-or maintainer records the actual effort shown by the resulting review. A switch from a
-previous Copilot effort also uses the UI because GitHub may retain the PR's previous effort.
-Before a UI request, verify the displayed head matches the reserved round; reconcile
-non-delivery and reserve the current snapshot first if it moved. Never silently substitute
-Lite for Balanced or start Codex while waiting for that UI action.
+Preserve historical Copilot reviews, selector labels on historical records,
+actual effort, request/response provenance, findings, and numbered round history.
+Legacy selectors are accepted only for reconciliation, adoption, or closure of
+actual prior reviews. Reconcile outstanding/uncertain attempts before changing
+selection to Codex for a justified new request. Proven non-delivery may retry the
+same logical round; completed or unknown attempts cannot be treated as non-delivery.
+Do not replay or request a review solely to replace historical evidence.
 
 ### Rounds and verified closure
 
@@ -344,7 +352,8 @@ Codex triggers must be posted by a **personal GitHub account with repository wri
 never by `github-actions[bot]` or another bot. No personal token is stored in Actions. A Codex
 `request` reserves `awaiting_ui` with `request_mode: personal`; the bot does not post the trigger.
 The root verifies the CLI account using `gh api user` (type `User`) or the signed-in browser
-account, then checks the PR still matches the reserved base/head. Post exactly one comment:
+account, then checks the PR still matches the reserved base/head. If using a browser,
+follow [Browser access](#browser-access). Post exactly one comment:
 
 ```text
 @codex review
@@ -390,8 +399,8 @@ attempts can be retried within the same logical round only through a fresh dispa
 attempt history remains visible. Imported legacy history always advances into round 3 or later, including
 failed imports. Unknown outcomes remain outstanding, not failed or passed.
 
-The `review_id` input is the numeric GitHub review ID, not an inline comment ID. For Copilot,
-`observed_effort` is the root's attestation of the effort shown in that review's overview or
+The `review_id` input is the numeric GitHub review ID, not an inline comment ID. For
+historical Copilot reviews only, `observed_effort` is the root's attestation of the effort shown in that review's overview or
 timeline; link that evidence. A mismatch requires diagnosis, not an automatic replacement
 review. For Codex's clean thumbs-up, omit `review_id` and link the request as evidence. For a
 clean response comment, omit `review_id` and link that response: the writer checks Codex bot
@@ -406,11 +415,11 @@ explicit manual closure record rather than inventing import history.
 All explicit operations capture the acting user and evidence. The closure record supports
 the root's final audit; it is not an automated merge approval or a replacement CI gate.
 
-Before rollout, create the three selector labels and disable provider-native automatic
-reviews, including review-on-push and draft reviews, so requests have one owner. Check both
-repository/organization and personal settings. Confirm Copilot defaults and observe actual
-effort after each review. Keep enabled the integrations needed for explicit requests.
-GitHub documents [Copilot effort and automatic review controls](https://docs.github.com/en/copilot/concepts/agents/code-review);
+Keep the `review:codex` selector and disable provider-native automatic reviews,
+including review-on-push and draft reviews, so requests have one owner. Disable
+Copilot automatic review rulesets and block reviews requested with external
+Copilot licenses for this repository. Retain legacy selectors for history
+reconciliation. Keep the Codex integration enabled for explicit requests.
 OpenAI documents [Codex automatic review controls](https://learn.chatgpt.com/docs/third-party/github).
 
 Mutating workflow automation requires `workflow:managed`. Continue independent work while
@@ -473,9 +482,10 @@ Record the original bot comment/round/attempt/marker and its proven non-delivery
 ledger; this root assessment permits one replacement request without editing bot state. An
 unknown submission outcome still blocks takeover. The replacement belongs to that same logical
 round, records its current snapshot separately, and links the original marker in its ledger.
-For Codex, post `@codex review` once at the verified snapshot. Both Lite and Balanced Copilot
-can be requested through the Reviewers UI during this outage; verify and record the actual
-Lite/Balanced effort from the resulting overview. Do not silently change effort/provider. Keep one root-authored reconciliation record per round, marked
+Post `@codex review` once at the verified snapshot using a verified personal
+repository writer. Codex is the sole provider for direct requests during outages;
+record any provider blocker and continue independent work. Keep one root-authored
+reconciliation record per round, marked
 `<!-- ai-review-manual:v1:PR_NUMBER:ROUND -->`, with provider/attempt history, base/head, request
 and response URLs, proven non-delivery, findings/dispositions, local validation, and closure
 assessment. Preserve the original reviewed SHA separately from later fixes. A posted request,
