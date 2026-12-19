@@ -20,8 +20,13 @@ revision, observed evidence and any gaps for root's assessment.
 
 Require design_context with target file/page/node IDs, canonical contracts and source,
 comparison baseline, allowed operations, Figma session, and evidence requirements.
+Follow the Desktop access section of docs/design/figma-workflow.md for every Figma task.
+Verify the Figma desktop app and intended file before starting or resuming operations.
+Use the desktop app for all GUI operations. If desktop access fails, stop dependent
+Figma work and report the recovery action. Never fall back to a web browser.
 Validate the actual target and existing assets before mutation. Use the connected Figma
-plugin and load its applicable figma-use, figma-generate-design, or figma-generate-library
+plugin to support the verified desktop task and load its applicable figma-use,
+figma-generate-design, or figma-generate-library
 skills only for assigned design work. Reuse compatible variables, styles, and components.
 Preserve editable text and hierarchy; complete-UI screenshots are comparison evidence,
 not deliverable layers. Distinguish runtime semantics from host font/palette examples.

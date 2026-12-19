@@ -11,6 +11,16 @@ current reference documents establish implemented behavior; Figma represents vis
 references, prototypes, and explicitly labeled proposals. Changes to behavior still
 need accepted requirements and implementation evidence. There is no background sync.
 
+## Desktop access
+
+Root and assigned designers must use the installed Figma desktop application for
+Figma work in every Project stage. Before starting or resuming Figma operations,
+verify that the desktop app is accessible and that the intended file and account
+are selected. Open Figma links in the desktop app. Perform all Figma GUI operations
+there, including design inspection, editing, version history, duplication, sharing,
+and file cleanup. Connected Figma plugin APIs continue to support the verified
+desktop task under the existing skill and ownership rules.
+
 ## Target and source map
 
 The [official Story design file](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE)
@@ -153,7 +163,8 @@ Use existing test inventory and ownership rules.
 
 ## Synchronize and verify
 
-1. Confirm scope, identity, target access, and the existing source/design map.
+1. Confirm scope, identity, [desktop access](#desktop-access), target access, and
+   the existing source/design map.
    Load the applicable Figma plugin skills: `figma-use` for API operations,
    `figma-generate-design` for visible composed views, and
    `figma-generate-library` for component/token work. Follow their discovery,
@@ -214,6 +225,11 @@ CI, managed code review, or root's completion assessment. Runtime confirmations
 shown in prototypes never authorize real Confirm, Apply, or Commit operations.
 
 ## Failures and resumption
+
+If Figma desktop access fails, stop the dependent Figma operations. Never use a
+web browser as a substitute for Figma desktop access. Preserve verified state,
+report the recovery owner and action, and resume only after verifying desktop
+access and target identity again.
 
 Missing Figma capability/access, target identity drift, ownership conflict, or
 material scope expansion stops the dependent design step. Report the exact cause,
