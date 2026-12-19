@@ -2696,11 +2696,16 @@ class RagModuleBoundaryTests(unittest.TestCase):
 
     def test_supported_module_surfaces_do_not_expand_the_root_facade(self) -> None:
         from story_writing_agents import structured_output_validation, validation_findings
-        from story_writing_agents import writing_artifacts
+        from story_writing_agents import writing_artifacts, writing_outline
+        from story_writing_agents.writing_outline import _review
 
         for name in ("SavedOutlineReviewSnapshot", "OutlineReviewError", "OUTLINE_REVIEW_PATH"):
             self.assertFalse(hasattr(story_writing_agents, name))
             self.assertFalse(hasattr(writing_artifacts, name))
+        for name in ("OutlineEvidenceQuote", "OutlineTodoEvidence"):
+            self.assertIs(getattr(writing_outline, name), getattr(_review, name))
+            self.assertIn(name, writing_outline.__all__)
+            self.assertFalse(hasattr(story_writing_agents, name))
 
         for name in (
             "ValidationFinding", "DomainValidationRule", "failure_findings", "failure_issues",

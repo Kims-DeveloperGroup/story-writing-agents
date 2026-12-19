@@ -34,6 +34,7 @@ class OutlineTodoStatus(StrEnum):
     COMPLETED = "completed"
     DEFERRED = "deferred"
     EXCLUDED = "excluded"
+    WITHDRAWN = "withdrawn"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,10 +59,23 @@ class OutlineTodoDecision:
     reason: str | None
 
 
+MAX_TODO_EVIDENCE_QUOTES = len(SECTION_TITLES)
+MAX_TODO_QUOTE_LENGTH = 1000
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineEvidenceQuote:
+    section: str
+    quote: str
+
+
+OutlineTodoEvidence = str | tuple[OutlineEvidenceQuote, ...] | None
+
+
 @dataclass(frozen=True, slots=True)
 class OutlineTodoReconsideration:
     reason: str
-    evidence: str | None
+    evidence: OutlineTodoEvidence
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,18 +87,23 @@ class OutlineTodo:
     task: str
     importance: str
     reason: str
-    evidence: str | None
+    evidence: OutlineTodoEvidence
     resolved: bool = False
     author_decision: OutlineTodoDecision | None = None
     reopen_suggestion: OutlineTodoReconsideration | None = None
+    withdrawn: bool = False
+
+    @property
+    def author_protected(self) -> bool:
+        return self.author_decision is not None and self.author_decision.action != "reopen"
 
     @property
     def status(self) -> OutlineTodoStatus:
         decision = self.author_decision
-        if decision is not None:
-            if decision.action == "reopen":
-                return OutlineTodoStatus.COMPLETED if self.resolved else OutlineTodoStatus.OPEN
+        if decision is not None and decision.action != "reopen":
             return OutlineTodoStatus(decision.action)
+        if self.withdrawn:
+            return OutlineTodoStatus.WITHDRAWN
         return OutlineTodoStatus.COMPLETED if self.resolved else OutlineTodoStatus.OPEN
 
 
@@ -196,8 +215,11 @@ def decide_todo(
     found = next((todo for todo in review.todos if todo.id == todo_id), None)
     if found is None:
         raise ValueError("Choose a known outline TODO.")
+    if found.withdrawn and action != "reopen":
+        raise ValueError("Reopen the withdrawn outline TODO before making another decision.")
     changed = replace(found, author_decision=OutlineTodoDecision(action, reason),
-                      resolved=False if action == "reopen" else found.resolved, reopen_suggestion=None)
+                      resolved=False if action == "reopen" else found.resolved,
+                      withdrawn=False, reopen_suggestion=None)
     return replace(
         review, todos=tuple(changed if todo.id == todo_id else todo for todo in review.todos),
         current_todo_id=None if action != "reopen" and review.current_todo_id == todo_id else review.current_todo_id,
@@ -206,11 +228,35 @@ def decide_todo(
 
 
 def review_payload(review: OutlineReviewState | None) -> dict[str, object] | None:
-    return None if review is None else asdict(review)
+    if review is None:
+        return None
+    payload = asdict(review)
+    # Only the Plot request omits the legacy default to conserve its byte budget.
+    for todo in payload["todos"]:
+        if not todo["withdrawn"]:
+            del todo["withdrawn"]
+    return payload
 
 
 def _normalize(value: str) -> str:
     return " ".join(re.split(r"[\s_-]+", unicodedata.normalize("NFKC", value).casefold())).strip(" .")
+
+
+def _evidence_quotes(evidence: OutlineTodoEvidence) -> frozenset[str]:
+    if isinstance(evidence, str):
+        return frozenset((_normalize(evidence),))
+    return frozenset(_normalize(item.quote) for item in evidence or ())
+
+
+def _same_evidence(first: OutlineTodoEvidence, second: OutlineTodoEvidence) -> bool:
+    if first is None or second is None:
+        return False
+    if isinstance(first, str) or isinstance(second, str):
+        return _evidence_quotes(first) == _evidence_quotes(second)
+    return (
+        {(item.section, _normalize(item.quote)) for item in first}
+        == {(item.section, _normalize(item.quote)) for item in second}
+    )
 
 
 def _same_issue(first: OutlineTodo, second: OutlineTodo) -> bool:
@@ -220,8 +266,8 @@ def _same_issue(first: OutlineTodo, second: OutlineTodo) -> bool:
     if (first.scope == second.scope or related) and _normalize(first.task) == _normalize(second.task):
         return True
     return (
-        first.scope == second.scope and related and first.evidence is not None and second.evidence is not None
-        and _normalize(first.evidence) == _normalize(second.evidence)
+        first.scope == second.scope and related
+        and _same_evidence(first.evidence, second.evidence)
         and _normalize(first.reason) == _normalize(second.reason)
     )
 
@@ -245,16 +291,45 @@ def _judge_sections(
     return tuple(result)
 
 
-def related_sections(scope: str, sections: Iterable[str]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys((*sections, *((scope,) if scope != "overall" else ()))))
+def related_sections(
+    scope: str, sections: Iterable[str], evidence: OutlineTodoEvidence = None,
+) -> tuple[str, ...]:
+    quoted = tuple(item.section for item in evidence) if isinstance(evidence, tuple) else ()
+    return tuple(dict.fromkeys((*sections, *((scope,) if scope != "overall" else ()), *quoted)))
 
 
-def _new_todo(item: dict[str, object], draft: str) -> OutlineTodo:
+def _todo_evidence(
+    value: object, structure: OutlineStructure, draft: str, related: tuple[str, ...] | None,
+) -> OutlineTodoEvidence:
+    if value is None:
+        return None
+    if type(value) is str:
+        if not value.strip() or value not in draft:
+            raise ValueError("Plot cited TODO evidence outside the current outline.")
+        return value
+    if type(value) is not list or not 1 <= len(value) <= MAX_TODO_EVIDENCE_QUOTES:
+        raise ValueError("Plot returned an invalid outline TODO evidence list.")
+    result = []
+    for item in value:
+        if type(item) is not dict or item.keys() != {"section", "quote"}:
+            raise ValueError("Plot returned an invalid outline TODO evidence quote.")
+        key, quote = item["section"], item["quote"]
+        if type(key) is not str or key not in SECTION_TITLES:
+            raise ValueError("Plot cited TODO evidence with an invalid section key.")
+        if related is not None and key not in related:
+            raise ValueError("Plot cited TODO evidence outside the related sections.")
+        section = structure.section(key)
+        if (type(quote) is not str or not quote.strip() or len(quote) > MAX_TODO_QUOTE_LENGTH
+                or section is None or quote not in section.text):
+            raise ValueError("Plot cited TODO evidence outside the named section.")
+        result.append(OutlineEvidenceQuote(key, quote))
+    return tuple(result)
+
+
+def _new_todo(item: dict[str, object], structure: OutlineStructure, draft: str) -> OutlineTodo:
     scope = item["scope"]
-    related = related_sections(scope, item["related_sections"])
-    evidence = item["evidence"]
-    if evidence is not None and (not evidence.strip() or evidence not in draft):
-        raise ValueError("Plot cited TODO evidence outside the current outline.")
+    evidence = _todo_evidence(item["evidence"], structure, draft, None)
+    related = related_sections(scope, item["related_sections"], evidence)
     if not valid_issue_key(item["issue_key"]) or not all(item[key].strip() for key in ("task", "reason")):
         raise ValueError("Plot returned an empty outline task.")
     return OutlineTodo(uuid4().hex, _normalize(item["issue_key"]), scope, related,
@@ -263,8 +338,7 @@ def _new_todo(item: dict[str, object], draft: str) -> OutlineTodo:
 
 def _structural_todos(
     structure: OutlineStructure, assessments: tuple[OutlineAssessment, ...],
-    previous: tuple[OutlineTodo, ...], dispositions: dict[str, dict[str, object]],
-    new: tuple[OutlineTodo, ...],
+    semantic: tuple[OutlineTodo, ...],
 ) -> tuple[OutlineTodo, ...]:
     todos = []
     if structure.problems:
@@ -279,9 +353,8 @@ def _structural_todos(
         section = structure.section(key)
         status = structure.structural_status(key)
         semantic_task = any(
-            todo.scope == key and todo.importance == "required" and not todo.id.startswith("structure:")
-            and (todo.id not in dispositions or dispositions[todo.id]["disposition"] != "resolved")
-            for todo in (*previous, *new)
+            todo.scope == key and todo.importance == "required" and not todo.resolved and not todo.withdrawn
+            for todo in semantic
         )
         if section is None or not section.has_content or (not assessment.satisfied and not semantic_task):
             task = f"Develop {SECTION_TITLES[key]}."
@@ -291,30 +364,63 @@ def _structural_todos(
     return tuple(todos)
 
 
+def _reconcile_semantic(
+    todo: OutlineTodo, judgment: dict[str, object], structure: OutlineStructure, draft: str,
+) -> OutlineTodo:
+    disposition = judgment["disposition"]
+    if todo.author_protected and disposition in ("corrected", "withdrawn"):
+        raise ValueError("Plot must propose reconsideration of an author-decided outline TODO.")
+    evidence = _todo_evidence(
+        judgment["evidence"], structure, draft, None if disposition == "corrected" else todo.related_sections,
+    )
+    reason = judgment["reason"]
+    base = replace(todo, reason=reason, evidence=evidence)
+    suggestion = todo.reopen_suggestion
+    if disposition == "reconsider" and todo.author_decision is not None:
+        suggestion = OutlineTodoReconsideration(reason, evidence)
+    if disposition == "corrected":
+        base = replace(base, task=judgment["task"], importance=judgment["importance"],
+                       related_sections=related_sections(todo.scope, judgment["related_sections"], evidence))
+    withdrawn = disposition == "withdrawn" or (todo.withdrawn and disposition == "reconsider")
+    if disposition in ("corrected", "withdrawn"):
+        suggestion = None
+    return replace(base, resolved=disposition == "resolved", withdrawn=withdrawn, reopen_suggestion=suggestion)
+
+
 def _reconcile(
     previous: tuple[OutlineTodo, ...], dispositions: dict[str, dict[str, object]],
-    new: tuple[OutlineTodo, ...], structural: tuple[OutlineTodo, ...], draft: str,
+    new: tuple[OutlineTodo, ...], structure: OutlineStructure,
+    assessments: tuple[OutlineAssessment, ...], draft: str,
 ) -> tuple[OutlineTodo, ...]:
-    by_structure = {todo.id: todo for todo in structural}
+    semantic = {
+        todo.id: _reconcile_semantic(todo, dispositions[todo.id], structure, draft)
+        for todo in previous if not todo.id.startswith("structure:")
+    }
+    # Evaluate structure against the updated semantic work, including corrected
+    # importance and withdrawal, before projecting app-owned structural TODOs.
+    by_structure = {todo.id: todo for todo in _structural_todos(
+        structure, assessments, (*semantic.values(), *new),
+    )}
     result = []
     for todo in previous:
         judgment = dispositions[todo.id]
-        evidence = judgment["evidence"]
-        if evidence is not None and (not evidence.strip() or evidence not in draft):
-            raise ValueError("Plot cited previous TODO evidence outside the current outline.")
-        if todo.id.startswith("structure:"):
-            observed = by_structure.pop(todo.id, None)
-            resolved = observed is None
-            base = todo if observed is None else replace(
-                observed, author_decision=todo.author_decision, reopen_suggestion=todo.reopen_suggestion,
-            )
-        else:
-            resolved = judgment["disposition"] == "resolved"
-            base = replace(todo, reason=judgment["reason"], evidence=evidence)
+        if not todo.id.startswith("structure:"):
+            changed = semantic[todo.id]
+            if judgment["disposition"] == "corrected" and any(
+                other.id != todo.id and _same_issue(changed, other)
+                for other in (*previous, *semantic.values())
+            ):
+                raise ValueError("Plot corrected an outline TODO into a duplicate identity.")
+            result.append(changed)
+            continue
+        if judgment["evidence"] is not None or judgment["disposition"] not in ("continuing", "resolved", "reconsider"):
+            raise ValueError("Plot cannot change app-owned structural TODO judgments.")
+        observed = by_structure.pop(todo.id, None)
+        base = todo if observed is None else replace(observed, author_decision=todo.author_decision)
         suggestion = todo.reopen_suggestion
         if judgment["disposition"] == "reconsider" and todo.author_decision is not None:
-            suggestion = OutlineTodoReconsideration(judgment["reason"], evidence)
-        result.append(replace(base, resolved=resolved, reopen_suggestion=suggestion))
+            suggestion = OutlineTodoReconsideration(judgment["reason"], None)
+        result.append(replace(base, resolved=observed is None, reopen_suggestion=suggestion))
     result.extend(by_structure.values())
     for todo in new:
         if any(_same_issue(todo, prior) for prior in (*previous, *result)):
@@ -446,9 +552,8 @@ def update_review(
         retained = replace(previous, working_context=context, evaluation_needs_refresh=True)
         return navigate_work(retained, structure, requested_section, previous.recommended_todo_id)
     assessments = _judge_sections(structure, reply["assessment"])
-    new = tuple(_new_todo(item, draft) for item in reply["new_todos"])
-    todos = _reconcile(previous.todos, reply["todo_dispositions"], new,
-                       _structural_todos(structure, assessments, previous.todos, reply["todo_dispositions"], new), draft)
+    new = tuple(_new_todo(item, structure, draft) for item in reply["new_todos"])
+    todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
     assessed = replace(
         previous,
         evaluation=OutlineEvaluation(sha256(draft.encode("utf-8")).hexdigest(), structure.preset,

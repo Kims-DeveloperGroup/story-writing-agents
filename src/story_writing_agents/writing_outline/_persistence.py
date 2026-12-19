@@ -12,8 +12,10 @@ from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
 from ..writing_artifacts.outline_review import OutlineReviewError, validate_outline_review
 from ._document import REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text
 from ._review import (
-    OutlineAssessment, OutlineEvaluation, OutlineIdea, OutlineReviewState, OutlineTodo,
-    OutlineTodoDecision, OutlineTodoReconsideration, OutlineWorkingContext, related_sections, valid_issue_key,
+    MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
+    OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineReviewState, OutlineTodo,
+    OutlineTodoDecision, OutlineTodoEvidence, OutlineTodoReconsideration, OutlineWorkingContext,
+    related_sections, valid_issue_key,
 )
 
 MAX_OUTLINE_HISTORY_REFS = 4096
@@ -195,30 +197,61 @@ def _decision(value: object) -> OutlineTodoDecision | None:
                                _optional_text(item["reason"]))
 
 
-def _reconsideration(value: object) -> OutlineTodoReconsideration | None:
+def _todo_evidence(value: object, related: tuple[str, ...], *, structural: bool) -> OutlineTodoEvidence:
+    if value is None or type(value) is str:
+        return _optional_text(value)
+    if structural:
+        raise ValueError("Structural outline TODO evidence must be a single quote or null.")
+    entries = _list(value, limit=MAX_TODO_EVIDENCE_QUOTES)
+    if not entries:
+        raise ValueError("Outline TODO evidence list must not be empty.")
+    result = []
+    for entry in entries:
+        item = _object(entry, "section", "quote")
+        section = _choice(item["section"], SECTION_TITLES)
+        quote = _text(item["quote"], limit=4 * MAX_TODO_QUOTE_LENGTH)
+        if section not in related or len(quote) > MAX_TODO_QUOTE_LENGTH:
+            raise ValueError("Invalid outline TODO evidence quote.")
+        result.append(OutlineEvidenceQuote(section, quote))
+    return tuple(result)
+
+
+def _reconsideration(
+    value: object, related: tuple[str, ...], *, structural: bool,
+) -> OutlineTodoReconsideration | None:
     if value is None:
         return None
     item = _object(value, "reason", "evidence")
-    return OutlineTodoReconsideration(_text(item["reason"]), _optional_text(item["evidence"]))
+    return OutlineTodoReconsideration(
+        _text(item["reason"]), _todo_evidence(item["evidence"], related, structural=structural),
+    )
 
 
 def _todo(value: object) -> OutlineTodo:
-    item = _object(value, "id", "issue_key", "scope", "related_sections", "task", "importance",
-                   "reason", "evidence", "resolved", "author_decision", "reopen_suggestion")
+    keys = ("id", "issue_key", "scope", "related_sections", "task", "importance",
+            "reason", "evidence", "resolved", "author_decision", "reopen_suggestion")
+    has_withdrawn = type(value) is dict and "withdrawn" in value
+    item = _object(value, *keys, *(("withdrawn",) if has_withdrawn else ()))
     scope = _choice(item["scope"], ("overall", *SECTION_TITLES))
     related = related_sections(scope, _sections(item["related_sections"]))
     identity = _todo_id(item["id"])
-    if identity.startswith("structure:") and identity.removeprefix("structure:") != scope:
+    structural = identity.startswith("structure:")
+    if structural and identity.removeprefix("structure:") != scope:
         raise ValueError("Structural outline TODO scope does not match its identity.")
     issue_key = _text(item["issue_key"])
     if not valid_issue_key(issue_key):
         raise ValueError("Invalid outline issue key.")
-    return OutlineTodo(
+    todo = OutlineTodo(
         identity, issue_key, scope, related, _text(item["task"]),
         _choice(item["importance"], ("required", "improvement")), _text(item["reason"]),
-        _optional_text(item["evidence"]), _bool(item["resolved"]), _decision(item["author_decision"]),
-        _reconsideration(item["reopen_suggestion"]),
+        _todo_evidence(item["evidence"], related, structural=structural),
+        _bool(item["resolved"]), _decision(item["author_decision"]),
+        _reconsideration(item["reopen_suggestion"], related, structural=structural),
+        withdrawn=_bool(item["withdrawn"]) if has_withdrawn else False,
     )
+    if todo.withdrawn and (structural or todo.resolved or todo.author_protected):
+        raise ValueError("Invalid withdrawn outline TODO state.")
+    return todo
 
 
 def _idea(value: object) -> OutlineIdea:

@@ -2372,6 +2372,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             help_.discard(help_.view().revision)
             self.assertEqual(writer.list_history().entries, history)
             await self._exercise_structural_outline_evidence(writer, responses, guide, judgment, calls)
+            await self._exercise_outline_todo_corrections(writer, responses, guide, judgment, calls)
             self.assertEqual(writer.load_document(AuthoringTarget.GLOBAL_OUTLINE.value), saved)
             self.assertEqual(check_output(["git", "rev-parse", branch], cwd=writer.root), head)
 
@@ -2438,6 +2439,202 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual((view.todos[0].id, view.todos[0].status.value), (ending.id, "completed"))
         self.assertTrue(view.complete)
         self.assertEqual(view.working_context.ideas, (confirmed,))
+        help_.discard(view.revision)
+
+    async def _exercise_outline_todo_corrections(self, writer, responses, guide, judgment, calls) -> None:
+        from dataclasses import asdict
+
+        from story_writing_agents.writing_outline import OutlineError, OutlineWritingStatus
+        from story_writing_agents.writing_outline._review import MAX_TODO_EVIDENCE_QUOTES
+
+        text = (
+            "# 전체 개요\n\n- 기본 조합: 소설\n\n"
+            "## 주제 및 기획 의도\n\n귀향의 의미.\n\n"
+            "## 주요 인물\n\n편지를 받은 여행자.\n\n"
+            "## 세계관 개요\n\n섬을 떠날 수 없다. 함께 기다린다.\n\n"
+            "## 줄거리 전개\n\n편지를 읽고 기다린다.\n\n"
+            "## 결말\n\n여행자들이 함께 귀항한다. 함께 기다린다.\n"
+        )
+        assessment = {section: judgment(quote) for section, quote in (
+            ("intent", "귀향의 의미."), ("characters", "편지를 받은 여행자."),
+            ("world", "섬을 떠날 수 없다."), ("plot", "편지를 읽고 기다린다."),
+            ("ending", "여행자들이 함께 귀항한다."),
+        )}
+        evidence = [{"section": section, "quote": assessment[section]["evidence"]}
+                    for section in ("world", "ending")]
+        cross = {"issue_key": "return-conflict", "scope": "overall", "related_sections": ["characters"],
+                 "task": "Explain why the travelers hesitate to leave.", "importance": "required",
+                 "reason": "An unconfirmed explanation was assumed.", "evidence": evidence}
+        optional = {"issue_key": "character-detail", "scope": "characters", "related_sections": ["characters"],
+                    "task": "Add character detail.", "importance": "improvement", "reason": "Optional depth.",
+                    "evidence": "편지를 받은 여행자."}
+        context = {"intent": None, "ideas": [], "open_questions": [], "next_direction": None}
+        help_ = writer.open_outline_help(text)
+        responses.append(guide(assessment, new_todos=[cross, optional], context_updates=context))
+        await help_.guide(help_.view().revision, "Review the departure and return.")
+        first = help_.view()
+        req, opt = first.todos
+        self.assertEqual((first.evaluation_state, first.counts.required_remaining), ("current", 1))
+        self.assertEqual({state.section for state in first.section_states if req.id in state.related_todo_ids},
+                         {"world", "ending", "characters"})
+        initial_entry = writer.list_history(activity="outline_guide").entries[0]
+        initial_record = writer.read_history(initial_entry.record_id)
+        initial_reply, = (json.loads(event.content["text"]) for event in initial_record.events
+                          if event.kind == "raw_response")
+        self.assertEqual(initial_reply["new_todos"][0]["evidence"], evidence)
+
+        def wire_evidence(todo):
+            return json.loads(json.dumps(asdict(todo)["evidence"]))
+
+        def todo(identity):
+            return next(item for item in help_.view().todos if item.id == identity)
+
+        def decide(identity, action):
+            view = help_.view()
+            help_.decide_todo(view.revision, view.state_revision, identity, action, "Author's decision.")
+
+        def disposition(action, reason, evidence=None, **changes):
+            return {"disposition": action, "reason": reason, "evidence": evidence, **changes}
+
+        async def evaluate(updates=None, *, judgments=assessment, new=()):
+            view = help_.view()
+            dispositions = {}
+            for item in view.todos:
+                action = "withdrawn" if item.withdrawn else "resolved" if item.resolved else "continuing"
+                quote = None if item.id.startswith("structure:") else wire_evidence(item)
+                dispositions[item.id] = disposition(action, item.reason, quote)
+            dispositions.update(updates or {})
+            responses.append(guide(judgments, todo_dispositions=dispositions, new_todos=list(new), context_updates=context))
+            await help_.reevaluate(view.revision, view.state_revision)
+            return help_.view()
+
+        async def reject(updates=None, *, new=()):
+            prior = help_.view()
+            with self.assertRaises(OutlineError):
+                await evaluate(updates, new=new)
+            after = help_.view()
+            self.assertEqual((after.text, after.todos, after.review.evaluation, after.working_context),
+                             (prior.text, prior.todos, prior.review.evaluation, prior.working_context))
+            self.assertEqual(after.status, OutlineWritingStatus.EVALUATION_NEEDED)
+
+        self.assertEqual(wire_evidence(req), evidence)
+        self.assertEqual(wire_evidence(opt), optional["evidence"])
+        current = await evaluate({req.id: disposition("continuing", cross["reason"], evidence)})
+        self.assertEqual((current.evaluation_state, tuple(item.id for item in current.todos)), ("current", (req.id, opt.id)))
+        self.assertEqual(wire_evidence(todo(req.id)), evidence)
+        previous = calls[-1].payload["previous_review"]["todos"][0]
+        self.assertEqual(json.loads(json.dumps(previous["evidence"])), evidence)
+
+        decide(opt.id, "completed")
+        corrected = disposition("corrected", "The actual conflict is the departure restriction.", evidence,
+                                task="Reconcile the departure restriction with the return.", importance="required",
+                                related_sections=["world"])
+        for bad_quote in ({"section": "ending", "quote": "An invented journey."},
+                          {"section": "ending", "quote": evidence[0]["quote"]}):
+            await reject({req.id: {**corrected, "evidence": [evidence[0], bad_quote]}})
+        for invalid_evidence in ([], [evidence[0]] * (MAX_TODO_EVIDENCE_QUOTES + 1)):
+            await reject({req.id: disposition("continuing", cross["reason"], invalid_evidence)})
+        await reject({req.id: disposition("continuing", cross["reason"], [evidence[0], {
+            "section": "ending", "quote": evidence[0]["quote"],
+        }])})
+        await reject(new=[{**cross, "issue_key": "invalid-evidence", "task": "A distinct issue.",
+                           "evidence": [evidence[0], {"section": "ending", "quote": "Not in the draft."}]}])
+        view = await evaluate({req.id: corrected})
+        changed = todo(req.id)
+        self.assertEqual((changed.id, changed.issue_key, changed.scope, changed.task, changed.related_sections,
+                          changed.reason, changed.importance, wire_evidence(changed)),
+                         (req.id, req.issue_key, "overall", corrected["task"], ("world", "ending"),
+                          corrected["reason"], "required", evidence))
+        self.assertEqual((view.counts.required_remaining, view.recommended_todo_id), (1, req.id))
+        self.assertEqual({state.section for state in view.section_states if req.id in state.related_todo_ids}, {"world", "ending"})
+        correction_entry = writer.list_history(activity="outline_guide").entries[0]
+        correction_record = writer.read_history(correction_entry.record_id)
+        correction_reply, = (json.loads(event.content["text"]) for event in correction_record.events
+                             if event.kind == "raw_response")
+        self.assertEqual(correction_reply["todo_dispositions"][req.id], corrected)
+        await reject({req.id: disposition("continuing", changed.reason, [
+            {"section": "characters", "quote": assessment["characters"]["evidence"]},
+        ])})
+        await reject(new=[{**cross, "issue_key": " RETURN-CONFLICT ", "task": "Same problem, new label."}])
+        await reject(new=[{**cross, "issue_key": "different-key", "task": changed.task,
+                           "related_sections": list(changed.related_sections)}])
+
+        withdrawal = disposition("withdrawn", "The earlier interpretation was invalid.", evidence)
+        view = await evaluate({req.id: withdrawal})
+        self.assertEqual((todo(req.id).status.value, todo(req.id).resolved, todo(req.id).reason),
+                         ("withdrawn", False, withdrawal["reason"]))
+        self.assertEqual((view.status, view.counts.required_remaining, view.recommended_todo_id, view.current_todo_id),
+                         (OutlineWritingStatus.COMPLETE, 0, None, None))
+        self.assertEqual(wire_evidence(todo(req.id)), evidence)
+        await reject(new=[{**cross, "task": changed.task}])
+        view = await evaluate()
+        help_.leave(view.revision, view.state_revision)
+        help_ = writer.open_outline_help(text)
+        self.assertEqual((help_.view().todos, help_.view().evaluation_state), (view.todos, "current"))
+        self.assertEqual(writer.read_history(initial_entry.record_id), initial_record)
+        self.assertEqual(writer.read_history(correction_entry.record_id), correction_record)
+        self.assertEqual(wire_evidence(todo(req.id)), evidence)
+        view = await evaluate({req.id: disposition("continuing", "The conflict recurred.", evidence)})
+        self.assertEqual((todo(req.id).status.value, view.counts.required_remaining, len(view.todos)), ("open", 1, 2))
+        decide(req.id, "deferred")
+        await reject({req.id: disposition("reconsider", "Review the changed conflict.", [
+            evidence[0], {"section": "ending", "quote": evidence[0]["quote"]},
+        ])})
+        view = await evaluate({req.id: disposition("reconsider", "Review the changed conflict.", evidence)})
+        held = todo(req.id)
+        self.assertEqual(held.status.value, "deferred")
+        self.assertEqual(json.loads(json.dumps(asdict(held.reopen_suggestion)["evidence"])), evidence)
+        self.assertEqual(view.counts.deferred_remaining, 1)
+        decide(req.id, "reopen")
+        help_.open_preview(view.revision)
+        help_.edit(help_.view().revision, text + "\n구조선만 섬을 떠날 수 있다.\n")
+        view = await evaluate({req.id: disposition("resolved", "The content now establishes an exception.", evidence)})
+        self.assertEqual((todo(req.id).status.value, todo(req.id).resolved, view.counts.required_remaining), ("completed", True, 0))
+
+        optional_correction = disposition("corrected", "Clarify the task.", optional["evidence"],
+                                         task="Clarify the traveler's motivation.", importance="improvement",
+                                         related_sections=["characters"])
+        for action in ("deferred", "excluded", "completed"):
+            decide(opt.id, "reopen")
+            decide(opt.id, action)
+            prior = todo(opt.id)
+            await reject({opt.id: optional_correction})
+            await reject({opt.id: disposition("withdrawn", "The task was invalid.")})
+            self.assertEqual(todo(opt.id), prior)
+        view = await evaluate({opt.id: disposition("reconsider", "A changed reason merits review.", optional["evidence"])})
+        self.assertEqual(todo(opt.id).status.value, "completed")
+        self.assertEqual(todo(opt.id).author_decision, prior.author_decision)
+        self.assertEqual(todo(opt.id).reopen_suggestion.reason, "A changed reason merits review.")
+        decide(opt.id, "reopen")
+        view = await evaluate({opt.id: optional_correction})
+        self.assertEqual((todo(opt.id).status.value, todo(opt.id).task, todo(opt.id).author_decision.action),
+                         ("open", optional_correction["task"], "reopen"))
+
+        # Structural work must be derived after applying the new semantic judgment.
+        ending_evidence = assessment["ending"]["evidence"]
+        incomplete = {**assessment, "ending": {**assessment["ending"], "satisfied": False}}
+        ending = {"issue_key": "ending-detail", "scope": "ending", "related_sections": ["ending"],
+                  "task": "Clarify the ending.", "importance": "required", "reason": "The ending lacks detail.",
+                  "evidence": ending_evidence}
+        view = await evaluate(judgments=incomplete, new=[ending])
+        semantic, = (item for item in view.todos if item.issue_key == "ending detail")
+        self.assertEqual(view.counts.required_remaining, 1)
+        self.assertNotIn("structure:ending", {item.id for item in view.todos})
+        for importance, expected_structure in (("improvement", "open"), ("required", "completed")):
+            view = await evaluate({semantic.id: disposition("corrected", "Reassess the detail.", ending_evidence,
+                                   task=ending["task"], importance=importance, related_sections=["ending"])}, judgments=incomplete)
+            self.assertEqual((todo(semantic.id).importance, todo("structure:ending").status.value,
+                              view.counts.required_remaining), (importance, expected_structure, 1))
+        view = await evaluate({semantic.id: disposition("withdrawn", "The detail was misidentified.")}, judgments=incomplete)
+        self.assertEqual((todo(semantic.id).status.value, todo("structure:ending").status.value,
+                          view.counts.required_remaining), ("withdrawn", "open", 1))
+        same_words = [{**cross, "issue_key": f"waiting-{section}", "task": f"Clarify waiting in {section}.",
+                       "importance": "improvement", "reason": "Clarify the wait.", "related_sections": ["world", "ending"],
+                       "evidence": [{"section": section, "quote": "함께 기다린다."}]} for section in ("world", "ending")]
+        view = await evaluate(new=same_words)
+        self.assertEqual({item.issue_key for item in view.todos if item.issue_key.startswith("waiting ")},
+                         {"waiting world", "waiting ending"})
+        await reject(new=[{**same_words[0], "issue_key": "relabelled-wait", "task": "Explain the wait."}])
         help_.discard(view.revision)
 
     def _exercise_outline_recovery(self, session, worktree) -> None:
@@ -2595,6 +2792,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         encoded = encode_checkpoint(frame)
         self.assertEqual(decode_checkpoint(encoded), frame)
+        legacy_todo = {key: value for key, value in encoded["review"]["todos"][0].items() if key != "withdrawn"}
+        legacy_review = {**encoded["review"], "todos": [legacy_todo]}
+        self.assertEqual(decode_checkpoint({**encoded, "review": legacy_review}), frame)
         earlier_review = {key: value for key, value in encoded["review"].items() if key != "current_section"}
         self.assertIsNone(decode_checkpoint({**encoded, "review": earlier_review}).review.current_section)
         self.assertEqual((encoded["original_sha256"], encoded["draft_sha256"]),
@@ -2615,6 +2815,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         payload = encode_saved_review(frame, saved_outline_sha256=frame.draft_sha256)
         assert payload is not None
         saved = decode_saved_review(payload)
+        legacy_saved = {**json.loads(payload), "review": legacy_review}
+        self.assertEqual(decode_saved_review(json.dumps(legacy_saved).encode()), saved)
         self.assertEqual(saved.outline_sha256, frame.draft_sha256)
         self.assertEqual(saved.review, review)
         self.assertEqual(saved.review.evaluation.outline_sha256, frame.original_sha256)
