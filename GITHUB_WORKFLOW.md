@@ -45,8 +45,9 @@ GitHub web UI inspection, settings, form changes, and browser-based verification
 Keep using the existing CLI and API paths for operations they support. Follow the
 [Figma desktop access policy](docs/design/figma-workflow.md#desktop-access) for Figma work.
 
-Before a browser task, run `ego-browser skill` and follow the complete guide for
-the installed version. Reread it after upgrades, conversation compaction, or when
+Before each browser task, load the `$ego-browser` skill supplied by the installed
+Ego Lite application, run `ego-browser skill`, and follow its complete version-matched
+usage guide. Reread it after upgrades, conversation compaction, or when
 the guide requires it. Use one TaskSpace per goal, reuse it on resumption, and
 verify the signed-in account, target repository/record, and current state before
 acting. Verify the result of authorized changes, hand off control for login or
