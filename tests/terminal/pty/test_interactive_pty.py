@@ -3416,11 +3416,28 @@ raise SystemExit(main())
                                       and "Input locked until reply" in plot_text())
                 observed = text in {"Keep the walk.", "Fixture failure"}
                 clock = r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2})" if text == "Keep the walk." else r"\d+:\d{2}"
-                process.wait_for_text("", after=mark, readiness=lambda: bool(
-                    re.search(clock, pane_text()) and "Evaluating overall outline" in pane_text()
-                ))
-                self.assertEqual("Reasoning observed" in pane_text(), observed)
-                self.assertIn("Editing locked", pane_text())
+                sent = rf"You · Sent\s*\n\s*{re.escape(text)}"
+
+                def pending_turn():
+                    frame = plot_text()
+                    return bool(re.search(clock, frame) and re.search(sent, frame)
+                                and "Input locked until reply" in frame and "[Send] Locked" in frame
+                                and ("Reasoning observed" in frame) == observed)
+
+                process.wait_for_text("You · Sent", after=mark, readiness=pending_turn)
+                if "Working outline" not in outline_text():
+                    self.assertIn("Read only", outline_text())
+                    self.assertNotIn("Evaluating overall outline", outline_text())
+                    self.assertNotIn("Editing locked", outline_text())
+                    self.assertRegex(plot_text(), rf"{clock} · Evaluating overall outline")
+                    self.assertIn("[Send] Locked · Editing locked", plot_text())
+                    self.assertIn("[Apply unavailable]", pane_text())
+                    select(draft, "Working outline")
+                process.wait_for_text("", after=mark, readiness=lambda: pending_turn()
+                                      and "Evaluating overall outline" in outline_text()
+                                      and "Editing locked" in outline_text())
+                self.assertEqual("Reasoning observed" in plot_text(), observed)
+                self.assertRegex(plot_text(), sent)
                 self.assertIn(text, plot_text())
             finally:
                 gate.unlink(missing_ok=True)

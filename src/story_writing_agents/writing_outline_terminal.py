@@ -188,6 +188,7 @@ class OutlineTerminalSession:
                 self._settle()
                 view = self.help.view()
                 self._synchronize(view)
+                progress = self.job.progress.snapshot() if self.job else None
                 presentation = OutlinePresentation(
                     tab=self.tab, document_tab=self.document_tab, todo_expanded=self.todo_expanded,
                     draft=self.draft, readers=self.readers, reply=self.reply, request_edit=self.request_edit,
@@ -197,10 +198,11 @@ class OutlineTerminalSession:
                     mutable=self._mutable(view), pending=self.job is not None,
                     evaluating=self._evaluating(view), locked=self._locked(view),
                     pending_label=self._pending_label(view), operation_label=self._operation_label(view),
-                    elapsed=self.job.progress.snapshot()["elapsed_seconds"] if self.job else 0,
+                    elapsed=progress["elapsed_seconds"] if progress else 0,
                     motion_step=self._motion_step(), transcript=tuple(self.transcript),
                     submitted=self.job.sent if self.job else None,
                     accepted=self.job.progress.accepted if self.job else False,
+                    reasoning_observed=progress["reasoning_observed"] if progress else False,
                 )
                 frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
                 if any(pane.name == "todo" for pane in frame.panes):

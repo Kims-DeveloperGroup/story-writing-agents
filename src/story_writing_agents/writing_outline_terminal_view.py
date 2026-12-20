@@ -50,6 +50,7 @@ class OutlinePresentation:
     transcript: tuple[tuple[str, str], ...] = ()
     submitted: str | None = None
     accepted: bool = False
+    reasoning_observed: bool = False
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -217,13 +218,21 @@ class OutlinePresentation:
         body_bottom = field_row
         if self.pending:
             # The composer keeps the status visible while earlier turns scroll.
-            rows = 3 if pane.bottom - pane.top >= 7 else 2
+            evaluating_in_view = self.evaluating and any(visible.name == "draft" for visible in frame.panes)
+            hidden_evaluation = self.evaluating and not evaluating_in_view
+            height = pane.bottom - pane.top
+            if hidden_evaluation:
+                rows = 4 if height >= 8 else 3 if height >= 6 else 2
+            else:
+                rows = 3 if height >= 7 else 2
             body_bottom = max(pane.top + 1, pane.bottom - rows)
             frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
                               self._plot_lines(view, pane.width), self.scroll)
             for row in range(body_bottom, pane.bottom):
                 frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
-            evaluating_in_view = self.evaluating and any(visible.name == "draft" for visible in frame.panes)
+            if hidden_evaluation:
+                self._paint_hidden_evaluation(frame, pane, body_bottom)
+                return
             indicator = "" if evaluating_in_view else waiting_spinner(self.motion_step) + " "
             frame.canvas.put(body_bottom, pane.left, indicator + self.pending_label,
                              pane.width, ink="accent", bold=True)
@@ -243,6 +252,25 @@ class OutlinePresentation:
                           editable=True, focused=self.tab == pane.name, surface=True)
         frame.control(field_row + 1, pane.left, "[Send]", "send", right=pane.right,
                       enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
+
+    def _paint_hidden_evaluation(self, frame: OutlineFrame, pane: OutlinePane, top: int) -> None:
+        minutes, seconds = divmod(self.elapsed, 60)
+        prefix = f"{waiting_spinner(self.motion_step)} {minutes}:{seconds:02d} · "
+        title = self.operation_label
+        if cells(prefix + title) > pane.width:
+            title = title.replace(" overall", "")
+        frame.canvas.put(top, pane.left, prefix + title, pane.width, ink="accent", bold=True)
+        status = "Input locked until reply"
+        if self.submitted is not None and not self.accepted:
+            status = "Sending to Plot"
+        elif self.reasoning_observed:
+            status = "Reasoning observed"
+        if top + 1 < pane.bottom - 1:
+            frame.canvas.put(top + 1, pane.left, status, pane.width, ink="muted")
+        if top + 2 < pane.bottom - 1 and status != "Input locked until reply":
+            frame.canvas.put(top + 2, pane.left, "Input locked until reply", pane.width, ink="muted")
+        frame.control(pane.bottom - 1, pane.left, "[Send] Locked · Editing locked", "send",
+                      enabled=False, right=pane.right)
 
     def _paint_text(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view
