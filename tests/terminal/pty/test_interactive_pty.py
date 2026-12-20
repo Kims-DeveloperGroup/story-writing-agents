@@ -2441,6 +2441,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 from story_writing_agents import writing_session as writing_session_module
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.cli import main
+from story_writing_agents.errors import AdvisoryResponseTimeout
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
 from story_writing_agents.writing_outline_session_state import OutlineSessionState
@@ -2472,9 +2473,12 @@ async def fixture_explain(self, _warnings, **_):
 
 async def fixture_advise(self, arguments, *, observer=None, **_):
     binding = self._bindings[arguments.agent_id]
-    assert binding.timeout_seconds == 173
+    limit = binding.timeout_seconds
+    assert limit == 173
     if arguments.agent_id == PLOT_ARCHITECT:
         assert (binding.provider, binding.model, binding.effort) == ("codex", "gpt-pty", "low")
+    if arguments.question == "Deadline probe":
+        raise AdvisoryResponseTimeout(limit)
     if observer is not None:
         observer("turn_submit_attempt", {})
         observer("prompt", {"text": arguments.question})
@@ -2487,6 +2491,11 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
     assert (provider, model, effort, timeout_seconds) == ("codex", "gpt-pty", "low", 173)
     if turn.phase == "guide":
         payload = turn.payload
+        deadline = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"]).with_suffix(".timeout")
+        if deadline.exists():
+            assert payload["reevaluate"]
+            deadline.unlink()
+            raise AdvisoryResponseTimeout(timeout_seconds)
         previous = payload["previous_review"] or {}
         review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
         if review_fixture:
@@ -3369,7 +3378,18 @@ raise SystemExit(main())
             for label in (f"Required {required}", f"Improve {improvement}", f"Held {held}"):
                 wait(label)
 
+        select(b"\x1bOS", "Ask a specialist")
+        select(b"Deadline probe", "Deadline probe")
+        select(b"\x1b[20~", "173 seconds.")
+        select(b"\x1b", "Choose references")
+        self.assertEqual(document.read_bytes(), saved)
+        gate.with_suffix(".timeout").touch()
         open_help()
+        wait("173 seconds.")
+        settled()
+        self.assertFalse(gate.with_suffix(".timeout").exists())
+        self.assertEqual(document.read_bytes(), saved)
+        action("Reevaluate", "In progress")
         wait("In progress")
         counts(1, 1, 0)
         wait("Items and TODOs")

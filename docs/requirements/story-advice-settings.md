@@ -63,3 +63,23 @@ verify isolation. Check invalid, cancelled, cleared and failed saves, catalog
 unavailability and an in-flight request.
 
 Accepted [#1362 snapshot](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1362#issuecomment-7882068288).
+
+## Explicit response timeout outcome (#1365)
+
+- **FR-8** A confirmed expiration of Story’s response deadline in Advice or
+  Plot displays a specific timeout message with the original request limit in
+  seconds, through the existing error surface in WebKit and Terminal. History
+  identifies the timed-out request as such. External cancellation, provider
+  failure, decoding, schema validation and unrelated cleanup errors remain
+  distinguishable.
+- **FR-9** Timeout preserves the existing manuscript/draft, last valid Plot
+  evaluation and TODO decisions, context and existing retry actions. Writing
+  restrictions are released as appropriate, late results cannot modify current
+  work, and history recording warnings remain independent.
+
+Acceptance: expire a request configured for 300 seconds in Advice and automatic
+Plot reevaluation. Both error surfaces and the recorded outcome identify the
+limit, and the author can continue or retry. Compare cancellation, other
+provider errors, late results and history storage failure.
+
+Accepted [#1365 snapshot](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1365#issuecomment-7882068296).
