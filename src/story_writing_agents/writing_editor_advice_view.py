@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from .writing_advice_requests import AdviceRequestSnapshot
+
 from terminal_text_input import TextInput
 
 from .interactive_terminal import sanitize_terminal_text
@@ -16,7 +18,7 @@ from .writing_editor_advice_panel import (
     cell_width,
     history_warning_lines,
     ready_advice,
-    split_cells,
+    split_cells, waiting_advice,
 )
 
 __all__ = ["AdviceBounds", "AdvicePanel", "InlineAdvice", "ready_advice"]
@@ -80,7 +82,7 @@ class InlineAdvice:
             if self._host.present_advice(panel, bounds):
                 return
 
-    def _event(self, panel: AdvicePanel, *, typing: bool = False) -> tuple[str | None, str | None]:
+    def _event(self, panel: AdvicePanel, *, typing: bool = False, refresh_on_idle: bool = False) -> tuple[str | None, str | None]:
         if not self._host.present_advice(panel, panel.bounds):
             return "idle", None
         while True:
@@ -93,6 +95,8 @@ class InlineAdvice:
                 if self._host.advice_bounds() != panel.bounds:
                     return "idle", None
                 if event == "idle":
+                    if refresh_on_idle:
+                        return event, None
                     continue
             if not event.startswith("pointer\t"):
                 target = panel.target(event, typing=typing)
@@ -128,6 +132,34 @@ class InlineAdvice:
                 panel.pressed = None
             if before != (panel.hover, panel.pressed) and not self._host.present_advice(panel, panel.bounds):
                 return "idle", None
+
+    def request_timeline(
+        self, requests: Callable[[], tuple[AdviceRequestSnapshot, ...]], specialist: str,
+        *, saved_history: str = "", reduced_motion: bool = False,
+    ) -> str | None:
+        scroll = 0
+        focus = "back"
+        while True:
+            snapshots = requests()
+            if not snapshots:
+                return None
+            panel, scroll = waiting_advice(
+                self._host.advice_bounds(), snapshots, specialist=specialist, scroll=scroll,
+                detail=True, saved_history=saved_history, reduced_motion=reduced_motion, focus=focus,
+            )
+            event, target = self._event(panel, refresh_on_idle=True)
+            if event in _CANCEL or target == "back":
+                return None
+            if event == "key\tenter":
+                target = focus
+            if event in _NAVIGATE:
+                focus = _move(_focus_order(panel), focus, _NAVIGATE[event])
+            if target == "request earlier" or event == "key\tpage_up":
+                scroll += 4
+            elif target == "request later" or event == "key\tpage_down":
+                scroll = max(0, scroll - 4)
+            elif target in {"request decision", "request interrupt", "request response"}:
+                return target
 
     def choose(
         self, title: str, choices: tuple[tuple[str, str], ...], *, initial: str | None = None,

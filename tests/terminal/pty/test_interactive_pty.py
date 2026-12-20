@@ -82,7 +82,7 @@ def hold_writing_operation(name):
     if not gate.exists() or gate.read_text() != name:
         return
     gate.with_suffix(".started").touch()
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + (35 if name == "outline-review-guide" else 15)
     while gate.exists():
         if time.monotonic() >= deadline:
             raise RuntimeError("Timed out while the parent observed the waiting frame.")
@@ -2084,7 +2084,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             screen = PortableTerminalScreen(width=columns, height=height)
             stream = process.normalized_text
             entered = stream.rfind("\x1b[?1049h")
-            if entered > stream.rfind("\x1b[?1049l"):
+            left = stream.rfind("\x1b[?1049l")
+            if 0 <= entered < left:
+                return [" " * columns for _ in range(height)]
+            if entered > left:
                 stream = stream[entered:]
             screen.write(re.sub(r"\x1b(?:\[[056] q|\](?:12;#[0-9A-Fa-f]{6}|112)\x07)", "", stream))
             return ["".join(row) for row in screen.screen]
@@ -2445,6 +2448,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         )
 
         transition_source = _WRITING_WAIT_GATE + """
+import asyncio
 from story_writing_agents import writing_session as writing_session_module
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.cli import main
@@ -2452,7 +2456,7 @@ from story_writing_agents.errors import AdvisoryResponseTimeout
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
 from story_writing_agents.writing_outline_session_state import OutlineSessionState
-from story_writing_agents.writing_request_progress import reasoning_activity_observer
+from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer
 from story_writing_agents.writing_session import WritingSession
 
 attach, editor_event = WritingSession.__init__, WritingEditor.handle
@@ -2485,11 +2489,28 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
     assert limit == 173
     if arguments.agent_id == PLOT_ARCHITECT:
         assert (binding.provider, binding.model, binding.effort) == ("codex", "gpt-pty", "low")
+    gate = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"])
+    with gate.with_suffix(".requests").open("a", encoding="utf-8") as log:
+        log.write(arguments.question + "\\n")
     if arguments.question == "Deadline probe":
         raise AdvisoryResponseTimeout(limit)
     if arguments.question == "Archive probe":
+        deadline = time.monotonic() + 30
+        if gate.exists() and gate.read_text() == "advice-history":
+            gate.with_suffix(".started").touch()
+            while gate.exists() and not gate.with_suffix(".accepted").exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("The parent did not acknowledge the sending frame.")
+                await asyncio.sleep(.02)
+        mark_request_accepted()
         reasoning_activity_observer()()
-        hold_writing_operation("advice-history")
+        while gate.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The parent did not release the waiting frame.")
+            await asyncio.sleep(.02)
+    else:
+        mark_request_accepted()
+    reply = "Independent reply" if arguments.question == "Independent question" else "Stored advice"
     if observer is not None:
         observer("turn_submit_attempt", {})
         observer("prompt", {"text": arguments.question})
@@ -2497,25 +2518,26 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread", "model": "model-seen"})
         observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
                                    "from_model": "model-seen", "to_model": "fallback"})
-        observer("raw_response", {"text": "Stored advice"})
+        observer("raw_response", {"text": reply})
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
-    return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Stored advice")
+    return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, reply)
 
 async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, observer=None, **_):
     assert (provider, model, effort, timeout_seconds) == ("codex", "gpt-pty", "low", 173)
     if turn.phase == "guide":
         payload = turn.payload
         deadline = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"]).with_suffix(".timeout")
-        if deadline.exists():
-            assert payload["reevaluate"]
-            deadline.unlink()
-            raise AdvisoryResponseTimeout(timeout_seconds)
+        mark_request_accepted()
         previous = payload["previous_review"] or {}
         review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
         if review_fixture:
             if payload["author_input"] in {"Keep the walk.", "Fixture failure"}:
                 reasoning_activity_observer()()
             hold_writing_operation("outline-review-guide")
+        if deadline.exists():
+            assert payload["reevaluate"]
+            deadline.unlink()
+            raise AdvisoryResponseTimeout(timeout_seconds)
         if review_fixture and payload["author_input"] == "Fixture failure":
             raise RuntimeError("Fixture evaluation unavailable.")
         if review_fixture:
@@ -3269,21 +3291,21 @@ raise SystemExit(main())
         try:
             mark = process.output_mark()
             process.send_bytes(confirm)
-            process.wait_for_text("Plot is updating", after=mark, readiness=gate.with_suffix(".started").exists)
-            self.assertRegex("\n".join(rows()), r"\d+:\d{2} · Plot is updating")
+            process.wait_for_text("Adding answers", after=mark, readiness=gate.with_suffix(".started").exists)
+            self.assertRegex("\n".join(rows()), r"Editing locked · \d+:\d{2}")
             self.assertNotIn("Reasoning observed", "\n".join(rows()))
             select(original_tab, "[Original]")
             resize_mark = process.output_mark()
             process.resize(38, 12)
             narrow_wait, narrow_select, _, narrow_rows = self._v3_pty_controls(process, columns=38, height=12)
-            narrow_wait("Plot is updating", after=resize_mark)
+            narrow_wait("Starting outline", after=resize_mark)
             narrow_select(draft, "[Outline]")
             process.send_bytes(rejected.encode())
             narrow_select(original_tab, "Starting outline")
             self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Starting outline", absent=clue)
             self.assertNotIn(clue, "\n".join(narrow_rows()))
             narrow_select(draft, "[Outline]")
-            self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Plot is updating", absent=rejected)
+            self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Adding answers", absent=rejected)
             self.assertTrue(narrow_rows()[0].startswith(" Outline help"))
             self.assertNotIn(rejected, "\n".join(narrow_rows()))
         finally:
@@ -3308,7 +3330,7 @@ raise SystemExit(main())
         # Close preserves it; the separate Discard confirmation retires it.
         select(tools, "Get outline help")
         click("Get outline help", "Restored temporary draft")
-        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        process.wait_for_text("", readiness=lambda: not any("Editing locked" in row for row in rows()))
         wait("[Outline]")
         self._wait_pty_pane(process, outline_text, clue)
         mark = process.output_mark()
@@ -3322,7 +3344,7 @@ raise SystemExit(main())
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
         select(tools, "Get outline help")
         click("Get outline help", "Restored temporary draft")
-        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        process.wait_for_text("", readiness=lambda: not any("Editing locked" in row for row in rows()))
         self._wait_pty_pane(process, outline_text, clue)
         select(tools, "Outline actions")
         click("Discard temporary work", "Discard temporary work?")
@@ -3336,7 +3358,7 @@ raise SystemExit(main())
         mark = process.output_mark()
         select(b"Direct clue\r", "Suggested edit")
         wait("History recording incomplete.", after=mark)
-        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        process.wait_for_text("", readiness=lambda: not any("Editing locked" in row for row in rows()))
         self._choose_outline_action_pty("Apply suggestion", "Choose proposal preset", wait=wait, select=select, rows=rows)
         click("Use Essay", "Suggestion applied to temporary draft")
         self._wait_pty_pane(process, outline_text, "Direct sentence.")
@@ -3371,7 +3393,9 @@ raise SystemExit(main())
 
         def settled():
             process.wait_for_text("", readiness=lambda: not any(
-                "Plot is preparing" in row or "Plot is updating" in row for row in rows()
+                any(label in row for label in ("Plot is preparing", "Plot is updating", "Waiting for Plot",
+                                               "Evaluating overall outline", "Editing locked"))
+                for row in rows()
             ))
 
         def action(label, expected):
@@ -3388,14 +3412,33 @@ raise SystemExit(main())
             try:
                 mark = process.output_mark()
                 process.send_bytes((text + "\r").encode())
-                process.wait_for_text("Plot is preparing", after=mark, readiness=gate.with_suffix(".started").exists)
+                process.wait_for_text("", after=mark, readiness=lambda: gate.with_suffix(".started").exists()
+                                      and "Input locked until reply" in plot_text())
                 observed = text in {"Keep the walk.", "Fixture failure"}
-                label = ("Reasoning observed · " if observed else "") + "Plot is preparing guidance"
                 clock = r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2})" if text == "Keep the walk." else r"\d+:\d{2}"
-                process.wait_for_text("", after=mark, readiness=lambda: bool(
-                    re.search(clock + " · " + re.escape(label), pane_text())
-                ))
-                self.assertEqual("Reasoning observed" in pane_text(), observed)
+                sent = rf"You · Sent\s*\n\s*{re.escape(text)}"
+
+                def pending_turn():
+                    frame = plot_text()
+                    return bool(re.search(clock, frame) and re.search(sent, frame)
+                                and "Input locked until reply" in frame and "[Send] Locked" in frame
+                                and ("Reasoning observed" in frame) == observed)
+
+                process.wait_for_text("You · Sent", after=mark, readiness=pending_turn)
+                if "Working outline" not in outline_text():
+                    self.assertIn("Read only", outline_text())
+                    self.assertNotIn("Evaluating overall outline", outline_text())
+                    self.assertNotIn("Editing locked", outline_text())
+                    self.assertRegex(plot_text(), rf"{clock} · Evaluating overall outline")
+                    self.assertIn("[Send] Locked · Editing locked", plot_text())
+                    self.assertIn("[Apply unavailable]", pane_text())
+                    select(draft, "Working outline")
+                process.wait_for_text("", after=mark, readiness=lambda: pending_turn()
+                                      and "Evaluating overall outline" in outline_text()
+                                      and "Editing locked" in outline_text())
+                self.assertEqual("Reasoning observed" in plot_text(), observed)
+                self.assertRegex(plot_text(), sent)
+                self.assertIn(text, plot_text())
             finally:
                 gate.unlink(missing_ok=True)
                 gate.with_suffix(".started").unlink(missing_ok=True)
@@ -3418,7 +3461,51 @@ raise SystemExit(main())
         select(b"\x1b", "Choose references")
         self.assertEqual(document.read_bytes(), saved)
         gate.with_suffix(".timeout").touch()
-        open_help()
+        gate.with_suffix(".started").unlink(missing_ok=True)
+        gate.write_text("outline-review-guide", encoding="utf-8")
+        try:
+            open_help()
+            process.wait_for_text("", readiness=lambda: gate.with_suffix(".started").exists()
+                                  and "Evaluating overall outline" in outline_text())
+            self.assertIn("Editing locked", outline_text())
+            def overlay_spinner():
+                match = re.search(r"([|/\\-]) Evaluating overall outline", outline_text())
+                return match[1] if match is not None else None
+            first_spinner = overlay_spinner()
+            self.assertIsNotNone(first_spinner)
+            process.wait_for_text("", readiness=lambda: overlay_spinner() not in (None, first_spinner))
+            process.send_bytes(draft + b"BLOCKED-EDIT\x7f\x1b[5~\x1b[6~" + confirm)
+            process.wait_for_text("", readiness=lambda: "Evaluating overall outline" in outline_text())
+            self.assertNotIn("BLOCKED-EDIT", pane_text())
+            resize_mark = process.output_mark()
+            process.resize(38, 12)
+            _, _, _, pending_rows = self._v3_pty_controls(process, columns=38, height=12)
+            process.wait_for_text("", after=resize_mark, readiness=lambda: "Evaluating" in "\n".join(pending_rows()))
+            self.assertIn("Editing locked", "\n".join(pending_rows()))
+            process.resize(100, 30)
+            process.wait_for_text("", readiness=lambda: "Evaluating overall outline" in outline_text())
+            select(guide, "[Plot]")
+            self.assertIn("Input locked until reply", plot_text())
+            self.assertNotIn("Sent", plot_text())
+            process.send_bytes(draft)
+            returned = process.output_mark()
+            process.send_bytes(b"\x1b")
+            # The retained loading screen initially still shows the previous editor.
+            def returned_editor_locked():
+                frame = rows()
+                return ("Documents · core_documents/global_outline.md" in frame[0]
+                        and any("Evaluating overall outline" in row for row in frame)
+                        and any("Editing locked" in row for row in frame))
+            process.wait_for_text("Editing locked", after=returned, readiness=returned_editor_locked)
+            process.send_bytes(b"BLOCKED-EDITOR")
+            select(tools, "Get outline help")
+            self.assertNotIn("BLOCKED-EDITOR", pane_text())
+            click("Get outline help", "Outline help")
+            process.wait_for_text("", readiness=lambda: "Evaluating overall outline" in outline_text())
+            self.assertNotIn("BLOCKED-EDITOR", pane_text())
+        finally:
+            gate.unlink(missing_ok=True)
+            gate.with_suffix(".started").unlink(missing_ok=True)
         wait("173 seconds.")
         settled()
         self.assertFalse(gate.with_suffix(".timeout").exists())
@@ -3456,6 +3543,10 @@ raise SystemExit(main())
         narrow_select(draft, "[Outline]")
         narrow_select(b"\x1b[B" * 6, "Walk slowly.")
         narrow_select(guide, "[Plot]")
+        narrow_wait("Plot · Request ended")
+        narrow_wait("Agent response timed out after 173")
+        narrow_select(b"\x1b[6~", "Connect purpose and experience.")
+        narrow_select(b"\x1b[6~", "Suggested edit · Experience")
         narrow_select(b"\x1b[6~", "Warm bread.")
         self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Warm bread.", absent="Items and TODOs")
         self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Warm bread.", absent="Working outline")
@@ -3613,10 +3704,63 @@ raise SystemExit(main())
         select(b"HISTORY-DRAFT", "Modified")
         select(b"\x1bOS", "Ask a specialist")
         select(b"Archive probe", "Archive probe")
-        mark = self._observe_writing_wait(
-            process, gate, "advice-history", "Reasoning observed", lambda: process.send_bytes(b"\x1b[20~"),
-            rows, backdrop="Story / v3-writing", advancing=True,
-        )
+        entered, accepted = gate.with_suffix(".started"), gate.with_suffix(".accepted")
+        entered.unlink(missing_ok=True)
+        accepted.unlink(missing_ok=True)
+        gate.write_text("advice-history", encoding="utf-8")
+        mark = process.output_mark()
+        def pending(label="Waiting"):
+            process.wait_for_text("", readiness=lambda: label in "\n".join(rows()) and entered.exists())
+        try:
+            process.send_bytes(b"\x1b[20~")
+            pending("Sending")
+            self.assertIn("Archive probe", "\n".join(rows()))
+            self.assertNotIn("Reasoning observed", "\n".join(rows()))
+            self.assertIn("Input locked", "\n".join(rows()))
+            accepted.touch()
+            pending()
+            process.wait_for_text("", readiness=lambda: "Reasoning observed" in "\n".join(rows()))
+            self.assertIn("Archive probe", "\n".join(rows()))
+            def composer_spinner():
+                match = re.search(r"([|/\\-]) \d+:\d{2} · Question", "\n".join(rows()))
+                return match[1] if match is not None else None
+            first_spinner = composer_spinner()
+            self.assertIsNotNone(first_spinner)
+            process.wait_for_text("", readiness=lambda: composer_spinner() not in (None, first_spinner))
+            process.send_bytes(b"\x1b[20~")
+            click("Send")
+            process.send_bytes(b"\x1b[5~\x1b[6~")
+            pending()
+            process.wait_for_text("", readiness=lambda: any(
+                re.search(r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2})", row) for row in rows()[4:]
+            ))
+            # Detach the composer from focus and keep typing in the manuscript.
+            select(b"\x1b", "Choose references")
+            select(b"LIVE ", "HISTORY-DRAFTLIVE")
+            process.send_bytes(b"\x7f" * len("LIVE "))
+            select(b"\x1bOS", "Back")
+            pending()
+            self.assertIn("Archive probe", "\n".join(rows()))
+            select(b"\x1b", "Choose references")
+            select(b"\x1b[13~", "Select a specialist")
+            select(b"2", "Character Custodian")
+            select(b"\x1bOS", "Ask a specialist")
+            select(b"Independent question", "Independent")
+            select(b"\x1b[20~", "Independent reply")
+            self.assertTrue(gate.exists(), "The first request must remain pending.")
+            select(b"\x1b", "Choose references")
+            select(b"\x1b[13~", "Select a specialist")
+            select(b"1", "Plot")
+            select(b"\x1bOS", "Back")
+            pending()
+            self.assertIn("Archive probe", "\n".join(rows()))
+            asks = gate.with_suffix(".requests").read_text().splitlines()
+            self.assertEqual(asks.count("Archive probe"), 1)
+            self.assertEqual(asks.count("Independent question"), 1)
+        finally:
+            gate.unlink(missing_ok=True)
+            entered.unlink(missing_ok=True)
+            accepted.unlink(missing_ok=True)
         wait("Advice response", after=mark)
         self.assertNotIn("Reasoning observed", "\n".join(rows()))
         check_response()
@@ -3626,6 +3770,11 @@ raise SystemExit(main())
         click("Current advice", "Advice response")
         check_response()
         select(b"\x1b", "Current advice")
+        # The independent specialist request received a later history sequence
+        # while Archive probe was waiting. Its row precedes the held request.
+        wait("Independent que")
+        self.assertNotIn("Archive probe", "\n".join(row[87:] for row in rows()))
+        select(b"\x1b[6~", "Archive probe")
         click("Archive probe", "Transcript")
         click("Exchanges", "Recording incomplete")
         click("Execution info", "Response timeout")
@@ -3634,7 +3783,8 @@ raise SystemExit(main())
         self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), r"Requested provider.*Response timeout · 173(?:\.0)? s.*Local elapsed \(invocat\s*ion\) · (?:< )?\d+\.\d{3} s")
         select(b"\x1b", "Execution info")
         select(b"\x1b", "Transcript")
-        select(b"\x1b", "Filters")
+        select(b"\x1b", "Archive probe")
+        select(b"\x1b[5~", "Filters")
         click("Filters", "Conversation")
         select(b"\r\x1b[6~", legacy_id[:6])
         click(f"{legacy_id[:6]}…{legacy_id[-4:]}", "Filters")
@@ -3647,7 +3797,7 @@ raise SystemExit(main())
         click("Filters", "Conversation")
         select(b"\x1b[6~", "Clear filters")
         click("Clear filters")
-        select(b"\x1b", "Archive probe")
+        select(b"\x1b", "Independent que")
         click("Filters", "Conversation")
         click("Activity", "Review")
         click("Review", "Filters")
@@ -3655,7 +3805,7 @@ raise SystemExit(main())
         click("Filters", "Conversation")
         select(b"\x1b[6~", "Clear filters")
         click("Clear filters")
-        select(b"\x1b", "Archive probe")
+        select(b"\x1b", "Independent que")
         resize_mark = process.output_mark()
         process.resize(38, 12)
         compact_wait, compact_select, _, compact_rows = self._v3_pty_controls(process, columns=38, height=12)

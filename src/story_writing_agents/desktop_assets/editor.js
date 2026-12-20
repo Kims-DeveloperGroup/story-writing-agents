@@ -777,7 +777,8 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     warning.hidden = !text;
   }
   const outline = createOutlineHelp({
-    element, button, request, editorBuffer, replaceEditorBuffer, report, reportHistoryWarning
+    element, button, request, editorBuffer, replaceEditorBuffer, report, reportHistoryWarning,
+    updateControls: renderStatus
   });
   const advice = createAdvicePanel({
     element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
@@ -801,6 +802,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   });
 
   function changeBuffer() {
+    if (outline.protects(active?.path)) return;
     rawTitle = title.value;
     source = titlePrefix ? titlePrefix + rawTitle + titleEnd + writer.raw : writer.raw;
     writerSource = source;
@@ -879,8 +881,15 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     badge.textContent = dirty && !comparison ? "Unsaved edits" : shownRevision ? "Saved · rev " + shownRevision.slice(0, 7) : "";
     const unavailable = composing || pending;
     const blocked = unavailable || advice.deciding();
+    const protectedOutline = outline.protects(active?.path);
+    const writingPaper = element("writing-paper");
+    const pendingOverlay = element("editor-outline-pending");
+    const writingScroll = writingPaper.parentElement;
+    writingPaper.inert = protectedOutline;
+    writingScroll.toggleAttribute("data-protected", protectedOutline);
+    pendingOverlay.hidden = !protectedOutline;
     const saveControl = element("editor-save");
-    saveControl.disabled = !active || blocked || Boolean(comparison);
+    saveControl.disabled = !active || blocked || Boolean(comparison) || protectedOutline;
     saveControl.classList.toggle("primary", dirty);
     for (const id of ["editor-documents", "editor-tools", "editor-file", "editor-specialist-picker",
       "editor-ask", "editor-reference-picker", "editor-advice-more"]) {
@@ -1035,7 +1044,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   }
 
   async function save(onSaved, onCancelled) {
-    if (!active || composing || pending || comparison) return onCancelled?.();
+    if (!active || composing || pending || comparison || outline.protects(active.path)) return onCancelled?.();
     pending = true;
     renderStatus();
     const requestedText = source;
@@ -1142,7 +1151,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   title.addEventListener("compositionstart", () => setComposing(true));
   title.addEventListener("compositionend", () => { changeBuffer(); setComposing(false); });
   function editSource() {
-    if (composing) return;
+    if (composing || outline.protects(active?.path)) return;
     if (comparison) {
       const reviewed = comparison;
       flows.confirmRevisionReload(() => {
@@ -1199,6 +1208,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   }
 
   function updateSource() {
+    if (outline.protects(active?.path)) return;
     source = sourceBuffer.raw;
     rememberDraft();
     updateSourceLines();
@@ -1209,11 +1219,11 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   compact.addEventListener("change", () => { if (!root.hidden) setLayout(root.dataset.layout || ""); });
 
   function beginEdit() {
-    if (!active || composing || pending) return;
+    if (!active || composing || pending || outline.protects(active.path)) return;
     if (view === "preview" || (view === "source" && sourceText.readOnly)) changeView("write");
     const control = view === "source" ? sourceBuffer : writer;
     const documentVersion = active;
-    const isCurrent = () => active === documentVersion && !composing && !pending &&
+    const isCurrent = () => active === documentVersion && !composing && !pending && !outline.protects(active.path) &&
       (control === sourceBuffer ? view === "source" && !sourceText.readOnly : view === "write");
     flows.edit(control, {
       isCurrent, mutate,
@@ -1282,6 +1292,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       (view === "source" ? sourceBuffer : writer).focus();
     }));
   }
+  element("editor-resume-outline").addEventListener("click", openOutlineHelp);
 
   function replaceEditorBuffer(entry, replacement) {
     if (active?.path !== entry.path || state.session !== entry.session || source !== entry.buffer) {
@@ -1357,7 +1368,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     if (root.hidden || composing || pending) return false;
     if (key === "Escape" && advice.deciding() && !adviceVisible()) return true;
     if (!Object.hasOwn(shortcuts, key)) return false;
-    if (advice.active() && adviceVisible() && !["F7", "Control+Q"].includes(key)) return true;
+    if (advice.active() && adviceVisible() && !advice.conversing() && !["F7", "Control+Q"].includes(key)) return true;
     runEditorAction(shortcuts[key]);
     return true;
   }

@@ -286,6 +286,7 @@ class DesktopOutline:
         operation = None if self._job is None else self._job.operation
         evaluating = view.evaluating or (operation is not None and operation in _EVALUATIONS)
         return {
+            "history_group_id": session.history_group_id,
             "pending": operation,
             "request_id": None if self._job is None else self._job.request_id,
             "accepted": None if self._job is None else self._job.progress.accepted,

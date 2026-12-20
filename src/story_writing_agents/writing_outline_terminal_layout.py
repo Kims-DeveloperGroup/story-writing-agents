@@ -63,6 +63,7 @@ class OutlineFrame:
     cursor: tuple[int, int] | None = None
     fields: dict[str, OutlineField] = field(default_factory=dict)
     panes: list[OutlinePane] = field(default_factory=list)
+    line_heights: dict[str, int] = field(default_factory=dict)
 
     @property
     def width(self) -> int:
@@ -101,6 +102,7 @@ class OutlineFrame:
     def paint_lines(self, pane: OutlinePane, lines: list[OutlineLine], scroll: dict[str, int], *,
                     reveal: str | None = None) -> None:
         height = max(0, pane.bottom - pane.top)
+        self.line_heights[pane.name] = height
         offset = max(0, min(scroll.get(pane.name, 0), len(lines) - height))
         if reveal:
             index = next((i for i, line in enumerate(lines) if line.target == reveal), None)

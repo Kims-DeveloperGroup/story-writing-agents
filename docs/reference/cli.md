@@ -53,8 +53,13 @@ references. **Review saved** uses a saved revision and
 can restrict the review to an inclusive line range. **Review saved changes**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
-The Advice pane shows when the specialist is working, including after you choose
-**Ignore once** in a request warning.
+The Advice pane keeps submitted messages and specialist responses in chronological order.
+During a request the input area shows the agent, request status, indeterminate progress and
+elapsed time. The submitted content remains readable, and its status distinguishes sending
+from confirmed provider acceptance. You can continue editing manuscripts, select a different
+document or specialist, or open another conversation. The active conversation accepts its
+next message when the current request finishes. A workflow warning requires an exact
+**Ignore once** or **Cancel** decision in the affected conversation.
 
 Open **More** (Ctrl+O) in Advice and choose **Conversations** to start or reopen a
 specialist conversation in the current writing session. You can read saved
@@ -175,8 +180,13 @@ before and after, or apply the chosen proposal to the temporary outline. A blank
 outline can start with a recommended preset. Selecting the matching preset and
 accepting the proposal is enough to add the suggested text. You can also choose
 your own replies for verbatim placement or use the existing outline conversion.
-You can read the outline and original during exclusive Plot writes, and edit when
-the operation finishes. After editing, request an evaluation directly or continue
+When the current outline needs evaluation, opening Outline Help starts the evaluation automatically.
+The working outline is covered by a pane-local progress overlay while Plot evaluates it.
+The evaluated content and its selection and scrolling are protected until the evaluation
+finishes or fails. The Plot composer explains why additional requests are disabled.
+A Plot request that evaluates the outline uses the same protection. Other independent
+documents and conversations remain available, and the existing exclusive write rules apply
+during automatic draft changes. After editing, request an evaluation directly or continue
 with the next guide turn to refresh the review.
 
 **Apply to editor** replaces the current editor buffer in one undoable edit (F9
