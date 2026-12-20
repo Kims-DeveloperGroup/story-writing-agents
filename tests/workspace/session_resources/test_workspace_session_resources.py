@@ -798,6 +798,9 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertFalse(view.complete)
             self.assertEqual(inherited.list_history().entries, ())
             self.assertEqual(inherited.commit_candidates(), ())
+        # The caller's malformed-review recovery cases still use the legacy main snapshot.
+        self.commit_fixture_files(root, {outline_path: v2.encode(), review_path: metadata.content},
+                                  "Restore legacy outline and review fixture")
 
     def test_session_workspace_treats_unknown_provider_tree_as_opaque(
         self,

@@ -170,12 +170,13 @@ _SUPPORT = {
         "selection use only the top-level proposal and leave suggested_preset.proposal null. "
         "The host requires explicit preset selection. A replacement cites one supplied editable source ID; "
         "the host derives its target section. An append has a destination and plain body, never a heading. "
+        "When upgrade_structure is available, offer the named-field format with a reason when requested "
+        "or helpful. The conversion preserves written legacy prose for explicit author review and acceptance. "
         "When structured_catalog is supplied, use the following writing rules and operation branches. "
         "For an empty new outline, the default is a structured create_section, create_group, create_record or set_field "
         "proposal (also inside suggested_preset before selection). Only use legacy append when the writer "
         "explicitly chooses free-form or legacy drafting. A create_section branch is available only before "
-        "the first singleton fields have been written; use set_field afterwards. Use upgrade_structure "
-        "for an explicit proposal to convert a written older outline, or offer the conversion and its reason. "
+        "the first singleton fields have been written; use set_field afterwards. "
         "Use create_section for one first fixed section, create_group for the first writing of one fixed "
         "subgroup, create_record for one new repeatable subject, and set_field for a specifically chosen "
         "field or any revision of existing fields. The target must "
@@ -200,7 +201,18 @@ _SUPPORT = {
         "and do not demand an emotional arc, external conflict, separate closing or generic details. "
         "For structured documents the required map gives section statuses; use the full draft and exact "
         "target values as the source text for evaluation and evidence. Evaluate EVERY actual field and parent "
-        "using the supplied rules. Complete "
+        "using the supplied rules. For a structured novel, before judging characters satisfied, inventory the central "
+        "subject and independently acting main subjects across the entire draft (especially world, conflicts, "
+        "plot, ending and the logline) and confirmed author facts. Compare that inventory with actual "
+        "character records. Each actor whose own action or decision materially drives a main turn, conflict "
+        "or outcome needs its own record, including antagonists, other allies, nonhuman and collective actors "
+        "outside the protagonist's party. Incidental or background appearances alone do not require records. "
+        "The number of necessary records follows the story. Judge characters satisfied only when every such "
+        "actor has a record and the required fields are fulfilled. If a qualifying actor is absent, mark "
+        "characters unsatisfied and reconcile their existing missing-record TODO or create a required TODO "
+        "for that actor at characters/r:character:. Cite exact named current-draft quotes demonstrating the "
+        "actor's consequential role, or use null for absence known only from confirmed author facts. "
+        "Only that actor's actual record can resolve its absence. Complete "
         "coverage is a statement of reviewing them all, not completing their content. Produce semantic TODOs "
         "at the most specific target for materially missing people, claims, causes, conditions, incorrect or "
         "out-of-scope values and unresolved contradictions. For several missing significant people or claims "
@@ -474,7 +486,8 @@ def _guide_schema(
     if structure.structured:
         definitions["targetScope"] = _enum(scopes)
         definitions["outlineScope"] = {"anyOf": [{"$ref": "#/$defs/targetScope"}, _enum(("overall",))]}
-    definitions.update(_structured_value_definitions())
+    if structure.structured or structure.blank:
+        definitions.update(_structured_value_definitions())
     assessment = {}
     for key in keys:
         section = structure.section(key)
@@ -714,13 +727,13 @@ def guide_request(
         "declined_switches": declined, "previous_review": review_payload(review),
         "editable_sources": _source_payload(units), "structure_problems": structure.problems,
         "reevaluate": reevaluate, "author_input": answer,
+        "structured_format": structure.structured,
     }
-    if structure.structured or not structure.problems or structure.blank:
+    if structure.structured or structure.blank:
         payload["structured_catalog"] = {
             "preset_sections": dict(PRESET_SECTIONS), "sections": {key: asdict(rule) for key, rule in SECTIONS.items()},
             "fixed_groups": {key: [asdict(group) for group in groups] for key, groups in FIXED_GROUPS.items()},
         }
-        payload["structured_format"] = structure.structured
         if structure.structured:
             payload["sections"] = dict(ALL_SECTION_TITLES)
             payload["presets"] = {

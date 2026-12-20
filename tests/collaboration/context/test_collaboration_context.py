@@ -2736,6 +2736,52 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(helper.view().complete)
         helper.discard(helper.view().revision)
 
+        actor_line = "붉은 용왕이 통로를 봉쇄하고 대장장이 라온이 길을 열어 원정의 방향을 바꾼다."
+        actors = OutlineHelp(revised.replace("원정을 시작한다.", actor_line), provider)
+        actor_evidence = {**evidence, "characters": None, "plot": actor_line}
+        actor_group = "characters/r:character:"
+        plot_field = "plot/r:event:출발/f:content"
+        shared_quote = [{"section": plot_field, "quote": actor_line}]
+        absent_actors = [{"issue_key": key, "scope": actor_group, "related_sections": [plot_field],
+                          "task": task, "importance": "required", "reason": "A consequential actor needs a record.",
+                          "evidence": shared_quote}
+                         for key, task in (("missing-dragon-ruler", "Develop the independent dragon ruler."),
+                                           ("missing-smith", "Develop the smith Raon."))]
+        queue(actor_evidence, new_todos=absent_actors)
+        await actors.guide(actors.view().revision)
+        view = actors.view()
+        self.assertEqual({todo.issue_key for todo in view.todos}, {item["issue_key"] for item in absent_actors})
+        states = {state.section: state for state in view.section_states}
+        for scope in (actor_group, "characters", "overall"):
+            self.assertEqual(states[scope].counts.required_remaining, 2)
+        self.assertFalse(view.complete)
+        pending = {todo.issue_key: todo for todo in view.todos}
+        actor_values = dict.fromkeys(("name", "role", "goal", "motivation", "relationship",
+                                     "identity", "change", "additional_traits"))
+        actor_values.update(name="루온", role="통로를 막아 원정의 방향을 바꾼다.")
+        queue(actor_evidence, focus=actor_group, proposal={
+            "operation": "create_record", "section": "characters", "kind": "character", "title": "붉은 용왕",
+            "values": actor_values, "reason": "Develop the independent actor.",
+        })
+        await actors.guide(actors.view().revision, focus=actor_group)
+        view = actors.open_preview(actors.view().revision)
+        actors.apply_edit(view.revision, view.proposed_edit.id)
+        ruler_field = actor_group + "붉은 용왕/f:role"
+        queue(actor_evidence, todo_dispositions={
+            pending["missing-dragon-ruler"].id: {"disposition": "resolved", "reason": "The ruler's record exists.",
+                                                "evidence": [{"section": ruler_field, "quote": actor_values["role"]}]},
+            pending["missing-smith"].id: {"disposition": "continuing", "reason": "The smith's record is still absent.",
+                                          "evidence": shared_quote},
+        })
+        view = actors.view()
+        await actors.reevaluate(view.revision, view.state_revision)
+        view = actors.view()
+        self.assertEqual({todo.issue_key: todo.resolved for todo in view.todos},
+                         {"missing-dragon-ruler": True, "missing-smith": False})
+        self.assertEqual(view.required_remaining, 1)
+        self.assertFalse(view.complete)
+        actors.discard(view.revision)
+
         essay = header("에세이") + (
             "\n## 주제 및 창작 의도\n\n- 핵심 주제: 주의 깊은 삶\n- 창작 의도: 일상을 돌아본다.\n\n"
             "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침 산책.\n- 주목한 내용: 새의 노랫소리.\n\n"

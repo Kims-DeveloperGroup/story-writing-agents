@@ -400,14 +400,17 @@ def _same_evidence(first: OutlineTodoEvidence, second: OutlineTodoEvidence) -> b
     )
 
 
-def _same_issue(first: OutlineTodo, second: OutlineTodo) -> bool:
+def _same_issue(first: OutlineTodo, second: OutlineTodo, structure: OutlineStructure) -> bool:
     if first.scope == second.scope and _normalize(first.issue_key) == _normalize(second.issue_key):
         return True
     related = set(first.related_sections) == set(second.related_sections)
     if (first.scope == second.scope or related) and _normalize(first.task) == _normalize(second.task):
         return True
+    # Several missing subjects can share the same evidence and reason in a repeat group.
+    target = structure.target(first.scope)
     return (
         first.scope == second.scope and related
+        and (target is None or target.kind != "group")
         and _same_evidence(first.evidence, second.evidence)
         and _normalize(first.reason) == _normalize(second.reason)
     )
@@ -617,7 +620,7 @@ def _reconcile(
         if not todo.id.startswith("structure:"):
             changed = semantic[todo.id]
             if judgment["disposition"] == "corrected" and any(
-                other.id != todo.id and _same_issue(changed, other)
+                other.id != todo.id and _same_issue(changed, other, structure)
                 for other in (*previous, *semantic.values())
             ):
                 raise ValueError("Plot corrected an outline TODO into a duplicate identity.")
@@ -633,7 +636,7 @@ def _reconcile(
         result.append(replace(base, resolved=observed is None, reopen_suggestion=suggestion))
     result.extend(by_structure.values())
     for todo in new:
-        if any(_same_issue(todo, prior) for prior in (*previous, *result)):
+        if any(_same_issue(todo, prior, structure) for prior in (*previous, *result)):
             raise ValueError("Plot duplicated an existing TODO instead of reconciling its identity.")
         result.append(todo)
     return tuple(result)
