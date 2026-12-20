@@ -38,6 +38,8 @@ EVENT_LABELS = {
     "recording_error": "Recording error", "turn_submit_attempt": "Transmission attempted",
     "host_snapshot": "Host read snapshot", "tool_return": "Tool return observed",
     "source_delivery": "Source delivery confirmed",
+    "thread_configuration": "Reported thread configuration",
+    "model_rerouted": "Reported model reroute",
 }
 _READ_ISSUE_LABELS = {
     "unreadable_record": "Record unavailable", "unreadable_section": "Section unavailable",
@@ -67,8 +69,10 @@ def entry_payload(entry: HistoryEntry) -> dict[str, object]:
         recording = "Recording in progress"
     else:
         recording = "Recorded" if entry.recording_complete else "Recording incomplete"
+    values = asdict(entry)
+    values.pop("missing_requested_fields")
     return {
-        **asdict(entry),
+        **values,
         "agent_label": AGENT_LABELS[entry.agent_id],
         "activity_label": ACTIVITY_LABELS[entry.activity],
         "status_label": STATUS_LABELS.get(entry.status, entry.status),
@@ -137,6 +141,8 @@ def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str
         return "Response timed out"
     if event.kind == "instructions" and event.content.get("inherited") is True:
         return "Inherited role instructions"
+    if event.kind == "thread_configuration" and event.content.get("inherited") is True:
+        return "Inherited reported configuration"
     return EVENT_LABELS[event.kind]
 
 
@@ -179,6 +185,59 @@ def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]
     return references
 
 
+def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
+    entry = detail.entry
+    unknown = "Unconfirmed"
+
+    def requested(value: str | None, name: str) -> str:
+        if value is None and entry.provider and name not in entry.missing_requested_fields:
+            return "Provider default (requested)"
+        return value or unknown
+
+    elapsed = unknown
+    if entry.elapsed_seconds is not None:
+        elapsed = "< 0.001 s" if 0 < entry.elapsed_seconds < 0.001 else f"{entry.elapsed_seconds:.3f} s"
+    rows = [
+        ("Requested provider (Story)", entry.provider or unknown),
+        ("Requested model", requested(entry.model, "model")),
+        ("Requested reasoning effort", requested(entry.effort, "effort")),
+        ("Response timeout", f"{entry.timeout_seconds} s" if entry.timeout_seconds is not None else unknown),
+        ("Local elapsed (invocation)", elapsed),
+    ]
+    if entry.language is not None:
+        rows.append(("Language", entry.language))
+
+    reported = {"model_provider": unknown, "model": unknown, "effort": unknown}
+    reroute = "No correlated reroute recorded"
+    reroutes = 0
+    for event in detail.events:
+        content = event.content
+        source = content.get("source")
+        if event.kind == "thread_configuration" and source in ("thread/start", "thread/settings/updated"):
+            provenance = source + (", inherited" if content.get("inherited") is True else "")
+            for key in reported:
+                value = content.get(key)
+                if type(value) is str and value:
+                    reported[key] = f"{_literal(value)} ({provenance})"
+                elif key == "effort" and key in content and value is None:
+                    reported[key] = f"Unspecified (reported null, {provenance})"
+        elif event.kind == "model_rerouted" and source == "model/rerouted":
+            previous, current = content.get("from_model"), content.get("to_model")
+            if type(previous) is str and type(current) is str and previous and current:
+                reroutes += 1
+                reroute = f"{_literal(previous)} → {_literal(current)} ({source})"
+    if reroutes > 1:
+        reroute += f" · {reroutes} recorded changes · see Exchanges"
+    rows.extend((
+        ("Last reported thread model provider", reported["model_provider"]),
+        ("Last reported thread model", reported["model"]),
+        ("Last reported thread reasoning effort", reported["effort"]),
+        ("Last reported model reroute", reroute),
+        ("Upstream model and reasoning effort", unknown),
+    ))
+    return [{"label": label, "value": _literal(value)} for label, value in rows]
+
+
 def detail_payload(detail: HistoryDetail) -> dict[str, object]:
     """Describe the stored transcript and list exchange sections without copying their bodies."""
     transcript = [{"label": "Submitted request", "text": _record_text(detail.request)
@@ -202,6 +261,7 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
     delivered = _deliveries(detail)
     return {
         "entry": entry_payload(detail.entry),
+        "execution_metadata": _execution_metadata(detail),
         "transcript": transcript,
         "events": [{"ordinal": event.ordinal, "kind": event.kind, "label": _event_label(event, delivered)}
                    for event in detail.events],

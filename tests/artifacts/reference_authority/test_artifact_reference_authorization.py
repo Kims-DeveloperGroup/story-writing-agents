@@ -938,6 +938,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         process=None, connection: _AppServer | None = None, sequence: int = 1,
         effort: str | None = None,
         observer=None, raw_answer: str | None = None, tool_input: object = None, reused_thread: bool = False,
+        before_ack=(), after_ack=(),
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
@@ -959,7 +960,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         }
         answer = {"message": "Check the saved outline."}
         events = (
+            *before_ack,
             {"id": sequence, "result": {"turn": {"id": turn_id}}},
+            *after_ack,
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_call}},
             {"method": "item/completed", "params": {**correlation, "item": completion}},
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_witness}},
@@ -1144,7 +1147,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             await rejected.open(executor, ("http://fixture", "fixture-token"), "Review.", None)
                         replies = (
                             handshake, {"config": {}}, {},
-                            {"thread": {"id": _CODEX_THREAD}, "cwd": executor.cwd, "approvalPolicy": "never"},
+                            {"thread": {"id": _CODEX_THREAD}, "cwd": executor.cwd, "approvalPolicy": "never",
+                             "model": "reported-default", "modelProvider": "reported-provider", "reasoningEffort": None},
                             {"data": [], "nextCursor": None},
                         )
                         process.stdout.readline = mock.AsyncMock(side_effect=[
@@ -1159,8 +1163,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                       if json.loads(call.args[0]).get("method") == "thread/start")
                         instructions = next(content for kind, content in history if kind == "instructions")
                         self.assertEqual(instructions["text"], opened["params"]["developerInstructions"])
+                        self.assertNotIn("model", opened["params"])
                     else:
-                        executor.bind_thread(_CODEX_THREAD)
+                        process.stdout.readline = mock.AsyncMock(side_effect=[
+                            json.dumps({"id": i, "result": result}).encode() + b"\n"
+                            for i, result in ((7, {}), (8, {"data": [], "nextCursor": None}))
+                        ])
+                        await connection.rebind(_CODEX_THREAD, executor, ("http://fixture", "fixture-token"), observer=observe)
                     sources = current.approved_sources
                     denied = NativeReadRequest(current.read_ids[1], sources[1].source_id, ArtifactLineRange(1, 1))
                     if sequence == 2:
@@ -1195,11 +1204,42 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
                         "exit_code": 0, "original_token_count": 47, "output": read.stdout,
                     }})
+                    turn_sequence = 6 if sequence == 1 else 9
+                    turn_id = f"{_CODEX_TURN}-{turn_sequence}"
+                    correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
+                    setting = {"method": "thread/settings/updated", "params": {
+                        "threadId": _CODEX_THREAD, "threadSettings": {"model": "reported-update", "effort": "medium"},
+                    }}
+                    reroute = {"method": "model/rerouted", "params": {
+                        **correlation, "fromModel": "reported-default", "toModel": "reported-fallback", "reason": "fixture",
+                    }}
+                    foreign_setting = {"method": setting["method"], "params": {**setting["params"], "threadId": "foreign-thread"}}
+                    foreign_reroutes = tuple({"method": "model/rerouted", "params": {**reroute["params"], **foreign}}
+                                             for foreign in ({"threadId": "foreign-thread"}, {"turnId": "foreign-turn"}))
                     await self._read_advisory_stdio(
                         current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
-                        process=process, connection=connection, sequence=5 + sequence, effort="high", observer=observe,
+                        process=process, connection=connection, sequence=turn_sequence, effort="high", observer=observe,
                         reused_thread=sequence == 2,
+                        before_ack=(reroute,) if sequence == 1 else (),
+                        after_ack=(*foreign_reroutes, setting, foreign_setting) if sequence == 1 else foreign_reroutes,
                     )
+                    initial = {"source": "thread/start", "thread_id": _CODEX_THREAD, "model_provider": "reported-provider"}
+                    update = {"source": "thread/settings/updated", "thread_id": _CODEX_THREAD,
+                              "model": "reported-update", "effort": "medium"}
+                    execution_events = [(kind, data) for kind, data in history
+                                        if kind in {"thread_configuration", "model_rerouted"}]
+                    if sequence == 1:
+                        self.assertEqual(execution_events, [
+                            ("thread_configuration", {**initial, "model": "reported-default", "effort": None}),
+                            ("model_rerouted", {"source": "model/rerouted", "thread_id": _CODEX_THREAD, "turn_id": turn_id,
+                                               "from_model": "reported-default", "to_model": "reported-fallback", "reason": "fixture"}),
+                            ("thread_configuration", update),
+                        ])
+                    else:
+                        self.assertEqual(execution_events, [
+                            ("thread_configuration", {**initial, "inherited": True}),
+                            ("thread_configuration", {**update, "inherited": True}),
+                        ])
                     # Match the exact Story-visible native text and tool output, independently of receipts.
                     sent_prompt = json.loads(process.stdin.write.call_args.args[0])["params"]["input"][0]["text"]
                     prompt = next(data for kind, data in history if kind == "prompt")

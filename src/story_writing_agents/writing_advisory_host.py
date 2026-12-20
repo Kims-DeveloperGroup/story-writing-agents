@@ -367,6 +367,7 @@ class WritingAdvisoryHost:
             command_id=job.command.request_id, request_id=conversation.request_id if conversation is not None else None,
             provider=profile.provider if profile else None, model=profile.model if profile else None,
             effort=profile.effort if profile else None, language=profile.language if profile else None,
+            timeout_seconds=profile.timeout_seconds if profile else None,
             previous_request_id=previous_request_id,
             retry_of_request_id=conversation.retry_of_request_id if conversation is not None and job.pending_id is None else None,
             prior_review_id=conversation.prior_review_id if conversation is not None and job.pending_id is None else None,
