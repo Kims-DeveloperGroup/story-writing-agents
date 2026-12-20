@@ -3668,7 +3668,17 @@ raise SystemExit(main())
         click("[Apply suggestion]", "Evaluation needed")
         self.assertEqual(document.read_text(), original)
         select(b"\x1b[19~", "Outline actions")
-        click("Reevaluate", "Complete")
+        mark = process.output_mark()
+        click("Reevaluate")
+
+        def evaluation_ready():
+            frame = rows()
+            return (frame[1].strip() == "Complete"
+                    and frame[2].strip() == "Required 0  Improve 0  Held 0"
+                    and "[Apply to editor] <F9> [Close] <Esc>" in frame[-2]
+                    and not any("Plot is evaluating" in row for row in frame))
+
+        process.wait_for_text("Required 0  Improve 0  Held 0", after=mark, readiness=evaluation_ready)
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b[20~"), wait, "Modified")
         self.assertEqual(document.read_text(), original)
         select(b"\x13", "Saved")

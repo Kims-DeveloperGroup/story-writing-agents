@@ -2745,8 +2745,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         absent_actors = [{"issue_key": key, "scope": actor_group, "related_sections": [plot_field],
                           "task": task, "importance": "required", "reason": "A consequential actor needs a record.",
                           "evidence": shared_quote}
-                         for key, task in (("missing-dragon-ruler", "Develop the independent dragon ruler."),
-                                           ("missing-smith", "Develop the smith Raon."))]
+                         for key, task in (("missing dragon ruler", "Develop the independent dragon ruler."),
+                                           ("missing smith", "Develop the smith Raon."))]
         queue(actor_evidence, new_todos=absent_actors)
         await actors.guide(actors.view().revision)
         view = actors.view()
@@ -2768,16 +2768,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         actors.apply_edit(view.revision, view.proposed_edit.id)
         ruler_field = actor_group + "붉은 용왕/f:role"
         queue(actor_evidence, todo_dispositions={
-            pending["missing-dragon-ruler"].id: {"disposition": "resolved", "reason": "The ruler's record exists.",
+            pending["missing dragon ruler"].id: {"disposition": "resolved", "reason": "The ruler's record exists.",
                                                 "evidence": [{"section": ruler_field, "quote": actor_values["role"]}]},
-            pending["missing-smith"].id: {"disposition": "continuing", "reason": "The smith's record is still absent.",
+            pending["missing smith"].id: {"disposition": "continuing", "reason": "The smith's record is still absent.",
                                           "evidence": shared_quote},
         })
         view = actors.view()
         await actors.reevaluate(view.revision, view.state_revision)
         view = actors.view()
         self.assertEqual({todo.issue_key: todo.resolved for todo in view.todos},
-                         {"missing-dragon-ruler": True, "missing-smith": False})
+                         {"missing dragon ruler": True, "missing smith": False})
         self.assertEqual(view.required_remaining, 1)
         self.assertFalse(view.complete)
         actors.discard(view.revision)
