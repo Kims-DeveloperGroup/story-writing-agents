@@ -14,6 +14,7 @@ from .writing_outline import (
     OutlineBusy, OutlineError, OutlineHelp, OutlinePersistenceNotice,
     OutlinePreset, OutlineTodo, OutlineTodoStatus, OutlineView,
 )
+from .writing_request_progress import RequestProgress
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -50,6 +51,7 @@ class _PlotJob:
         self, operation: str, worker: ThreadPoolExecutor, run: Callable[[], Awaitable[OutlineView]],
     ) -> None:
         self.operation = operation
+        self.progress = RequestProgress()
         self._guard = Lock()
         self._active: tuple[asyncio.AbstractEventLoop, asyncio.Task[None]] | None = None
         self._retired = False
@@ -57,7 +59,8 @@ class _PlotJob:
 
     async def _receive(self, run: Callable[[], Awaitable[OutlineView]]) -> None:
         async def work() -> None:
-            await run()
+            with self.progress.observe():
+                await run()
 
         with self._guard:
             if self._retired:
@@ -73,6 +76,7 @@ class _PlotJob:
     def retire(self) -> None:
         with self._guard:
             self._retired = True
+            self.progress.close()
             if self._active is not None:
                 loop, task = self._active
                 loop.call_soon_threadsafe(task.cancel)
@@ -236,6 +240,7 @@ class DesktopOutline:
         todo_statuses = dict(view.todo_statuses)
         return {
             "pending": self._job.operation if self._job is not None else None,
+            "progress": self._job.progress.snapshot() if self._job is not None else None,
             "error": error,
             **(self._warnings(session) if self._job is None else {"history_warnings": [], "history_warning": ""}),
             **_persistence_warnings(view.persistence_notices),

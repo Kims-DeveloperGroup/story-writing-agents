@@ -938,6 +938,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         process=None, connection: _AppServer | None = None, sequence: int = 1,
         effort: str | None = None,
         observer=None, raw_answer: str | None = None, tool_input: object = None, reused_thread: bool = False,
+        progress=None,
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
@@ -977,8 +978,34 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process = mock.Mock()
             process.stdin.drain = mock.AsyncMock()
             process.stdin.is_closing.return_value = False
+
+        def wire_events():
+            yield events[0]
+            if progress is not None:
+                item = {"type": "reasoning", "id": "reasoning-item", "summary": ["private-summary"],
+                        "content": ["private-reasoning"], "encryptedContent": "private-encrypted"}
+                for params in (
+                    {**correlation, "threadId": "foreign-thread", "item": item},
+                    {**correlation, "turnId": "foreign-turn", "item": item},
+                    {**correlation, "item": {**item, "id": "invalid item"}},
+                    {**correlation, "item": {**item, "id": None}},
+                    {**correlation, "item": {**item, "type": "agentMessage"}},
+                ):
+                    yield {"method": "item/started", "params": params}
+                    self.assertFalse(progress.snapshot()["reasoning_observed"])
+                yield {"method": "item/reasoning/textDelta", "params": {
+                    **correlation, "itemId": item["id"], "delta": "private-delta",
+                }}
+                self.assertFalse(progress.snapshot()["reasoning_observed"])
+                if not reused_thread:
+                    yield {"method": "item/started", "params": {**correlation, "item": item}}
+                    self.assertTrue(progress.snapshot()["reasoning_observed"])
+                    yield {"method": "item/started", "params": {**correlation, "item": item}}
+            yield from events[1:]
+
         process.stdout.readline = mock.AsyncMock(
-            side_effect=[json.dumps(event).encode("utf-8") + b"\n" for event in events],
+            side_effect=(json.dumps(event).encode("utf-8") + b"\n"
+                         for event in (events if progress is None else wire_events())),
         )
         schema = {
             "type": "object",
@@ -1112,6 +1139,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         (self.root / _CORE_PATH).write_bytes(b"x" * 1100 + b"\n")
         async def consecutive_turns():
+            from story_writing_agents.writing_request_progress import RequestProgress
+
             process = mock.Mock()
             process.stdin.drain = mock.AsyncMock()
             process.stdin.is_closing.return_value = False
@@ -1195,11 +1224,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
                         "exit_code": 0, "original_token_count": 47, "output": read.stdout,
                     }})
-                    await self._read_advisory_stdio(
-                        current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
-                        process=process, connection=connection, sequence=5 + sequence, effort="high", observer=observe,
-                        reused_thread=sequence == 2,
-                    )
+                    activity = []
+                    progress = RequestProgress(lambda: activity.append("reasoning_activity"))
+                    with progress.observe():
+                        await self._read_advisory_stdio(
+                            current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
+                            process=process, connection=connection, sequence=5 + sequence, effort="high", observer=observe,
+                            reused_thread=sequence == 2, progress=progress,
+                        )
+                    self.assertEqual(activity, ["reasoning_activity"] if sequence == 1 else [])
+                    self.assertEqual(progress.snapshot()["reasoning_observed"], sequence == 1)
+                    self.assertNotIn("private-", json.dumps(history, ensure_ascii=False))
                     # Match the exact Story-visible native text and tool output, independently of receipts.
                     sent_prompt = json.loads(process.stdin.write.call_args.args[0])["params"]["input"][0]["text"]
                     prompt = next(data for kind, data in history if kind == "prompt")

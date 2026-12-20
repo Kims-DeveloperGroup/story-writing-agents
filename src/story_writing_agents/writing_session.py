@@ -5,7 +5,7 @@ from __future__ import annotations
 from asyncio import Runner
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import replace
 from os.path import abspath
 from pathlib import Path
@@ -609,10 +609,10 @@ class _EditorCommands:
 
 
     def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
-        return self._runner.run(self._session.submit(arguments))
+        return self._runner.run(self._session.submit(arguments), context=copy_context())
 
     def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
-        return self._runner.run(self._session.decide(decision))
+        return self._runner.run(self._session.decide(decision), context=copy_context())
 
     def create_advisory_conversation(self, agent_id: str, title: str) -> AdvisoryConversation:
         return self._session.create_advisory_conversation(agent_id, title)
@@ -635,6 +635,7 @@ class _EditorCommands:
         return self._runner.run(
             self._session.submit_advisory_turn(conversation_id, arguments, prior_review_id=prior_review_id,
                                                retry_of_request_id=retry_of_request_id),
+            context=copy_context(),
         )
 
     def list_history(

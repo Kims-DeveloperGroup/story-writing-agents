@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 
+from ..writing_request_progress import reasoning_activity_observer
 from ._codex_executor import CodexReadExecutor, CodexVirtualRead
 from ._invocation import NativeReadInvocation, NativeReadReceipt
 from ._observation import ExchangeObserver, observe_exchange
@@ -26,6 +27,7 @@ class CodexTurnWitness:
         executor: CodexReadExecutor, *, observer: ExchangeObserver | None = None,
     ) -> None:
         self._observer = observer
+        self._reasoning_observer = reasoning_activity_observer()
         self._thread_id = thread_id
         self._turn_id = turn_id
         self._invocation = invocation
@@ -46,6 +48,9 @@ class CodexTurnWitness:
         method = event.get("method")
         if method in ("thread/compacted", "thread/compaction/started"):
             raise RuntimeError("Codex advisory context was compacted")
+        if method == "item/started":
+            self._observe_reasoning_start(event.get("params"))
+            return
         if method == "item/agentMessage/delta":
             self._observe_agent_message_delta(event.get("params"))
             return
@@ -91,6 +96,17 @@ class CodexTurnWitness:
             self._observe_native_item(item)
         else:
             self._observe_model_item(item)
+
+    def _observe_reasoning_start(self, params: object) -> None:
+        if (self.done or type(params) is not dict or params.get("threadId") != self._thread_id
+                or params.get("turnId") != self._turn_id):
+            return
+        item = params.get("item")
+        if type(item) is not dict or item.get("type") != "reasoning":
+            return
+        identifier = item.get("id")
+        if type(identifier) is str and _ID.fullmatch(identifier) and self._reasoning_observer is not None:
+            self._reasoning_observer()
 
     def _observe_agent_message_delta(self, params: object) -> None:
         if (type(params) is not dict or params.get("threadId") != self._thread_id

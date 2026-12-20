@@ -61,7 +61,9 @@ specialist conversation in the current writing session. You can read saved
 history with Codex offline. A follow-up uses the conversation's specialist
 and your current references. Re-review shows the earlier revision and the
 current saved revision before sending the request. **Retry** lets you review
-an interrupted request and submit it again.
+an interrupted request and submit it again. While Advice or Plot is waiting,
+Story shows elapsed request time and any observed reasoning activity. When
+reasoning activity is unavailable, the ordinary waiting status remains active.
 
 In either writing editor, open **More → History** to find earlier activities
 in the current writing session, including questions, reviews, conversation turns,

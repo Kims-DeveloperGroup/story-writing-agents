@@ -17,6 +17,7 @@ from .writing_history_presentation import warning_text
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
 from .writing_outline_terminal_review import ordered_todos, selected_todo, todo_actions
 from .writing_outline_terminal_view import OutlinePresentation
+from .writing_request_progress import RequestProgress
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import EditorTerminal
@@ -66,6 +67,7 @@ class _Job:
     action: str
     revision: int
     writing: bool
+    progress: RequestProgress
     sent: str | None = None
     answer_count: int = 0
 
@@ -146,6 +148,8 @@ class _OutlineScreen:
                     continue
                 self._input(event, frame)
         finally:
+            if self.job is not None:
+                self.job.progress.close()
             self.worker.close()
         return self.result
 
@@ -210,12 +214,15 @@ class _OutlineScreen:
 
     def _warnings(self, view: OutlineView) -> list[str]:
         messages = []
-        if self._locked(view):
-            messages.append("Plot is updating the outline. Editing resumes when it finishes.")
-        elif self.job is not None:
-            messages.append("Plot is preparing guidance…")
+        locked = self._locked(view)
+        waiting = ("Plot is updating the outline. Editing resumes when it finishes."
+                   if locked else "Plot is preparing guidance…")
+        if self.job is not None:
+            messages.append(self.job.progress.label(waiting, observed="Reasoning observed · " + waiting))
+        elif locked:
+            messages.append(waiting)
         for notice in (self.notice, view.notice):
-            if notice and notice not in messages and not (self._locked(view) and notice.startswith("Plot is updating")):
+            if notice and notice not in messages and not (locked and notice.startswith("Plot is updating")):
                 messages.append(notice)
         for item in view.persistence_notices:
             label = {"checkpoint": "Temporary work", "saved_review": "Saved review", "recovery": "Recovery"}[item.area]
@@ -679,13 +686,20 @@ class _OutlineScreen:
         self.notice = None
         self.history_warning = ""
         self._on_history_warning("")
-        self.job = _Job(self.worker.submit(operation), action, view.revision, writing, sent, len(view.answers))
+        progress = RequestProgress()
+
+        async def perform() -> OutlineView:
+            with progress.observe():
+                return await operation()
+
+        self.job = _Job(self.worker.submit(perform), action, view.revision, writing, progress, sent, len(view.answers))
 
     def _settle(self) -> None:
         job = self.job
         if job is None or not job.future.done():
             return
         self.job = None
+        job.progress.close()
         try:
             job.future.result()
         except (CancelledError, asyncio.CancelledError):

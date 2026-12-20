@@ -2150,7 +2150,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
     def _observe_writing_wait(
         self, process: PtyCliProcess, gate: Path, operation: str, caption: str,
         send: Callable[[], object], rows: Callable[[], list[str]], *, backdrop: str, animated: bool = False,
-        during: bytes = b"",
+        during: bytes = b"", advancing: bool = False,
     ) -> int:
         entered = gate.with_suffix(".started")
         entered.unlink(missing_ok=True)
@@ -2164,6 +2164,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             left, top = (columns - width) // 2, (lines - height) // 2
             panel = [row[left:left + width] for row in frame[top:top + height]]
             track = panel[-2][2:-2]
+            title = panel[1][2:-2].strip()
+            advice_wait = caption in {"Waiting for advice", "Reasoning observed"}
+            if advice_wait and not re.fullmatch(r"\d+:\d{2} · " + re.escape(caption), title):
+                return None
+            if advancing and not re.match(r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2}) · ", title):
+                return None
             if (
                 backdrop in frame[0]
                 and panel[0] == "┌" + "─" * (width - 2) + "┐"
@@ -2444,6 +2450,7 @@ from story_writing_agents.cli import main
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
 from story_writing_agents.writing_outline_session_state import OutlineSessionState
+from story_writing_agents.writing_request_progress import reasoning_activity_observer
 from story_writing_agents.writing_session import WritingSession
 
 attach, editor_event = WritingSession.__init__, WritingEditor.handle
@@ -2472,6 +2479,9 @@ async def fixture_explain(self, _warnings, **_):
 
 async def fixture_advise(self, arguments, *, observer=None, **_):
     assert self._bindings[arguments.agent_id].timeout_seconds == 173
+    if arguments.question == "Archive probe":
+        reasoning_activity_observer()()
+        hold_writing_operation("advice-history")
     if observer is not None:
         observer("turn_submit_attempt", {})
         observer("prompt", {"text": arguments.question})
@@ -2487,6 +2497,8 @@ async def fixture_outline(turn, *, timeout_seconds, observer=None, **_):
         previous = payload["previous_review"] or {}
         review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
         if review_fixture:
+            if payload["author_input"] in {"Keep the walk.", "Fixture failure"}:
+                reasoning_activity_observer()()
             hold_writing_operation("outline-review-guide")
         if review_fixture and payload["author_input"] == "Fixture failure":
             raise RuntimeError("Fixture evaluation unavailable.")
@@ -3023,7 +3035,7 @@ raise SystemExit(main())
         self.assertNotIn("Opening session", "\n".join(rows()))
         notes = require_ready_session_resources(root, "notes").identity.worktree_root
         self._exercise_outline_help_pty(process, notes / selected, gate)
-        self._exercise_session_history_pty(process, notes / selected)
+        self._exercise_session_history_pty(process, notes / selected, gate)
         with workspace_git_identity(), WritingSession.create(root, "outline-review") as review_session:
             before = review_session.load_document(selected)
             saved = asyncio.run(review_session.submit(SaveDocument(selected, before.sha256, review_outline)))
@@ -3190,6 +3202,8 @@ raise SystemExit(main())
             mark = process.output_mark()
             process.send_bytes(confirm)
             process.wait_for_text("Plot is updating", after=mark, readiness=gate.with_suffix(".started").exists)
+            self.assertRegex("\n".join(rows()), r"\d+:\d{2} · Plot is updating")
+            self.assertNotIn("Reasoning observed", "\n".join(rows()))
             select(original_tab, "[Original]")
             resize_mark = process.output_mark()
             process.resize(38, 12)
@@ -3213,6 +3227,7 @@ raise SystemExit(main())
         self._wait_pty_pane(process, outline_text, clue, absent=rejected, after=mark)
         settled = wait(clue)
         self.assertNotIn(rejected, settled)
+        self.assertNotIn("Reasoning observed", "\n".join(rows()))
         self._resume_writing_editor(process, lambda: process.send_bytes(confirm), wait)
         wait(clue)
         self.assertEqual(document.read_bytes(), original)
@@ -3306,11 +3321,19 @@ raise SystemExit(main())
                 mark = process.output_mark()
                 process.send_bytes((text + "\r").encode())
                 process.wait_for_text("Plot is preparing", after=mark, readiness=gate.with_suffix(".started").exists)
+                observed = text in {"Keep the walk.", "Fixture failure"}
+                label = ("Reasoning observed · " if observed else "") + "Plot is preparing guidance"
+                clock = r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2})" if text == "Keep the walk." else r"\d+:\d{2}"
+                process.wait_for_text("", after=mark, readiness=lambda: bool(
+                    re.search(clock + " · " + re.escape(label), pane_text())
+                ))
+                self.assertEqual("Reasoning observed" in pane_text(), observed)
             finally:
                 gate.unlink(missing_ok=True)
                 gate.with_suffix(".started").unlink(missing_ok=True)
             settled()
             wait(expected)
+            process.wait_for_text("", readiness=lambda: "Reasoning observed" not in pane_text())
 
         def decide(label, reason, expected):
             select(b"\r", "TODO actions")
@@ -3494,7 +3517,7 @@ raise SystemExit(main())
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
         process.resize(112, 24)
 
-    def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path) -> None:
+    def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path, gate: Path) -> None:
         original = document.read_bytes()
         process.resize(112, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=112, height=30)
@@ -3511,7 +3534,12 @@ raise SystemExit(main())
         select(b"HISTORY-DRAFT", "Modified")
         select(b"\x1bOS", "Ask a specialist")
         select(b"Archive probe", "Archive probe")
-        select(b"\x1b[20~", "Advice response")
+        mark = self._observe_writing_wait(
+            process, gate, "advice-history", "Reasoning observed", lambda: process.send_bytes(b"\x1b[20~"),
+            rows, backdrop="Story / v3-writing", advancing=True,
+        )
+        wait("Advice response", after=mark)
+        self.assertNotIn("Reasoning observed", "\n".join(rows()))
         check_response()
         select(b"\x1b", "Choose references")
         select(b"\x0f", "Sign-in status")

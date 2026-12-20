@@ -7,6 +7,7 @@ import re
 import select
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
@@ -25,6 +26,7 @@ from .writing_desktop_editor import (
     DesktopAdviceError, DesktopEditor,
 )
 from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
+from .writing_request_progress import RequestProgress
 from .writing_session import WritingSession
 
 _HOST = Path("/usr/bin/osascript")
@@ -39,6 +41,9 @@ _RESPONSE_LIMIT = 56 * 1024 * 1024
 # Native requests put the ID first, even if WebKit reordered message fields.
 _ID_PREFIX = re.compile(rb'\s*\{\s*"id"\s*:\s*("(?:[^"\\]|\\.)*"|[0-9]+)\s*[,}]')
 _DRAIN_CHUNK = 64 * 1024
+_ADVICE_PROGRESS_ACTIONS = {
+    "editor-ask", "editor-review", "editor-conversation-ask", "editor-conversation-review", "editor-decide",
+}
 _AUTH_ACTION_FIELDS = {
     "auth": set(),
     "auth-refresh": set(),
@@ -312,7 +317,9 @@ class _DesktopLobby:
             "notice": notice,
         }
 
-    def receive(self, raw: bytes) -> dict[str, object]:
+    def receive(
+        self, raw: bytes, *, on_progress: Callable[[dict[str, object]], None] | None = None,
+    ) -> dict[str, object]:
         identifier = None
         action = None
         result = None
@@ -330,7 +337,12 @@ class _DesktopLobby:
                         action in RETRY_ACTIONS and data.keys() == _ACTION_FIELDS[action] - {"retry_of_request_id"}
                     ))):
                 raise ValueError("Unknown desktop action or invalid fields.")
-            result = self._dispatch(action, data)
+            if on_progress is not None and action in _ADVICE_PROGRESS_ACTIONS:
+                progress = RequestProgress(lambda: on_progress({"id": identifier, "progress": "reasoning_activity"}))
+                with progress.observe():
+                    result = self._dispatch(action, data)
+            else:
+                result = self._dispatch(action, data)
         except DesktopAdviceError as problem:
             error = str(problem)
             warning = problem
@@ -395,6 +407,10 @@ def _encode_reply(reply: dict[str, object]) -> bytes:
 
 
 def _serve(lobby: _DesktopLobby, requests: BinaryIO, responses: BinaryIO) -> None:
+    def send_progress(message: dict[str, object]) -> None:
+        responses.write(_encode_reply(message))
+        responses.flush()
+
     while line := requests.readline(_REQUEST_LIMIT + 1):
         if len(line) > _REQUEST_LIMIT or not line.endswith(b"\n"):
             identifier = _oversized_id(line)
@@ -402,7 +418,7 @@ def _serve(lobby: _DesktopLobby, requests: BinaryIO, responses: BinaryIO) -> Non
                 line = requests.readline(_DRAIN_CHUNK)
             reply = {"id": identifier, "ok": False, "error": "The desktop request exceeds the message limit."}
         else:
-            reply = lobby.receive(line)
+            reply = lobby.receive(line, on_progress=send_progress)
         response = _encode_reply(reply)
         if len(response) > _RESPONSE_LIMIT:
             response = _encode_reply({

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from asyncio import CancelledError, Runner
 from collections.abc import Coroutine, Iterator, Sequence
+from contextvars import copy_context
 from html import escape
 from typing import Any
 
@@ -268,7 +269,7 @@ class DesktopEditor:
         command_id: str | None = None, group_id: str | None = None,
     ) -> AdvisoryCommandOutcome:
         try:
-            return self._runner.run(operation)
+            return self._runner.run(operation, context=copy_context())
         except (CancelledError, StoryWritingAgentsError, OSError, ValueError, RuntimeError, RecursionError) as error:
             # The worker has unwound before this exceptional result. Ordinary
             # outcomes already carry their own command-scoped warnings.
