@@ -420,8 +420,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
     controls["retry-checkpoint"].disabled = locked || recovering;
 
-    const info = write ? "Plot is updating the outline. You can continue editing when it finishes." :
+    let info = write ? "Plot is updating the outline. You can continue editing when it finishes." :
       s.error || (s.pending ? "Plot is preparing guidance…" : view?.notice);
+    if (s.pending && s.progress) {
+      const seconds = s.progress.elapsed_seconds;
+      const time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      info = time + " · " + (s.progress.reasoning_observed ? "Reasoning observed · " : "") + info;
+    }
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !write));
     put("outline-review-warning", s.reviewWarning);
@@ -456,6 +461,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.view = view;
     if (old && old.current_section !== view.current_section) s.requestedSection = undefined;
     s.pending = result.pending;
+    s.progress = s.pending ? result.progress : undefined;
     if (result.error) s.error = result.error;
     if (view.guidance) s.guidance = view.guidance;
     if (view.proposed_edit) {

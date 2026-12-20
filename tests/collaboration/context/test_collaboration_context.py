@@ -936,6 +936,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
+        from story_writing_agents.writing_request_progress import RequestProgress, reasoning_activity_observer
         from story_writing_agents.writing_session import resolve_writing_advice_profiles
 
         status = commands.CommandStatus
@@ -1150,6 +1151,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 earlier_detail = first.read_history(legacy_entry.record_id)
 
                 cancel_started = asyncio.Event()
+                cancelled_observer = None
                 transmission_cases = {
                     "Failed before send": ("before", "not_sent", "not_applicable"),
                     "Unknown write": ("attempt", "unknown", "unknown"),
@@ -1160,6 +1162,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 ordinary_timeouts = []
 
                 async def one_shot(invocation, *, user_request, timeout_seconds, observer=None, **_):
+                    nonlocal cancelled_observer
                     request = json.loads(user_request)
                     ordinary_timeouts.append(timeout_seconds)
                     if request.get("question") in transmission_cases:
@@ -1174,8 +1177,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         if request.get("question") == "Ordinary question":
                             observer("recording_error", {"stage": "copy", "kind": "tool_result"})
                     if request.get("question") == "Cancel history":
+                        cancelled_observer = reasoning_activity_observer()
+                        self.assertIsNotNone(cancelled_observer)
+                        cancelled_observer()
                         cancel_started.set()
                         await asyncio.Event().wait()
+                    if request.get("question") == "Healthy history":
+                        cancelled_observer()
                     receipts = tuple(NativeReadReceipt(
                         invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
                         proof.source_sha256, proof.source_sha256, 1, "native-history-test",
@@ -1253,18 +1261,24 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         self.assertEqual(record.entry.timeout_seconds, 173)
                         self.assertGreaterEqual(record.entry.elapsed_seconds, 0)
                         self.assertIsNone(record.response)
-                    active = asyncio.create_task(first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Cancel history")))
-                    try:
-                        await asyncio.wait_for(cancel_started.wait(), timeout=5)
-                        in_progress = first.list_history(activity="ask").entries[0]
-                        self.assertEqual(in_progress.status, "in_progress")
-                        self.assertEqual(in_progress.timeout_seconds, 173)
-                        self.assertIsNone(in_progress.elapsed_seconds)
-                        self.assertTrue(in_progress.has_exchange)
-                    finally:
-                        active.cancel()
-                        with self.assertRaises(asyncio.CancelledError):
-                            await active
+                    notifications = []
+                    progress = RequestProgress(lambda: notifications.append("reasoning_activity"))
+                    with progress.observe():
+                        active = asyncio.create_task(first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Cancel history")))
+                        try:
+                            await asyncio.wait_for(cancel_started.wait(), timeout=5)
+                            in_progress = first.list_history(activity="ask").entries[0]
+                            self.assertEqual(in_progress.status, "in_progress")
+                            self.assertEqual(in_progress.timeout_seconds, 173)
+                            self.assertIsNone(in_progress.elapsed_seconds)
+                            self.assertTrue(in_progress.has_exchange)
+                            self.assertEqual(notifications, ["reasoning_activity"])
+                            self.assertTrue(progress.snapshot()["reasoning_observed"])
+                        finally:
+                            active.cancel()
+                            with self.assertRaises(asyncio.CancelledError):
+                                await active
+                    self.assertIsNone(reasoning_activity_observer())
 
                     before_failure = first.list_history().entries
                     with patch("story_writing_agents.writing_history._next_sequence", side_effect=OSError("Fixture disk full")):
@@ -1289,7 +1303,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         partial = first.list_history(activity="ask").entries[0]
                         self.assertFalse(first.read_history(partial.record_id).entry.recording_complete)
                         self.assertEqual(result.history_warnings[0].record_id, partial.record_id)
-                    healthy = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Healthy history"))
+                    retry_progress = RequestProgress(lambda: notifications.append("retry reasoning"))
+                    with retry_progress.observe():
+                        healthy = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Healthy history"))
+                    self.assertFalse(retry_progress.snapshot()["reasoning_observed"])
+                    self.assertEqual(notifications, ["reasoning_activity"])
                     self.assertIs(healthy.result.status, status.COMPLETED)
                     self.assertFalse(healthy.history_warnings)
 
@@ -1299,6 +1317,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 cancelled_entry = next(entry for entry in grouped_asks if entry.title == "Cancel history")
                 self.assertEqual(cancelled_entry.timeout_seconds, 173)
                 self.assertGreaterEqual(cancelled_entry.elapsed_seconds, 0)
+                cancelled = first.read_history(cancelled_entry.record_id)
+                payload = (cancelled.request, cancelled.response, [event.content for event in cancelled.events])
+                self.assertNotIn("reasoning_activity", repr((cancelled, payload)))
+                self.assertNotIn("reasoning_observed", repr((cancelled, payload)))
+                outcome, = (event.content for event in cancelled.events if event.kind == "outcome")
+                self.assertEqual(outcome["elapsed_seconds"], cancelled_entry.elapsed_seconds)
+                nonterminal = [event.content for event in cancelled.events if event.kind != "outcome"]
+                self.assertNotIn("elapsed_seconds", repr((cancelled.request, cancelled.response, nonterminal)))
                 ordinary = first.read_history(next(entry.record_id for entry in grouped_asks if entry.title == "Ordinary question"))
                 self.assertEqual(ordinary.request["question"], "Ordinary question")
                 self.assertEqual((ordinary.entry.status, ordinary.entry.recording_complete), ("completed", False))

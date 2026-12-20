@@ -117,3 +117,7 @@ Plot 가이드의 작성 제안에서 대상, 이유, 본문을 보고 필요에
 처음 도움을 열어 현재 개요의 평가가 필요한 경우 재평가를 시작한다. 이후 직접 편집과 반영에서 갱신 필요 상태를 표시하고 다음 Guide 또는 작가의 재평가로 갱신한다. 두 화면은 대기 중 로컬 편집, exclusivity가 요구되는 쓰기, stale proposal과 회복 가능한 실패를 코어 snapshot에 따라 처리한다. 복원된 작업과 원본이 다르면 두 소스를 읽고 기존 작업 재개, 현재 원본에서 시작, 또는 취소를 선택한다. 일반 닫기와 명시적인 임시 작업 폐기를 구별하며 파일 저장 또는 Commit은 기존 작가의 선택에 맡긴다. 저장 경고, 복원 경고와 History의 기록 경고를 각각 전달한다.
 
 UI-01–12 검증은 실제 native WebKit과 Terminal의 현재 빌드에서 독립 designer가 승인 기준과 비교한다. 기존 registered WebKit rail/menu visual 계약 5개와 canonical runtime 및 전체 package CI를 보존해 회귀를 검사한다.
+
+## 요청 진행 상태 (#1364)
+
+[FR-55 · AC-68](../requirements/overall-outline-assistance.md)의 관찰 상태는 현재 요청의 수명에 귀속한다. Codex App Server에서 상관관계가 확인된 추론 통지는 내용이 없는 활동 신호로만 전달한다. Advice와 Plot의 기존 대기 상태가 경과 시간을 표시하며 신호가 없는 조건에는 일반 대기를 표시한다. 종료 시 현재 요청 표시를 폐기하고 이후 호출은 별도의 관찰 상태로 시작한다. 기존 검증·편집 및 취소 범위는 유지한다. [채택된 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364#issuecomment-7882068303).

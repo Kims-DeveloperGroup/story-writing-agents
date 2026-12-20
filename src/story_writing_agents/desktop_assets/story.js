@@ -19,6 +19,7 @@ const waitingDialog = byId("operation-wait");
 const waitingLabel = byId("operation-wait-label");
 const waitingDetail = byId("operation-wait-detail");
 let waitingRequest;
+let waitingProgress;
 let latestDocumentRead;
 let sequence = 0;
 let current;
@@ -45,6 +46,13 @@ installStoryShortcuts({ canActivate: writingEditor.canActivate, activateEditorSh
 window.storyReceive = message => {
   const call = calls.get(message.id);
   if (!call) return;
+  if (Object.hasOwn(message, "progress")) {
+    if (waitingRequest === message.id && waitingProgress && message.progress === "reasoning_activity") {
+      waitingProgress.observed = true;
+      updateWaitingProgress();
+    }
+    return;
+  }
   calls.delete(message.id);
   try {
     if (message.state && !call.scopedSettings && (!call.documentRead || latestDocumentRead === message.id)) {
@@ -75,9 +83,22 @@ document.addEventListener("close", () => {
   if (waitingDialog.open) updateWaitBackdrop();
 }, true);
 
+function updateWaitingProgress() {
+  if (!waitingProgress) return;
+  const elapsed = Math.floor((performance.now() - waitingProgress.started) / 1000);
+  const time = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
+  waitingLabel.textContent = time + " · " + (waitingProgress.observed ? "Reasoning observed" : "Waiting for advice");
+}
+
+function clearWaitingProgress() {
+  if (waitingProgress) clearInterval(waitingProgress.timer);
+  waitingProgress = undefined;
+}
+
 function finishWaiting(id) {
   if (waitingRequest !== id) return;
   waitingRequest = undefined;
+  clearWaitingProgress();
   if (waitingDialog.open) waitingDialog.close();
 }
 
@@ -96,8 +117,14 @@ function request(action, data = {}, waiting) {
     try {
       const title = waiting?.title || (Object.hasOwn(waitingLabels, action) ? waitingLabels[action] : undefined);
       if (title) {
+        clearWaitingProgress();
         waitingRequest = id;
         waitingLabel.textContent = title;
+        if (waiting?.progress) {
+          waitingProgress = { started: performance.now(), observed: false };
+          updateWaitingProgress();
+          waitingProgress.timer = setInterval(updateWaitingProgress, 250);
+        }
         waitingDetail.textContent = waiting?.detail ?? (data.name || data.path || "");
         updateWaitBackdrop();
         if (!waitingDialog.open) waitingDialog.showModal();

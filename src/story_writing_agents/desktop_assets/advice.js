@@ -548,6 +548,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const documentPath = getDocument()?.path;
     const waiting = {
       title: "Waiting for advice",
+      progress: true,
       detail: action.endsWith("review") ? "Review saved draft" : context.expert
     };
     const submitted = revision;

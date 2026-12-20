@@ -23,6 +23,7 @@ from .interactive_terminal import (
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
+from .writing_request_progress import RequestProgress
 
 if TYPE_CHECKING:
     from .interactive_terminal._external_view import ExternalViewerHost
@@ -458,14 +459,17 @@ def run_writing_wait_on_host(
     motion_preference = getattr(host, "reduced_motion", None)
     still = callable(motion_preference) and motion_preference() is not False
     drawn_size: tuple[int, int] | None = None
+    drawn_title: str | None = None
+    progress = RequestProgress() if title == "Waiting for advice" else None
     present_editor_frame = getattr(host, "present_editor_frame", None)
 
     def draw(step: int | None) -> bool:
-        nonlocal drawn_size
+        nonlocal drawn_size, drawn_title
         size = host.terminal_size()
-        if step is None and size == drawn_size:
+        label = progress.label(title) if progress is not None else title
+        if step is None and size == drawn_size and label == drawn_title:
             return True
-        frame = paint(size, theme, host.color_enabled(), title, detail, step)
+        frame = paint(size, theme, host.color_enabled(), label, detail, step)
         if callable(present_editor_frame):
             # The borrowed editor retains acknowledged rows, so a stable tick writes
             # only the moving bar instead of flooding the terminal with full frames.
@@ -473,7 +477,7 @@ def run_writing_wait_on_host(
                 return False
         else:
             host.present(frame)
-        drawn_size = size
+        drawn_size, drawn_title = size, label
         return True
 
     def animate() -> None:
@@ -499,6 +503,9 @@ def run_writing_wait_on_host(
     animator = Thread(target=animate, name="story-terminal-wait", daemon=True)
     try:
         animator.start()
+        if progress is not None:
+            with progress.observe():
+                return operation()
         return operation()
     finally:
         stopped.set()

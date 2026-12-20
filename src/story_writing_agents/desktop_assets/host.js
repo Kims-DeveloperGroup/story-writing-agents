@@ -210,6 +210,18 @@ function completeReply(line) {
         $.exit(2);
         return;
     }
+    // A bounded progress frame belongs to the active request. It must not
+    // release the pipe slot or resolve that request before its terminal reply.
+    if (line.length <= 256) {
+        const message = JSON.parse(line);
+        if (Object.prototype.hasOwnProperty.call(message, "progress")) {
+            if (Object.keys(message).length === 2 && message.id === active.id
+                && message.progress === "reasoning_activity") {
+                writeNativeReply(message);
+            }
+            return;
+        }
+    }
     function finish(_result, error) {
         if (error && !error.isNil()) {
             rejectRequest(active.id, "The desktop could not display the response.");

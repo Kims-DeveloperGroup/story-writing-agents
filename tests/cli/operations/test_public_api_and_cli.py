@@ -3612,6 +3612,7 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents import writing_history
+        from story_writing_agents.writing_request_progress import reasoning_activity_observer
 
         prior = {"purpose": "specialist_answer", "question": "Earlier question", "mode": None, "sources": []}
         fingerprint = sha256(json.dumps(prior, sort_keys=True).encode("utf-8")).hexdigest()
@@ -3634,9 +3635,10 @@ class CliTests(unittest.TestCase):
         selected = {"path": path, "sha256": digest, "line_range": [1, 1], "selected_sha256": "e" * 64,
                     "execution_id": "fixture-execution", "read_id": "fixture-read"}
         lost = True
+        retired_observer = None
 
         async def advise(_service, arguments, *, turn=None, observer=None):
-            nonlocal lost
+            nonlocal lost, retired_observer
             limit = _service._bindings[arguments.agent_id].timeout_seconds
             if arguments.question == "Deadline" and limit == 300:
                 if observer is not None:
@@ -3654,7 +3656,19 @@ class CliTests(unittest.TestCase):
                 observer("prompt", {"text": arguments.question})
             if arguments.question == "Retry this" and lost:
                 lost = False
+                retired_observer = reasoning_activity_observer()
+                self.assertIsNotNone(retired_observer)
+                retired_observer()
                 raise RuntimeError("Fixture connection loss")
+            if arguments.question == "Retry this":
+                retired_observer()
+            if arguments.question in {"Incomplete", "Interrupt", "Timed out"}:
+                activity = reasoning_activity_observer()
+                self.assertIsNotNone(activity)
+                activity()
+                activity()
+                if arguments.question == "Timed out":
+                    raise TimeoutError("Fixture provider timeout")
             if observer is not None:
                 observer("turn_started", {"turn_id": "fixture-turn"})
                 observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
@@ -3672,9 +3686,18 @@ class CliTests(unittest.TestCase):
                 raise CancelledError
             return AdviceMessage(PLOT_ARCHITECT, AdvicePurpose.SPECIALIST_ANSWER, raw)
 
-        def ask(question, **fields):
+        def ask(question, *, observed=False, **fields):
             action = "editor-conversation-ask" if "conversation_id" in fields else "editor-ask"
-            return request(action, agent_id=PLOT_ARCHITECT, question=question, sources=[path], mode=None, **fields)
+            identifier = f"advice-{question}" + ("-retry" if "retry_of_request_id" in fields else "")
+            replies = exchange(frame(identifier, action, agent_id=PLOT_ARCHITECT, question=question,
+                                     sources=[path], mode=None, **fields), frame("after-advice", "state"))
+            *progress, reply, following = replies
+            self.assertEqual(progress, [{"id": identifier, "progress": "reasoning_activity"}] if observed else [])
+            self.assertEqual((reply["id"], reply["ok"], following["id"], following["ok"]),
+                             (identifier, True, "after-advice", True))
+            self.assertNotIn("progress", reply)
+            self.assertNotIn("progress", following)
+            return reply["result"]
 
         async def explain(_service, _warnings, *, observer=None):
             from story_writing_agents.agents import LEAD_ORCHESTRATOR
@@ -3706,7 +3729,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(missing["Last reported thread model"], "Unconfirmed")
             self.assertEqual(missing["Last reported thread model provider"], "Unconfirmed")
             self.assertEqual(missing["Last reported thread reasoning effort"], "Unconfirmed")
-            self.assertEqual(ask("Retry this", conversation_id=conversation)["status"], "failed")
+            self.assertEqual(ask("Retry this", observed=True, conversation_id=conversation)["status"], "failed")
             pending = request("editor-conversation-read", conversation_id=conversation)["pending"]
             self.assertTrue(pending["request_id"])
             retried = ask("Retry this", conversation_id=conversation, retry_of_request_id=pending["request_id"])
@@ -3742,11 +3765,14 @@ class CliTests(unittest.TestCase):
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
             self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
-            self.assertEqual(ask("Incomplete")["history_warnings"][0]["code"], "incomplete")
-            interrupted, = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
-                                          question="Interrupt", sources=[path], mode=None))
+            self.assertEqual(ask("Incomplete", observed=True)["history_warnings"][0]["code"], "incomplete")
+            activity, interrupted = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
+                                                    question="Interrupt", sources=[path], mode=None))
+            self.assertEqual(activity, {"id": "interrupted", "progress": "reasoning_activity"})
             self.assertEqual((interrupted["ok"], interrupted["error"], interrupted["history_warnings"][0]["code"]),
                              (False, "Advice request interrupted.", "incomplete"))
+            self.assertNotIn("progress", interrupted)
+            self.assertEqual(ask("Timed out", observed=True)["status"], "failed")
             with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
                 unavailable = ask("Unavailable")
             self.assertEqual((unavailable["status"], unavailable["history_warning"]),
@@ -3837,8 +3863,10 @@ class CliTests(unittest.TestCase):
         from threading import Event
         from time import monotonic, sleep
         from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.writing_request_progress import reasoning_activity_observer
 
         ready, release = Event(), Event()
+        placement_observer = None
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
@@ -3853,6 +3881,7 @@ class CliTests(unittest.TestCase):
                              {"section": "reflection", "quote": "새로운 관점."}]
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
+            nonlocal placement_observer
             if timeout_seconds == 300:
                 self.assertTrue(turn.payload["reevaluate"])
                 raise AdvisoryResponseTimeout(timeout_seconds)
@@ -3860,6 +3889,7 @@ class CliTests(unittest.TestCase):
             if turn.phase == "guide":
                 payload = turn.payload
                 if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):
+                    reasoning_activity_observer()()
                     if observer is not None:
                         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
                     raise RuntimeError("Fixture provider failure")
@@ -3927,11 +3957,18 @@ class CliTests(unittest.TestCase):
             if turn.phase == "placement":
                 selected, = turn.payload["answers"]
                 self.assertEqual(turn.payload["answers"], {selected: answer})
+                placement_observer = reasoning_activity_observer()
+                self.assertIsNotNone(placement_observer)
+                placement_observer()
                 ready.set()
                 if not await asyncio.to_thread(release.wait, 10):
                     raise TimeoutError("The outline placement gate was not released.")
                 return {"placements": {selected: {"section": "experience", "detail": None}}}
             if turn.phase == "edit":
+                placement_observer()
+                ready.set()
+                if not await asyncio.to_thread(release.wait, 10):
+                    raise TimeoutError("The outline edit gate was not released.")
                 selected = next(key for key, row in turn.payload["source"].items() if answer in row["text"])
                 return {"message": "표현을 구체화했습니다.", "edit": {"source_id": selected, "replacement": replacement}}
             self.assertEqual(turn.phase, "transform")
@@ -3949,6 +3986,7 @@ class CliTests(unittest.TestCase):
             while monotonic() < deadline:
                 snapshot = outline("view")
                 if snapshot["pending"] is None:
+                    self.assertIsNone(snapshot["progress"])
                     if error is None:
                         self.assertIsNone(snapshot["error"], snapshot)
                     else:
@@ -3989,6 +4027,17 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(ready.wait(5), "The provider did not reach the placement gate.")
                 waiting = outline("view")
                 self.assertEqual(waiting["pending"], "add")
+                self.assertEqual(set(waiting["progress"]), {"elapsed_seconds", "reasoning_observed"})
+                self.assertTrue(waiting["progress"]["reasoning_observed"])
+                self.assertGreaterEqual(waiting["progress"]["elapsed_seconds"], 0)
+                deadline = monotonic() + 3
+                while monotonic() < deadline:
+                    tick = outline("view")["progress"]
+                    if tick["elapsed_seconds"] > waiting["progress"]["elapsed_seconds"]:
+                        break
+                    sleep(0.05)
+                self.assertGreater(tick["elapsed_seconds"], waiting["progress"]["elapsed_seconds"])
+                self.assertTrue(tick["reasoning_observed"])
                 self.assertTrue(waiting["outline"]["writing"])
                 self.assertTrue(waiting["outline"]["notice"])
                 self.assertNotIn(answer, outline("document", source="draft")["buffer"])
@@ -4003,7 +4052,16 @@ class CliTests(unittest.TestCase):
             draft = outline("document", source="draft")["buffer"]
             self.assertEqual(draft.count(answer), 1)
             self.assertTrue(placed["answers"][0]["applied"])
+            ready.clear()
+            release.clear()
             outline("propose", revision=placed["revision"], request="더 구체적으로 고쳐 주세요.")
+            try:
+                self.assertTrue(ready.wait(5), "The provider did not reach the edit gate.")
+                waiting = outline("view")
+                self.assertEqual(waiting["pending"], "propose")
+                self.assertFalse(waiting["progress"]["reasoning_observed"])
+            finally:
+                release.set()
             proposed = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], draft)
             edit = outline("apply-edit", revision=proposed["revision"], proposal_id=proposed["proposed_edit"]["id"])["outline"]
