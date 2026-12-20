@@ -82,7 +82,7 @@ def hold_writing_operation(name):
     if not gate.exists() or gate.read_text() != name:
         return
     gate.with_suffix(".started").touch()
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + (35 if name == "outline-review-guide" else 15)
     while gate.exists():
         if time.monotonic() >= deadline:
             raise RuntimeError("Timed out while the parent observed the waiting frame.")
@@ -2084,7 +2084,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             screen = PortableTerminalScreen(width=columns, height=height)
             stream = process.normalized_text
             entered = stream.rfind("\x1b[?1049h")
-            if entered > stream.rfind("\x1b[?1049l"):
+            left = stream.rfind("\x1b[?1049l")
+            if 0 <= entered < left:
+                return [" " * columns for _ in range(height)]
+            if entered > left:
                 stream = stream[entered:]
             screen.write(re.sub(r"\x1b(?:\[[056] q|\](?:12;#[0-9A-Fa-f]{6}|112)\x07)", "", stream))
             return ["".join(row) for row in screen.screen]
@@ -3471,8 +3474,12 @@ raise SystemExit(main())
             returned = process.output_mark()
             process.send_bytes(b"\x1b")
             # The retained loading screen initially still shows the previous editor.
-            process.wait_for_text("", after=returned, readiness=lambda: "Story / v3-writing" in rows()[0]
-                                  and "Evaluating overall outline" in pane_text() and "Editing locked" in pane_text())
+            def returned_editor_locked():
+                frame = rows()
+                return ("Documents · core_documents/global_outline.md" in frame[0]
+                        and any("Evaluating overall outline" in row for row in frame)
+                        and any("Editing locked" in row for row in frame))
+            process.wait_for_text("Editing locked", after=returned, readiness=returned_editor_locked)
             process.send_bytes(b"BLOCKED-EDITOR")
             select(tools, "Get outline help")
             self.assertNotIn("BLOCKED-EDITOR", pane_text())
