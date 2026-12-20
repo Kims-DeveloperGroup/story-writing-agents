@@ -1543,6 +1543,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual([(entry.model, entry.effort, entry.timeout_seconds) for entry in entries],
                                      [("gpt-replacement", "high", 600), ("gpt-example", "medium", 300)])
 
+                    await self._exercise_independent_advice_requests(
+                        configured, NativeAdvice, outline_path, part_path, missing_ending, completed_outline.text,
+                    )
+
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
             root = Path(directory).resolve() / "advisory"
@@ -1629,6 +1633,190 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                     draft.sha256, (selected,)),
         )
         self.assertEqual(composer.session.previous_reviews, [workspace.advice_for.return_value])
+
+    async def _exercise_independent_advice_requests(
+        self, session, native_class, outline_path, part_path, missing_ending, complete_outline,
+    ) -> None:
+        import asyncio
+        from threading import Event
+        from time import monotonic
+        from unittest.mock import patch
+
+        from story_writing_agents import writing_commands as commands
+        from story_writing_agents.advisory_native_read import CodexNativeAdviceResult, NativeReadReceipt
+        from story_writing_agents.agents import CHARACTER_CUSTODIAN, PLOT_ARCHITECT
+        from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer
+
+        entered, accept, finish = Event(), Event(), Event()
+        named_entered, named_finish = Event(), Event()
+
+        async def wait_gate(gate):
+            while not gate.is_set():
+                await asyncio.sleep(0.01)
+
+        async def fake_provider(invocation, *, user_request, timeout_seconds, observer=None, on_submit=None, **_):
+            request = json.loads(user_request)
+            question = request.get("question")
+            if question == "First independent question":
+                entered.set()
+                await wait_gate(accept)
+            if question == "Failure before delivery":
+                raise OSError("Fixture provider unavailable")
+            if on_submit is not None:
+                on_submit()
+            if observer is not None:
+                observer("turn_submit_attempt", {"call_id": invocation.call_id})
+                observer("prompt", {"text": user_request, "call_id": invocation.call_id})
+                observer("turn_started", {"thread_id": "lane-fixture", "turn_id": invocation.call_id})
+            specialist = request["purpose"] != "workflow_advice"
+            mark_request_accepted()
+            if question == "First independent question":
+                reasoning_activity_observer()()
+                await wait_gate(finish)
+            elif question == "Named independent question":
+                named_entered.set()
+                await wait_gate(named_finish)
+            elif question == "Response timed out":
+                raise AdvisoryResponseTimeout(timeout_seconds)
+            receipts = tuple(NativeReadReceipt(
+                invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
+                proof.source_sha256, proof.source_sha256, 1, "lane-fixture",
+            ) for read_id, proof in zip(invocation.read_ids, invocation.source_proofs))
+            response = {"response_text": question or "Workflow warning."}
+            if specialist:
+                response["cited_read_ids"] = [receipt.read_id for receipt in receipts]
+            return CodexNativeAdviceResult(response, receipts)
+
+        async def fake_named(connection, invocation, **kwargs):
+            connection.is_open = True
+            return await fake_provider(invocation, **kwargs)
+
+        def start(question, path=outline_path, agent=PLOT_ARCHITECT, *, conversation_id=None, mode=None):
+            return session.start_advice_request(
+                commands.AskSpecialist(agent, question, mode=mode), document_path=path, conversation_id=conversation_id,
+            )
+
+        async def observe(request, state, *, predicate=lambda snapshot: True):
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                current = session.poll_advice_request(request.request_id)
+                if current.state == state and predicate(current):
+                    return current
+                if current.state in {"completed", "failed", "cancelled"}:
+                    break
+                await asyncio.sleep(0.01)
+            self.fail(f"Expected {state}, observed {current.state}: {current.error}")
+
+        with patch("story_writing_agents.writing_advice.run_codex_native_advice", fake_provider), patch.object(
+            native_class, "run", fake_named,
+        ):
+            first = start("First independent question")
+            named = session.create_advisory_conversation(PLOT_ARCHITECT, "Independent named conversation")
+            try:
+                sending = await observe(first, "sending", predicate=lambda _: entered.is_set())
+                self.assertEqual((sending.document_path, sending.agent_id, sending.conversation_id),
+                                 (outline_path, PLOT_ARCHITECT, None))
+                self.assertEqual(sending.arguments.question, "First independent question")
+                self.assertFalse(sending.accepted)
+                accept.set()
+                waiting = await observe(first, "waiting", predicate=lambda snapshot: snapshot.reasoning_observed)
+                self.assertTrue(waiting.accepted)
+                self.assertGreaterEqual(waiting.elapsed_seconds, sending.elapsed_seconds)
+                with self.assertRaises(ValueError):
+                    start("Duplicate ordinary request")
+                second = start("Second document", path=part_path)
+                other_agent = start("Other specialist", agent=CHARACTER_CUSTODIAN)
+                named_request = start("Named independent question", conversation_id=named.conversation_id)
+                named_wait = await observe(named_request, "waiting", predicate=lambda _: named_entered.is_set())
+                self.assertTrue(named_wait.accepted)
+                self.assertFalse(named_wait.reasoning_observed)
+                with self.assertRaises(ValueError):
+                    start("Duplicate named request", path=part_path, conversation_id=named.conversation_id)
+                for independent in (second, other_agent):
+                    received = await observe(independent, "completed")
+                    self.assertEqual(received.outcome.advice.response_text, independent.arguments.question)
+                previous = session.load_document(part_path)
+                saved = await session.submit(commands.SaveDocument(part_path, previous.sha256, previous.text + "\nNew draft.\n"))
+                self.assertIs(saved.result.status, commands.CommandStatus.COMPLETED)
+                self.assertTrue(session.load_document(part_path).text.endswith("New draft.\n"))
+                self.assertEqual(session.poll_advice_request(first.request_id).state, "waiting")
+                self.assertEqual(session.poll_advice_request(named_request.request_id).state, "waiting")
+                self.assertIn(first.request_id, {snapshot.request_id for snapshot in session.list_advice_requests()})
+                session.cancel_advice_request(named_request.request_id)
+                await observe(named_request, "cancelled")
+                self.assertEqual(session.poll_advice_request(first.request_id).state, "waiting")
+            finally:
+                accept.set()
+                finish.set()
+                named_finish.set()
+            received = await observe(first, "completed")
+            self.assertEqual(received.outcome.advice.response_text, first.arguments.question)
+            self.assertTrue(received.accepted)
+            self.assertTrue(received.reasoning_observed)
+            failed = await observe(start("Failure before delivery"), "failed")
+            self.assertFalse(failed.accepted)
+            timed_out = await observe(start("Response timed out"), "failed")
+            self.assertTrue(timed_out.accepted)
+            self.assertIn("timed out", timed_out.outcome.result.message)
+            self.assertEqual((await observe(start("Next turn"), "completed")).outcome.advice.response_text, "Next turn")
+
+            from story_writing_agents.workspace.session_resources import require_ready_session_resources
+
+            worktree = require_ready_session_resources(session.root, session.session_id).identity.worktree_root
+            (worktree / outline_path).write_text(missing_ending, encoding="utf-8")
+            try:
+                guarded = start("Warning accepted", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)
+                warning = await observe(guarded, "awaiting_decision")
+                self.assertFalse(warning.accepted)
+                pending_id = warning.outcome.result.pending_id
+                self.assertIsNotNone(pending_id)
+                with self.assertRaises(ValueError):
+                    start("Duplicate while warning pending", path=part_path)
+                other_warning = start("Warning cancelled", path=part_path, agent=CHARACTER_CUSTODIAN,
+                                      mode=commands.AuthoringTarget.PART_OUTLINES)
+                other_decision = await observe(other_warning, "awaiting_decision")
+                other_pending_id = other_decision.outcome.result.pending_id
+                with self.assertRaises(ValueError):
+                    session.decide_advice_request(guarded.request_id, commands.CommandDecision(
+                        other_pending_id, commands.DecisionChoice.IGNORE,
+                    ))
+                session.decide_advice_request(other_warning.request_id, commands.CommandDecision(
+                    other_pending_id, commands.DecisionChoice.CANCEL,
+                ))
+                self.assertFalse((await observe(other_warning, "cancelled")).accepted)
+                independent = await observe(start("While warning pending"), "completed")
+                self.assertEqual(independent.outcome.advice.response_text, "While warning pending")
+                session.decide_advice_request(guarded.request_id, commands.CommandDecision(
+                    pending_id, commands.DecisionChoice.IGNORE,
+                ))
+                resumed = await observe(guarded, "completed")
+                self.assertTrue(resumed.accepted)
+                self.assertEqual(resumed.outcome.advice.response_text, "Warning accepted")
+                same_revision = start("Acknowledged warning", path=part_path, agent=CHARACTER_CUSTODIAN,
+                                      mode=commands.AuthoringTarget.PART_OUTLINES)
+                self.assertTrue((await observe(same_revision, "completed")).accepted)
+                (worktree / outline_path).write_text(missing_ending + "\nNew revision.\n", encoding="utf-8")
+                guarded = start("Warning on new revision", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)
+                warning = await observe(guarded, "awaiting_decision")
+                session.decide_advice_request(guarded.request_id, commands.CommandDecision(
+                    warning.outcome.result.pending_id, commands.DecisionChoice.CANCEL,
+                ))
+                self.assertFalse((await observe(guarded, "cancelled")).accepted)
+            finally:
+                (worktree / outline_path).write_text(complete_outline, encoding="utf-8")
+            entered.clear()
+            accept.clear()
+            finish.clear()
+            retiring = start("First independent question")
+            try:
+                await observe(retiring, "sending", predicate=lambda _: entered.is_set())
+                session.close()
+                with self.assertRaises(RuntimeError):
+                    session.poll_advice_request(retiring.request_id)
+            finally:
+                accept.set()
+                finish.set()
 
     async def _exercise_overall_outline(self, session, worktree) -> None:
         import asyncio
@@ -1956,14 +2144,37 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         try:
             await asyncio.wait_for(delayed_started.wait(), timeout=5)
             self.assertFalse(empty.view().writing)
+            self.assertTrue(empty.view().evaluating)
             with self.assertRaises(OutlineBusy):
                 await empty.guide(previous)
-            revised_text = empty.view().text + "\n최신 문장을 보존해야 합니다.\n"
-            empty.edit(previous, revised_text)
+            prior_text = empty.view().text
+            revised_text = prior_text + "\n최신 문장을 보존해야 합니다.\n"
+            with self.assertRaises(OutlineBusy):
+                empty.edit(previous, revised_text)
+            with self.assertRaises(OutlineBusy):
+                empty.defer(previous, "intent")
+            self.assertEqual(empty.view().text, prior_text)
         finally:
             delayed_release.set()
-            with self.assertRaises(OutlineStale):
-                await asyncio.wait_for(delayed, timeout=5)
+            await asyncio.wait_for(delayed, timeout=5)
+        self.assertFalse(empty.view().evaluating)
+        empty.edit(empty.view().revision, revised_text)
+        self.assertEqual(empty.view().text, revised_text)
+        delayed_started.clear()
+        delayed_release.clear()
+        responses.append(delayed_guide)
+        interrupted = asyncio.create_task(empty.reevaluate(empty.view().revision, empty.view().state_revision))
+        await asyncio.wait_for(delayed_started.wait(), timeout=5)
+        self.assertTrue(empty.view().evaluating)
+        interrupted.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await interrupted
+        self.assertFalse(empty.view().evaluating)
+        self.assertEqual(empty.view().text, revised_text)
+        responses.append(timeout)
+        with self.assertRaises(OutlineUnavailable):
+            await empty.reevaluate(empty.view().revision, empty.view().state_revision)
+        self.assertFalse(empty.view().evaluating)
         self.assertEqual(empty.view().text, revised_text)
 
         async def propose_text_edit(request):
@@ -2205,7 +2416,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents import WritingSession
         from story_writing_agents.writing_commands import AuthoringTarget
         from story_writing_agents.writing_outline import (
-            OutlineError, OutlineStale, OutlineUnavailable, OutlineWritingStatus, decode_checkpoint, inspect_outline,
+            OutlineBusy, OutlineError, OutlineStale, OutlineUnavailable, OutlineWritingStatus, decode_checkpoint, inspect_outline,
         )
 
         text = (
@@ -2497,12 +2708,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             pending = asyncio.create_task(help_.guide(view.revision))
             try:
                 await asyncio.wait_for(started.wait(), timeout=5)
-                decide(req.id, "deferred", "Author's newer decision.")
+                with self.assertRaises(OutlineBusy):
+                    decide(req.id, "deferred", "Author's newer decision.")
                 self.assertEqual(help_.view().text, text)
             finally:
                 release.set()
-                with self.assertRaises(OutlineStale):
-                    await asyncio.wait_for(pending, timeout=5)
+                await asyncio.wait_for(pending, timeout=5)
+            self.assertFalse(help_.view().evaluating)
+            decide(req.id, "deferred", "Author's newer decision.")
             self.assertEqual(help_.view().todos[0].author_decision.reason, "Author's newer decision.")
             self.assertEqual(help_.view().todos[0].status.value, "deferred")
 

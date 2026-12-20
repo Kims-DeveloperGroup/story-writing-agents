@@ -26,7 +26,7 @@ from ._contracts import (
 )
 from ._parsing import decode_writing_arguments, parse_writing_arguments
 from ._readiness import command_readiness_paths
-from ._session import WritingCommandHost, WritingCommandSession
+from ._session import WritingCommandHost, WritingCommandSession, WritingWarningAcknowledgements
 
 __all__ = [
     "AdvisoryClaim",
@@ -52,6 +52,7 @@ __all__ = [
     "WritingCommand",
     "WritingCommandHost",
     "WritingCommandSession",
+    "WritingWarningAcknowledgements",
     "WritingWarning",
     "command_readiness_paths",
     "decode_writing_arguments",

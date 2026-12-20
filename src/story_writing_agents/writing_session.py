@@ -42,7 +42,8 @@ from .writing_advisory_host import (
     RunWritingAdvice,
     WritingAdvisoryHost,
 )
-from .writing_artifacts import ArtifactReference
+from .writing_advice_requests import AdviceRequestSnapshot, WritingAdviceRequests
+from .writing_artifacts import ArtifactReference, canonical_artifact_kind
 from .writing_artifacts.outline_review import SavedOutlineReviewSnapshot
 from .writing_commands import (
     AuthoringTarget,
@@ -56,6 +57,7 @@ from .writing_commands import (
     OpenDocument,
     ReviewDocument,
     WritingArguments,
+    WritingWarningAcknowledgements,
 )
 from .writing_codex_path import find_story_codex
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
@@ -106,8 +108,10 @@ class WritingSession:
         self._history = self._open_history()
         self._workspace = SessionEditorWorkspace(self._binding)
         self._outline_state = OutlineSessionState(self._binding)
+        self._warning_acknowledgements = WritingWarningAcknowledgements()
         self._commands = self._open_commands()
         self._advice_guard = RLock()
+        self._advice_requests = WritingAdviceRequests()
         self._command_users: dict[WritingAdvisoryHost, int] = {}
         self._active_command_calls = 0
         self._outline_help: OutlineHelp | None = None
@@ -186,7 +190,10 @@ class WritingSession:
                 return
             self._closed = True
         try:
-            self._close_commands()
+            try:
+                self._advice_requests.retire()
+            finally:
+                self._close_commands()
         finally:
             try:
                 if self._outline_help is not None:
@@ -390,6 +397,69 @@ class WritingSession:
                 run_advice=run_advice,
             )
 
+    def start_advice_request(
+        self, arguments: AskSpecialist | ReviewDocument, *, document_path: str,
+        conversation_id: str | None = None, prior_review_id: str | None = None,
+        retry_of_request_id: str | None = None,
+    ) -> AdviceRequestSnapshot:
+        """Admit one independent editor request without blocking the presenting interface."""
+        if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
+            raise ValueError("Choose a specialist advisory request.")
+        if canonical_artifact_kind(document_path) is None:
+            raise ValueError("Choose a writing document.")
+        if isinstance(arguments, ReviewDocument) and document_path != arguments.target.path:
+            raise ValueError("Choose the document targeted by this review.")
+        with self._advice_guard:
+            self._ensure_binding()
+            self._refresh_advice_profiles()
+            conversation = None
+            if conversation_id is not None:
+                selected = self._advisory_history.get(conversation_id)
+                if arguments.agent_id != selected.agent_id:
+                    raise ValueError("Choose the specialist assigned to the conversation.")
+                conversation = AdvisoryConversationRequest(
+                    conversation_id, prior_review_id=prior_review_id, retry_of_request_id=retry_of_request_id,
+                )
+            elif prior_review_id is not None or retry_of_request_id is not None:
+                raise ValueError("Choose the conversation containing the earlier request.")
+
+            binding, history, trace = self._binding, self._advisory_history, self._history
+            acknowledgements = self._warning_acknowledgements
+            profiles, languages = dict(self._profiles), dict(self._languages)
+            timeout = self._timeout_seconds
+            executable = _codex_path(self._explicit_codex_executable, profiles, self.root)
+
+            def open_host() -> WritingAdvisoryHost:
+                return WritingAdvisoryHost.open_session(
+                    binding.transfer_to_current_thread(), profiles, codex_executable=executable,
+                    language_by_agent=languages, timeout_seconds=timeout, history=history, trace_history=trace,
+                    acknowledgements=acknowledgements,
+                )
+
+            return self._advice_requests.start(
+                arguments, document_path, conversation, (profiles, languages, timeout, executable), open_host,
+            )
+
+    def poll_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
+        """Read one independent request by its attachment-local identity."""
+        self._require_open()
+        return self._advice_requests.poll(request_id)
+
+    def list_advice_requests(self) -> tuple[AdviceRequestSnapshot, ...]:
+        """Return the chronological requests retained by the attached editor."""
+        self._require_open()
+        return self._advice_requests.snapshots()
+
+    def decide_advice_request(self, request_id: str, decision: CommandDecision) -> AdviceRequestSnapshot:
+        """Resume or cancel only the exact warning belonging to this request."""
+        self._require_open()
+        return self._advice_requests.decide(request_id, decision)
+
+    def cancel_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
+        """Request interruption and retain the operation until the owning task settles."""
+        self._require_open()
+        return self._advice_requests.cancel(request_id)
+
     def load_document(self, path: str) -> DocumentRevision:
         """Inspect one guarded saved revision without initiating an advisory call."""
         self._ensure_binding()
@@ -519,6 +589,7 @@ class WritingSession:
         if result is not None and result.status is CommandStatus.COMPLETED:
             with self._advice_guard:
                 self._require_open()
+                self._advice_requests.retire()
                 self._close_commands()
                 self._pending_create = None
                 self._rebind_after_commit = True
@@ -612,6 +683,7 @@ class WritingSession:
             finally:
                 for commands in previous:
                     self._retire_commands(commands)
+                self._warning_acknowledgements.clear()
 
     @staticmethod
     def _retire_commands(commands: WritingAdvisoryHost) -> None:
@@ -685,6 +757,7 @@ class WritingSession:
             on_opened=self._workspace.remember_opened,
             on_saved=self._outline_state.saved,
             history=self._advisory_history, trace_history=self._history,
+            acknowledgements=self._warning_acknowledgements,
         )
 
 
@@ -757,6 +830,28 @@ class _EditorCommands:
                                                retry_of_request_id=retry_of_request_id),
             context=copy_context(),
         )
+
+    def start_advice_request(
+        self, arguments: AskSpecialist | ReviewDocument, *, document_path: str,
+        conversation_id: str | None = None, prior_review_id: str | None = None,
+        retry_of_request_id: str | None = None,
+    ) -> AdviceRequestSnapshot:
+        return self._session.start_advice_request(
+            arguments, document_path=document_path, conversation_id=conversation_id,
+            prior_review_id=prior_review_id, retry_of_request_id=retry_of_request_id,
+        )
+
+    def poll_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
+        return self._session.poll_advice_request(request_id)
+
+    def list_advice_requests(self) -> tuple[AdviceRequestSnapshot, ...]:
+        return self._session.list_advice_requests()
+
+    def decide_advice_request(self, request_id: str, decision: CommandDecision) -> AdviceRequestSnapshot:
+        return self._session.decide_advice_request(request_id, decision)
+
+    def cancel_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
+        return self._session.cancel_advice_request(request_id)
 
     def list_history(
         self, *, conversation_id: str | None = None, agent_id: str | None = None,

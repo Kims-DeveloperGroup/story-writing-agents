@@ -984,8 +984,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         def wire_events():
             acknowledged = len(before_ack) + 1 + len(after_ack)
+            if progress is not None:
+                self.assertFalse(progress.accepted)
             yield from events[:acknowledged]
             if progress is not None:
+                self.assertTrue(progress.accepted)
                 item = {"type": "reasoning", "id": "reasoning-item", "summary": ["private-summary"],
                         "content": ["private-reasoning"], "encryptedContent": "private-encrypted"}
                 for params in (
@@ -1257,6 +1260,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             after_ack=(*foreign_reroutes, setting, foreign_setting) if sequence == 1 else foreign_reroutes,
                         )
                     self.assertEqual(activity, ["reasoning_activity"] if sequence == 1 else [])
+                    self.assertTrue(progress.accepted)
                     self.assertEqual(progress.snapshot()["reasoning_observed"], sequence == 1)
                     self.assertNotIn("private-", json.dumps(history, ensure_ascii=False))
                     initial = {"source": "thread/start", "thread_id": _CODEX_THREAD, "model_provider": "reported-provider"}
@@ -1364,12 +1368,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         process.stdin.is_closing.side_effect = [failure == "closing before write", True]
                         process.stdin.drain.side_effect = OSError("Fixture transport closing")
                     events = []
-                    with self.assertRaises(error):
+                    from story_writing_agents.writing_request_progress import RequestProgress
+                    progress = RequestProgress()
+                    with progress.observe(), self.assertRaises(error):
                         await _AppServer(process).turn(
                             _CODEX_THREAD, "Submitted question", {"type": "object"}, current, executor,
                             on_submit=on_submit, observer=lambda kind, data: events.append((kind, data)),
                         )
                     self.assertEqual([kind for kind, _ in events if kind != "outcome"], expected_kinds, failure)
+                    self.assertEqual(progress.accepted, "turn_started" in expected_kinds, failure)
                     self.assertEqual(process.stdin.write.call_count, int(failure != "before"))
                     self.assertEqual([data["text"] for kind, data in events if kind == "prompt"],
                                      ["Submitted question"] if "prompt" in expected_kinds else [])
