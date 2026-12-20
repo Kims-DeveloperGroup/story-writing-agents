@@ -3241,8 +3241,11 @@ class CliTests(unittest.TestCase):
     def _assert_writing_advice_catalog(self, root: Path, worktree: Path) -> None:
         from threading import Event
         from time import monotonic, sleep
+        from story_writing_agents import initialize_writing_workspace
         from story_writing_agents import writing_advice_catalog as advice_catalog
-        from story_writing_agents import writing_desktop as desktop
+        from story_writing_agents import writing_advice_preferences, writing_desktop as desktop
+        from story_writing_agents.agents import CHARACTER_CUSTODIAN, LEAD_ORCHESTRATOR
+        from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.provider_catalog import (
             ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
         )
@@ -3288,17 +3291,17 @@ class CliTests(unittest.TestCase):
                     self.assertTrue(started.wait(5))
                     loading = request(lobby)
                     self.assertEqual((loading["catalogState"], loading["models"]), ("loading", []))
-                    self.assertEqual(loading["timeoutSeconds"], 60)
+                    self.assertEqual(loading["timeoutSeconds"], 173)
                     self.assertEqual(request(lobby), loading)
-                    request(lobby, "timeout", value="173")
-                    self.assertEqual(request(lobby), {**loading, "timeoutSeconds": 173})
+                    request(lobby, "timeout", value="300")
+                    self.assertEqual(request(lobby), {**loading, "timeoutSeconds": 300})
                 finally:
                     release.set()
                 self.assertIs(await_snapshot(lobby._catalog), ready)
                 self.assertIs(lobby._catalog.snapshot(), ready)
                 defaults = request(lobby)
                 self.assertEqual(defaults["catalogState"], "ready")
-                self.assertEqual(defaults["timeoutSeconds"], 173)
+                self.assertEqual(defaults["timeoutSeconds"], 300)
                 self.assertEqual([model["identity"] for model in defaults["models"]], [model.identity for model in models])
                 choose(lobby, "provider", "codex")
                 choose(lobby, "model", "fixture-story")
@@ -3319,7 +3322,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(request(lobby), defaults)
                 attached = lobby._session
                 self.assertIsNotNone(attached)
-                self.assertEqual({binding.timeout_seconds for binding in attached._commands._service._bindings.values()}, {173})
+                self.assertEqual({binding.timeout_seconds for binding in attached._commands._service._bindings.values()}, {300})
                 request(lobby, "timeout", value="137")
                 self.assertIs(lobby._session, attached)
                 self.assertEqual(request(lobby)["timeoutSeconds"], 137)
@@ -3333,6 +3336,75 @@ class CliTests(unittest.TestCase):
                 request(lobby, "create-session", name="timeout-proof")
                 self.assertEqual(lobby._session.session_id, "timeout-proof")
                 self.assertEqual({binding.timeout_seconds for binding in lobby._session._commands._service._bindings.values()}, {137})
+                choose(lobby, "provider", "codex")
+                choose(lobby, "model", "fixture-story")
+                choose(lobby, "effort", "low")
+                saved = request(lobby)
+                binding = lobby._session._commands._service._bindings[PLOT_ARCHITECT]
+                self.assertEqual((binding.provider, binding.model, binding.effort, binding.timeout_seconds),
+                                 ("codex", "fixture-story", "low", 137))
+                preference = root / ".git" / "story-advice-settings.json"
+                accepted_bytes = preference.read_bytes()
+                self.assertEqual(preference.stat().st_mode & 0o777, 0o600)
+                host = lobby._session._commands
+                with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=OSError("Fixture save unavailable")) as replace_file:
+                    self.assertIn("could not be saved", request(lobby, "timeout", value="300", ok=False))
+                    self.assertIn("could not be saved", choose(lobby, "model", "fixture-other", ok=False))
+                self.assertEqual([call.args[1] for call in replace_file.call_args_list], [preference.name] * 2)
+                self.assertFalse(list(preference.parent.glob(".story-advice-settings.json-*")))
+                self.assertEqual(request(lobby), saved)
+                self.assertIs(lobby._session._commands, host)
+                self.assertEqual(preference.read_bytes(), accepted_bytes)
+                request(lobby, "model", value="fixture-launch")
+                request(lobby, "language", value="ko")
+                self.assertEqual(preference.read_bytes(), accepted_bytes)
+                request(lobby, "model", value="default")
+                request(lobby, "language", value="default")
+                self.assertEqual(request(lobby), saved)
+
+                other = root.parent / "Independent preferences"
+                initialize_writing_workspace(other)
+                request(lobby, "workspace-open", path=str(other))
+                independent = request(lobby)
+                self.assertEqual((independent["agents"], independent["timeoutSeconds"]), (defaults["agents"], 60))
+                request(lobby, "timeout", value="300")
+                request(lobby, "workspace-open", path=str(worktree))
+                self.assertEqual(request(lobby), saved)
+                binding = lobby._session._commands._service._bindings[PLOT_ARCHITECT]
+                self.assertEqual((binding.provider, binding.model, binding.effort, binding.timeout_seconds),
+                                 ("codex", "fixture-story", "low", 137))
+                request(lobby, "workspace-open", path=str(other))
+                self.assertEqual(request(lobby), {**independent, "timeoutSeconds": 300})
+                default_rows = {row["agent"]: row for row in defaults["agents"]}
+                invalid = json.loads(accepted_bytes)
+                invalid["agents"][LEAD_ORCHESTRATOR] = {
+                    "provider": "codex", "model": "fixture-other", "effort": "high", "effort_model": "fixture-other",
+                }
+                try:
+                    for invalid_model, invalid_effort in (("fixture-unlisted", "high"), ([], "invalid effort")):
+                        invalid["agents"][PLOT_ARCHITECT]["effort"] = invalid_effort
+                        invalid["agents"][CHARACTER_CUSTODIAN] = {
+                            "provider": "codex", "model": invalid_model, "effort": "low", "effort_model": invalid_model,
+                        }
+                        preference.write_text(json.dumps(invalid), encoding="utf-8")
+                        request(lobby, "workspace-open", path=str(worktree))
+                        bindings = lobby._session._commands._service._bindings
+                        rows = {row["agent"]: row for row in request(lobby)["agents"]}
+                        expected = {
+                            PLOT_ARCHITECT: ("fixture-story", None, "fixture-story", None),
+                            CHARACTER_CUSTODIAN: (default_rows[CHARACTER_CUSTODIAN]["model"],
+                                                  default_rows[CHARACTER_CUSTODIAN]["effort"], None, None),
+                            LEAD_ORCHESTRATOR: ("fixture-other", "high", "fixture-other", "high"),
+                        }
+                        for agent, (model, effort, model_override, effort_override) in expected.items():
+                            binding, row = bindings[agent], rows[agent]
+                            self.assertEqual((binding.provider, binding.model, binding.effort, binding.timeout_seconds),
+                                             ("codex", model, effort, 137))
+                            self.assertEqual((row["provider"], row["model"], row["effort"], row["modelOverride"], row["effortOverride"]),
+                                             ("codex", model, effort, model_override, effort_override))
+                        request(lobby, "workspace-open", path=str(other))
+                finally:
+                    preference.write_bytes(accepted_bytes)
                 self.assertNotIn("required_codex_version", service.call_args.kwargs)
                 discover.assert_called_once_with("codex")
                 find.assert_called_once_with(root)
@@ -3343,12 +3415,46 @@ class CliTests(unittest.TestCase):
                 self.assertIs(lobby._catalog.snapshot(), failure)
                 self.assertIn("model list", choose(lobby, "model", "fixture-story", ok=False))
                 failed = request(lobby)
-                self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], defaults["agents"]))
-                self.assertEqual(failed["timeoutSeconds"], 60)
+                self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], saved["agents"]))
+                self.assertEqual(failed["timeoutSeconds"], 137)
                 request(lobby, "timeout", value="9007199254740991")
                 self.assertEqual(request(lobby), {**failed, "timeoutSeconds": 9007199254740991})
                 request(lobby, "timeout", value="173")
                 self.assertEqual(request(lobby), {**failed, "timeoutSeconds": 173})
+                choose(lobby, "effort", None)
+                cleared = next(row for row in request(lobby)["agents"] if row["agent"] == PLOT_ARCHITECT)
+                self.assertEqual((cleared["modelOverride"], cleared["effortOverride"]), ("fixture-story", None))
+                choose(lobby, "model", None)
+                choose(lobby, "provider", None)
+                self.assertEqual(request(lobby)["agents"], defaults["agents"])
+                cleared = preference.read_bytes()
+                try:
+                    restored = AdviceSettings(None).for_workspace(root)
+                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds),
+                                     (defaults["agents"], 173))
+                    invalid = json.loads(accepted_bytes)
+                    invalid["timeout_seconds"] = 0
+                    invalid["agents"][PLOT_ARCHITECT]["effort"] = "invalid effort"
+                    preference.write_text(json.dumps(invalid), encoding="utf-8")
+                    partial = AdviceSettings(None).for_workspace(root)
+                    self.assertEqual(partial.timeout_seconds, 60)
+                    expected = tuple(row if row["agent"] != PLOT_ARCHITECT else
+                                     {**row, "effort": None, "effortOverride": None} for row in saved["agents"])
+                    self.assertEqual(partial.agent_choices(root), expected)
+                    invalid["timeout_seconds"] = 300
+                    invalid["agents"][PLOT_ARCHITECT]["model"] = []
+                    preference.write_text(json.dumps(invalid), encoding="utf-8")
+                    partial = AdviceSettings(None).for_workspace(root)
+                    self.assertEqual(partial.timeout_seconds, 300)
+                    expected = tuple(row if row["agent"] != PLOT_ARCHITECT else
+                                     {**row, "providerOverride": "codex"} for row in defaults["agents"])
+                    self.assertEqual(partial.agent_choices(root), expected)
+                    preference.write_bytes(b"invalid JSON")
+                    restored = AdviceSettings(None).for_workspace(root)
+                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds),
+                                     (defaults["agents"], 60))
+                finally:
+                    preference.write_bytes(cleared)
                 self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
 
     def _assert_graphical_editor_bridge(self, root: Path) -> None:
@@ -3400,6 +3506,8 @@ class CliTests(unittest.TestCase):
             self.assertFalse(unopened.exists())
             request("workspace-open", path=str(root))
             self.assertEqual(request("auth")["status"], "indeterminate")
+            self.assertEqual(request("advice-settings")["timeoutSeconds"], 60)
+            self.assertEqual(exchange(frame("workspace-timeout", "timeout", value="137"))[0]["state"]["timeoutSeconds"], 137)
             attached, = exchange(frame("attach", "open-session", name="proof"))
             self.assertEqual((attached["id"], attached["ok"], attached["state"]["session"], lobby.root), ("attach", True, "proof", root))
             self.assertEqual(attached["state"]["timeoutSeconds"], 137)
@@ -3485,8 +3593,8 @@ class CliTests(unittest.TestCase):
             with contextlib.closing(desktop._DesktopLobby(worktree, None)) as lobby:
                 attached, = exchange(frame("linked-start", "state"))
                 self.assertEqual((attached["ok"], attached["state"]["session"]), (True, "proof"))
-                self.assertEqual(attached["state"]["timeoutSeconds"], 60)
-                self.assertEqual(request("advice-settings")["timeoutSeconds"], 60)
+                self.assertEqual(attached["state"]["timeoutSeconds"], 173)
+                self.assertEqual(request("advice-settings")["timeoutSeconds"], 173)
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
                 self.assertEqual(request("editor-history-read", record_id=remembered["entry"]["record_id"]), remembered)
                 legacy = next(entry for entry in history(conversation_id=conversation["id"])["entries"]
