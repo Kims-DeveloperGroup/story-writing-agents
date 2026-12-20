@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import partial
+from time import monotonic
 from typing import TYPE_CHECKING, TypeVar
 
 from terminal_text_input import document_line_count, editor_display_width
@@ -25,7 +26,10 @@ from .interactive_terminal import (
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
-from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, history_warning_lines, ready_advice
+from .writing_editor_advice_panel import (
+    AdviceBounds, AdvicePanel, history_warning_lines, ready_advice, request_fingerprint, waiting_advice,
+)
+from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_editor_advice_view import InlineAdvice
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
@@ -35,12 +39,12 @@ from .writing_editor_dropdown import (
 from .writing_lobby_view import (
     WritingWaitScreen, paint_writing_wait, run_writing_wait, run_writing_wait_on_host,
 )
-from .writing_outline_terminal import run_outline_help
+from .writing_outline_terminal import OutlineTerminalSession
+from .writing_outline_terminal_view import paint_outline_wait
 
 if TYPE_CHECKING:
     from terminal_markdown_editor import Advice, EditorSession, EditorTerminal
 
-    from .writing_outline import OutlineHelp
 
 
 _WaitResult = TypeVar("_WaitResult")
@@ -90,6 +94,12 @@ class EditorAction(StrEnum):
     REVIEW = "review"
     ADVICE = "advice"
     ADVICE_TOOLS = "advice tools"
+    REQUEST_OPEN = "request open"
+    REQUEST_RESPONSE = "request response"
+    REQUEST_INTERRUPT = "request interrupt"
+    REQUEST_DECISION = "request decision"
+    REQUEST_EARLIER = "request earlier"
+    REQUEST_LATER = "request later"
     ADVICE_POSITION = "advice position"
     RESIZE_ADVICE = "resize advice"
     COMMIT = "commit"
@@ -155,6 +165,7 @@ _EDITOR_SHORTCUTS = {
 _ADVICE_ACTIONS = frozenset({
     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW, EditorAction.REFERENCES,
     EditorAction.ADVICE_TOOLS, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.CONVERSATIONS,
+    EditorAction.REQUEST_OPEN, EditorAction.REQUEST_RESPONSE, EditorAction.REQUEST_INTERRUPT, EditorAction.REQUEST_DECISION,
 })
 _SUSPENDED_EDITS = frozenset({
     "left", "right", "up", "down", "home", "end", "page_up", "page_down", "backspace", "delete",
@@ -377,6 +388,8 @@ class _EditorChrome:
         dirty_paths: frozenset[str] = frozenset(), reference_summary: Callable[[], str] | None = None,
         provider_status: Callable[[], str] | None = None, documents_visited: bool = False,
         history_warning: Callable[[], str] | None = None,
+        requests: Callable[[], tuple[AdviceRequestSnapshot, ...]] | None = None,
+        outline_status: Callable[[], tuple[str, int, bool] | None] | None = None,
     ) -> None:
         self._host = host
         self._retained = retained
@@ -410,6 +423,13 @@ class _EditorChrome:
         self._references = reference_summary or (lambda: "No references selected")
         self._provider_status = provider_status or (lambda: "Not checked")
         self._history_warning = history_warning or (lambda: "")
+        self._requests = requests or (lambda: ())
+        self._outline_status = outline_status or (lambda: None)
+        self._request_scroll = 0
+        self._request_latest: str | None = None
+        self._last_status: object = None
+        preference = getattr(host, "reduced_motion", None)
+        self._reduced_motion = bool(callable(preference) and preference() is not False)
         self._hover: str | None = None
         self._advice_hits: _Hits = {}
         self._sized_text: str | None = None
@@ -654,15 +674,31 @@ class _EditorChrome:
                     shifted = (row, min(text_stop - 1, center + max(0, caret - removed)))
                 canvas.put(row, center, line[removed:], text_stop - center, bold=heading)
                 canvas.hit(row, center, text_stop - center, _DRAFT)
+        outline_status = self._outline_status()
+        if body and outline_status is not None:
+            title, elapsed, _ = outline_status
+            paint_outline_wait(canvas, center, layout.first, text_stop - center, layout.last - layout.first,
+                               title, elapsed, None if self._reduced_motion else int(monotonic() * 5))
+            shifted = None
         if (layout.advice is not None or compact_advice) and not compact_docs:
             bounds = layout.advice or self._compact_advice_bounds(layout.physical)
-            panel = inline if inline is not None else ready_advice(
-                bounds, specialist=next((opt.label for opt in state.specialists if opt.value == state.specialist), ""),
-                can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
-                latest_specialist=self._advice.specialist if self._advice else None,
-                provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
-                pressed=self._pressed[0] if self._pressed else None, history_warning=self._history_warning(),
-            )
+            requests = self._requests() if inline is None else ()
+            specialist = next((opt.label for opt in state.specialists if opt.value == state.specialist), "")
+            if requests:
+                if requests[-1].request_id != self._request_latest:
+                    self._request_latest, self._request_scroll = requests[-1].request_id, 0
+                panel, self._request_scroll = waiting_advice(
+                    bounds, requests, specialist=specialist, can_review=self._can_review,
+                    scroll=self._request_scroll, reduced_motion=self._reduced_motion, focus=self._control,
+                )
+            else:
+                panel = inline if inline is not None else ready_advice(
+                    bounds, specialist=specialist,
+                    can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
+                    latest_specialist=self._advice.specialist if self._advice else None,
+                    provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
+                    pressed=self._pressed[0] if self._pressed else None, history_warning=self._history_warning(),
+                )
             self._place_advice(canvas, panel)
             if layout.advice is not None:
                 self._paint_advice_position(canvas, bounds, layout.dock, inline is not None, active_menu)
@@ -828,6 +864,17 @@ class _EditorChrome:
 
     def read_event(self) -> str | None:
         event = self._host.read_event()
+        if event == "idle":
+            outline = self._outline_status()
+            status = (
+                request_fingerprint(self._requests(), reduced_motion=self._reduced_motion),
+                outline, int(monotonic() * 5) if outline and not self._reduced_motion else None,
+            )
+            if status != self._last_status:
+                old = self._last_status
+                self._last_status = status
+                if old is not None or status != ((None,), None, None):
+                    self._restore_editor_frame()
         physical = self._host.terminal_size()
         is_pointer = event is not None and event.startswith("pointer\t")
         stale = physical != self._size
@@ -875,18 +922,30 @@ class _EditorChrome:
         action = EditorAction(selected) if selected else _COMMAND_KEYS.get(event)
         if not layout.wide and self._compact_advice and event == "key\tescape":
             action = EditorAction.ADVICE
-        if not layout.wide and self._compact_advice and action is None and event not in (None, "key\teof"):
+        if self._requests() and event in ("key\tpage_up", "key\tpage_down") and (
+            self._compact_advice or self._control in (EditorAction.REQUEST_EARLIER.value, EditorAction.REQUEST_LATER.value)
+        ):
+            action = EditorAction.REQUEST_EARLIER if event == "key\tpage_up" else EditorAction.REQUEST_LATER
+        elif not layout.wide and self._compact_advice and action is None and event not in (None, "key\teof"):
             if event in _FOCUS_STEPS:
                 self._move_focus(event)
             return "idle"
-        if event == "key\tpage_down" and not layout.wide:
+        elif event == "key\tpage_down" and not layout.wide:
             action = EditorAction.TOOLS
         if action is None:
+            if self._outline_status() is not None and event not in (None, "idle", "key\teof"):
+                return "idle"
             if self._control is not None and event not in (None, "key\teof"):
                 return "idle"
             if self._observe_edit is not None:
                 self._observe_edit(event)
             return event
+        if action in (EditorAction.REQUEST_EARLIER, EditorAction.REQUEST_LATER):
+            self._request_scroll = max(0, self._request_scroll + (4 if action is EditorAction.REQUEST_EARLIER else -4))
+            self._restore_editor_frame()
+            return "idle"
+        if self._outline_status() is not None and action in (EditorAction.SAVE, EditorAction.EDIT, EditorAction.SOURCE):
+            return "idle"
         if action is EditorAction.REVIEW and not self._can_review:
             return "idle"
         if action is EditorAction.ADVICE:
@@ -1207,6 +1266,8 @@ class _EditorChrome:
                 continue
             kind, _, key = event.partition("\t")
             if kind == "text" or (kind == "key" and key.removeprefix("shift_") in _SUSPENDED_EDITS):
+                if self._outline_status() is not None:
+                    continue
                 self._control = None
                 if self._observe_edit is not None:
                     self._observe_edit(event)
@@ -1308,7 +1369,13 @@ class _EditorChrome:
         if code in {"64", "65"}:
             self._pressed = None
             area = self._documents.scroll_area
-            visible = self._documents_open or self._layout(self._host.terminal_size()).left
+            layout = self._layout(self._host.terminal_size())
+            advice = layout.advice or (self._compact_advice_bounds(layout.physical) if self._compact_advice else None)
+            if advice and self._requests() and advice.left <= col - 1 < advice.left + advice.width and advice.top <= row - 1 < advice.top + advice.height:
+                self._request_scroll = max(0, self._request_scroll + (4 if code == "64" else -4))
+                self._restore_editor_frame()
+                return None
+            visible = self._documents_open or layout.left
             if phase == "M" and area and visible and area[0] <= col - 1 <= area[2] and area[1] <= row - 1 < area[3]:
                 self._documents.page(-1 if code == "64" else 1, compact=not self._layout(self._host.terminal_size()).wide,
                                      wheel=True)
@@ -1470,6 +1537,8 @@ class WritingEditorView:
         authorize_suspended_close: Callable[[], bool] | None = None,
         dirty_paths: frozenset[str] = frozenset(),
         has_outline_help: bool = False,
+        requests: Callable[[], tuple[AdviceRequestSnapshot, ...]] | None = None,
+        outline_status: Callable[[], tuple[str, int, bool] | None] | None = None,
     ) -> EditorAction | DocumentSelection | None:
         action = None
 
@@ -1590,6 +1659,7 @@ class WritingEditorView:
                 authorize_suspended_close=authorize_suspended_close,
                 dirty_paths=dirty_paths, reference_summary=reference_summary, provider_status=lambda: self._provider_status,
                 documents_visited=self._documents_visited, history_warning=history_warning,
+                requests=requests, outline_status=outline_status,
             )
             try:
                 run(chrome)
@@ -1603,10 +1673,8 @@ class WritingEditorView:
         return action
 
 
-    def outline_help(
-        self, help_: OutlineHelp, current_buffer: Callable[[], str], *, on_history_warning: Callable[[str], None] | None = None,
-    ) -> str | None:
-        """Run the temporary outline view in one native Terminal borrow."""
+    def outline_help(self, screen: OutlineTerminalSession) -> str | None:
+        """Borrow the Terminal for the retained outline presentation."""
         replacement = None
 
         def visit(host: EditorTerminal) -> None:
@@ -1614,11 +1682,20 @@ class WritingEditorView:
             set_caret = getattr(host, "set_editor_caret", None)
             if callable(set_caret):
                 set_caret(_EDITOR_CARET_COLORS[self._theme])
-            replacement = run_outline_help(host, self._theme, help_, current_buffer, on_history_warning=on_history_warning)
+            replacement = screen.run(host, self._theme)
 
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return replacement
 
+    def request_timeline(
+        self, requests: Callable[[], tuple[AdviceRequestSnapshot, ...]], specialist: str, *, saved_history: str = "",
+    ) -> str | None:
+        if self._inline is None:
+            return None
+        return self._inline.request_timeline(
+            requests, specialist, saved_history=saved_history,
+            reduced_motion=self._inline_chrome._reduced_motion if self._inline_chrome is not None else False,
+        )
 
     def choose(
         self, title: str, options: Iterable[tuple[str, str]], *,

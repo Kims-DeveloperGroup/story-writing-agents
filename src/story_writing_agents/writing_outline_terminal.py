@@ -7,6 +7,7 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass
 from threading import Event, Thread
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from terminal_text_input import TextInput
@@ -114,14 +115,15 @@ def _expected(view: OutlineView) -> dict[str, int]:
     return {"state_revision": view.state_revision}
 
 
-class _OutlineScreen:
+class OutlineTerminalSession:
     """Own responsive guide presentation, focus, and revision-qualified user actions."""
 
     def __init__(
-        self, host: EditorTerminal, theme: MenuTheme, help_: OutlineHelp, current_buffer: Callable[[], str],
-        on_history_warning: Callable[[str], None] | None = None,
+        self, help_: OutlineHelp, current_buffer: Callable[[], str],
+        on_history_warning: Callable[[str], None] | None = None, *,
+        transcript: tuple[tuple[str, str], ...] = (),
     ) -> None:
-        self.host, self.theme, self.help = host, theme, help_
+        self.help = help_
         self.current_buffer = current_buffer
         self._on_history_warning = on_history_warning or (lambda _text: None)
         self.history_warning = ""
@@ -153,14 +155,81 @@ class _OutlineScreen:
         self.job: _Job | None = None
         self.interrupting = False
         self.last_guidance = view.guidance
+        self.transcript: list[tuple[str, str]] = list(transcript)
+        self._opened = False
+        self.suspended = False
+        self.host: EditorTerminal
+        self.theme: MenuTheme
+        if not transcript and view.guidance is not None:
+            for answer in view.answers:
+                self.transcript.append(("You · Sent", answer.text))
+            self.transcript.append(("Plot", self._guidance_text(view)))
 
-    def run(self) -> str | None:
+    @staticmethod
+    def _guidance_text(view: OutlineView) -> str:
+        guidance = view.guidance
+        return "\n".join(filter(None, (guidance.message, guidance.question))) if guidance else ""
+
+    def close(self) -> None:
+        if self.job is not None:
+            self.job.progress.close()
+        self.worker.close()
+        self.help.close()
+
+    def status(self) -> tuple[str, int, bool] | None:
+        """Describe an active mutation lock without borrowing a Terminal."""
+        self._settle()
+        if self.help.closed:
+            return None
+        view = self.help.view()
+        if not self._locked(view):
+            return None
+        job = self.job
+        elapsed = job.progress.snapshot()["elapsed_seconds"] if job is not None else 0
+        return (self._operation_label(view), elapsed, self._evaluating(view))
+
+    def _operation_label(self, view: OutlineView) -> str:
+        action = self.job.action if self.job is not None else ""
+        if self._evaluating(view):
+            return "Reevaluating overall outline" if action == "reevaluate" else "Evaluating overall outline"
+        return {
+            "convert": "Converting outline", "placement": "Adding answers", "edit": "Preparing an edit",
+        }.get(action, "Waiting for Plot")
+
+    def _pending_label(self, view: OutlineView) -> str:
+        job = self.job
+        if job is None:
+            return ""
+        progress = job.progress.snapshot()
+        minutes, seconds = divmod(progress["elapsed_seconds"], 60)
+        label = self._operation_label(view)
+        if self.interrupting:
+            label = "Interrupting Plot request…"
+        elif job.sent is not None and not job.progress.accepted:
+            label = "Sending to Plot"
+        elif progress["reasoning_observed"]:
+            label = "Reasoning observed"
+        elif self._evaluating(view):
+            label = "Evaluating outline"
+        return f"{minutes}:{seconds:02d} · {label}"
+
+    def _motion_step(self) -> int | None:
+        preference = getattr(self.host, "reduced_motion", None)
+        return None if callable(preference) and preference() is not False else int(monotonic() * 5)
+
+    def run(self, host: EditorTerminal, theme: MenuTheme) -> str | None:
+        self.host, self.theme = host, theme
+        self.suspended = False
+        self.pressed = None
         try:
-            self._open(self.help.view())
-            while not self.finished:
+            if not self._opened:
+                self._open(self.help.view())
+                self._opened = True
+            while not self.finished and not self.suspended:
                 self._settle()
                 view = self.help.view()
                 self._synchronize(view)
+                progress = self.job.progress.snapshot() if self.job else None
                 presentation = OutlinePresentation(
                     tab=self.tab, document_tab=self.document_tab, todo_expanded=self.todo_expanded,
                     draft=self.draft, readers=self.readers, reply=self.reply, request_edit=self.request_edit,
@@ -169,9 +238,16 @@ class _OutlineScreen:
                     history_warning=self.history_warning, warnings=self._warnings(view),
                     mutable=self._mutable(view), pending=self.job is not None,
                     selected_section=self.selected_section, reveal_section=self.reveal_section,
-                    target_scope=self._local_focus(view, include_deferred=True) or (
-                        self.job.focus if self.job and view.structure.structured else None
-                    ),
+                    target_scope=(self.job.focus if self.job and view.structure.structured
+                                  else self._local_focus(view, include_deferred=True)),
+                    evaluating=self._evaluating(view), locked=self._locked(view),
+                    pending_label=self._pending_label(view), operation_label=self._operation_label(view),
+                    elapsed=progress["elapsed_seconds"] if progress else 0,
+                    motion_step=self._motion_step(), transcript=tuple(self.transcript),
+                    submitted=self.job.sent if self.job else None,
+                    accepted=self.job.progress.accepted if self.job else False,
+                    reasoning_observed=progress["reasoning_observed"] if progress else False,
+                    interrupting=self.interrupting,
                 )
                 frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
                 if any(pane.name == "todo" for pane in frame.panes):
@@ -193,9 +269,8 @@ class _OutlineScreen:
                     continue
                 self._input(event, frame)
         finally:
-            if self.job is not None:
-                self.job.progress.close()
-            self.worker.close()
+            if not self.suspended:
+                self.close()
         return self.result
 
     def _open(self, view: OutlineView) -> None:
@@ -208,7 +283,7 @@ class _OutlineScreen:
                 view = self.help.open_preview(view.revision, **_expected(view))
             self._set_pane("draft" if view.preview_open else "guide")
             if view.needs_initial_evaluation:
-                self._reevaluate(view)
+                self._reevaluate(view, initial=True)
         except ValueError as error:
             self.notice = str(error)
 
@@ -245,7 +320,7 @@ class _OutlineScreen:
                 self.tab = "draft"
         if view.guidance != self.last_guidance:
             self.last_guidance = view.guidance
-            self.scroll["guide"] = 0
+            self.scroll["guide"] = 1_000_000
         if self.selected_todo not in {todo.id for todo in view.todos}:
             self.selected_todo = view.current_todo_id or view.recommended_todo_id or (
                 view.todos[0].id if view.todos else None
@@ -273,7 +348,7 @@ class _OutlineScreen:
         return view.evaluating or (self.job is not None and self.job.evaluating)
 
     def _locked(self, view: OutlineView) -> bool:
-        return view.writing or self._evaluating(view) or (self.job is not None and self.job.writing)
+        return self._evaluating(view) or view.writing or (self.job is not None and self.job.writing)
 
     def _mutable(self, view: OutlineView) -> bool:
         return view.recovery != "conflict" and not self._locked(view)
@@ -281,22 +356,8 @@ class _OutlineScreen:
     def _warnings(self, view: OutlineView) -> list[str]:
         messages = []
         locked = self._locked(view)
-        if self.interrupting:
-            waiting = "Interrupting Plot request…"
-        elif self._evaluating(view):
-            waiting = "Plot is evaluating the outline. Editing resumes when it finishes."
-        elif locked:
-            waiting = "Plot is updating the outline. Editing resumes when it finishes."
-        else:
-            waiting = "Plot is preparing guidance…"
-        if self.job is not None:
-            messages.append(self.job.progress.label(waiting, observed="Reasoning observed · " + waiting))
-        elif locked:
-            messages.append(waiting)
         for notice in (self.notice, view.notice):
-            if notice and notice not in messages and not (
-                locked and notice.startswith(("Plot is updating", "Plot is evaluating"))
-            ):
+            if notice and notice not in messages and not (locked and notice.startswith("Plot is ")):
                 messages.append(notice)
         for item in view.persistence_notices:
             label = {"checkpoint": "Temporary work", "saved_review": "Saved review", "recovery": "Recovery"}[item.area]
@@ -329,7 +390,7 @@ class _OutlineScreen:
         try:
             if target is not None and target.startswith("field:"):
                 pane = target.removeprefix("field:")
-                if pane == "draft" and self._evaluating(view):
+                if (pane == "draft" and self._locked(view)) or (pane == "guide" and self.job is not None):
                     return
                 if pane != "reason":
                     self._set_pane(pane)
@@ -351,7 +412,8 @@ class _OutlineScreen:
                 if event == "key\tenter":
                     self._send(view)
                 elif event in ("key\tpage_up", "key\tpage_down"):
-                    self._scroll_pane("guide", 4 if event.endswith("down") else -4)
+                    step = max(1, min(4, frame.line_heights.get("guide", 4)))
+                    self._scroll_pane("guide", step if event.endswith("down") else -step)
                 elif self.job is None and self._mutable(view):
                     _edit_field(self.reply, event, writable=True, multiline=False)
             elif self.tab == "todo":
@@ -411,6 +473,8 @@ class _OutlineScreen:
 
 
     def _scroll_pane(self, pane: str, amount: int) -> None:
+        if pane == "draft" and self._locked(self.help.view()):
+            return
         value = self.draft if pane == "draft" else self.readers.get(pane)
         if value is not None:
             value.move(("page_" if abs(amount) > 1 else "") + ("down" if amount > 0 else "up"))
@@ -421,7 +485,7 @@ class _OutlineScreen:
             self.scroll[pane] = max(0, self.scroll.get(pane, 0) + amount)
 
     def _draft_input(self, event: str, view: OutlineView) -> None:
-        if self._evaluating(view):
+        if self._locked(view):
             return
         writable = self._mutable(view) and view.preview_open
         cursor = self.draft.cursor
@@ -494,7 +558,7 @@ class _OutlineScreen:
             return
         self._select_section(key, view)
         target = view.structure.target(key) or view.structure.section(key)
-        if target is not None and target.start is not None and not self._evaluating(view):
+        if target is not None and target.start is not None and not self._locked(view):
             self.draft.cursor = target.start
             self.draft.anchor = None
         self._set_pane("guide")
@@ -519,6 +583,8 @@ class _OutlineScreen:
             self._submit_reason(view)
         elif target == "close":
             self._close(view)
+        elif target == "interrupt":
+            self._interrupt()
         elif target == "send":
             self._send(view)
         elif target == "actions":
@@ -528,8 +594,7 @@ class _OutlineScreen:
                                     max(0, self.picker.focus + int(target.rsplit(":", 1)[1])))
         elif target.startswith("scroll:"):
             _, pane, amount = target.split(":")
-            if pane != "draft" or not self._evaluating(view):
-                self._scroll_pane(pane, int(amount))
+            self._scroll_pane(pane, int(amount))
         elif target.startswith("focus:"):
             self._set_pane(target.removeprefix("focus:"))
         elif target.startswith("section:") and view.structure.structured:
@@ -566,10 +631,8 @@ class _OutlineScreen:
     def _close(self, view: OutlineView) -> None:
         if self.picker is not None:
             self.picker = None
-        elif self.job is not None:
-            self._interrupt()
-        elif self._locked(view):
-            self.notice = self._warnings(view)[0]
+        elif self.job is not None or self._locked(view):
+            self.suspended = True
         else:
             self.help.leave(*_revisions(view))
             self.finished = True
@@ -617,6 +680,8 @@ class _OutlineScreen:
             self.picker = OutlinePicker("actions", "Choose outline source", choices, view)
             return
         choices: list[tuple[str, str]] = []
+        if self.job is not None and not self.interrupting:
+            choices.append(("interrupt", "Interrupt Plot request"))
         if view.can_preview and not view.preview_open and self._mutable(view):
             choices.append(("open_draft", "Open draft"))
         if self.job is None and self._mutable(view):
@@ -650,7 +715,7 @@ class _OutlineScreen:
                 ))
         choices.extend((("todo", "Items and TODOs"), ("sections", "Section status"),
                         ("context", "Working context"), ("original", "Starting outline")))
-        if self.tab == "context":
+        if self.tab == "context" and self.job is None:
             choices.append(("correct_context", "Correct context with Plot"))
         columns, rows = self.host.terminal_size()
         if columns >= 100 and rows >= 20:
@@ -712,6 +777,8 @@ class _OutlineScreen:
             self._set_pane("draft")
 
     def _choose_action(self, choice: str, view: OutlineView) -> None:
+        if self._locked(view) and choice not in (*_DOCUMENT_PANES, "todo", "collapse_todo"):
+            return
         if choice.startswith("recovery:"):
             result = self.help.resolve_recovery(*_revisions(view), choice.removeprefix("recovery:"),
                                                 self.current_buffer())
@@ -741,7 +808,7 @@ class _OutlineScreen:
             self._launch("guide", view, lambda: self.help.guide(view.revision, focus=focus, **_expected(view)), focus=focus)
         elif choice == "reevaluate":
             self._reevaluate(view)
-        elif choice in ("request_edit", "discuss", "correct_context"):
+        elif choice in ("request_edit", "discuss", "correct_context") and self.job is None:
             if view.structure.structured and choice == "request_edit":
                 self.requested_section = self._focus(view)
                 self.caret_requested = False
@@ -835,8 +902,8 @@ class _OutlineScreen:
         self.picker = None
         self.notice = None
 
-    def _reevaluate(self, view: OutlineView) -> None:
-        self._launch("reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)))
+    def _reevaluate(self, view: OutlineView, *, initial: bool = False) -> None:
+        self._launch("initial" if initial else "reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)))
 
     def _send(self, view: OutlineView) -> None:
         text = self.reply.text
@@ -880,12 +947,18 @@ class _OutlineScreen:
             with progress.observe():
                 return await operation()
 
-        evaluating = action in ("guide", "reevaluate", "todo") or (action == "edit" and view.structure.structured)
+        evaluating = action in ("guide", "reevaluate", "initial", "todo") or (
+            action == "edit" and view.structure.structured
+        )
         self.interrupting = False
         self.job = _Job(self.worker.submit(perform), action, writing, evaluating, progress, sent, len(view.answers), focus)
         if view.structure.structured and action in ("guide", "edit", "todo"):
             self.requested_section = None
             self.caret_requested = False
+        if sent is not None:
+            self.reply = TextInput(multiline=False)
+        self.picker = None
+        self.scroll["guide"] = 1_000_000
 
     def _settle(self) -> None:
         job = self.job
@@ -894,26 +967,39 @@ class _OutlineScreen:
         self.job = None
         self.interrupting = False
         job.progress.close()
+        failed = False
         try:
             job.future.result()
         except (CancelledError, asyncio.CancelledError):
             self.notice = "Plot request interrupted. Edits kept."
+            failed = True
         except (ValueError, OSError, RuntimeError) as error:
             self.notice = str(error)
+            failed = True
         else:
             if job.writing and self.tab == "guide":
                 self._set_pane("draft")
-            if self.reply.text == job.sent:
-                self.reply = TextInput(multiline=False)
             if job.action == "edit":
                 self.request_edit = False
         finally:
             take = getattr(self.help, "take_history_warnings", None)
             self.history_warning = warning_text(take()) if callable(take) else ""
             self._on_history_warning(self.history_warning)
-        if job.action in ("guide", "edit") and job.sent is not None and self.reply.text == job.sent:
-            if len(self.help.view().answers) > job.answer_count:
-                self.reply = TextInput(multiline=False)
+        if job.sent is not None:
+            self.transcript.append(("You · Sent" if job.progress.accepted or not failed else "You · Unconfirmed", job.sent))
+            answer_retained = not self.help.closed and len(self.help.view().answers) > job.answer_count
+            if failed and not job.progress.accepted and not answer_retained:
+                # A guide can already have recorded the author's answer even
+                # when the provider never confirms receipt. Keep the recorded
+                # answer in the transcript without prompting a duplicate.
+                self.reply = TextInput(job.sent, multiline=False)
+        if failed:
+            self.transcript.append(("Plot · Request ended", self.notice or "Request failed."))
+        elif not self.help.closed and job.action != "placement":
+            guidance = self._guidance_text(self.help.view())
+            if guidance:
+                self.transcript.append(("Plot", guidance))
+        self.scroll["guide"] = 1_000_000
 
 
 _CHANGE_EVENTS = frozenset(f"key\t{key}" for key in ("backspace", "delete", "enter", "ctrl_u", "ctrl_k", "ctrl_w"))
@@ -940,4 +1026,8 @@ def run_outline_help(
     on_history_warning: Callable[[str], None] | None = None,
 ) -> str | None:
     """Return an approved replacement through the existing editor buffer owner."""
-    return _OutlineScreen(host, theme, help_, current_buffer, on_history_warning).run()
+    screen = OutlineTerminalSession(help_, current_buffer, on_history_warning)
+    try:
+        return screen.run(host, theme)
+    finally:
+        screen.close()

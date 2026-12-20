@@ -8,7 +8,7 @@ from terminal_text_input import TextInput
 
 from .interactive_terminal import MenuTheme
 from .writing_editor_advice_panel import history_warning_lines, split_cells
-from .writing_editor_canvas import EditorCanvas, clean
+from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineEdit, OutlineView
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
 from .writing_outline_terminal_review import (
@@ -44,6 +44,17 @@ class OutlinePresentation:
     selected_section: str | None = None
     reveal_section: bool = False
     target_scope: str | None = None
+    evaluating: bool = False
+    locked: bool = False
+    pending_label: str = ""
+    operation_label: str = ""
+    elapsed: int = 0
+    motion_step: int | None = None
+    transcript: tuple[tuple[str, str], ...] = ()
+    submitted: str | None = None
+    accepted: bool = False
+    reasoning_observed: bool = False
+    interrupting: bool = False
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -106,8 +117,10 @@ class OutlinePresentation:
         if self.picker is None:
             frame.keys["key\tf4"] = "original"
             if not conflict:
-                frame.keys.update({"key\tf2": "guide", "key\tf3": "draft", "key\tf5": "ask",
+                frame.keys.update({"key\tf2": "guide", "key\tf3": "draft",
                                    "key\tf6": "toggle_todo" if wide else "todo"})
+                if not self.pending:
+                    frame.keys["key\tf5"] = "ask"
 
     def _paint_status(self, frame: OutlineFrame, wide: bool) -> int:
         view = frame.view
@@ -137,17 +150,17 @@ class OutlinePresentation:
         compact = not wide
         left = frame.control(footer, 1, "[Actions]", "actions", "F8", compact_key=compact)
         can_apply = view.preview_open and self.mutable
-        if wide:
+        if wide and self.locked:
+            left = frame.control(footer, left, "[Apply unavailable]", "apply", enabled=False)
+        elif wide:
             left = frame.control(footer, left, "[Apply to editor]", "apply", "F9", enabled=can_apply)
         elif can_apply and self.tab == "draft":
             left = frame.control(footer, left, "[Apply]", "apply", "F9", compact_key=True)
-        close_target = "interrupt" if self.pending else "close"
-        close_label = ("[Stop]" if compact else "[Interrupt]") if self.pending else "[Close]"
-        frame.control(footer, left, close_label, close_target, "Esc", compact_key=compact)
-        frame.keys.update({"key\tf8": "actions", "key\tescape": close_target})
+        frame.control(footer, left, "[Close]", "close", "Esc", compact_key=compact)
+        frame.keys.update({"key\tf8": "actions", "key\tescape": "close"})
         if can_apply:
             frame.keys["key\tf9"] = "apply"
-        elif self.tab == "guide" and self.mutable:
+        elif self.tab == "guide" and self.mutable and not self.pending:
             frame.keys["key\tf9"] = "send"
         caption = "Tab / Shift+Tab focus · PgUp / PgDn scroll" if wide else "PgUp/PgDn · Tab to switch focus"
         frame.canvas.put(footer + 1, 1, caption, frame.width, ink="muted")
@@ -168,11 +181,15 @@ class OutlinePresentation:
 
     def _plot_lines(self, view: OutlineView, width: int) -> list[OutlineLine]:
         lines: list[OutlineLine] = []
-        if view.guidance is not None:
+        for author, text in self.transcript:
+            lines += wrapped(author, width, ink="accent" if author == "Plot" else "muted")
+            lines += wrapped(text, width)
+            lines.append(OutlineLine())
+        if self.submitted is None and not self.transcript and view.guidance is not None:
             lines += wrapped(view.guidance.message, width)
             if view.guidance.question:
                 lines += wrapped(view.guidance.question, width)
-        elif view.structure.blank:
+        elif self.submitted is None and not self.transcript and view.structure.blank:
             lines += wrapped("Write a line about your idea\nto get started.", width)
         for suggestion, label in ((view.preset_suggestion, "Suggested preset"), (view.switch_suggestion, "Change preset")):
             if suggestion is not None:
@@ -193,9 +210,13 @@ class OutlinePresentation:
                 lines += wrapped(item.original, width)
             lines += wrapped("Proposed text", width, ink="muted")
             lines += wrapped(item.replacement, width)
-            if active and self.mutable:
+            if active and self.mutable and not self.pending:
                 lines += [OutlineLine(actions=(("apply_edit", "[Apply suggestion]"), ("preview_edit", "[Preview]"))),
                           OutlineLine(actions=(("discuss", "[Discuss further]"), ("reject_edit", "[Reject]")))]
+        if self.submitted is not None:
+            lines.append(OutlineLine())
+            lines += wrapped("You · Sent" if self.accepted else "You · Sending", width, ink="muted")
+            lines += wrapped(self.submitted, width)
         return lines
 
     def _paint_guide(self, frame: OutlineFrame, pane: OutlinePane) -> None:
@@ -207,13 +228,37 @@ class OutlinePresentation:
         frame.heading(pane, heading, focused=self.tab == pane.name)
         field_row = pane.bottom - 2
         body_bottom = field_row
+        lines = self._plot_lines(view, pane.width)
+        if view.structure.structured and focus:
+            lines = wrapped(f"Target · {section_name(focus, view)}", pane.width, ink="accent") + lines
+        if self.pending:
+            # The composer keeps the status visible while earlier turns scroll.
+            evaluating_in_view = self.evaluating and any(visible.name == "draft" for visible in frame.panes)
+            hidden_evaluation = self.evaluating and not evaluating_in_view
+            height = pane.bottom - pane.top
+            if hidden_evaluation:
+                rows = 4 if height >= 8 else 3 if height >= 6 else 2
+            else:
+                rows = 3 if height >= 7 else 2
+            body_bottom = max(pane.top + 1, pane.bottom - rows)
+            frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
+                              lines, self.scroll)
+            for row in range(body_bottom, pane.bottom):
+                frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
+            if hidden_evaluation:
+                self._paint_hidden_evaluation(frame, pane, body_bottom)
+                return
+            indicator = "" if evaluating_in_view else waiting_spinner(self.motion_step) + " "
+            frame.canvas.put(body_bottom, pane.left, indicator + self.pending_label,
+                             pane.width, ink="accent", bold=True)
+            if rows == 3:
+                frame.canvas.put(body_bottom + 1, pane.left, "Input locked until reply", pane.width, ink="muted")
+            frame.control(pane.bottom - 1, pane.left, "[Send] Locked", "send", enabled=False, right=pane.right)
+            return
         if field_row - pane.top >= 5:
             body_bottom -= 1
             frame.canvas.put(body_bottom, pane.left, "Request edit" if self.request_edit else "Reply to Plot",
                              pane.width, ink="muted")
-        lines = self._plot_lines(view, pane.width)
-        if view.structure.structured and focus:
-            lines = wrapped(f"Target · {section_name(focus, view)}", pane.width, ink="accent") + lines
         frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
         if field_row <= pane.top:
             return
@@ -221,6 +266,27 @@ class OutlinePresentation:
                           editable=self.mutable and not self.pending, focused=self.tab == pane.name, surface=True)
         frame.control(field_row + 1, pane.left, "[Send]", "send", right=pane.right,
                       enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
+
+    def _paint_hidden_evaluation(self, frame: OutlineFrame, pane: OutlinePane, top: int) -> None:
+        minutes, seconds = divmod(self.elapsed, 60)
+        prefix = f"{waiting_spinner(self.motion_step)} {minutes}:{seconds:02d} · "
+        title = self.operation_label
+        if cells(prefix + title) > pane.width:
+            title = title.replace(" overall", "")
+        frame.canvas.put(top, pane.left, prefix + title, pane.width, ink="accent", bold=True)
+        status = "Input locked until reply"
+        if self.interrupting:
+            status = "Interrupting Plot request…"
+        elif self.submitted is not None and not self.accepted:
+            status = "Sending to Plot"
+        elif self.reasoning_observed:
+            status = "Reasoning observed"
+        if top + 1 < pane.bottom - 1:
+            frame.canvas.put(top + 1, pane.left, status, pane.width, ink="muted")
+        if top + 2 < pane.bottom - 1 and status != "Input locked until reply":
+            frame.canvas.put(top + 2, pane.left, "Input locked until reply", pane.width, ink="muted")
+        frame.control(pane.bottom - 1, pane.left, "[Send] Locked · Editing locked", "send",
+                      enabled=False, right=pane.right)
 
     def _paint_text(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view
@@ -255,7 +321,7 @@ class OutlinePresentation:
             top += 1
         if pane.name == "draft" and not view.preview_open:
             if view.can_preview:
-                frame.control(top, pane.left, "[Open draft]", "open_draft", right=pane.right)
+                frame.control(top, pane.left, "[Open draft]", "open_draft", enabled=self.mutable, right=pane.right)
                 top += 1
             elif view.structure.blank:
                 frame.canvas.put(top, pane.left, "Start with Plot (F2).", pane.width, ink="muted")
@@ -263,8 +329,20 @@ class OutlinePresentation:
         value = self.draft if pane.name == "draft" else self.readers.get(pane.name)
         if value is not None and top < pane.bottom:
             editable = pane.name == "draft" and view.preview_open and self.mutable
-            frame.paint_field(OutlinePane(pane.name, pane.left, top, pane.width, pane.bottom), value,
-                              editable=editable, focused=self.tab == pane.name)
+            if pane.name == "draft" and self.locked:
+                viewport = value.viewport_state()
+                try:
+                    visible = value.render(pane.width, pane.bottom - top, native_caret=True)
+                finally:
+                    value.restore_viewport(viewport)
+                for row, line in enumerate(visible.rows, top):
+                    frame.canvas.put(row, pane.left, line, pane.width, ink="muted", surface="surface")
+            else:
+                frame.paint_field(OutlinePane(pane.name, pane.left, top, pane.width, pane.bottom), value,
+                                  editable=editable, focused=self.tab == pane.name)
+        if pane.name == "draft" and self.locked:
+            paint_outline_wait(frame.canvas, pane.left, pane.top, pane.width, pane.bottom - pane.top,
+                               self.operation_label, self.elapsed, self.motion_step)
 
     def _paint_recovery(self, frame: OutlineFrame, top: int, footer: int, wide: bool) -> None:
         name = "original" if self.tab == "original" else "recovered"
@@ -275,3 +353,46 @@ class OutlinePresentation:
                 left = frame.control(top, left, label, "recovery:" + target)
             top += 1
         self._paint_pane(frame, OutlinePane(name, 1, top, frame.width, footer))
+
+
+
+def waiting_spinner(step: int | None) -> str:
+    return "·" if step is None else "|/-\\"[step % 4]
+
+
+def paint_outline_wait(
+    canvas: EditorCanvas, left: int, top: int, width: int, height: int,
+    title: str, elapsed: int, motion_step: int | None,
+) -> None:
+    """Paint a centered progress card within only the locked draft area."""
+    if width <= 0 or height <= 0:
+        return
+    # Preserve underlying text with subdued cells and remove the locked targets.
+    for row in range(top, min(canvas.height, top + height)):
+        for column in range(left, min(canvas.width, left + width)):
+            value, _, _, _ = canvas.rows[row][column]
+            canvas.rows[row][column] = (value, "muted", "surface", False)
+        hits = canvas.hits.get(row + 1)
+        if hits is not None:
+            canvas.hits[row + 1] = [hit for hit in hits if hit[1] <= left + 1 or hit[0] >= left + width + 1]
+    wide = canvas.width >= 97 and canvas.height >= 20
+    columns = min(44 if wide and width >= 44 else 37 if wide else 33, width)
+    rows = min(7 if wide else 5, height)
+    x = left + max(0, (width - columns) // 2)
+    y = top + max(0, (height - rows) // 2)
+    canvas.fill(x, y, columns, rows, "paper")
+    minutes, seconds = divmod(elapsed, 60)
+    content = (f"{waiting_spinner(motion_step)} {title}", f"Editing locked · {minutes}:{seconds:02d}")
+    border = rows >= 4 and columns >= 6
+    if border:
+        canvas.put(y, x, "┌" + "─" * (columns - 2) + "┐", columns, ink="edge")
+        canvas.put(y + rows - 1, x, "└" + "─" * (columns - 2) + "┘", columns, ink="edge")
+        for row in range(y + 1, y + rows - 1):
+            canvas.put(row, x, "│", 1, ink="edge")
+            canvas.put(row, x + columns - 1, "│", 1, ink="edge")
+    margin = (2 if wide else 1) if border else 0
+    for index, label in enumerate(content[:max(1, rows - 2 if border else rows)]):
+        inner = max(1, columns - 2 * margin)
+        line_x = x + margin + max(0, (inner - cells(label)) // 2)
+        text_top = y + max(int(border), (rows - len(content)) // 2)
+        canvas.put(text_top + index, line_x, label, inner, ink="accent" if index == 0 else "muted", bold=index == 0)

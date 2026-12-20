@@ -15,15 +15,28 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   let warningRequestId = null;
   let warningResultCompleted = false;
   let moreReturn;
+  let moreRequestKey;
   let attachment = 0;
   let revision = 0;
   let writerFocus;
   let panelFocus;
   let selected;
   let references;
-  let history;
-  let sending;
-  let decision;
+  const composer = element("advice-composer");
+  const requests = new Map();
+  const decidingIds = new Set();
+  const inProgress = item => ["sending", "waiting", "awaiting_decision"].includes(item.state);
+  const keyFor = (path, agent, conversation) => conversation ? "conversation:" + conversation : JSON.stringify([path, agent]);
+  const keyOf = item => keyFor(item.document_path, item.agent_id, item.conversation_id);
+  const laneRequests = key => [...requests.values()].filter(item => keyOf(item) === key);
+  const activeRequest = key => laneRequests(key).find(inProgress);
+  let laneView;
+  let pollTimer;
+  let polling = false;
+  let hydrated = false;
+  let hydration;
+  let provisional = 0;
+  let readySignature;
   let updateSubmit;
 
   function node(tag, text, style) {
@@ -51,7 +64,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function control(label, run, key, style = "") {
     const item = button(label, () => {
-      if (item.disabled || !item.isConnected || (decision && !actions.contains(item))) return;
+      if (item.disabled || !item.isConnected) return;
       const owner = attachment;
       const shown = revision;
       Promise.resolve().then(run).catch(problem => {
@@ -109,6 +122,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function ready(restore = true) {
+    laneView = undefined;
+    composer.hidden = true;
+    composer.replaceChildren();
     revision++;
     updateSubmit = undefined;
     panel.hidden = true;
@@ -121,7 +137,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     writerFocus = undefined;
   }
 
-  function page({ view, title, items = [], back = ready, backLabel = "Back", primary, focus }) {
+  function page({ view, title, items = [], back = ready, backLabel = "Back", primary, focus, skipFocus = false }) {
+    laneView = undefined;
+    composer.hidden = true;
+    composer.replaceChildren();
     if (panel.hidden) {
       writerFocus = captureFocus() || writerFocus || focusWriter;
       reveal();
@@ -144,7 +163,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     scroll.scrollTop = 0;
     renderHistoryWarning();
     panelFocus = focus || fields.querySelector("button:not(:disabled), input, textarea") || goBack;
-    if (visible() && !document.querySelector("dialog:modal")) focusControl(panelFocus);
+    if (!skipFocus && visible() && !document.querySelector("dialog:modal")) focusControl(panelFocus);
     return actions.lastElementChild;
   }
 
@@ -195,32 +214,76 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     element("editor-specialist").textContent = selected.label;
     element("editor-references").textContent = references.size ? refCount().replace(/\.$/, "") : "No references selected";
     const list = element("advice-history-results");
-    const visibleHistory = history.filter(item => item.documentPath === getDocument()?.path);
-    if (!visibleHistory.length) {
+    const path = getDocument()?.path;
+    const key = keyFor(path, selected.id, null);
+    const records = laneRequests(key);
+    const signature = JSON.stringify([key, records.map(item => [item.request_id, item.state])]);
+    if (signature === readySignature) return;
+    readySignature = signature;
+    if (!records.length) {
       list.replaceChildren(note("No advice in this editor yet."),
         note("Questions use saved references. Reviews use the selected saved document or line range."));
       return;
     }
-    list.replaceChildren(...visibleHistory.map(item =>
-      option((item.review ? "Review · " : "Question · ") + item.title, () => answer(item, ready))));
+    const pending = activeRequest(key);
+    list.replaceChildren(option(pending ? "Return to request · " + pendingLabel(pending) : "Open conversation",
+      () => showLane({ key, path, expert: selected })));
   }
 
   function reset() {
     attachment++;
-    sending = decision = undefined;
+    clearTimeout(pollTimer);
+    requests.clear();
+    decidingIds.clear();
+    polling = false;
+    readySignature = undefined;
     selected = { id: "execution_specialist", label: "Execution Specialist" };
     references = new Set();
-    history = [];
-    moreReturn = undefined;
+    moreReturn = moreRequestKey = undefined;
     showHistoryWarning("");
     ready(false);
     updateReady();
   }
 
+  function hydrateRequests() {
+    if (hydrated) return Promise.resolve();
+    if (hydration) return hydration;
+    const owner = attachment;
+    hydration = request("editor-advice-list").then(result => {
+      if (owner !== attachment) return;
+      for (const item of result.requests || []) {
+        if (!requests.has(item.request_id)) requests.set(item.request_id, item);
+      }
+      hydrated = true;
+      updateReady();
+      schedulePoll();
+    }).finally(() => {
+      if (owner === attachment) hydration = undefined;
+    });
+    return hydration;
+  }
+
+  function withRequests(run) {
+    return (...args) => {
+      if (hydrated) return run(...args);
+      const owner = attachment;
+      const path = getDocument()?.path;
+      const shown = revision;
+      return hydrateRequests().then(() => {
+        if (owner === attachment && shown === revision && path === getDocument()?.path) return run(...args);
+      }).catch(problem => {
+        if (owner === attachment && shown === revision) message(problem.message);
+      });
+    };
+  }
+
   function pickSpecialist(back = ready, current = selected, choose = expert => {
     selected = expert;
     updateReady();
-    back();
+    const path = getDocument()?.path;
+    const key = keyFor(path, selected.id, null);
+    if (laneRequests(key).length) showLane({ key, path, expert: selected });
+    else back();
   }) {
     const title = back === ready ? "Select a specialist" : "Choose a specialist";
     return load("specialist", title, back, () => request("editor-references"), inventory => {
@@ -263,14 +326,19 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     });
   }
 
-  function ask(thread, retry) {
+  function ask(thread, retry, initialText = "") {
     const target = thread?.conversation;
     const expert = target ? { id: target.agent_id, label: specialistLabel(target.agent_id, target.specialist) } : selected;
+    const path = getDocument()?.path;
+    const key = keyFor(path, expert.id, target?.id);
+    if (activeRequest(key) || (!thread && !retry && !initialText && laneRequests(key).length)) {
+      return showLane({ key, path, expert, thread });
+    }
     const back = retry ? () => pendingPage(thread) : target ? () => threadPage(thread) : ready;
     const input = node("textarea");
     input.rows = 3;
     input.placeholder = "What would you like to ask?";
-    input.value = retry?.question || "";
+    input.value = retry?.question || initialText;
     const title = retry ? "Retry follow-up" : target ? "Send follow-up" : "Ask a specialist";
     const label = retry ? "Send again" : target ? "Continue" : "Send question";
     function send(backTo) {
@@ -280,24 +348,23 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       if (target) Object.assign(data, { conversation_id: target.id,
         retry_of_request_id: retry ? thread.pending?.request_id ?? null : null });
       return submit(target ? "editor-conversation-ask" : "editor-ask", data, {
-        expert: expert.label,
-        back: backTo, done: target ? () => openThread(target.id) : ready
+        expert, path, key, thread, back: backTo
       });
     }
     function confirm() {
       const submitButton = page({ view: "conversation-confirm", title: "Send follow-up",
         items: [eyebrow(expert.label), detail("Question", input.value),
           option("Choose references", () => pickReferences(confirm), "F6"), note(refCount())],
-        back: display, backLabel: "Cancel", primary: ["Send", () => send(confirm), Boolean(sending)] });
-      updateSubmit = () => { submitButton.disabled = Boolean(sending); };
+        back: display, backLabel: "Cancel", primary: ["Send", () => send(confirm), Boolean(activeRequest(key))] });
+      updateSubmit = () => { submitButton.disabled = Boolean(activeRequest(key)); };
     }
     function display() {
       const items = [eyebrow(expert.label), field(target && !retry ? "Follow-up" : "Question", input)];
       if (retry) items.push(note("Check the original question before sending again."));
       else items.push(option("Choose references", () => pickReferences(display), "F6"), note(refCount()));
       const next = page({ view: "ask", title, items, back, focus: input,
-        primary: [label, target && !retry ? confirm : () => send(display), !input.value.trim() || Boolean(sending)] });
-      input.oninput = updateSubmit = () => { next.disabled = !input.value.trim() || Boolean(sending); };
+        primary: [label, target && !retry ? confirm : () => send(display), !input.value.trim() || Boolean(activeRequest(key))] });
+      input.oninput = updateSubmit = () => { next.disabled = !input.value.trim() || Boolean(activeRequest(key)); };
     }
     display();
   }
@@ -328,6 +395,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const active = getDocument();
     const target = thread?.conversation;
     const path = prior?.request.target_path || retry?.target_path || active?.path;
+    const expert = target ? { id: target.agent_id, label: specialistLabel(target.agent_id, target.specialist) } : selected;
+    const key = keyFor(path, expert.id, target?.id);
+    if (activeRequest(key)) return showLane({ key, path, expert, thread });
     const back = target ? () => threadPage(thread) : ready;
     if (!path || !target && !active.sha256) {
       return page({ view: "review", title: "Review saved", back, items: [
@@ -342,7 +412,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     function showReview(saved) {
       if (!saved.sha256) return page({ view: "review", title: "Saved document unavailable", items: [note(path)], back });
       const old = prior?.request || retry;
-      const expert = target ? specialistLabel(target.agent_id, target.specialist) : selected.label;
+
       const range = retry ? retry.target_range : old?.target_range;
       let selectedRange = range && range.end <= saved.lines ? range : null;
       const controls = rangeFields(saved, selectedRange);
@@ -352,8 +422,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (target) Object.assign(data, { conversation_id: target.id, prior_review_id: prior?.request_id ?? null,
           retry_of_request_id: retry ? thread.pending?.request_id ?? null : null });
         return submit(target ? "editor-conversation-review" : "editor-review", data, {
-          expert, back: display,
-          done: target ? () => openThread(target.id) : ready
+          expert, path, key, thread, back: display
         });
       }
       function scope(backTo = display) {
@@ -377,7 +446,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           }] });
         function validate() {
           const result = controls.read();
-          approve.disabled = Boolean(result.error) || Boolean(sending);
+          approve.disabled = Boolean(result.error) || Boolean(activeRequest(key));
           if (!target) approve.textContent = result.error ? "Review lines" : "Review lines " + result.start + "–" + result.end;
           hint.hidden = Boolean(result.error);
           message(result.error);
@@ -395,15 +464,29 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (target) items.push(option("Choose references", () => pickReferences(display), "F6"), note(refCount()));
         else items.push(note("Unsaved edits stay in the manuscript."));
         const approve = page({ view: "review", title: prior ? "Review revised passage" : target ? "Review saved revision" : "Review saved",
-          items, back, primary: ["Request review", () => send(selectedRange), Boolean(sending)] });
-        updateSubmit = () => { approve.disabled = Boolean(sending); };
+          items, back, primary: ["Request review", () => send(selectedRange), Boolean(activeRequest(key))] });
+        updateSubmit = () => { approve.disabled = Boolean(activeRequest(key)); };
       }
       display();
     }
   }
 
   function openMore() {
-    if (sending || decision) return;
+    if (laneView) {
+      const context = laneView.context;
+      const draft = laneView.input.value;
+      moreRequestKey = context.key;
+      moreReturn = () => {
+        showLane(context);
+        if (draft && !activeRequest(context.key)) {
+          laneView.input.value = draft;
+          laneView.submitButton.disabled = !draft.trim();
+        }
+      };
+      more();
+      return;
+    }
+    moreRequestKey = undefined;
     if (panel.hidden) {
       moreReturn = ready;
     } else {
@@ -434,12 +517,23 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function more() {
     const leave = () => {
       const restore = moreReturn || ready;
-      moreReturn = undefined;
+      moreReturn = moreRequestKey = undefined;
       restore();
     };
-    page({ view: "advice-more", title: "More Advice options", back: leave, items: [
-      option("Conversations", conversations), option("History", sessionHistory), option("Sign-in status", signIn)
-    ] });
+    const items = [option("Conversations", conversations), option("History", sessionHistory),
+      option("Sign-in status", signIn)];
+    const item = moreRequestKey ? activeRequest(moreRequestKey) : undefined;
+    if (item && !item.local) items.push(option("Interrupt current request", async () => {
+      const owner = attachment;
+      try {
+        const result = await request("editor-advice-cancel", { request_id: item.request_id });
+        if (owner !== attachment) return;
+        requests.set(item.request_id, result);
+        schedulePoll();
+        leave();
+      } catch (problem) { if (owner === attachment) message(problem.message); }
+    }));
+    page({ view: "advice-more", title: "More Advice options", back: leave, items });
   }
 
   function conversations() {
@@ -484,31 +578,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   const isReview = turn => turn.request.purpose === "specialist_review";
 
   function threadPage(thread) {
-    const { conversation, turns, pending } = thread;
-    const busy = pending?.state === "reserved" || pending?.state === "submitted";
-    const latest = turns.at(-1);
-    const previous = turns.filter(isReview).at(-1);
-    const expert = specialistLabel(conversation.agent_id, conversation.specialist);
-    const items = [eyebrow(expert)];
-    function turnTitle(turn) {
-      return isReview(turn) ? nameOf(turn.request.target_path) + " · " + rangeLabel(turn.request.target_range) : turn.request.question;
-    }
-    function earlier() {
-      const rows = [...turns].reverse().map(turn => option(turnTitle(turn), () => answer({
-        ...turn, review: isReview(turn), expert,
-        compare: !busy && isReview(turn) ? () => review(thread, turn) : undefined
-      }, earlier)));
-      page({ view: "conversation-history", title: "Earlier turns", items: rows, back: () => threadPage(thread) });
-    }
-    if (latest) items.push(detail(isReview(latest) ? "Latest review" : "Latest follow-up", turnTitle(latest)),
-      node("p", latest.response_text, "advice-excerpt"), option("Earlier turns", earlier));
-    else items.push(note("No saved turns yet."));
-    if (!busy) items.push(option("Follow-up", () => ask(thread), "F4"),
-      option(previous ? "Review revised passage" : "Review saved", () => review(thread, previous), "F5"));
-    if (pending) items.push(option(pendingTitle(pending), () => pendingPage(thread)));
-    page({ view: "conversation", title: conversation.title, items, back: conversations });
-    renderHistoryWarning(warningConversationId === conversation.id && warningResultCompleted && warningRequestId === latest?.request_id
-      ? operationWarnings.join(" ") : "");
+    const conversation = thread.conversation;
+    const path = getDocument()?.path;
+    const expert = { id: conversation.agent_id, label: specialistLabel(conversation.agent_id, conversation.specialist) };
+    return showLane({ key: keyFor(path, expert.id, conversation.id), path, expert, thread });
   }
 
   function pendingTitle(pending) {
@@ -537,109 +610,267 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       ? operationWarnings.join(" ") : "");
   }
 
-  async function submit(action, data, context) {
-    if (sending) return;
+  function pendingLabel(item) {
+    if (item.state === "awaiting_decision") return "Review workflow warning";
+    if (item.state === "sending") return "Sending request";
+    return item.review ? "Reviewing saved manuscript" : "Preparing response";
+  }
+
+  function timeLabel(seconds) {
+    const time = Math.max(0, Number(seconds) || 0);
+    return Math.floor(time / 60) + ":" + String(Math.floor(time % 60)).padStart(2, "0");
+  }
+
+  function messageCard(who, text, state, style) {
+    const card = node("article", undefined, "advice-message " + style);
+    const header = node("div", undefined, "advice-message-header");
+    header.append(node("strong", who), node("span", state || "", state === "✓ Sent" ? "sent-status" : ""));
+    card.append(header, node("p", text || "", "advice-copy"));
+    return card;
+  }
+
+  function requestText(item) {
+    const target = item.review_target;
+    return item.review ? "Review · " + nameOf(target?.path || item.document_path) + " · " +
+      rangeLabel(target?.line_range) + " · " + shortRevision(target?.expected_sha256) : item.question;
+  }
+
+  function addResponse(transcript, item, expert, back, compare) {
+    const response = item.outcome?.advice || item.outcome?.recorded_advice || item.response;
+    if (!response) return;
+    const card = messageCard(expert.label, response.response_text, response.previous_revision ? "Earlier saved revision" : "", "agent");
+    card.append(option("View evidence", () => answer({ ...response, review: item.review, expert: expert.label,
+      historyWarning: item.outcome?.history_warning || "", compare }, back)));
+    transcript.append(card);
+  }
+
+  function showLane(context, skipFocus = false) {
+    const transcript = node("div", undefined, "advice-transcript");
+    transcript.setAttribute("aria-label", "Conversation messages");
+    const input = node("textarea");
+    input.rows = 2;
+    input.placeholder = "Write a message";
+    input.setAttribute("aria-label", "Write a message");
+    input.maxLength = 32768;
+    const pending = node("div", undefined, "advice-composer-pending");
+    const status = node("strong", "");
+    status.setAttribute("role", "status");
+    const elapsed = node("span", "", "advice-pending-time");
+    const head = node("div", undefined, "advice-composer-head");
+    head.append(status, elapsed);
+    const track = node("div", undefined, "waiting-track");
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-label", "Request progress");
+    const reason = note("");
+    pending.append(head, track, reason);
+    const back = context.thread ? conversations : ready;
+    const submitButton = page({ view: "advice-conversation", title: context.thread?.conversation.title || context.expert.label,
+      items: [transcript], back, skipFocus, primary: ["Send question", send, true] });
+    // Keep the composer outside the scrolling transcript and footer controls.
+    composer.hidden = false;
+    composer.replaceChildren(pending, field("Your message", input));
+    laneView = { context, transcript, input, pending, status, elapsed, track, reason, submitButton, signature: "" };
+    input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
+    function send() {
+      if (activeRequest(context.key) || !input.value.trim()) return;
+      if (context.thread) return ask(context.thread, null, input.value);
+      return submit("editor-ask", { agent_id: context.expert.id, question: input.value, sources: [...references],
+        mode: getDocument()?.mode ?? null }, context);
+    }
+    drawLane(true);
+  }
+
+  function drawLane(initial = false) {
+    const view = laneView;
+    if (!view) return;
+    const { context, transcript, input, pending, status, elapsed, track, reason, submitButton } = view;
+    const records = laneRequests(context.key);
+    const active = activeRequest(context.key);
+    const signature = JSON.stringify([records.map(item => [item.request_id, item.state, item.accepted, item.outcome, item.error]),
+      context.thread?.turns, context.thread?.pending, [...decidingIds]]);
+
+    if (signature !== view.signature || initial) {
+      const atBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 30;
+      const top = scroll.scrollTop;
+      transcript.replaceChildren();
+      const savedTurns = context.thread?.turns || [];
+      const recorded = new Set(records.map(item => item.outcome?.recorded_advice?.request_id).filter(Boolean));
+      const back = () => showLane(context);
+      for (const turn of savedTurns) {
+        if (recorded.has(turn.request_id)) continue;
+        const isReviewTurn = isReview(turn);
+        transcript.append(messageCard("You", isReviewTurn ? "Review · " + nameOf(turn.request.target_path) +
+          " · " + rangeLabel(turn.request.target_range) : turn.request.question, "✓ Sent", "author"));
+        addResponse(transcript, { review: isReviewTurn, response: turn }, context.expert, back,
+          isReviewTurn && !active ? () => review(context.thread, turn) : undefined);
+      }
+      for (const item of records) {
+        const label = item.accepted ? "✓ Sent" : item.state === "sending" ? "Sending…" :
+          item.state === "awaiting_decision" ? "Awaiting decision" :
+          item.state === "cancelled" ? "Cancelled" : item.state === "failed" ? "Not confirmed" : "Completed";
+        const card = messageCard("You", requestText(item), label, "author");
+        card.dataset.requestId = item.request_id;
+        card.dataset.state = item.state;
+        if (!context.thread && !active && ["failed", "cancelled"].includes(item.state)) {
+          card.append(option(item.review ? "Review again" : "Edit and send again", () => {
+            if (item.review) return review();
+            // A retry creates a new message. The original transcript entry
+            // stays read-only, including when transmission was not confirmed.
+            input.value = item.question || "";
+            submitButton.disabled = !input.value.trim();
+            input.focus();
+          }));
+        }
+        transcript.append(card);
+        if (item.error) transcript.append(node("p", item.error, "error"));
+        if (item.outcome?.history_warning) transcript.append(node("p", item.outcome.history_warning, "history-recording-warning"));
+        if (item.state === "awaiting_decision") {
+          const result = item.outcome;
+          const warning = node("section", undefined, "advice-message");
+          warning.append(eyebrow("Workflow warning"));
+          for (const w of result.warnings || []) {
+            warning.append(note(w.heading || w.code.replaceAll("_", " ")));
+            if (w.path) warning.append(detail("Reference", w.path + (w.line ? ":" + w.line : "")));
+            if (w.related_path) warning.append(note(w.related_path));
+          }
+          warning.append(note(result.advisory_text || result.message || "Review the warning before sending this request."));
+          const ignore = control("Ignore once", () => decideRequest(item, "ignore"), undefined, "primary");
+          const cancel = control("Cancel", () => decideRequest(item, "cancel"));
+          ignore.disabled = cancel.disabled = decidingIds.has(item.request_id);
+          warning.append(ignore, cancel);
+          transcript.append(warning);
+        } else if (item.state === "completed") {
+          const previous = item.outcome?.recorded_advice;
+          addResponse(transcript, item, context.expert, back,
+            previous && item.review && context.thread && !active ? () => review(context.thread, previous) : undefined);
+        }
+      }
+      const pendingLegacy = context.thread?.pending;
+      if (pendingLegacy && !active && !records.some(item => item.outcome?.recorded_advice?.request_id === pendingLegacy.request_id)) {
+        transcript.append(option(pendingTitle(pendingLegacy), () => pendingPage(context.thread)));
+      }
+      if (!transcript.childElementCount) transcript.append(note("No messages yet."));
+      if (context.thread && !active) {
+        const previous = [...savedTurns, ...records.map(item => item.outcome?.recorded_advice).filter(Boolean)].filter(isReview).at(-1);
+        transcript.append(option(previous ? "Review revised passage" : "Review saved", () => review(context.thread, previous), "F5"));
+      }
+      view.signature = signature;
+      scroll.scrollTop = initial || atBottom ? scroll.scrollHeight : top;
+    }
+    const legacyBusy = !active && ["reserved", "submitted"].includes(context.thread?.pending?.state);
+    const busy = Boolean(active || legacyBusy);
+    pending.hidden = !busy;
+    input.disabled = busy;
+    input.parentElement.hidden = busy;
+    submitButton.disabled = busy || !input.value.trim();
+    submitButton.textContent = busy ? "Waiting for reply" : context.thread ? "Continue" : "Send question";
+    if (busy) {
+      pending.dataset.state = active?.state || "waiting";
+      status.textContent = context.expert.label + " · " + (active ? pendingLabel(active) : "Waiting for response");
+      elapsed.textContent = active ? timeLabel(active.elapsed_seconds) : "";
+      track.hidden = active?.state === "awaiting_decision";
+      reason.textContent = active?.state === "awaiting_decision" ? "Choose Ignore once or Cancel before sending another request." :
+        "Another message can be sent when this request finishes.";
+      if (active?.reasoning_observed && active.state === "waiting") reason.textContent += " Reasoning activity observed.";
+    }
+  }
+
+  async function decideRequest(item, choice) {
+    if (decidingIds.has(item.request_id)) return;
+    decidingIds.add(item.request_id);
+    drawLane();
     const owner = attachment;
-    const ticket = Symbol();
-    sending = ticket;
+    try {
+      const result = await request("editor-advice-decide", { request_id: item.request_id,
+        pending_id: item.outcome.pending_id, choice });
+      if (owner === attachment) {
+        requests.set(result.request_id, result);
+        if (!inProgress(result)) await refreshNamedThread(result, owner);
+      }
+    } catch (problem) {
+      if (owner === attachment) message(problem.message);
+    } finally {
+      decidingIds.delete(item.request_id);
+      if (owner === attachment) { drawLane(); schedulePoll(); updateReady(); }
+    }
+  }
+
+  async function refreshNamedThread(item, owner) {
+    if (!item.conversation_id || laneView?.context.thread?.conversation.id !== item.conversation_id) return;
+    const currentView = laneView;
+    try {
+      const thread = await request("editor-conversation-read", { conversation_id: item.conversation_id });
+      if (owner === attachment && laneView === currentView) currentView.context.thread = thread;
+    } catch (problem) {
+      if (owner === attachment && laneView === currentView) message(problem.message);
+    }
+  }
+
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    if (!polling && [...requests.values()].some(item => inProgress(item) && !item.local && item.state !== "awaiting_decision")) {
+      pollTimer = setTimeout(pollRequests, 250);
+    }
+  }
+
+  async function pollRequests() {
+    if (polling) return;
+    const owner = attachment;
+    polling = true;
+    try {
+      const active = [...requests.values()].filter(item => inProgress(item) && !item.local && item.state !== "awaiting_decision");
+      for (const item of active) {
+        try {
+          const result = await request("editor-advice-poll", { request_id: item.request_id });
+          if (owner !== attachment) return;
+          requests.set(result.request_id, result);
+          if (!inProgress(result)) await refreshNamedThread(result, owner);
+        } catch (problem) {
+          if (owner === attachment && laneView?.context.key === keyOf(item)) message(problem.message);
+        }
+      }
+      if (owner === attachment) { drawLane(); updateReady(); }
+    } finally {
+      if (owner === attachment) { polling = false; schedulePoll(); }
+    }
+  }
+
+  async function submit(action, data, context) {
+    const path = data.path || context.path || getDocument()?.path;
+    const key = keyFor(path, data.agent_id, data.conversation_id);
+    if (activeRequest(key)) return;
+    const owner = attachment;
+    const localId = "local-" + (++provisional);
+    const local = { request_id: localId, document_path: path, agent_id: data.agent_id,
+      conversation_id: data.conversation_id || null, question: data.question || null, review: action.endsWith("review"),
+      review_target: data.path ? { path: data.path, line_range: data.line_range, expected_sha256: data.expected_sha256 } : null,
+      state: "sending", elapsed_seconds: 0, accepted: false, outcome: null, local: true };
+    requests.set(localId, local);
+    const lane = { ...context, path, key };
     showHistoryWarning("");
     clearHistoryWarning?.();
-    warningConversationId = data.conversation_id ?? null;
-    const documentPath = getDocument()?.path;
-    const waiting = {
-      title: "Waiting for advice",
-      progress: true,
-      detail: action.endsWith("review") ? "Review saved draft" : context.expert
-    };
-    const submitted = revision;
-    async function resolve(result, shown) {
-      if (owner !== attachment || sending !== ticket) return;
-      collectHistoryWarnings(result);
-      if (result.status === "awaiting_decision") {
-        if (shown !== revision) {
-          const cancelled = await request("editor-decide", { pending_id: result.pending_id, choice: "cancel" });
-          if (owner !== attachment || sending !== ticket) return;
-          collectHistoryWarnings(cancelled);
-          sending = undefined;
-          updateSubmit?.();
-          return;
-        }
-        const warnings = [eyebrow("Workflow warning")];
-        for (const warning of result.warnings) {
-          warnings.push(note(warning.heading || warning.code.replaceAll("_", " ")));
-          if (warning.path) warnings.push(detail("Reference", warning.path + (warning.line ? ":" + warning.line : "")));
-          if (warning.related_path) warnings.push(note(warning.related_path));
-        }
-        if (result.advisory_text) warnings.push(note(result.advisory_text));
-        warnings.push(note(result.message || "Review the warning before sending this request."));
-        const choose = async choice => {
-          if (!decision || decision.busy) return;
-          decision.busy = true;
-          const shown = revision;
-          try {
-            const pending = { pending_id: result.pending_id, choice };
-            await resolve(await request("editor-decide", pending, choice === "ignore" ? waiting : undefined), shown);
-          } catch (problem) {
-            if (owner !== attachment || sending !== ticket) return;
-            collectHistoryWarnings(problem);
-            decision.busy = false;
-            if (shown === revision) showWarning(problem.message);
-          }
-        };
-        function showWarning(problem) {
-          page({ view: "advice-warning", title: "Confirm request", items: warnings, backLabel: "Cancel",
-            back: () => choose("cancel"), primary: ["Ignore once", () => choose("ignore")] });
-          if (problem) message(problem);
-        }
-        decision = { busy: false };
-        updateControls();
-        showWarning();
-        return;
-      }
-      if (warningConversationId && operationWarnings.length) {
-        warningRequestId = result.recorded_advice?.request_id ?? result.request_id ?? null;
-        warningResultCompleted = result.status === "completed";
-      }
-      decision = sending = undefined;
-      updateControls();
-      updateSubmit?.();
-      const current = shown === revision;
-      if (result.status === "cancelled") {
-        if (current) {
-          context.back();
-          renderHistoryWarning(operationWarnings.join(" "));
-        }
-        return;
-      }
-      if (result.status !== "completed") {
-        if (current) {
-          page({ view: "advice-error", title: result.status === "stale" ? "Saved revision changed" : "Request could not finish",
-            items: [note(result.message || result.status)], back: context.back });
-        }
-        return;
-      }
-      if (result.advice) {
-        const review = action.endsWith("review");
-        const item = { ...result.advice, documentPath, review, expert: context.expert, title: review ? nameOf(data.path) : data.question,
-          historyWarning: operationWarnings.join(" ") };
-        history.unshift(item);
-        updateReady();
-        if (current && !data.conversation_id) return answer(item, context.done);
-      }
-      if (current) return context.done();
-    }
+    showLane(lane);
+    const shown = revision;
     try {
-      await resolve(await request(action, data, waiting), submitted);
+      const result = await request("editor-advice-start", { action, arguments: data, document_path: path });
+      if (owner !== attachment) return;
+      requests.delete(localId);
+      requests.set(result.request_id, result);
+      if (!inProgress(result)) await refreshNamedThread(result, owner);
     } catch (problem) {
-      if (owner === attachment && sending === ticket) {
-        collectHistoryWarnings(problem);
-        decision = sending = undefined;
-        updateControls();
-        updateSubmit?.();
-        if (revision === submitted) page({ view: "advice-error", title: "Request could not finish",
-          items: [note(problem.message)], back: context.back });
-      }
+      if (owner !== attachment) return;
+      requests.set(localId, { ...local, state: "failed", error: problem.message });
+      if (shown === revision) message(problem.message);
+    } finally {
+      if (owner === attachment) { drawLane(); updateReady(); schedulePoll(); }
     }
+  }
+
+  function latestAdvice() {
+    const item = [...requests.values()].reverse().find(item => item.outcome?.advice || item.outcome?.recorded_advice);
+    if (!item) return undefined;
+    return { ...(item.outcome.advice || item.outcome.recorded_advice), review: item.review,
+      expert: specialistLabel(item.agent_id, item.agent_id), historyWarning: item.outcome.history_warning || "" };
   }
 
   function sessionHistory() {
@@ -705,7 +936,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
 
     function currentAdvice(items, back) {
-      const latest = history[0];
+      const latest = latestAdvice();
       if (latest) items.push(keyed("Current advice (editor)", () => answer(latest, back, true), "current-advice"));
     }
 
@@ -793,7 +1024,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           () => openRecord(entry.record_id, position(draw, entry.record_id)))));
       }
       if (data.recording_unavailable || data.read_issues.length || !data.has_records || operationWarnings.length) {
-        const latest = history[0];
+        const latest = latestAdvice();
         if (latest) items.push(keyed("Current advice (editor)",
           () => answer(latest, position(draw, "current-advice"), true), "current-advice"));
       }
@@ -971,9 +1202,18 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function documentChanged() {
     ready(false);
     updateReady();
+    const path = getDocument()?.path;
+    const key = keyFor(path, selected.id, null);
+    if (laneRequests(key).length && visible()) showLane({ key, path, expert: selected }, true);
   }
 
-  return { reset, ready, documentChanged, ask, review, pickSpecialist, pickReferences, more: openMore, suspend, resume,
+  function askSelected() { return ask(laneView?.context.thread); }
+  function reviewSelected() {
+    const thread = laneView?.context.thread;
+    return review(thread, thread?.turns.filter(isReview).at(-1));
+  }
+
+  return { reset, ready, documentChanged, ask: withRequests(askSelected), review: withRequests(reviewSelected), pickSpecialist, pickReferences, more: withRequests(openMore), suspend, resume,
     showHistoryWarning,
-    deciding: () => Boolean(decision), active: () => !panel.hidden };
+    deciding: () => false, active: () => !panel.hidden, conversing: () => Boolean(laneView) };
 }

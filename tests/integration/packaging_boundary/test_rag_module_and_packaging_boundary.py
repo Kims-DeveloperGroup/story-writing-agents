@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 536)
-        self.assertEqual(len(edges), 3352)
+        self.assertEqual(len(edges), 3362)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2626,7 +2626,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_history_presentation': (
                 ('agents', 'writing_history'),
-                ('writing_desktop_editor', 'writing_desktop_outline', 'writing_editor', 'writing_history_terminal', 'writing_outline_terminal'),
+                ('writing_desktop_editor', 'writing_desktop_outline', 'writing_editor', 'writing_editor_advice_panel',
+                 'writing_history_terminal', 'writing_outline_terminal'),
             ),
             'writing_history_terminal': (
                 ('errors', 'writing_commands', 'writing_editor_view', 'writing_history', 'writing_history_presentation'),
@@ -2698,7 +2699,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('interactive_terminal', 'writing_history_presentation', 'writing_outline',
                  'writing_outline_terminal_layout', 'writing_outline_terminal_review', 'writing_outline_terminal_view',
                  'writing_request_progress'),
-                ('writing_editor_view',),
+                ('writing_editor', 'writing_editor_view'),
             ),
             'writing_request_progress': (
                 (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_witness',
@@ -2707,7 +2708,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_advice_requests': (
                 ('writing_advisory_host', 'writing_commands', 'writing_request_progress'),
-                ('writing_session',),
+                ('writing_desktop_editor', 'writing_editor', 'writing_editor_advice_panel',
+                 'writing_editor_advice_view', 'writing_editor_view', 'writing_session'),
             ),
             'writing_outline_terminal_layout': (
                 ('writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline'),
@@ -2720,7 +2722,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'writing_outline_terminal_view': (
                 ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline',
                  'writing_outline_terminal_layout', 'writing_outline_terminal_review'),
-                ('writing_outline_terminal',),
+                ('writing_editor_view', 'writing_outline_terminal'),
             ),
         }
         prefix = "story_writing_agents."

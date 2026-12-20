@@ -196,6 +196,9 @@ class WritingSession:
                 self._close_commands()
         finally:
             try:
+                close_editor = getattr(self._editor, "close", None)
+                if callable(close_editor):
+                    close_editor()
                 if self._outline_help is not None:
                     self._outline_help.close()
                     self._outline_help = None
