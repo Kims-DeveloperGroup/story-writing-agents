@@ -247,9 +247,13 @@ v2 보관 검증이 병합된 부모 `90140ab1`과 통합한 실측은 162,622�
 
 [#1365](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1365)의 기존 native Advice, CLI, Collaboration, Terminal PTY 및 package boundary 사례에서 실제 deadline, 독립 취소·오류, 제한 초, 기록, 임시 편집 및 재시도를 검증한다. 기준 `769821b2`의 168,156행에 Artifacts 105행, CLI 40행, Collaboration 48행, Terminal 20행, 합계 213행을 추가한다. 최초 후보 168,355행 이후 종료 정리 실패와 대화 이력 페이지 검증을 보완하고, PTY가 기존 173초 설정을 사용하도록 중복 화면 전환을 제거했다. 테스트 158,863행, 지원 7,956행, 기존 레거시 1,550행의 합계는 168,369행이다. 기존 포괄 승인은 정확한 `168156 → 168355`, `168156 → 168369`, `168355 → 168369` 전이에 적용한다. 기존 정규 ID 2,544개, subTest 상한 및 시간·worker 한도를 유지한다.
 
+### #1363 에이전트 실행 정보 History 표시
+
+[#1363](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1363)의 기존 native Advice, CLI, Collaboration 및 Terminal PTY 사례에서 요청·관찰된 설정, 모델 변경, 경과 시간, 제한 시간, 실패·취소 및 이전 기록의 누락값을 검증한다. 기준 `769821b2`의 168,156행에 Artifacts 40행, CLI 66행, Collaboration 39행, Terminal 29행, 합계 174행을 추가한다. 테스트 158,824행, 지원 7,956행, 기존 레거시 1,550행의 합계는 168,330행이다. 기존 포괄 승인은 정확한 `168156 → 168330` 전이에 적용한다. 기존 정규 ID 2,544개, subTest 상한 및 시간·worker 한도를 유지한다. #1365가 병합된 `ce117995` 기준 168,369행에서 Artifacts 40행, CLI 66행, Collaboration 42행, Terminal 29행, 합계 177행을 추가한 통합 후보는 168,546행(테스트 159,040행, 지원 7,956행, 레거시 1,550행)이다. 원래 요청 제한 및 경과 시간의 동시 보존을 검증하는 3행을 추가했다. 현재 전이는 `168369 → 168546`이며 이전 후보 비교 `168330 → 168546`을 보존한다.
+
 ### #1364 에이전트 추론 진행 상태
 
-[#1364](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364)의 기존 native Advice, CLI, Collaboration, Terminal PTY 및 package boundary 사례에서 상관된 활동, 경과 시간, 추론 내용 비저장, 중립 대기, 종료 및 재시도를 검증한다. 기준 `769821b2`의 168,156행에 Artifacts 32행, CLI 58행, Collaboration 22행, Terminal 28행, package boundary 5행, 합계 145행을 추가한다. 테스트 158,795행, 지원 7,956행, 기존 레거시 1,550행의 합계는 168,301행이다. 기존 포괄 승인은 정확한 `168156 → 168301` 전이에 적용한다. 기존 정규 ID 2,544개, subTest 상한 및 시간·worker 한도를 유지한다. 통합 main `ce117995`의 168,369행에 추론 진행 상태의 기존 145행을 합하여 168,514행으로 조정한다. 정확한 `168369 → 168514`, `168301 → 168514` 전이를 추가하며 기존 ID와 상한은 유지한다.
+[#1364](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364)의 기존 native Advice, CLI, Collaboration, Terminal PTY 및 package boundary 사례에서 상관된 활동, 경과 시간, 추론 내용 비저장, 중립 대기, 종료 및 재시도를 검증한다. 기준 `769821b2`의 168,156행에 Artifacts 32행, CLI 58행, Collaboration 22행, Terminal 28행, package boundary 5행, 합계 145행을 추가한다. 테스트 158,795행, 지원 7,956행, 기존 레거시 1,550행의 합계는 168,301행이다. 기존 포괄 승인은 정확한 `168156 → 168301` 전이에 적용한다. 기존 정규 ID 2,544개, subTest 상한 및 시간·worker 한도를 유지한다. 통합 main `ce117995`의 168,369행에 추론 진행 상태의 기존 145행을 합하여 168,514행으로 조정한다. 정확한 `168369 → 168514`, `168301 → 168514` 전이를 추가하며 기존 ID와 상한은 유지한다. History가 병합된 `d4d1c309`의 168,546행에 기존 145행과 상관된 추론 및 History 실행 정보 검증 5행을 합하여 168,696행으로 조정한다. `168546 → 168696`, `168514 → 168696` 전이를 추가하며 기존 ID와 상한은 유지한다.
 
 ### #1305 화면과 Advice 대기 상태 검증
 

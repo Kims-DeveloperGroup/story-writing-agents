@@ -3460,6 +3460,8 @@ class CliTests(unittest.TestCase):
             guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
             detail = request("editor-history-read", record_id=guide["record_id"])
             self.assertIn("다음에는 어떤 장면을 보았나요?", json.dumps(detail["transcript"], ensure_ascii=False))
+            self.assertEqual(guide["timeout_seconds"], 173)
+            self.assertGreaterEqual(guide["elapsed_seconds"], 0)
             self.assertTrue(all(row["group_id"] == guide["group_id"] for row in
                                 history(conversation_id=guide["group_id"])["entries"]))
             remembered = self._assert_graphical_session_history(lobby._session, request, exchange, frame, history,
@@ -3487,6 +3489,13 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(request("advice-settings")["timeoutSeconds"], 60)
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
                 self.assertEqual(request("editor-history-read", record_id=remembered["entry"]["record_id"]), remembered)
+                legacy = next(entry for entry in history(conversation_id=conversation["id"])["entries"]
+                              if entry["sequence"] is None)
+                historical = request("editor-history-read", record_id=legacy["record_id"])
+                metadata = {row["label"]: row["value"] for row in historical["execution_metadata"]}
+                for label in ("Requested provider (Story)", "Requested model", "Requested reasoning effort",
+                              "Response timeout", "Local elapsed (invocation)"):
+                    self.assertEqual(metadata[label], "Unconfirmed")
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
 
@@ -3505,7 +3514,12 @@ class CliTests(unittest.TestCase):
         legacy, = history(conversation_id=conversation)["entries"]
         self.assertEqual((legacy["started_label"], legacy["recording_label"], legacy["has_exchange"]),
                          ("Time unknown", "Legacy details unavailable", False))
-        self.assertFalse(request("editor-history-read", record_id=legacy["record_id"])["events"])
+        legacy_detail = request("editor-history-read", record_id=legacy["record_id"])
+        self.assertFalse(legacy_detail["events"])
+        legacy_metadata = {row["label"]: row["value"] for row in legacy_detail["execution_metadata"]}
+        for label in ("Requested provider (Story)", "Requested model", "Requested reasoning effort",
+                      "Response timeout", "Local elapsed (invocation)", "Last reported thread model"):
+            self.assertEqual(legacy_metadata[label], "Unconfirmed")
         no_match = history(conversation_id=conversation, activity="review")
         self.assertEqual((no_match["entries"], no_match["has_records"]), ([], True))
 
@@ -3549,6 +3563,10 @@ class CliTests(unittest.TestCase):
                     raise TimeoutError("Fixture provider timeout")
             if observer is not None:
                 observer("turn_started", {"turn_id": "fixture-turn"})
+                observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
+                                                  "model": "reported-model", "model_provider": "reported-provider", "effort": None})
+                observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
+                                           "from_model": "reported-model", "to_model": "fallback-model"})
                 observer("host_snapshot", {"path": path, "sha256": digest, "line_range": [1, 1]})
                 observer("tool_return", {**selected, "status": "returned", "output": "Observed source"})
                 observer("tool_return", {**selected, "read_id": "other-read", "status": "returned", "output": "Undelivered"})
@@ -3585,6 +3603,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual((warning["status"], warning["history_warnings"][0]["code"]), ("awaiting_decision", "incomplete"))
             lead, = history(activity="workflow_advice")["entries"]
             self.assertEqual(lead["activity_label"], "Lead warning")
+            self.assertEqual(lead["timeout_seconds"], 173)
+            self.assertGreaterEqual(lead["elapsed_seconds"], 0)
             cancelled = request("editor-decide", pending_id=warning["pending_id"], choice="cancel")
             self.assertEqual((cancelled["status"], cancelled["history_warnings"]), ("cancelled", []))
             decision = request("editor-history-read", record_id=lead["record_id"])["disposition"]
@@ -3596,6 +3616,11 @@ class CliTests(unittest.TestCase):
             detail = request("editor-history-read", record_id=entry["record_id"])
             self.assertEqual([item["label"] for item in detail["reference_evidence"]], ["Selected reference"])
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Not sent", "Not applicable"))
+            missing = {row["label"]: row["value"] for row in detail["execution_metadata"]}
+            self.assertEqual(missing["Requested model"], "Provider default (requested)")
+            self.assertEqual(missing["Last reported thread model"], "Unconfirmed")
+            self.assertEqual(missing["Last reported thread model provider"], "Unconfirmed")
+            self.assertEqual(missing["Last reported thread reasoning effort"], "Unconfirmed")
             self.assertEqual(ask("Retry this", observed=True, conversation_id=conversation)["status"], "failed")
             pending = request("editor-conversation-read", conversation_id=conversation)["pending"]
             self.assertTrue(pending["request_id"])
@@ -3610,6 +3635,23 @@ class CliTests(unittest.TestCase):
                 "Tool return observed · delivery unconfirmed", "Source delivery confirmed",
             ])
             events = remembered["events"]
+            metadata = {row["label"]: row["value"] for row in remembered["execution_metadata"]}
+            self.assertEqual(metadata["Requested provider (Story)"], "codex")
+            self.assertEqual(metadata["Requested model"], "Provider default (requested)")
+            self.assertEqual(metadata["Requested reasoning effort"], "Provider default (requested)")
+            self.assertEqual(float(metadata["Response timeout"].removesuffix(" s")), 173)
+            self.assertGreaterEqual(entry["elapsed_seconds"], 0)
+            self.assertNotEqual(metadata["Local elapsed (invocation)"], "Unconfirmed")
+            self.assertEqual(metadata["Last reported thread model provider"], "reported-provider (thread/start)")
+            self.assertEqual(metadata["Last reported thread model"], "reported-model (thread/start)")
+            self.assertEqual(metadata["Last reported thread reasoning effort"], "Unspecified (reported null, thread/start)")
+            self.assertEqual(metadata["Last reported model reroute"], "reported-model → fallback-model (model/rerouted)")
+            self.assertEqual(metadata["Upstream model and reasoning effort"], "Unconfirmed")
+            configuration, reroute = [event for event in events if event["kind"] in {"thread_configuration", "model_rerouted"}]
+            self.assertEqual(request("editor-history-event", record_id=entry["record_id"],
+                                     event_index=configuration["ordinal"])["content"]["model"], "reported-model")
+            self.assertEqual(request("editor-history-event", record_id=entry["record_id"],
+                                     event_index=reroute["ordinal"])["content"]["to_model"], "fallback-model")
             raw_event = next(event for event in events if event["kind"] == "raw_response")
             ordinal = raw_event["ordinal"]
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
@@ -3666,6 +3708,31 @@ class CliTests(unittest.TestCase):
             event_path.write_bytes(original)
         header = record_dir / "header.json"
         original = header.read_bytes()
+        # A partial pre-FR-09 header can omit requested model and effort entirely.
+        old_header = json.loads(original)
+        self.assertEqual((old_header["entry"]["model"], old_header["entry"]["effort"]), (None, None))
+        old_fields = ("record_id", "sequence", "started_at", "agent_id", "activity", "title", "conversation_id",
+                      "group_id", "group_title", "command_id", "request_id", "status", "has_exchange",
+                      "recording_complete", "provider", "language", "transmission", "acceptance",
+                      "previous_request_id", "retry_of_request_id", "prior_review_id")
+        old_header["entry"] = {key: old_header["entry"][key] for key in old_fields}
+        outcome_path = record_dir / f'{events[-1]["ordinal"]:05d}.json'
+        outcome_bytes = outcome_path.read_bytes()
+        old_outcome = json.loads(outcome_bytes)
+        old_outcome["content"]["content"].pop("elapsed_seconds")
+        try:
+            header.write_bytes(writing_history.encode_json(old_header, ascii_only=True))
+            outcome_path.write_bytes(writing_history.encode_json(old_outcome, ascii_only=True))
+            older = request("editor-history-read", record_id=entry["record_id"])
+            self.assertEqual((older["entry"]["timeout_seconds"], older["entry"]["elapsed_seconds"]), (None, None))
+            self.assertFalse(older["read_issues"])
+            older_metadata = {row["label"]: row["value"] for row in older["execution_metadata"]}
+            self.assertEqual(older_metadata["Requested provider (Story)"], "codex")
+            self.assertEqual((older_metadata["Requested model"], older_metadata["Requested reasoning effort"]),
+                             ("Unconfirmed", "Unconfirmed"))
+        finally:
+            header.write_bytes(original)
+            outcome_path.write_bytes(outcome_bytes)
         try:
             header.write_bytes(b"invalid header")
             partial = history()

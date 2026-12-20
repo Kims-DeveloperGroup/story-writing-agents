@@ -224,12 +224,14 @@ class WritingSession:
             try:
                 task = request.writer_task
                 title = str(task.get("answer") or task.get("directive") or "Outline help · " + request.phase.value)
+                timeout_seconds = self._timeout_seconds
                 with history.record(
                     agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
                     request={"purpose": request.phase.value, **task}, group_id=group_id, group_title="Outline Help",
                     provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
+                    timeout_seconds=timeout_seconds,
                 ) as recording:
-                    call = _OutlineCallRecording(recording, persistence, binding, pin)
+                    call = _OutlineCallRecording(recording, persistence, binding, pin, timeout_seconds)
                     call.require_current()
                     token = current_call.set(call)
                     try:
@@ -254,7 +256,7 @@ class WritingSession:
                 model=profile.model,
                 effort=profile.effort,
                 language=language,
-                timeout_seconds=self._timeout_seconds,
+                timeout_seconds=call.timeout_seconds,
                 **({"observer": observer} if observer is not None else {}),
             )
             call.require_current()
@@ -576,10 +578,11 @@ class _OutlineCallRecording:
 
     def __init__(
         self, recording: HistoryRecording, persistence: OutlineGuidePersistence,
-        binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin,
+        binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin, timeout_seconds: float,
     ) -> None:
         self._recording, self._persistence = recording, persistence
         self._binding, self._pin = binding, pin
+        self.timeout_seconds = timeout_seconds
 
     @property
     def record_id(self) -> str | None:

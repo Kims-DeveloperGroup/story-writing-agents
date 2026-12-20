@@ -271,16 +271,20 @@ class HistoryBrowser:
         if not options:
             missing = bool(payload["read_issues"]) or not entry["recording_complete"] or entry["sequence"] is None
             message = "Exchange details unavailable or incomplete." if missing else "No observed exchange."
-            view.page("Exchanges", facts + "\n\n" + message)
+            view.page("Exchanges", facts + "\n\n" + _execution_text(payload) + "\n\n" + message)
             return
         if (not entry["has_exchange"] and (not entry["recording_complete"] or payload["read_issues"])):
             facts += "\nExchange details unavailable or incomplete."
-        selected = None
+        selected = options[0][0]
         while True:
-            choice = view.choose("Exchanges", options, highlighted=selected, note=facts)
+            choice = view.choose("Exchanges", (("execution", "Execution info"), *options),
+                                 highlighted=selected, note=facts)
             if choice is None:
                 return
             selected = choice
+            if choice == "execution":
+                view.page("Execution settings and timing", _execution_text(payload))
+                continue
             try:
                 event = event_payload(detail, int(choice))
                 view.page(event["label"], event["label"] + "\n\n" + event["text"])
@@ -335,6 +339,10 @@ def _reference_stage(label: str) -> str:
     }.get(label, label)
 
 
+def _execution_text(payload: dict[str, object]) -> str:
+    return "\n".join(f'{row["label"]} · {row["value"]}' for row in payload["execution_metadata"])
+
+
 def _detail_note(payload: dict[str, object]) -> str:
     entry = payload["entry"]
     facts = [f'{entry["started_label"]} · {entry["agent_label"]} · {entry["activity_label"]}',
@@ -343,8 +351,8 @@ def _detail_note(payload: dict[str, object]) -> str:
              f'Recording · {entry["recording_label"]}']
     if entry["group_id"]:
         facts.append(f'Conversation ID · {entry["group_id"]}')
-    for label, key in (("Provider", "provider"), ("Model", "model"), ("Effort", "effort"), ("Language", "language"),
-                       ("Previous request", "previous_request_id"), ("Retry of request", "retry_of_request_id"),
+    facts.append(_execution_text(payload))
+    for label, key in (("Previous request", "previous_request_id"), ("Retry of request", "retry_of_request_id"),
                        ("Earlier review", "prior_review_id")):
         if entry.get(key) is not None:
             facts.append(f"{label} · {entry[key]}")

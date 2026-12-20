@@ -817,8 +817,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         detail("Conversation", entry.group_label), detail("Submitted", entry.started_label),
         detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
         detail("Result", entry.status_label), detail("History recording", entry.recording_label)];
-      if (entry.provider || entry.model || entry.effort || entry.language) items.push(
-        detail("Execution", [entry.provider, entry.model, entry.effort, entry.language].filter(Boolean).join(" · ")));
+      for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
       if (data.authoritative_state) items.push(detail("Saved conversation state", data.authoritative_state.replaceAll("_", " ")));
       if (data.disposition) items.push(detail("Decision", data.disposition.choice),
         detail("Decision outcome", data.disposition.outcome.replaceAll("_", " ")),
@@ -841,6 +840,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         keyed("References and evidence", () => referencesPage(data, position(draw, "references")), "references"),
         detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
         detail("History recording", entry.recording_label)];
+      for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
       readIssues(items, data.read_issues);
       if (!events.length) {
         const noDetails = entry.sequence === null ? "Legacy communication details are unavailable."
