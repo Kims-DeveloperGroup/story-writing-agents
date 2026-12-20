@@ -133,6 +133,8 @@ def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str
         confirmed = _delivery_key(event) in delivered
         state = "delivery confirmed" if confirmed else "delivery unconfirmed"
         return f"{EVENT_LABELS[event.kind]} · {state}"
+    if event.kind == "outcome" and event.content.get("outcome") == "timeout":
+        return "Response timed out"
     if event.kind == "instructions" and event.content.get("inherited") is True:
         return "Inherited role instructions"
     return EVENT_LABELS[event.kind]
@@ -192,6 +194,11 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
                 transcript.append({"label": "Response details", "text": _record_text(metadata)})
         else:
             transcript.append({"label": "Recorded response", "text": _record_text(detail.response)})
+    for event in detail.events:
+        if event.kind == "outcome" and event.content.get("outcome") == "timeout":
+            message = event.content.get("message")
+            if isinstance(message, str):
+                transcript.append({"label": "Observed outcome", "text": _literal(message)})
     delivered = _deliveries(detail)
     return {
         "entry": entry_payload(detail.entry),

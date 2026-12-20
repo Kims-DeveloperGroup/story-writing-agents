@@ -3493,6 +3493,7 @@ class CliTests(unittest.TestCase):
     def _assert_graphical_session_history(self, session, request, exchange, frame, history, conversation, path, digest):
         from asyncio import CancelledError
         from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
+        from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents import writing_history
 
         prior = {"purpose": "specialist_answer", "question": "Earlier question", "mode": None, "sources": []}
@@ -3514,7 +3515,14 @@ class CliTests(unittest.TestCase):
 
         async def advise(_service, arguments, *, turn=None, observer=None):
             nonlocal lost
-            self.assertEqual(_service._bindings[arguments.agent_id].timeout_seconds, 173)
+            limit = _service._bindings[arguments.agent_id].timeout_seconds
+            if arguments.question == "Deadline" and limit == 300:
+                if observer is not None:
+                    observer("prompt", {"text": arguments.question})
+                if turn is not None:
+                    turn.on_submit()
+                raise AdvisoryResponseTimeout(limit)
+            self.assertEqual(limit, 173)
             if arguments.question == "Selected only":
                 raise OSError("Fixture before provider")
             if turn is not None:
@@ -3596,6 +3604,25 @@ class CliTests(unittest.TestCase):
             healthy = ask("Healthy")
             self.assertEqual((healthy["status"], healthy["history_warning"], healthy["history_warnings"]), ("completed", "", []))
 
+            deadline_conversation = request("editor-conversation-new", agent_id=PLOT_ARCHITECT, title="Deadline")["conversation"]["id"]
+            updated, = exchange(frame("deadline-timeout", "timeout", value="300"))
+            self.assertEqual(updated["state"]["timeoutSeconds"], 300)
+            expired = ask("Deadline", conversation_id=deadline_conversation)
+            self.assertEqual((expired["status"], expired["message"], expired["advice"]),
+                             ("failed", "Agent response timed out after 300 seconds.", None))
+            failed, = history(conversation_id=deadline_conversation, limit=1)["entries"]
+            pending = request("editor-conversation-read", conversation_id=deadline_conversation)["pending"]
+            updated, = exchange(frame("restore-timeout", "timeout", value="173"))
+            self.assertEqual(updated["state"]["timeoutSeconds"], 173)
+            detail = request("editor-history-read", record_id=failed["record_id"])
+            self.assertIn({"label": "Observed outcome", "text": expired["message"]}, detail["transcript"])
+            outcome = next(event for event in detail["events"] if event["kind"] == "outcome")
+            self.assertEqual(outcome["label"], "Response timed out")
+            result = request("editor-history-event", record_id=failed["record_id"], event_index=outcome["ordinal"])
+            self.assertEqual(result["content"]["timeout_seconds"], 300)
+            retry = ask("Deadline", conversation_id=deadline_conversation, retry_of_request_id=pending["request_id"])
+            self.assertEqual(retry["status"], "completed")
+
         first = history(limit=2)
         self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history()["entries"])
         record_dir = session.root / ".git" / "story-agent-history-v1" / session.session_id / session._history._generation / entry["record_id"]
@@ -3634,6 +3661,7 @@ class CliTests(unittest.TestCase):
         import asyncio
         from threading import Event
         from time import monotonic, sleep
+        from story_writing_agents.errors import AdvisoryResponseTimeout
 
         ready, release = Event(), Event()
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
@@ -3650,6 +3678,9 @@ class CliTests(unittest.TestCase):
                              {"section": "reflection", "quote": "새로운 관점."}]
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
+            if timeout_seconds == 300:
+                self.assertTrue(turn.payload["reevaluate"])
+                raise AdvisoryResponseTimeout(timeout_seconds)
             self.assertEqual(timeout_seconds, 173)
             if turn.phase == "guide":
                 payload = turn.payload
@@ -3887,7 +3918,17 @@ class CliTests(unittest.TestCase):
                                action="defer", reason="Later.")["outline"]
             self.assertEqual(deferred["status"], "required_deferred")
             self.assertEqual(deferred["deferred_remaining"], 1)
+            updated, = exchange(frame("plot-timeout", "timeout", value="300"))
+            self.assertEqual(updated["state"]["timeoutSeconds"], 300)
             outline("reevaluate", **revisions(deferred))
+            expired = settled(error="Agent response timed out after 300 seconds.")
+            self.assertFalse(expired["writing"])
+            for field in ("evaluation", "evaluated_sha256", "todos", "working_context", "draft_sha256"):
+                self.assertEqual(expired[field], deferred[field], field)
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            updated, = exchange(frame("plot-restore-timeout", "timeout", value="173"))
+            self.assertEqual(updated["state"]["timeoutSeconds"], 173)
+            outline("reevaluate", **revisions(expired))
             active = settled()
             self.assertEqual(active["todos"][0]["status"], "deferred")
             outline("close", **revisions(active))

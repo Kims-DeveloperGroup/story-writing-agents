@@ -222,7 +222,7 @@ class AdvisoryConversationStore:
             except BaseException as error:
                 try:
                     claim._settle()
-                except AdvisoryHistoryError:
+                except (AdvisoryHistoryError, OSError):
                     error.add_note("Advisory history could not record the request outcome.")
                 raise
             else:
