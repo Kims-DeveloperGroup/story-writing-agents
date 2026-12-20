@@ -342,7 +342,8 @@ class OutlineTerminalSession:
                 if event == "key\tenter":
                     self._send(view)
                 elif event in ("key\tpage_up", "key\tpage_down"):
-                    self._scroll_pane("guide", 4 if event.endswith("down") else -4)
+                    step = max(1, min(4, frame.line_heights.get("guide", 4)))
+                    self._scroll_pane("guide", step if event.endswith("down") else -step)
                 elif self.job is None:
                     _edit_field(self.reply, event, writable=view.recovery != "conflict", multiline=False)
             elif self.tab == "todo":
