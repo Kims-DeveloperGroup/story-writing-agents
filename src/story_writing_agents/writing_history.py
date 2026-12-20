@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from asyncio import CancelledError
@@ -12,6 +13,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 from uuid import uuid4
 
 try:
@@ -43,7 +45,7 @@ _TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
 _EVENTS = frozenset({
     "instructions", "prompt", "tool_call", "tool_result", "source_read", "raw_response", "outcome",
     "turn_started", "agent_message", "agent_message_delta", "recording_error", "turn_submit_attempt",
-    "host_snapshot", "tool_return", "source_delivery",
+    "host_snapshot", "tool_return", "source_delivery", "thread_configuration", "model_rerouted",
 })
 _MAX_HEADER = 16 * 1024
 # Native RPCs are <= 1 MiB, the turn stream <= 8 MiB. The observer may also
@@ -71,6 +73,7 @@ class HistoryEntry:
     status: str
     has_exchange: bool
     recording_complete: bool
+    # Requested profile; native configuration and reroutes are ordered exchanges.
     provider: str | None = None
     model: str | None = None
     effort: str | None = None
@@ -80,6 +83,10 @@ class HistoryEntry:
     previous_request_id: str | None = None
     retry_of_request_id: str | None = None
     prior_review_id: str | None = None
+    timeout_seconds: float | None = None
+    elapsed_seconds: float | None = None
+    # Header omissions are distinct from explicitly recorded null settings.
+    missing_requested_fields: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,9 +185,11 @@ class WritingHistoryStore:
         group_title: str | None = None, command_id: str | None = None, request_id: str | None = None,
         provider: str | None = None, model: str | None = None, effort: str | None = None, language: str | None = None,
         previous_request_id: str | None = None, retry_of_request_id: str | None = None, prior_review_id: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> Iterator[HistoryRecording]:
         """Best-effort capture; persistence failures cannot change the admitted operation."""
         key = uuid4().hex
+        started_at = datetime.now(timezone.utc).isoformat()
         recording = HistoryRecording(self, HistoryWarning(
             "unavailable", activity, None, command_id, request_id or command_id, group_id or conversation_id,
         ))
@@ -195,13 +204,14 @@ class WritingHistoryStore:
                         lock = _open_owner(call, create=True)
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         entry = HistoryEntry(
-                            key, sequence, datetime.now(timezone.utc).isoformat(), agent_id, activity,
+                            key, sequence, started_at, agent_id, activity,
                             title[:160], conversation_id, group_id or conversation_id,
                             group_title[:160] if group_title is not None else None,
                             command_id, request_id or command_id, "in_progress", False, False,
                             provider=provider, model=model, effort=effort, language=language,
                             transmission="not_sent", acceptance="not_applicable",
                             previous_request_id=previous_request_id, retry_of_request_id=retry_of_request_id, prior_review_id=prior_review_id,
+                            timeout_seconds=timeout_seconds if _valid_seconds(timeout_seconds, positive=True) else None,
                         )
                         self._write_section(call, key, "request", request, create=True)
                         self._write_header(call, entry, 0, create=True)
@@ -368,6 +378,7 @@ class WritingHistoryStore:
                     conversation.agent_id, activity, str(request.get("question") or request.get("target_path") or "Advice")[:160],
                     conversation.conversation_id, conversation.conversation_id, conversation.title, None, turn.request_id,
                     "completed" if completed else turn.state, False, False,
+                    missing_requested_fields=("model", "effort"),
                 )
                 yield entry, request, turn.advice if completed else None
 
@@ -457,9 +468,12 @@ class WritingHistoryStore:
             recording.incomplete = True
 
     def _write_header(self, call: int, entry: HistoryEntry, count: int, *, create: bool = False) -> None:
+        raw = asdict(entry)
+        for name in raw.pop("missing_requested_fields"):
+            raw.pop(name)
         _write(call, "header.json", {
             "version": 1, "session_id": self._identity.session_id, "generation": self._generation,
-            "entry": asdict(entry), "events": count,
+            "entry": raw, "events": count,
         }, _MAX_HEADER, create=create)
 
     def _read_header(self, call: int, key: str) -> tuple[HistoryEntry, int]:
@@ -497,6 +511,7 @@ class HistoryRecording:
         self.finished = False
         self._count = 0
         self._bytes = 0
+        self._started = monotonic()
 
     @property
     def record_id(self) -> str | None:
@@ -535,7 +550,9 @@ class HistoryRecording:
                error: str | None = None) -> None:
         if self.finished:
             return
-        self.observe("outcome", {"status": status, "error": error})
+        duration = monotonic() - self._started
+        elapsed = duration if _valid_seconds(duration) else None
+        self.observe("outcome", {"status": status, "error": error, "elapsed_seconds": elapsed})
         self.finished = True
         if self.binding is None:
             return
@@ -549,6 +566,7 @@ class HistoryRecording:
                         self._warn("incomplete")
                 self._store._write_header(call, replace(
                     entry, status=status, recording_complete=not self.incomplete and count == self._count,
+                    elapsed_seconds=elapsed,
                 ), count)
         except (AdvisoryHistoryError, OSError, ValueError):
             self._warn("incomplete")
@@ -603,7 +621,8 @@ def _decode_header(value: dict[str, object], key: str) -> tuple[HistoryEntry, in
     if value.get("version") != 1 or type(raw) is not dict or type(count) is not int or not 0 <= count <= _MAX_EVENTS:
         raise AdvisoryHistoryError("The history record header is invalid.")
     try:
-        entry = HistoryEntry(**raw)
+        missing = tuple(name for name in ("model", "effort") if name not in raw)
+        entry = HistoryEntry(**raw, missing_requested_fields=missing)
     except TypeError as error:
         raise AdvisoryHistoryError("The history record header is invalid.") from error
     if (
@@ -615,6 +634,8 @@ def _decode_header(value: dict[str, object], key: str) -> tuple[HistoryEntry, in
                for value in (entry.conversation_id, entry.group_id, entry.group_title, entry.command_id, entry.request_id, entry.previous_request_id, entry.retry_of_request_id, entry.prior_review_id))
         or any(value is not None and type(value) is not str
                for value in (entry.provider, entry.model, entry.effort, entry.language))
+        or (entry.timeout_seconds is not None and not _valid_seconds(entry.timeout_seconds, positive=True))
+        or (entry.elapsed_seconds is not None and not _valid_seconds(entry.elapsed_seconds))
         or type(entry.status) is not str or entry.status not in _TERMINAL | {"in_progress"}
         or type(entry.has_exchange) is not bool or type(entry.recording_complete) is not bool
         or entry.transmission not in ("not_sent", "unknown", "handed_off")
@@ -625,6 +646,15 @@ def _decode_header(value: dict[str, object], key: str) -> tuple[HistoryEntry, in
     return entry, count
 
 
+def _valid_seconds(value: object, *, positive: bool = False) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and (value > 0 if positive else value >= 0)
+    except OverflowError:
+        return False
+
+
 def _section_name(section: str, ordinal: int | None) -> str:
     if section == "event" and ordinal is not None:
         return f"{ordinal:05d}.json"
@@ -633,7 +663,7 @@ def _section_name(section: str, ordinal: int | None) -> str:
 
 def _observed_entry(entry: HistoryEntry, kind: str, content: dict[str, object]) -> HistoryEntry:
     exchange = kind not in ("outcome", "recording_error", "host_snapshot", "turn_submit_attempt")
-    if kind == "instructions" and content.get("inherited") is True:
+    if kind in ("instructions", "thread_configuration") and content.get("inherited") is True:
         exchange = False
     entry = replace(entry, has_exchange=entry.has_exchange or exchange)
     if kind == "turn_submit_attempt":
@@ -642,6 +672,8 @@ def _observed_entry(entry: HistoryEntry, kind: str, content: dict[str, object]) 
         return replace(entry, transmission="handed_off", acceptance="unknown")
     if kind == "turn_started":
         return replace(entry, transmission="handed_off", acceptance="accepted")
+    if kind == "outcome" and _valid_seconds(content.get("elapsed_seconds")):
+        return replace(entry, elapsed_seconds=content["elapsed_seconds"])
     return entry
 
 

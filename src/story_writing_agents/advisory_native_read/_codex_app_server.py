@@ -186,7 +186,7 @@ class CodexNativeAdviceThread:
             if not self.is_open:
                 raise RuntimeError("Codex advisory process is unavailable")
             self._connection.reset_event_budget()
-            await self._connection.rebind(self._thread_id, executor, endpoint)
+            await self._connection.rebind(self._thread_id, executor, endpoint, observer=observer)
             return self._connection, self._thread_id
         executable, instructions, model, _ = profile
         self._directory = TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp")
@@ -313,6 +313,9 @@ class _AppServer:
         self._received_events = 0
         self._sequence = 0
         self._model: str | None = None
+        # At most one surviving observation per configuration field. Reused
+        # turns can identify the original source without replaying old reroutes.
+        self._configuration: list[dict[str, object]] = []
 
     async def open(
         self, executor: CodexReadExecutor, endpoint: tuple[str, str], instructions: str, model: str | None,
@@ -354,35 +357,108 @@ class _AppServer:
                 "text": params["developerInstructions"], "inherited": False,
             })
 
+        pending: list[dict[str, object]] = []
         opened = await self._request(
             "thread/start", params,
             after_write=observe_instructions,
+            on_notification=pending.append,
         )
+        try:
+            observed_thread_id = object_id(opened.get("thread"))
+        except RuntimeError:
+            observed_thread_id = None
+        if observed_thread_id is not None:
+            self._configuration.clear()
+            for event in pending:
+                self._observe_execution_notification(event, observed_thread_id, observer)
+            self._observe_configuration(opened, "thread/start", observed_thread_id, observer)
         if opened.get("cwd") != executor.cwd or opened.get("approvalPolicy") != "never":
             raise RuntimeError("Codex native advisory thread did not adopt its approved environment")
         thread_id = object_id(opened.get("thread"))
         if not instructions_observed:
             observe_instructions()
         executor.bind_thread(thread_id)
-        await self._check_mcp(thread_id)
+        await self._check_mcp(thread_id, observer=observer)
         self._model = model
         return thread_id
 
-    async def rebind(self, thread_id: str, executor: CodexReadExecutor, endpoint: tuple[str, str]) -> None:
-        await self._register_environment(endpoint)
+    async def rebind(
+        self, thread_id: str, executor: CodexReadExecutor, endpoint: tuple[str, str],
+        *, observer: ExchangeObserver | None = None,
+    ) -> None:
+        for configuration in self._configuration:
+            if configuration["thread_id"] == thread_id:
+                observe_exchange(observer, "thread_configuration", {**configuration, "inherited": True})
+        await self._register_environment(
+            endpoint, on_notification=lambda event: self._observe_execution_notification(event, thread_id, observer),
+        )
         executor.bind_thread(thread_id)
-        await self._check_mcp(thread_id)
+        await self._check_mcp(thread_id, observer=observer)
 
-    async def _register_environment(self, endpoint: tuple[str, str]) -> None:
+    def _observe_configuration(
+        self, settings: dict[str, object], source: str, thread_id: str, observer: ExchangeObserver | None,
+    ) -> None:
+        fields: dict[str, object] = {}
+        for native_key, key in (
+            ("model", "model"), ("modelProvider", "model_provider"),
+            ("reasoningEffort" if source == "thread/start" else "effort", "effort"),
+        ):
+            value = settings.get(native_key)
+            if type(value) is str and value:
+                fields[key] = value
+            elif key == "effort" and native_key in settings and value is None:
+                fields[key] = None
+        if not fields:
+            return
+        content = {"source": source, "thread_id": thread_id, **fields}
+        # Retain known fields and their own source if a subsequent notification
+        # omits them. New observations themselves are always recorded in full.
+        previous = [{key: value for key, value in item.items() if key not in fields}
+                    for item in self._configuration]
+        self._configuration = [item for item in previous if any(
+            key in item for key in ("model", "model_provider", "effort")
+        )] + [content]
+        observe_exchange(observer, "thread_configuration", content)
+
+    def _observe_execution_notification(
+        self, event: dict[str, object], thread_id: str, observer: ExchangeObserver | None,
+        *, turn_id: str | None = None,
+    ) -> None:
+        if "id" in event:
+            return
+        method, params = event.get("method"), event.get("params")
+        if type(params) is not dict or params.get("threadId") != thread_id:
+            return
+        if method == "thread/settings/updated":
+            settings = params.get("threadSettings")
+            if type(settings) is dict:
+                self._observe_configuration(settings, method, thread_id, observer)
+        elif method == "model/rerouted" and turn_id is not None and params.get("turnId") == turn_id:
+            previous, current = params.get("fromModel"), params.get("toModel")
+            if type(previous) is str and previous and type(current) is str and current:
+                content = {"source": method, "thread_id": thread_id, "turn_id": turn_id,
+                           "from_model": previous, "to_model": current}
+                reason = params.get("reason")
+                if type(reason) is str:
+                    content["reason"] = reason
+                observe_exchange(observer, "model_rerouted", content)
+
+    async def _register_environment(
+        self, endpoint: tuple[str, str], *,
+        on_notification: Callable[[dict[str, object]], None] | None = None,
+    ) -> None:
         url, token = endpoint
         await self._request("environment/add", {
             "environmentId": _ENVIRONMENT_ID,
             "execServerUrl": url,
             "authBearerToken": token,
-        })
+        }, on_notification=on_notification)
 
-    async def _check_mcp(self, thread_id: str) -> None:
-        status = await self._request("mcpServerStatus/list", {"threadId": thread_id})
+    async def _check_mcp(self, thread_id: str, *, observer: ExchangeObserver | None = None) -> None:
+        status = await self._request(
+            "mcpServerStatus/list", {"threadId": thread_id},
+            on_notification=lambda event: self._observe_execution_notification(event, thread_id, observer),
+        )
         _require_mcp_disabled(status)
 
     def reset_event_budget(self) -> None:
@@ -419,22 +495,30 @@ class _AppServer:
 
         stage = "submit"
         try:
-            started = await self._request(
-                "turn/start", params, before_send=on_submit,
-                before_write=lambda: observe_exchange(observer, "turn_submit_attempt", {
-                    "thread_id": thread_id, "call_id": invocation.call_id,
-                }),
-                after_write=observe_prompt, observer=observer,
-            )
-            turn_id = object_id(started.get("turn"))
-            if not prompt_observed:
-                # The correlated acknowledgement confirms the request was received.
-                observe_prompt()
+            pending: list[dict[str, object]] = []
+            turn_id = None
+            try:
+                started = await self._request(
+                    "turn/start", params, before_send=on_submit,
+                    before_write=lambda: observe_exchange(observer, "turn_submit_attempt", {
+                        "thread_id": thread_id, "call_id": invocation.call_id,
+                    }),
+                    after_write=observe_prompt, observer=observer, on_notification=pending.append,
+                )
+                turn_id = object_id(started.get("turn"))
+                if not prompt_observed:
+                    # The correlated acknowledgement confirms the request was received.
+                    observe_prompt()
+            finally:
+                for event in pending:
+                    self._observe_execution_notification(event, thread_id, observer, turn_id=turn_id)
             observe_exchange(observer, "turn_started", {"thread_id": thread_id, "turn_id": turn_id})
             witness = CodexTurnWitness(thread_id, turn_id, invocation, executor, observer=observer)
             stage = "receive"
             while not witness.done:
-                witness.consume(await self._receive(observer=observer, thread_id=thread_id, turn_id=turn_id))
+                event = await self._receive(observer=observer, thread_id=thread_id, turn_id=turn_id)
+                self._observe_execution_notification(event, thread_id, observer, turn_id=turn_id)
+                witness.consume(event)
             stage = "response"
             if witness.answer is None:
                 raise RuntimeError("Codex advisory response is missing")
@@ -461,6 +545,7 @@ class _AppServer:
         self, method: str, params: dict[str, object], *, before_send: Callable[[], None] | None = None,
         before_write: Callable[[], None] | None = None, after_write: Callable[[], None] | None = None,
         observer: ExchangeObserver | None = None,
+        on_notification: Callable[[dict[str, object]], None] | None = None,
     ) -> dict[str, object]:
         self._sequence += 1
         sequence = self._sequence
@@ -471,6 +556,8 @@ class _AppServer:
         while True:
             event = await self._receive()
             if "id" not in event:
+                if on_notification is not None and event.get("method") in ("thread/settings/updated", "model/rerouted"):
+                    on_notification(event)
                 continue
             if event.get("id") != sequence or type(event.get("result")) is not dict:
                 error = event.get("error")

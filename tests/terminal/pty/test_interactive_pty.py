@@ -2417,6 +2417,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
         import asyncio
+        from hashlib import sha256
 
         from story_writing_agents.agents import PLOT_ARCHITECT
         from story_writing_agents.writing_commands import CommandStatus, SaveDocument
@@ -2476,6 +2477,9 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("turn_submit_attempt", {})
         observer("prompt", {"text": arguments.question})
         observer("turn_started", {"turn_id": "fixture-turn"})
+        observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread", "model": "model-seen"})
+        observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
+                                   "from_model": "model-seen", "to_model": "fallback"})
         observer("raw_response", {"text": "Stored advice"})
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
     return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Stored advice")
@@ -3013,6 +3017,13 @@ raise SystemExit(main())
         self._exercise_advice_docking(process, document)
         with workspace_git_identity(), WritingSession.create(root, "notes") as notes_session:
             notes_session.create_advisory_conversation(PLOT_ARCHITECT, "Unrelated")
+            legacy = notes_session.create_advisory_conversation(PLOT_ARCHITECT, "Legacy")
+            request = {"purpose": "specialist_answer", "question": "Earlier offline", "mode": None, "sources": []}
+            fingerprint = sha256(json.dumps(request, sort_keys=True).encode("utf-8")).hexdigest()
+            with notes_session._advisory_history.claim(legacy.conversation_id, PLOT_ARCHITECT, "a" * 32,
+                                                       fingerprint, request=request) as claim:
+                claim.mark_submitted()
+                claim.finish(request, {"text": "Earlier answer", "read_sources": []})
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
         mark = self._observe_writing_wait(
@@ -3521,8 +3532,26 @@ raise SystemExit(main())
         select(b"\x1b", "Current advice")
         click("Archive probe", "Transcript")
         click("Exchanges", "Recording incomplete")
+        click("Execution settings", "Requested provider")
+        wait("Response timeout")
+        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), r"173(?:\.0)? s")
+        wait("Local elapsed")
+        select(b"\x1b", "Execution settings")
         select(b"\x1b", "Transcript")
         select(b"\x1b", "Filters")
+        click("Filters", "Conversation")
+        click("Conversation", "All conversations")
+        click("Legacy", "Filters")
+        select(b"\x1b", "Earlier offline")
+        click("Earlier offline", "Transcript")
+        click("Exchanges", "Requested provider")
+        self.assertIn("Unconfirmed", " ".join(line[87:].strip(" │┃") for line in rows()))
+        select(b"\x1b", "Transcript")
+        select(b"\x1b", "Filters")
+        click("Filters", "Conversation")
+        select(b"\x1b[6~", "Clear filters")
+        click("Clear filters")
+        select(b"\x1b", "Archive probe")
         click("Filters", "Conversation")
         click("Activity", "Review")
         click("Review", "Filters")
