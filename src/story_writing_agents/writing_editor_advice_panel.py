@@ -549,8 +549,8 @@ def waiting_advice(
                 panel.button(3, "More", "advice tools", "Ctrl+O", column=col)
                 top = 4
                 if h >= 14:
-                    panel.button(4, "Choose references", "references", "F6")
-                    top = 5
+                    panel.button(4, "Choose references", "references", "F6", height=2, label_row=0, key_row=1)
+                    top = 6
             else:
                 top = 3
         else:

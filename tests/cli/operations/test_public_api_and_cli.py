@@ -3461,8 +3461,8 @@ class CliTests(unittest.TestCase):
         from story_writing_agents import writing_advice, writing_desktop as desktop
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
-        def frame(identifier: str, operation: str, **data: object) -> bytes:
-            return (json.dumps({"id": identifier, "action": operation, "data": data}, ensure_ascii=False)
+        def frame(identifier: str, bridge_action: str, /, **data: object) -> bytes:
+            return (json.dumps({"id": identifier, "action": bridge_action, "data": data}, ensure_ascii=False)
                     + "\n").encode("utf-8")
 
         def exchange(*requests: bytes):
@@ -3470,9 +3470,9 @@ class CliTests(unittest.TestCase):
             desktop._serve(lobby, io.BytesIO(b"".join(requests)), output)
             return [json.loads(line) for line in output.getvalue().splitlines()]
 
-        def request(operation: str, **data: object):
-            reply, = exchange(frame(operation, operation, **data))
-            self.assertEqual((reply["id"], reply["ok"]), (operation, True), reply)
+        def request(bridge_action: str, /, **data: object):
+            reply, = exchange(frame(bridge_action, bridge_action, **data))
+            self.assertEqual((reply["id"], reply["ok"]), (bridge_action, True), reply)
             return reply["result"]
 
         worktree = require_ready_session_resources(root, "proof").identity.worktree_root
