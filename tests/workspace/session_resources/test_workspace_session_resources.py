@@ -741,6 +741,64 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                     self.assertEqual(inherited.read_saved_outline_review(), metadata)
                     self.assertEqual(inherited.commit_candidates(), ())
 
+        structured = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
+            "## 주제 및 창작 의도\n\n- 핵심 주제: 주의 깊은 삶\n\n"
+            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침.\n- 주목한 내용: 빵 냄새.\n\n"
+            "## 사유 및 성찰\n\n- 중심 생각: 평범한 하루.\n- 경험·관찰과의 연결: 지금의 감각을 발견한다.\n"
+        )
+        structured_digest = sha256(structured.encode()).hexdigest()
+        field = "intent/f:intention"
+        theme = "intent/f:theme"
+        structured_evaluation = OutlineEvaluation(
+            structured_digest, OutlinePreset.ESSAY,
+            tuple(OutlineAssessment(section, quote is not None, "Reviewed.", quote) for section, quote in (
+                ("intent", "주의 깊은 삶"), ("material", None), ("experience", "빵 냄새."),
+                ("emotion", None), ("reflection", "평범한 하루."), ("flow", None), ("essay_ending", None),
+            )),
+            "Assess the written fields.",
+        )
+        missing = OutlineTodo("structure:" + field, "required_field", field, (field,), "Develop intention.",
+                              "required", "The intention remains unwritten.", None)
+        completed = OutlineTodo("a" * 32, "theme-review", theme, (theme,), "Review theme.", "improvement",
+                                "The theme is adequate.", (OutlineEvidenceQuote(theme, "주의 깊은 삶"),),
+                                author_decision=OutlineTodoDecision("completed", "Reviewed."))
+        structured_review = OutlineReviewState(structured_evaluation, (missing, completed),
+                                               current_todo_id=missing.id, recommended_todo_id=missing.id,
+                                               current_section="intent")
+        structured_frame = OutlineCheckpointFrame("b" * 32, structured.encode(), structured.encode(),
+                                                   structured_digest, 0, 0, "active", True, None,
+                                                   structured_review, (), "c" * 32, ())
+        payload = encode_saved_review(structured_frame, saved_outline_sha256=structured_digest)
+        with WritingSession.create(root, "structured-review-author") as author:
+            save_outline(author, structured)
+            snapshot = author.read_saved_outline_review()
+            author.save_outline_review(payload, expected_outline_sha256=structured_digest,
+                                       expected_review_sha256=snapshot.sha256)
+            self.assertEqual(decode_saved_review(author.read_saved_outline_review().content).review, structured_review)
+            helper = author.open_outline_help(structured)
+            view = helper.view()
+            self.assertEqual((view.current_section, view.current_todo_id), ("intent", missing.id))
+            helper.decide_todo(view.revision, view.state_revision, missing.id, "excluded", "Writer chose to exclude this task.")
+            view = helper.view()
+            stored = author.read_saved_outline_review()
+            stored_review = decode_saved_review(stored.content).review
+            self.assertEqual(stored_review.todos[0].author_decision,
+                             OutlineTodoDecision("excluded", "Writer chose to exclude this task."))
+            self.assertFalse(view.complete)
+            helper.discard(view.revision)
+            commit(author, (outline_path, review_path), "Structured outline and field decisions")
+            self.run_git(root, "merge", "--ff-only", inspect_session_resources(root, "structured-review-author").identity.branch)
+        with WritingSession.create(root, "structured-review-inherited") as inherited:
+            self.assertEqual(inherited.read_saved_outline_review(), stored)
+            view = inherited.open_outline_help(structured).view()
+            self.assertEqual((view.evaluation_state, view.current_section), ("current", "intent"))
+            self.assertEqual(view.todos, stored_review.todos)
+            self.assertEqual(view.required_remaining, 0)
+            self.assertFalse(view.complete)
+            self.assertEqual(inherited.list_history().entries, ())
+            self.assertEqual(inherited.commit_candidates(), ())
+
     def test_session_workspace_treats_unknown_provider_tree_as_opaque(
         self,
     ) -> None:

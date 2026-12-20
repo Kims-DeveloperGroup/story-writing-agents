@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from hashlib import sha256
 from typing import Protocol
 
 from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from ..structured_output_validation import diagnose_value
 from ._assembly import ConversionUnit, SourceUnit
+from ._catalog import FIXED_GROUPS, SECTIONS, PRESET_SECTIONS
 from ._document import (
+    ALL_SECTION_TITLES,
     DETAIL_PARENTS,
     DETAIL_TITLE_PATTERN,
     PRESET_TITLES,
@@ -21,10 +24,16 @@ from ._document import (
     OutlinePreset,
     OutlineStructure,
     suggested_destination,
+    field_rule_for_scope,
+    field_scope,
+    fixed_group_scope,
+    inspect_outline,
+    record_scope,
+    within_scope,
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
-    OutlineReviewState, evaluation_keys, review_payload,
+    OutlineReviewState, evaluation_keys, is_current_scope, review_payload, scope_keys,
 )
 
 
@@ -140,8 +149,9 @@ _SUPPORT = {
         "spaces, underscores, dots or hyphens, and containing at least one letter or digit. "
         "For prior TODO IDs beginning structure:, return evidence null; the host derives structural "
         "evidence from the actual draft assessment. Still provide the disposition and reason, including "
-        "reconsideration when needed. For every other TODO, use null for documented absence, "
-        "a single exact quote for one passage, or a nonempty array of objects with section and quote. "
+        "reconsideration when needed. In the legacy outline format, for every other TODO use null "
+        "for documented absence, a single exact quote for one passage, or a nonempty array of objects "
+        "with section and quote. Structured outline TODOs use the named evidence rule below. "
         "When a problem relies on passages from multiple sections, use the array with each quote "
         "independently copied exactly from its named current draft section. For new or corrected TODOs, "
         "declare any additional related sections in related_sections; the host automatically associates "
@@ -156,16 +166,73 @@ _SUPPORT = {
         "a different preset only for changed primary purpose, unsuitable current preset and a "
         "clearly better alternative; cite a new author clue and honor declines. Before preset "
         "selection, top-level proposal is null. The suggested_preset object can contain its own "
-        "append proposal on a blank outline, or null for a recommendation alone. After "
+        "writing proposal on a blank outline, or null for a recommendation alone. After "
         "selection use only the top-level proposal and leave suggested_preset.proposal null. "
         "The host requires explicit preset selection. A replacement cites one supplied editable source ID; "
-        "the host derives its target section. An append has a destination and plain body, never a heading."
+        "the host derives its target section. An append has a destination and plain body, never a heading. "
+        "When structured_catalog is supplied, use the following writing rules and operation branches. "
+        "For an empty new outline, the default is a structured create_section, create_group, create_record or set_field "
+        "proposal (also inside suggested_preset before selection). Only use legacy append when the writer "
+        "explicitly chooses free-form or legacy drafting. A create_section branch is available only before "
+        "the first singleton fields have been written; use set_field afterwards. Use upgrade_structure "
+        "for an explicit proposal to convert a written older outline, or offer the conversion and its reason. "
+        "Use create_section for one first fixed section, create_group for the first writing of one fixed "
+        "subgroup, create_record for one new repeatable subject, and set_field for a specifically chosen "
+        "field or any revision of existing fields. The target must "
+        "match the current explicitly selected scope. Never append substitute prose to a field. Values maps "
+        "include null for undecided/irrelevant fields; fill only author-provided or confirmed information. "
+        "Prefer substantive confirmed values. Only stage an explicit undecided placeholder if the author asks "
+        "for that draft scaffold; placeholders never fulfill a field. Do not otherwise create placeholder-only sections. "
+        "Write values as single text lines; the application supplies headings and field labels. Keep record "
+        "titles as stable distinct identifiers regardless of subsequent changes to their fields. A record title "
+        "is not a character's name: obtain their actual name or ask whether an intentionally anonymous "
+        "character should have a chosen address. The accepted omission syntax for the name field is "
+        "'의도적으로 이름 없음 — 호칭: [decided address] — 사유: [reason]'. Do not invent a name or use "
+        "a generic role such as 소년 as a decided name. Main genre is one name, not a list. "
+        "A chosen optional field can remain incomplete with no required work. Only actual facts can activate "
+        "a conditional field or group. For required conditional information cite the specific scope and "
+        "the fact that activates the condition. When an established material fact may activate a condition "
+        "but its applicability cannot be decided, use a required TODO to confirm applicability at that field "
+        "or group, with the reason and relevant named draft evidence, and ask one focused question if it "
+        "is the next work. Do not mark it as resolved or assume inapplicability from a missing value. "
+        "When no actual fact or author decision requires that condition, leave the conditional field unwritten "
+        "and do not demand an emotional arc, external conflict, separate closing or generic details. "
+        "For structured documents evaluate EVERY actual field and parent using the supplied rules. Complete "
+        "coverage is a statement of reviewing them all, not completing their content. Produce semantic TODOs "
+        "at the most specific target for materially missing people, claims, causes, conditions, incorrect or "
+        "out-of-scope values and unresolved contradictions. For several missing significant people or claims "
+        "under the same group, distinguish each in task and stable issue_key; do not repeat an identical task. "
+        "A field's filling is evidenced only by its own "
+        "value, not another field or legacy source. In structured mode, use the array of named exact "
+        "scope quotes for all semantic TODO evidence, or null for absence. For existing TODO dispositions "
+        "cite only their eligible related scope keys or their exact current descendants unless correcting "
+        "the TODO. For a previously missing record in a repeatable group, use the newly created record's own "
+        "field quote that proves the named missing subject was addressed; another record does not resolve it. "
+        "Add related scopes with current evidence in new or corrected tasks. Never return a bare quote "
+        "in structured mode. "
+        "Groups with no records: the group is the task target. Do not duplicate deterministic host missing-field, "
+        "missing-group or unclassified-material TODOs; the app handles them even when prior TODOs were "
+        "marked complete or excluded. Unclassified material never fills a field, but intentionally retained "
+        "raw source need not block completion once required fields are independently written and no material "
+        "scope or consistency problem remains. Review actual scope problems with precise semantic TODOs. "
+        "In structured mode do not send dispositions for structure:* TODOs or "
+        "historical retired scope tasks (these keys are absent from the response schema). Keep all other "
+        "dispositions and author decisions; resolve author-protected tasks when actual need has ceased while "
+        "preserving the prior decision. Never resolve a previously open material issue solely from an author "
+        "answer or a new interpretation of unchanged text; withdraw or correct a mistaken judgment instead. "
+        "If a legacy span has been fully classified, propose replacing it with "
+        "an appropriate concise residue or empty string only after explaining the preserved facts and original "
+        "source; the author will inspect and accept this exact source change. Never discard source material "
+        "by itself. Prioritize completing required fields/records and confirmed but not yet applied facts "
+        "before creating unnecessary TODOs or new ideas. A draft that lacks a required actual field is not complete."
     ),
     OutlinePhase.PLACEMENT: (
         "Choose exactly one allowed section and optional H3 detail title for each selected answer. "
         "The host inserts the original answers verbatim; do not supply replacement text. "
         "Use null when a detail does not belong under the chosen section. The host can use "
-        "the section directly when a detail hint conflicts with the layout."
+        "the section directly when a detail hint conflicts with the layout. If structured_format is true, "
+        "the host places the raw answer as unclassified material without changing fields. Choose an "
+        "existing record heading or null for a section note."
     ),
     OutlinePhase.EDIT: (
         "Choose one existing editable segment to revise according to the writer's request. "
@@ -218,8 +285,8 @@ def _detail() -> dict[str, object]:
     return _nullable({**_text(100), "pattern": DETAIL_TITLE_PATTERN})
 
 
-def _destination() -> dict[str, object]:
-    return _object(section=_enum(SECTION_TITLES), detail=_detail())
+def _destination(sections: Iterable[str] = SECTION_TITLES) -> dict[str, object]:
+    return _object(section=_enum(sections), detail=_detail())
 
 
 def _guide_text(maximum: int = 1000) -> dict[str, object]:
@@ -230,28 +297,155 @@ def _array(items: dict[str, object], maximum: int) -> dict[str, object]:
     return {"type": "array", "items": items, "maxItems": maximum}
 
 
-def _todo_evidence_schema(sections: tuple[str, ...]) -> dict[str, object]:
-    variants = [_guide_text(), _NULL]
+def _todo_evidence_schema(sections: tuple[str, ...], *, allow_bare: bool = True) -> dict[str, object]:
+    variants = [_guide_text(), _NULL] if allow_bare else [_NULL]
     if sections:
         variants.append({
             **_array(_object(section=_enum(sections), quote=_guide_text(MAX_TODO_QUOTE_LENGTH)),
                      MAX_TODO_EVIDENCE_QUOTES),
             "minItems": 1,
         })
-    return {"anyOf": variants}
+    return {"anyOf": variants} if len(variants) > 1 else variants[0]
+
+
+
+def _field_value_kind(section: str, key: str) -> str:
+    if section == "work":
+        if key == "title_status":
+            return "titleStatusValue"
+        if key == "main_genre":
+            return "genreValue"
+    if section == "characters" and key == "name":
+        return "nameValue"
+    return "fieldValue"
+
+
+def _value_ref(kind: str, *, nullable: bool) -> dict[str, object]:
+    return {"$ref": f"#/$defs/{kind + 'OrNull' if nullable else kind}"}
+
+
+def _structured_value_definitions() -> dict[str, object]:
+    text = {
+        **_text(8192),
+        "pattern": r"^[^\s\u0000-\u001f](?:[^\u0000-\u001f]*[^\s\u0000-\u001f])?\z",
+        "description": "One trimmed nonblank text line, without control characters.",
+    }
+    specific = {
+        "fieldValue": text,
+        "titleStatusValue": _enum(("미정", "가제", "확정")),
+        "genreValue": {
+            **text, "pattern": r"^[^\s\u0000-\u001f,，;；](?:[^\u0000-\u001f,，;；]*[^\s\u0000-\u001f,，;；])?\z",
+            "description": "One genre name, not a comma- or semicolon-separated list.",
+        },
+        "nameValue": {
+            **text,
+            "description": "A decided name (not a generic designation) or the exact intentional-omission format "
+                           "의도적으로 이름 없음 — 호칭: <chosen address> — 사유: <reason>. Use null if undecided.",
+        },
+    }
+    return {
+        **specific,
+        **{kind + "OrNull": _nullable(_value_ref(kind, nullable=False)) for kind in specific},
+    }
+
+
+def _creation_values(
+    definitions: dict[str, object], name: str, section: str, keys: tuple[str, ...],
+) -> dict[str, object]:
+    """A disjoint branch identifies the first supplied field; an all-null map is impossible."""
+    identity = "fields_" + name
+    if identity not in definitions:
+        kinds = tuple(_field_value_kind(section, key) for key in keys)
+        branches = []
+        for anchor in range(len(keys)):
+            branches.append(_object(**{
+                key: _NULL if index < anchor else _value_ref(kinds[index], nullable=index > anchor)
+                for index, key in enumerate(keys)
+            }))
+        definitions[identity] = {"anyOf": branches} if len(branches) > 1 else branches[0]
+    return {"$ref": "#/$defs/" + identity}
+
+
+def _structured_choices(
+    preset: OutlinePreset, structure: OutlineStructure, focus: str | None, definitions: dict[str, object], *,
+    foreign: bool,
+) -> list[dict[str, object]]:
+    """One closed variant per target shape; IDs are scoped by the admitted draft."""
+    active = tuple(SECTIONS[key] for key in (SECTIONS if foreign else PRESET_SECTIONS[preset]))
+
+    def selected(key: str) -> bool:
+        return focus is None or within_scope(key, focus)
+
+    targets = tuple(
+        target.key for target in structure.targets if target.kind == "field" and selected(target.key)
+    ) if structure.structured else tuple(
+        field_scope(rule.key, field.key) for rule in active for field in rule.fields
+        if rule.key in PRESET_SECTIONS[preset] and selected(field_scope(rule.key, field.key))
+    )
+    by_shape: dict[tuple[str, bool], list[str]] = {}
+    for key in targets:
+        section, rule = field_rule_for_scope(key)
+        target = structure.target(key)
+        by_shape.setdefault((_field_value_kind(section, rule.key), target is not None and target.start is not None), []).append(key)
+    choices = [
+        _object(
+            operation=_enum(("set_field",)), target=_enum(keys),
+            value=_value_ref(kind, nullable=exists), reason=_guide_text(),
+        )
+        for (kind, exists), keys in by_shape.items()
+    ]
+    for rule in active:
+        if rule.fields and selected(rule.key) and not any(
+            item.key.startswith(rule.key + "/f:") and item.start is not None for item in structure.targets
+        ):
+            choices.append(_object(
+                operation=_enum(("create_section",)), section=_enum((rule.key,)),
+                values=_creation_values(definitions, rule.key, rule.key, tuple(item.key for item in rule.fields)),
+                reason=_guide_text(),
+            ))
+        for group in FIXED_GROUPS.get(rule.key, ()):
+            if selected(fixed_group_scope(rule.key, group.key)) and not any(
+                (target := structure.target(field_scope(rule.key, field))) is not None and target.start is not None
+                for field in group.fields
+            ):
+                choices.append(_object(
+                    operation=_enum(("create_group",)), section=_enum((rule.key,)), group=_enum((group.key,)),
+                    values=_creation_values(definitions, f"{rule.key}_group_{group.key}", rule.key, group.fields),
+                    reason=_guide_text(),
+                ))
+        for record in rule.records:
+            if selected(record_scope(rule.key, record.key)):
+                choices.append(_object(
+                    operation=_enum(("create_record",)), section=_enum((rule.key,)), kind=_enum((record.key,)),
+                    title={
+                        **_text(100 if len(rule.records) == 1 and not rule.fields else 100 - len(record.label + " — ")),
+                        "pattern": DETAIL_TITLE_PATTERN,
+                    },
+                    values=_creation_values(definitions, f"{rule.key}_record_{record.key}", rule.key,
+                                            tuple(item.key for item in record.fields)),
+                    reason=_guide_text(),
+                ))
+    return choices
 
 
 def _guide_schema(
     structure: OutlineStructure, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
-    author_input: str | None,
+    author_input: str | None, focus: str | None = None, draft_sha256: str | None = None,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
     evidence = {"$ref": "#/$defs/todoEvidence"}
-    sections = _array(_enum(SECTION_TITLES), len(SECTION_TITLES))
-    evidence_sections = tuple(key for key in SECTION_TITLES if structure.section(key) is not None)
+    scopes = scope_keys(structure)
+    sections = _array({"$ref": "#/$defs/targetScope"}, len(scopes)) if structure.structured else _array(
+        _enum(SECTION_TITLES), len(SECTION_TITLES),
+    )
+    evidence_sections = tuple(
+        key for key in scopes if structure.scope_text(key) is not None and (
+            not structure.structured or bool(structure.scope_text(key).strip())
+        )
+    )
     definitions = {
-        "todoEvidence": _todo_evidence_schema(evidence_sections),
+        "todoEvidence": _todo_evidence_schema(evidence_sections, allow_bare=not structure.structured),
         "unsatisfied": _object(satisfied={"type": "boolean", "enum": [False]},
                                evidence=_nullable(_guide_text()), reason=_guide_text()),
         "satisfied": _object(satisfied={"type": "boolean", "enum": [True]},
@@ -273,6 +467,10 @@ def _guide_schema(
             reason=_guide_text(), evidence=_NULL,
         ),
     }
+    if structure.structured:
+        definitions["targetScope"] = _enum(scopes)
+        definitions["outlineScope"] = {"anyOf": [{"$ref": "#/$defs/targetScope"}, _enum(("overall",))]}
+    definitions.update(_structured_value_definitions())
     assessment = {}
     for key in keys:
         section = structure.section(key)
@@ -291,32 +489,54 @@ def _guide_schema(
         purpose_changed={"type": "boolean"}, current_unsuitable={"type": "boolean"},
         alternative_better={"type": "boolean"},
     )
-    todos = () if review is None else review.todos
+    todos = () if review is None else tuple(
+        todo for todo in review.todos if not structure.structured or is_current_scope(todo.scope, structure)
+    )
     dispositions = {}
     # Share definitions for TODOs with the same eligible section set. New and
     # corrected TODOs use the current draft's section keys; reconciliation
     # associates each independently validated quote's section with that TODO.
-    scoped_suffixes = {evidence_sections: ""}
+    scoped_suffixes = {(evidence_sections, not structure.structured): ""}
+    same_draft = (
+        structure.structured and review is not None and review.evaluation is not None
+        and review.evaluation.outline_sha256 == draft_sha256
+    )
     for todo in todos:
         if todo.id.startswith("structure:"):
-            dispositions[todo.id] = {"$ref": "#/$defs/structuralTodoDisposition"}
+            if not structure.structured:
+                dispositions[todo.id] = {"$ref": "#/$defs/structuralTodoDisposition"}
             continue
-        related = tuple(key for key in evidence_sections if key in todo.related_sections)
-        if related not in scoped_suffixes:
+        related = tuple(
+            key for key in evidence_sections if key in todo.related_sections or (
+                structure.structured and any(within_scope(key, prior) for prior in todo.related_sections)
+            )
+        )
+        allow_bare = not structure.structured
+        evidence_key = (related, allow_bare)
+        if evidence_key not in scoped_suffixes:
             suffix = f"Scoped{len(scoped_suffixes)}"
-            scoped_suffixes[related] = suffix
-            definitions["todoEvidence" + suffix] = _todo_evidence_schema(related)
+            scoped_suffixes[evidence_key] = suffix
+            definitions["todoEvidence" + suffix] = _todo_evidence_schema(related, allow_bare=allow_bare)
             scoped_evidence = {"$ref": "#/$defs/todoEvidence" + suffix}
             for name in ("todoDisposition", "withdrawnTodoDisposition"):
                 definitions[name + suffix] = _object(
                     **{**definitions[name]["properties"], "evidence": scoped_evidence},
                 )
-        suffix = scoped_suffixes[related]
-        continuing = {"$ref": "#/$defs/todoDisposition" + suffix}
+        suffix = scoped_suffixes[evidence_key]
+        locked = same_draft and todo.importance == "required" and not todo.resolved and not todo.withdrawn
+        continuing_name = "todoDisposition" + suffix
+        if locked:
+            name = "unresolvedTodoDisposition" + suffix
+            if name not in definitions:
+                definitions[name] = _object(
+                    **{**definitions[continuing_name]["properties"], "disposition": _enum(("continuing", "reconsider"))},
+                )
+            continuing_name = name
+        continuing = {"$ref": "#/$defs/" + continuing_name}
         if todo.author_protected:
             dispositions[todo.id] = continuing
         else:
-            name = "mutableTodo" + suffix
+            name = "mutableTodo" + suffix + ("Locked" if locked else "")
             if name not in definitions:
                 definitions[name] = {"anyOf": [
                     continuing,
@@ -352,26 +572,48 @@ def _guide_schema(
             existing_ideas[idea.id] = _NULL
         else:
             existing_ideas[idea.id] = {"$ref": "#/$defs/protectedIdeaUpdate"}
-    selectable = tuple(unit.id for unit in units if unit.section is not None and unit.kind != "heading")
+    selectable = tuple(
+        unit.id for unit in units if unit.section is not None and unit.kind != "heading"
+        and (not structure.structured or focus is None or within_scope(unit.section, focus))
+    )
     append = _object(
         operation=_enum(("append",)), section=_enum(SECTION_TITLES), detail=_detail(),
         replacement=_guide_text(8192), reason=_guide_text(),
     )
-    pending_append = _nullable(append) if structure.preset is None and structure.blank else _NULL
-    suggested_preset = _nullable(_object(
-        preset=_enum(PRESET_TITLES), reason=_guide_text(), proposal=pending_append,
-    ))
-    proposals = [append] if structure.preset is not None and not structure.problems else []
-    if selectable and structure.preset is not None and not structure.problems:
-        proposals.append(_object(
-            operation=_enum(("replace",)), source_id=_enum(selectable),
-            replacement={"anyOf": [_guide_text(8192), {"type": "string", "maxLength": 0}]},
-            reason=_guide_text(),
+    if structure.preset is None and structure.blank:
+        suggested_preset = {"anyOf": [
+            *(
+                _object(
+                    preset=_enum((preset,)), reason=_guide_text(),
+                    proposal={"anyOf": [append, *_structured_choices(preset, structure, focus, definitions, foreign=False), _NULL]},
+                ) for preset in OutlinePreset
+            ), _NULL,
+        ]}
+    else:
+        suggested_preset = _nullable(_object(
+            preset=_enum(PRESET_TITLES), reason=_guide_text(), proposal=_NULL,
         ))
+    proposals = []
+    if structure.preset is not None and not structure.problems:
+        if structure.structured:
+            proposals.extend(_structured_choices(structure.preset, structure, focus, definitions, foreign=True))
+        elif structure.blank:
+            proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions, foreign=True)))
+        else:
+            proposals.append(append)
+            if focus in (None, "overall"):
+                proposals.append(_object(operation=_enum(("upgrade_structure",)), reason=_guide_text()))
+        if selectable:
+            proposals.append(_object(
+                operation=_enum(("replace",)), source_id=_enum(selectable),
+                replacement={"anyOf": [_guide_text(8192), {"type": "string", "maxLength": 0}]},
+                reason=_guide_text(),
+            ))
     proposal = {"anyOf": [*proposals, _NULL]} if proposals else _NULL
+    scope_schema = {"$ref": "#/$defs/outlineScope"} if structure.structured else _enum(("overall", *SECTION_TITLES))
     return {
         **_object(
-            message=_guide_text(), question=_nullable(_guide_text()), focus=_nullable(_enum(("overall", *SECTION_TITLES))),
+            message=_guide_text(), question=_nullable(_guide_text()), focus=_nullable(scope_schema),
             detail=_detail(), assessment=_object(**assessment), suggested_preset=suggested_preset,
             switch=_NULL if structure.preset is None else _nullable(switch),
             proposal=proposal,
@@ -381,7 +623,7 @@ def _guide_schema(
             ),
             todo_dispositions=_object(**dispositions),
             new_todos=_array(_object(
-                issue_key={**_text(160), "pattern": ISSUE_KEY_PATTERN}, scope=_enum(("overall", *SECTION_TITLES)),
+                issue_key={**_text(160), "pattern": ISSUE_KEY_PATTERN}, scope=scope_schema,
                 related_sections=sections,
                 task=_guide_text(), importance=_enum(("required", "improvement")),
                 reason=_guide_text(), evidence=evidence,
@@ -400,12 +642,13 @@ def _text_ranks(units: tuple[SourceUnit, ...]) -> dict[str, int]:
     return {unit.id: rank for rank, unit in enumerate((unit for unit in units if unit.kind == "text"), 1)}
 
 
-def _transform_schema(units: tuple[SourceUnit, ...]) -> dict[str, object]:
+def _transform_schema(units: tuple[SourceUnit, ...], *, structured: bool = False) -> dict[str, object]:
     if len(units) > _MAX_SOURCE_UNITS:
         raise OutlineUnavailable("There are too many source segments. Use a smaller scope or edit directly.")
     ranks = _text_ranks(units)
     keep = _object(action=_enum(("keep",)), section=_NULL, detail=_NULL, replacement=_NULL, merge_into=_NULL)
-    base = {"action": _enum(("place",)), "section": _enum(SECTION_TITLES), "detail": _detail(), "merge_into": _NULL}
+    base = {"action": _enum(("place",)), "section": _enum(ALL_SECTION_TITLES if structured else SECTION_TITLES),
+            "detail": _detail(), "merge_into": _NULL}
     keep_ref = {"$ref": "#/$defs/keep"}
     text_ref = {"$ref": "#/$defs/placeText"}
     return {
@@ -464,7 +707,31 @@ def guide_request(
         "editable_sources": _source_payload(units), "structure_problems": structure.problems,
         "reevaluate": reevaluate, "author_input": answer,
     }
-    return _request(OutlinePhase.GUIDE, payload, _guide_schema(structure, review, units, answer), {
+    if structure.structured or not structure.problems or structure.blank:
+        payload["structured_catalog"] = {
+            "preset_sections": dict(PRESET_SECTIONS), "sections": {key: asdict(rule) for key, rule in SECTIONS.items()},
+            "fixed_groups": {key: [asdict(group) for group in groups] for key, groups in FIXED_GROUPS.items()},
+        }
+        payload["structured_format"] = structure.structured
+        if structure.structured:
+            payload["sections"] = dict(ALL_SECTION_TITLES)
+            payload["presets"] = {
+                preset: {"title": PRESET_TITLES[preset], "required_sections": [
+                    key for key in PRESET_SECTIONS[preset] if SECTIONS[key].need == "required"
+                ]} for preset in PRESET_TITLES
+            }
+            payload["targets"] = {
+                target.key: {
+                    "kind": target.kind, "label": target.label, "need": target.need,
+                    "required": target.required, "status": structure.structural_status(target.key),
+                    "value": target.text if target.kind == "field" and target.start is not None else None,
+                }
+                for target in structure.targets
+            }
+            payload["unclassified_scopes"] = tuple(dict.fromkeys(item.scope for item in structure.unclassified))
+    return _request(OutlinePhase.GUIDE, payload, _guide_schema(
+        structure, review, units, answer, focus, sha256(text.encode("utf-8")).hexdigest(),
+    ), {
         "answer": answer, "answer_id": answer_id, "focus": focus, "reevaluate": reevaluate,
     })
 
@@ -472,12 +739,26 @@ def guide_request(
 def placement_request(answers: Mapping[str, str], text: str, preset: OutlinePreset) -> OutlineRequest:
     if len(answers) > _MAX_ANSWERS:
         raise OutlineUnavailable("Choose fewer answers at a time.")
+    structure = inspect_outline(text)
+    if structure.structured:
+        # Verbatim author input is kept as a raw note under a known section or existing heading, not
+        # interpreted as a field value. Field-writing proposals are the structured editing path.
+        choices = []
+        for key in evaluation_keys(structure):
+            section = structure.section(key)
+            details = tuple(item.title for item in section.details) if section else ()
+            choices.append(_object(section=_enum((key,)),
+                                   detail=_nullable(_enum(details)) if details else _NULL))
+        placement = {"anyOf": choices}
+    else:
+        placement = _destination()
     schema = {
         **_object(placements=_object(**{key: {"$ref": "#/$defs/destination"} for key in answers})),
-        "$defs": {"destination": _destination()},
+        "$defs": {"destination": placement},
     }
-    return _request(OutlinePhase.PLACEMENT, {"draft": text, "preset": preset, "answers": dict(answers)}, schema,
-                    {"selected_answers": dict(answers)})
+    return _request(OutlinePhase.PLACEMENT, {
+        "draft": text, "preset": preset, "answers": dict(answers), "structured_format": structure.structured,
+    }, schema, {"selected_answers": dict(answers)})
 
 
 def edit_request(units: tuple[SourceUnit, ...], directive: str) -> OutlineRequest:
@@ -492,7 +773,8 @@ def edit_request(units: tuple[SourceUnit, ...], directive: str) -> OutlineReques
 
 
 def transform_request(
-    units: tuple[SourceUnit, ...], target: OutlinePreset, previous: OutlinePreset | None,
+    units: tuple[SourceUnit, ...], target: OutlinePreset, previous: OutlinePreset | None, *,
+    structured: bool = False,
 ) -> OutlineRequest:
     ranks = _text_ranks(units)
     source = {
@@ -500,7 +782,11 @@ def transform_request(
         for id_, item in _source_payload(units).items()
     }
     payload = {"target": target, "previous": previous, "source": source}
-    return _request(OutlinePhase.TRANSFORM, payload, _transform_schema(units), {"target": target, "previous": previous})
+    if structured:
+        payload.update(structured_format=True, sections=dict(ALL_SECTION_TITLES),
+                       structured_preset_sections=PRESET_SECTIONS[target])
+    return _request(OutlinePhase.TRANSFORM, payload, _transform_schema(units, structured=structured),
+                    {"target": target, "previous": previous})
 
 
 def _schema_enums(schema: object) -> Iterable[list[object]]:
@@ -512,6 +798,18 @@ def _schema_enums(schema: object) -> Iterable[list[object]]:
     elif type(schema) is list:
         for value in schema:
             yield from _schema_enums(value)
+
+
+def _schema_name_cost(schema: object) -> int:
+    if isinstance(schema, list):
+        return sum(_schema_name_cost(item) for item in schema)
+    if not isinstance(schema, dict):
+        return 0
+    cost = sum(len(name) for group in ("properties", "$defs") for name in schema.get(group, {}))
+    cost += sum(len(value) for value in schema.get("enum", ()) if isinstance(value, str))
+    if isinstance(schema.get("const"), str):
+        cost += len(schema["const"])
+    return cost + sum(_schema_name_cost(value) for value in schema.values())
 
 
 def _request(
@@ -531,6 +829,9 @@ def _request(
         strings = tuple(value for value in values if type(value) is str)
         if len(strings) > _LARGE_ENUM_THRESHOLD and sum(len(value) for value in strings) > _MAX_LARGE_ENUM_CHARS:
             raise OutlineUnavailable("An outline response enum exceeds Codex's supported character limit. Continue editing or reduce the review scope.")
+    if _schema_name_cost(schema) > 120_000:
+        raise OutlineUnavailable("The outline response schema exceeds Codex's supported property and enum text limit. "
+                                 "Continue editing or reduce the review scope.")
     wire = json.dumps([payload, schema], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(wire) > _MAX_REQUEST_BYTES:
         raise OutlineUnavailable("The outline request is too large. Use a smaller scope or edit directly.")

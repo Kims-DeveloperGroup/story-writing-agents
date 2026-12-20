@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .writing_outline import (
     OutlineSectionState, OutlineTodo, OutlineTodoEvidence, OutlineTodoStatus, OutlineView, OutlineWritingStatus,
+    scope_label,
 )
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, wrapped
 
@@ -17,7 +18,10 @@ _STATUS_LABELS = {
 }
 
 
-def section_name(key: str | None) -> str:
+def section_name(key: str | None, view: OutlineView | None = None) -> str:
+    if key and view is not None and (view.structure.structured or "/" in key):
+        label = next((state.label for state in view.section_states if state.section == key), None)
+        return label or scope_label(key)
     return key.replace("_", " ").title() if key else "Overall"
 
 
@@ -42,7 +46,7 @@ def work_label(view: OutlineView, *, compact: bool = False) -> str:
     return "Temporary draft kept · Save in editor" if view.preview_open else "Temporary draft · Save in editor"
 
 
-def section_summary(state: OutlineSectionState, *, compact: bool = False) -> str:
+def section_summary(state: OutlineSectionState, *, compact: bool = False, held: bool = False) -> str:
     counts = state.counts
     content = "unwritten" if state.content_status in ("missing", "empty") else {
         OutlineWritingStatus.EVALUATION_NEEDED: "evaluate",
@@ -53,12 +57,16 @@ def section_summary(state: OutlineSectionState, *, compact: bool = False) -> str
     }[state.status]
     remaining = (("R", counts.required_remaining), ("I", counts.improvement_remaining),
                  ("H", counts.deferred_remaining))
+    name = state.label or section_name(state.section)
+    suffix = " ".join(f"{label}{count}" for label, count in remaining if count or not compact)
+    if state.need is not None:
+        need = "Conditionally required" if state.need == "conditional" else state.need.title()
+        details = (need, content, "held" if held and content != "held" else "",
+                   "required content unmet" if state.actual_required_unmet else "", suffix)
+        return name + " · " + " · ".join(part for part in details if part)
     if compact:
-        suffix = " ".join(f"{label}{count}" for label, count in remaining if count)
-        return " ".join(part for part in (section_name(state.section), content, suffix) if part)
-    return f"{section_name(state.section)}: {content} · " + " ".join(
-        f"{label}{count}" for label, count in remaining
-    )
+        return " ".join(part for part in (name, content, suffix) if part)
+    return f"{name}: {content} · {suffix}"
 
 
 def selected_todo(view: OutlineView, identity: str | None) -> OutlineTodo | None:
@@ -104,12 +112,12 @@ def _group_summary(todos: list[OutlineTodo], statuses: dict[str, OutlineTodoStat
     return counts + (f" H{held}" if held else "")
 
 
-def _evidence_lines(evidence: OutlineTodoEvidence, width: int) -> list[OutlineLine]:
+def _evidence_lines(view: OutlineView, evidence: OutlineTodoEvidence, width: int) -> list[OutlineLine]:
     if isinstance(evidence, str):
         return wrapped(f"Evidence: {evidence}", width)
     lines = []
     for item in evidence or ():
-        lines += wrapped(f"Evidence · {section_name(item.section)}: {item.quote}", width)
+        lines += wrapped(f"Evidence · {section_name(item.section, view)}: {item.quote}", width)
     return lines
 
 
@@ -123,7 +131,7 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
     previous_scope = None
     for todo in (todo for group in groups.values() for todo in group):
         if todo.scope != previous_scope:
-            label = f"{section_name(todo.scope)} · {_group_summary(groups[todo.scope], statuses)}"
+            label = f"{section_name(todo.scope, view)} · {_group_summary(groups[todo.scope], statuses)}"
             lines += wrapped(label, pane.width, ink="muted")
             previous_scope = todo.scope
         status = statuses[todo.id]
@@ -139,15 +147,15 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
         lines += wrapped(f"  {status_text}{current}", pane.width, target=f"todo:{todo.id}", ink="muted")
         if selected:
             lines += wrapped(f"Importance: {todo.importance}\nReason: {todo.reason}", pane.width)
-            lines += _evidence_lines(todo.evidence, pane.width)
+            lines += _evidence_lines(view, todo.evidence, pane.width)
             if todo.related_sections:
-                lines += wrapped("Related: " + ", ".join(map(section_name, todo.related_sections)), pane.width)
+                lines += wrapped("Related: " + ", ".join(section_name(key, view) for key in todo.related_sections), pane.width)
             decision = todo.author_decision
             lines += wrapped("Writer: " + (f"{decision.action} · {decision.reason or 'No reason'}"
                                             if decision else "No decision"), pane.width)
             if todo.reopen_suggestion:
                 lines += wrapped(f"Reconsider: {todo.reopen_suggestion.reason}", pane.width, ink="warning")
-                lines += _evidence_lines(todo.reopen_suggestion.evidence, pane.width)
+                lines += _evidence_lines(view, todo.reopen_suggestion.evidence, pane.width)
             available = todo_actions(view, identity, mutable=mutable, pending=pending)
             actions = tuple((target, f"[{label}]") for target, label in available)
             lines.extend(OutlineLine(actions=actions[index:index + 2]) for index in range(0, len(actions), 2))
@@ -159,7 +167,8 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
 
 
 def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, scroll: dict[str, int],
-                      warnings: list[str], history_warning: str) -> None:
+                      warnings: list[str], history_warning: str, selected_section: str | None = None,
+                      reveal_section: bool = False) -> None:
     view = frame.view
     if pane.name == "context":
         frame.heading(pane, "Working context · Read only", focused=focused)
@@ -174,6 +183,10 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
         lines = [line for part in parts for line in wrapped(part, pane.width)]
         lines.append(OutlineLine(actions=(("correct_context", "[Correct with Plot]"),)))
     elif pane.name == "sections":
+        if view.structure.structured:
+            _paint_structured_sections(frame, pane, focused=focused, scroll=scroll,
+                                       selected=selected_section, reveal=reveal_section)
+            return
         frame.heading(pane, "Section status · Read only", focused=focused)
         parts = [status_label(view)]
         if view.evaluated_sha256:
@@ -198,3 +211,42 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
         if any(item.retryable for item in view.persistence_notices):
             lines.append(OutlineLine(actions=(("retry", "[Retry checkpoint]"),)))
     frame.paint_lines(OutlinePane(pane.name, pane.left, pane.top + 1, pane.width, pane.bottom), lines, scroll)
+
+
+def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focused: bool,
+                               scroll: dict[str, int], selected: str | None, reveal: bool) -> None:
+    view = frame.view
+    frame.heading(pane, "Section status · ↑↓ / Enter", focused=focused)
+    lines: list[OutlineLine] = []
+    assessments = {item.section: item for item in view.assessment}
+    statuses = dict(view.todo_statuses)
+    for state in view.section_states:
+        active = state.section == selected
+        target = f"section:{state.section}"
+        label = section_summary(state, held=view.structure.is_deferred(state.section))
+        lines += wrapped(("> " if active else "  ") + label, pane.width, target=target,
+                         ink="accent" if active else "ink")
+        if state.section == "overall":
+            if view.evaluated_sha256:
+                lines += wrapped(f"Evaluation source: {view.evaluated_sha256}", pane.width)
+            if view.review.evaluation:
+                lines += wrapped(view.review.evaluation.overall_observation, pane.width)
+        if active:
+            assessment = assessments.get(state.section)
+            if state.rule and (assessment is None or not assessment.reason.startswith(state.rule)):
+                lines += wrapped(f"Rule: {state.rule}", pane.width)
+            if assessment:
+                lines += wrapped(assessment.reason, pane.width)
+                if assessment.evidence:
+                    lines += wrapped(f"Evidence: {assessment.evidence}", pane.width)
+            related = (
+                todo for todo in view.todos
+                if statuses[todo.id] in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)
+                and (todo.scope == state.section or todo.id in state.related_todo_ids)
+            )
+            for todo in related:
+                lines += wrapped(f"TODO · {section_name(todo.scope, view)} · {todo.task}", pane.width,
+                                 target=f"todo:{todo.id}", ink="muted")
+            lines.append(OutlineLine())
+    frame.paint_lines(OutlinePane("sections", pane.left, pane.top + 1, pane.width, pane.bottom),
+                      lines, scroll, reveal=f"section:{selected}" if reveal else None)

@@ -1,6 +1,9 @@
 """Overall outline help without editor, provider, or file-write ownership."""
 
-from ._document import Destination, OutlinePreset, OutlineStructure, declared_outline_preset, inspect_outline
+from ._document import (
+    Destination, OutlinePreset, OutlineStructure, OutlineTarget,
+    declared_outline_preset, inspect_outline, scope_label,
+)
 from ._help import (
     OutlineAnswer,
     OutlineEdit,
@@ -70,6 +73,8 @@ __all__ = [
     "OutlineRequest",
     "OutlineStale",
     "OutlineStructure",
+    "OutlineTarget",
+    "scope_label",
     "OutlineUnavailable",
     "OutlineView",
     "declared_outline_preset",

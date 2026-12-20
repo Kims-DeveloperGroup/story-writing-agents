@@ -3879,6 +3879,14 @@ class CliTests(unittest.TestCase):
         semantic_answer = "Fixture active proposal"
         semantic_evidence = [{"section": "intent", "quote": "산책의 의미."},
                              {"section": "reflection", "quote": "새로운 관점."}]
+        structured_text = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
+            "## 주제 및 창작 의도\n\n- 핵심 주제: 주의 깊은 삶\n\n"
+            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침 산책.\n- 주목한 내용: 빵 냄새.\n\n"
+            "## 사유 및 성찰\n\n- 중심 생각: 새로운 관점.\n- 경험·관찰과의 연결: 일상의 감각을 발견한다.\n"
+        )
+        structured_scope = "intent/f:intention"
+        structured_value = "산책에서 얻은 통찰을 기록한다."
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
             nonlocal placement_observer
@@ -3914,6 +3922,7 @@ class CliTests(unittest.TestCase):
                     "todo_dispositions": {
                         todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                         for todo in (payload["previous_review"] or {}).get("todos", ())
+                        if todo["id"] in turn.output_schema["properties"]["todo_dispositions"]["properties"]
                     },
                     "new_todos": [], "recommended_todo_id": None,
                     "context_updates": {
@@ -3923,6 +3932,12 @@ class CliTests(unittest.TestCase):
                         },
                     },
                 }
+                if payload["preset"] is None and payload["author_input"] == answer:
+                    # Exercise the supported legacy proposal and edit workflow.
+                    reply["suggested_preset"]["proposal"] = {
+                        "operation": "append", "section": "experience", "detail": None,
+                        "replacement": "한 가지 관찰을 발전시킨다.", "reason": "Develop the clue.",
+                    }
                 if payload["draft"] == semantic_text:
                     self.assertEqual(payload["author_input"], semantic_answer if not payload["previous_review"]["todos"] else None)
                     reply["assessment"] = {
@@ -3953,6 +3968,17 @@ class CliTests(unittest.TestCase):
                             else:
                                 judgment.update(disposition="withdrawn", reason="The prior judgment was invalid.")
                         reply["todo_dispositions"][todo["id"]] = judgment
+                if "- 개요 형식: 구조화 1" in payload["draft"]:
+                    evidence = {"intent": "주의 깊은 삶", "experience": "빵 냄새.", "reflection": "새로운 관점."}
+                    reply["assessment"] = {
+                        key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Reviewed the draft."}
+                        for key in payload["required"]
+                    }
+                    if payload["author_input"] == structured_value:
+                        self.assertEqual(payload["focus_requested"], structured_scope)
+                        reply["focus"] = structured_scope
+                        reply["proposal"] = {"operation": "set_field", "target": structured_scope,
+                                             "value": structured_value, "reason": "Complete the chosen intention."}
                 return reply
             if turn.phase == "placement":
                 selected, = turn.payload["answers"]
@@ -4202,6 +4228,45 @@ class CliTests(unittest.TestCase):
                              ("complete", 0, 0))
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             outline("discard", **revisions(withdrawn))
+
+            active = outline("start", path=path, buffer=structured_text)["outline"]
+            active = outline("preview", **revisions(active), preset=None)["outline"]
+            outline("reevaluate", **revisions(active))
+            active = settled()
+            self.assertEqual(active["required_remaining"], 1)
+            self.assertTrue(active["actual_required_unmet"])
+            todo, = (todo for todo in active["todos"] if todo["scope"] == structured_scope)
+            states = {item["section"]: item for item in active["section_states"]}
+            self.assertIn("창작 의도", states[structured_scope]["label"])
+            self.assertEqual(states["overall"]["counts"]["required_remaining"], 1)
+            theme = next(row for row in active["sections"] if row["key"] == "intent/f:theme")
+            self.assertIn("주의 깊은 삶", structured_text[theme["start"]:theme["end"]])
+            held = outline("decide-todo", **revisions(active), todo_id=todo["id"],
+                           action="defer", reason="Later.")["outline"]
+            self.assertEqual(held["deferred_remaining"], 1)
+            opened = outline("decide-todo", **revisions(held), todo_id=todo["id"],
+                             action="reopen", reason=None)["outline"]
+            outline("propose", **revisions(opened), request=structured_value, focus=structured_scope)
+            guided = settled()
+            self.assertEqual(guided["current_section"], structured_scope)
+            proposal = guided["proposed_edit"]
+            self.assertEqual(proposal["section"], structured_scope)
+            preview = outline("preview-edit", **revisions(guided), proposal_id=proposal["id"])["buffer"]
+            self.assertIn("- 창작 의도: " + structured_value, preview)
+            self.assertEqual(outline("document", source="draft")["buffer"], structured_text)
+            applied = outline("apply-edit", **revisions(guided), proposal_id=proposal["id"])["outline"]
+            self.assertEqual(outline("document", source="draft")["buffer"], preview)
+            self.assertEqual(applied["status"], "evaluation_needed")
+            outline("reevaluate", **revisions(applied))
+            completed = settled()
+            self.assertTrue(completed["complete"])
+            self.assertFalse(completed["actual_required_unmet"])
+            outline("close", **revisions(completed))
+            restored = outline("start", path=path, buffer=structured_text)["outline"]
+            self.assertTrue(restored["restored_work"])
+            self.assertTrue(restored["complete"])
+            self.assertEqual(outline("document", source="draft")["buffer"], preview)
+            outline("discard", **revisions(restored))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

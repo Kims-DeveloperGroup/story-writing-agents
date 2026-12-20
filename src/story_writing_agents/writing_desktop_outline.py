@@ -12,7 +12,7 @@ from .writing_commands import AuthoringTarget
 from .writing_history_presentation import warning_payload, warning_text
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineHelp, OutlinePersistenceNotice,
-    OutlinePreset, OutlineTodo, OutlineTodoStatus, OutlineView,
+    OutlinePreset, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
 
@@ -100,15 +100,13 @@ class DesktopOutline:
 
     def dispatch(self, data: dict[str, object]) -> dict[str, object]:
         action, args = data["operation"], data["arguments"]
-        if (
-            not isinstance(action, str) or action not in _OPERATIONS
-            or not isinstance(args, dict)
-            or (
-                args.keys() != _OPERATIONS[action]
-                and ("revision" not in _OPERATIONS[action]
-                     or args.keys() != _OPERATIONS[action] | {"state_revision"})
-            )
-        ):
+        if not isinstance(action, str) or action not in _OPERATIONS or not isinstance(args, dict):
+            raise OutlineError("Unknown outline action or invalid fields.")
+        required = _OPERATIONS[action]
+        optional = {"state_revision"} if "revision" in required else set()
+        if action == "propose":
+            optional.add("focus")
+        if not required <= args.keys() <= required | optional:
             raise OutlineError("Unknown outline action or invalid fields.")
         if action == "start":
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
@@ -150,7 +148,11 @@ class DesktopOutline:
                     raise OutlineError("Choose one or more outline answers.")
                 self._launch(action, lambda: help_session.add_answers(revision, tuple(ids), **expected))
             case "propose":
-                self._launch(action, lambda: help_session.propose_edit(revision, _text(args["request"]), **expected))
+                focus = _optional_text(args.get("focus"))
+                target = {"focus": focus} if focus is not None else {}
+                self._launch(action, lambda: help_session.propose_edit(
+                    revision, _text(args["request"]), **target, **expected,
+                ))
             case "apply-edit":
                 help_session.apply_edit(revision, _text(args["proposal_id"]), **expected)
             case "transform":
@@ -255,7 +257,12 @@ class DesktopOutline:
                 "required_remaining": view.required_remaining,
                 "improvement_remaining": view.improvement_remaining,
                 "deferred_remaining": view.deferred_remaining,
-                "section_states": [asdict(item) for item in view.section_states],
+                "actual_required_unmet": view.actual_required_unmet,
+                "section_states": [
+                    {**asdict(item), "deferred": view.structure.is_deferred(item.section)}
+                    for item in view.section_states
+                ],
+                "scope_labels": _scope_labels(view),
                 "assessment": [asdict(item) for item in view.assessment],
                 "complete": view.complete,
                 "todos": [_todo_payload(todo, todo_statuses[todo.id]) for todo in view.todos],
@@ -273,10 +280,12 @@ class DesktopOutline:
                 "revision": view.revision,
                 "preset": view.preset,
                 "blank": view.structure.blank,
+                "structured": view.structure.structured,
                 "deferred": sorted(view.structure.deferred),
                 "sections": [
                     {"key": section.key, "start": section.start, "end": section.end}
-                    for section in view.structure.sections
+                    for section in (*view.structure.sections, *view.structure.targets)
+                    if section.start is not None and section.end is not None
                 ],
                 "preview_open": view.preview_open,
                 "can_preview": view.can_preview,
@@ -299,6 +308,26 @@ def _persistence_warnings(notices: tuple[OutlinePersistenceNotice, ...]) -> dict
         "review_warning": next((notice.message for notice in notices if notice.area == "saved_review"), None),
         "recovery_warning": " ".join(notice.message for notice in notices if notice.area != "saved_review"),
     }
+
+
+def _scope_labels(view: OutlineView) -> dict[str, str]:
+    # A review can still refer to a renamed or removed record. Label its exact
+    # identity even when no current source span or section state exists.
+    scopes = {"overall", *view.structure.deferred, *(item.section for item in view.assessment)}
+    for todo in view.todos:
+        scopes.update((todo.scope, *todo.related_sections))
+        for evidence in (todo.evidence, todo.reopen_suggestion.evidence if todo.reopen_suggestion else None):
+            if isinstance(evidence, tuple):
+                scopes.update(item.section for item in evidence)
+    if view.current_section:
+        scopes.add(view.current_section)
+    if view.guidance and view.guidance.focus:
+        scopes.add(view.guidance.focus.section)
+    if view.proposed_edit and view.proposed_edit.section:
+        scopes.add(view.proposed_edit.section)
+    labels = {key: scope_label(key, structured=view.structure.structured or "/" in key) for key in sorted(scopes)}
+    labels.update({item.section: item.label for item in view.section_states if item.label})
+    return labels
 
 
 def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus) -> dict[str, object]:
