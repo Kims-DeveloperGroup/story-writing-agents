@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from .agents import LEAD_ORCHESTRATOR
+from .errors import AdvisoryResponseTimeout
 from .provider_adapter import AgentExecutionProfile
 from .workspace.session_artifact_binding import SessionArtifactBinding
 from .writing_advice import (
@@ -271,6 +272,13 @@ class WritingAdvisoryHost:
                 if self._pending_lead is not None and self._pending_lead[0] == job.pending_id:
                     self._pending_lead = None
                 raise
+            except AdvisoryResponseTimeout as error:
+                outcome = self._fail(job, str(error))
+                if outcome.result.status is CommandStatus.AWAITING_DECISION:
+                    result = outcome.result
+                    outcome = replace(outcome, result=replace(result, message=f"{result.message} {error}"))
+                if recording is not None:
+                    recording.finish_timeout(error)
             except AdviceUnavailable as error:
                 record_error = type(error).__name__
                 provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"
@@ -428,6 +436,15 @@ class WritingAdvisoryHost:
                     operation = execute()
                     try:
                         advice = await (operation if run_advice is None else run_advice(operation, arguments.agent_id))
+                    except AdvisoryResponseTimeout as error:
+                        if submitted:
+                            try:
+                                claim.mark_failed()
+                            except (AdvisoryHistoryError, OSError) as storage_error:
+                                error.add_note(f"Conversation outcome recording failed: {type(storage_error).__name__}")
+                                if recording is not None:
+                                    recording.observe("recording_error", {"error": type(storage_error).__name__})
+                        raise
                     except AdviceSourceFailure:
                         if submitted:
                             claim.mark_failed()

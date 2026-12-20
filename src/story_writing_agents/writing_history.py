@@ -22,6 +22,7 @@ except ImportError:  # pragma: no cover - unsupported platform
     fcntl = None  # type: ignore[assignment]
 
 from .agents import ROSTER
+from .errors import AdvisoryResponseTimeout
 from .git.session_contracts import GitSessionIdentity
 from .history_storage import (
     AdvisoryHistoryError,
@@ -223,6 +224,9 @@ class WritingHistoryStore:
                 yield recording
             except CancelledError:
                 recording.finish("cancelled", error="CancelledError")
+                raise
+            except AdvisoryResponseTimeout as error:
+                recording.finish_timeout(error)
                 raise
             except Exception as error:
                 recording.finish("failed", error=type(error).__name__)
@@ -546,13 +550,24 @@ class HistoryRecording:
         except (AdvisoryHistoryError, OSError, ValueError):
             self._warn("incomplete")
 
+    def finish_timeout(self, error: AdvisoryResponseTimeout) -> None:
+        """Record the confirmed deadline without changing the persisted failure status."""
+        self._finish("failed", {
+            "status": "failed", "error": type(error).__name__, "outcome": "timeout",
+            "timeout_seconds": error.timeout_seconds, "message": str(error),
+        })
+
     def finish(self, status: str, *, response: dict[str, object] | None = None,
                error: str | None = None) -> None:
+        self._finish(status, {"status": status, "error": error}, response=response)
+
+    def _finish(self, status: str, outcome: dict[str, object], *,
+                response: dict[str, object] | None = None) -> None:
         if self.finished:
             return
         duration = monotonic() - self._started
         elapsed = duration if _valid_seconds(duration) else None
-        self.observe("outcome", {"status": status, "error": error, "elapsed_seconds": elapsed})
+        self.observe("outcome", {**outcome, "elapsed_seconds": elapsed})
         self.finished = True
         if self.binding is None:
             return

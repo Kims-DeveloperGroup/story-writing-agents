@@ -10,6 +10,7 @@ from threading import RLock
 from typing import TYPE_CHECKING, NoReturn, Protocol
 from uuid import uuid4
 
+from ..errors import AdvisoryResponseTimeout
 from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
 
 if TYPE_CHECKING:
@@ -589,8 +590,8 @@ class OutlineHelp:
                         self._check(revision, state_revision=captured)
                         self._replace(text)
                         self._applied.update(answer_ids)
-            except OutlineUnavailable:
-                self._record_unavailable(revision)
+            except OutlineUnavailable as error:
+                self._record_unavailable(revision, error)
                 raise
             except OutlineStale:
                 raise
@@ -618,8 +619,8 @@ class OutlineHelp:
                         self._record_edit(original, units, result.response)
                         self._state_revision += 1
                         result.displayed = self._guidance
-            except OutlineUnavailable:
-                self._record_unavailable(revision)
+            except OutlineUnavailable as error:
+                self._record_unavailable(revision, error)
                 raise
             except OutlineStale:
                 raise
@@ -692,8 +693,8 @@ class OutlineHelp:
                         self._conversion_original = original
                         self._state_revision += 1
                         converted_revision = self._revision
-            except OutlineUnavailable:
-                self._record_unavailable(revision)
+            except OutlineUnavailable as error:
+                self._record_unavailable(revision, error)
                 raise
             except OutlineStale:
                 raise
@@ -896,27 +897,32 @@ class OutlineHelp:
         self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
     ) -> AsyncIterator[_OutlineResult]:
         context = self._record_call(request) if self._record_call is not None else nullcontext(None)
-        with context as recording:
-            record_id = getattr(recording, "record_id", None)
-            if admitted is not None:
-                admitted(record_id)
-            try:
-                if recording is None:
-                    response = await self._provider(request)
-                else:
-                    response = await self._provider(request, observer=recording.observe)
-            except (OSError, RuntimeError, ValueError) as error:
-                if isinstance(error, OutlineUnavailable):
+        try:
+            with context as recording:
+                record_id = getattr(recording, "record_id", None)
+                if admitted is not None:
+                    admitted(record_id)
+                try:
+                    if recording is None:
+                        response = await self._provider(request)
+                    else:
+                        response = await self._provider(request, observer=recording.observe)
+                except AdvisoryResponseTimeout:
                     raise
-                raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
-            validate_response(request, response)
-            require_current = getattr(recording, "require_current", None)
-            if callable(require_current):
-                require_current()
-            result = _OutlineResult(response, record_id=record_id)
-            yield result
-            if recording is not None:
-                recording.finish("completed", response=result.history_response())
+                except (OSError, RuntimeError, ValueError) as error:
+                    if isinstance(error, OutlineUnavailable):
+                        raise
+                    raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
+                validate_response(request, response)
+                require_current = getattr(recording, "require_current", None)
+                if callable(require_current):
+                    require_current()
+                result = _OutlineResult(response, record_id=record_id)
+                yield result
+                if recording is not None:
+                    recording.finish("completed", response=result.history_response())
+        except AdvisoryResponseTimeout as error:
+            raise OutlineUnavailable(str(error)) from error
 
     def _record_evaluation_failure(self, revision: int, state: int | None, message: str) -> None:
         with self._guard:
@@ -931,10 +937,13 @@ class OutlineHelp:
                 self._notice = str(error)
         raise OutlineError(str(error)) from None
 
-    def _record_unavailable(self, revision: int) -> None:
+    def _record_unavailable(self, revision: int, error: OutlineUnavailable) -> None:
         with self._guard:
             if not self._closed and revision == self._revision:
-                self._notice = "Plot could not complete the request. You can continue editing."
+                self._notice = (
+                    str(error) if isinstance(error.__cause__, AdvisoryResponseTimeout)
+                    else "Plot could not complete the request. You can continue editing."
+                )
 
     def _record_edit(self, original: str, units: tuple[SourceUnit, ...], reply: dict[str, object]) -> None:
         edit = reply["edit"]

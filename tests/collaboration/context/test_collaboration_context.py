@@ -928,6 +928,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from unittest.mock import patch
         from story_writing_agents import WritingSession, initialize_writing_workspace
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
@@ -1158,6 +1159,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         observe_submission(observer, invocation, user_request, stage)
                         raise OSError("Fixture provider failure")
                     observe_submission(observer, invocation, user_request)
+                    if timeout_seconds == 300:
+                        observer("recording_error", {"stage": "copy", "kind": "tool_result"})
+                        raise AdvisoryResponseTimeout(timeout_seconds)
                     if observer is not None:
                         if request.get("question") == "Ordinary question":
                             observer("recording_error", {"stage": "copy", "kind": "tool_result"})
@@ -1297,13 +1301,41 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertTrue(ordinary_timeouts)
                 self.assertEqual(set(ordinary_timeouts), {173})
 
+                original = first.load_document(outline_path)
+                first.update_advice_settings(None, None, timeout_seconds=300)
+                question = commands.AskSpecialist(PLOT_ARCHITECT, "Deadline probe")
+                with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
+                    expired = await first.submit(question)
+                    self.assertIs(expired.result.status, status.FAILED)
+                    self.assertEqual(expired.result.message, "Agent response timed out after 300 seconds.")
+                    self.assertEqual([warning.code for warning in expired.history_warnings], ["incomplete"])
+                    entry = first.list_history(activity="ask").entries[0]
+                    self.assertEqual(entry.status, "failed")
+                    before = first.list_history().entries
+                    with patch("story_writing_agents.writing_history._next_sequence", side_effect=OSError("Fixture disk full")):
+                        unavailable = await first.submit(question)
+                    self.assertEqual(unavailable.result.message, expired.result.message)
+                    self.assertEqual([warning.code for warning in unavailable.history_warnings], ["unavailable"])
+                    self.assertEqual(first.list_history().entries, before)
+                    first.update_advice_settings(None, None, timeout_seconds=173)
+                    self.assertIs((await first.submit(question)).result.status, status.COMPLETED)
+                    recorded = first.read_history(entry.record_id)
+                    self.assertIsNone(recorded.response)
+                    outcome = next(event.content for event in recorded.events if event.kind == "outcome")
+                    self.assertEqual((outcome["outcome"], outcome["timeout_seconds"], outcome["message"]),
+                                     ("timeout", 300, expired.result.message))
+                    self.assertEqual((recorded.entry.timeout_seconds, recorded.entry.elapsed_seconds),
+                                     (300, outcome["elapsed_seconds"]))
+                    self.assertGreaterEqual(recorded.entry.elapsed_seconds, 0)
+                    self.assertEqual(first.load_document(outline_path), original)
+
                 await self._exercise_overall_outline(first, worktree)
                 self._exercise_outline_recovery(first, worktree)
                 self._assert_outline_semantic_codecs()
 
                 from subprocess import check_output
 
-                before_commit = first.list_history().entries
+                before_commit = first.list_history(limit=200).entries
                 preview = first.prepare_commit((outline_path,), "Save history fixture outline")
                 committed = first.confirm_commit(preview.preview_id)
                 if committed.status is status.AWAITING_DECISION:
@@ -1311,14 +1343,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertIs(committed.status, status.COMPLETED)
                 committed_paths = check_output(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], cwd=worktree)
                 self.assertEqual(committed_paths.decode().splitlines(), [outline_path])
-                self.assertEqual(first.list_history().entries, before_commit)
+                self.assertEqual(first.list_history(limit=200).entries, before_commit)
 
-                entries = first.list_history().entries
+                entries = first.list_history(limit=200).entries
                 self.assertTrue({"outline_guide", "outline_placement", "outline_edit", "outline_transform"}
                                 <= {entry.activity for entry in entries})
                 first_page = first.list_history(limit=2)
                 self.assertIsNotNone(first_page.next_cursor)
-                remaining = first.list_history(before=first_page.next_cursor)
+                remaining = first.list_history(before=first_page.next_cursor, limit=200)
                 self.assertEqual(first_page.entries + remaining.entries, entries)
                 self.assertEqual(len({entry.record_id for entry in entries}), len(entries))
 
@@ -1328,7 +1360,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 header_bytes = header_path.read_bytes()
                 try:
                     header_path.write_bytes((history_root / review_entry.record_id / "header.json").read_bytes())
-                    partial_page = first.list_history()
+                    partial_page = first.list_history(limit=200)
                     self.assertNotIn(healthy_entry.record_id, {item.record_id for item in partial_page.entries})
                     self.assertTrue(any(issue.record_id == healthy_entry.record_id for issue in partial_page.read_issues))
                     self.assertEqual(first.read_history(review_entry.record_id).entry.record_id, review_entry.record_id)
@@ -1352,7 +1384,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 legacy_bytes = legacy_path.read_bytes()
                 try:
                     legacy_path.write_bytes(b"{}\n")
-                    partial_page = first.list_history()
+                    partial_page = first.list_history(limit=200)
                     self.assertNotIn(legacy_entry.record_id, {item.record_id for item in partial_page.entries})
                     self.assertTrue(partial_page.read_issues)
                     self.assertEqual(first.read_history(healthy_entry.record_id).request["question"], "Healthy history")
@@ -1369,7 +1401,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     history_root.chmod(0o700)
 
                 with WritingSession(root, "draft", **session_options) as reopened:
-                    self.assertEqual(reopened.list_history().entries, entries)
+                    self.assertEqual(reopened.list_history(limit=200).entries, entries)
                     self.assertEqual(reopened.read_history(legacy_entry.record_id), earlier_detail)
                     self.assertEqual(reopened.read_history(review_entry.record_id), first.read_history(review_entry.record_id))
                     restored = reopened.read_history(explicit_entries[-1].record_id)
@@ -1401,7 +1433,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual(fresh.view().text, "")
                     fresh.discard(fresh.view().revision)
 
-                before_retirement = first.list_history().entries
+                before_retirement = first.list_history(limit=200).entries
 
                 async def retire_before_send(operation, _agent):
                     first.close()
@@ -1414,7 +1446,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertIs(retired.result.status, status.STALE)
                 self.assertEqual(len(observed), 9)
                 with WritingSession(root, "draft", **session_options) as reopened:
-                    self.assertEqual(reopened.list_history().entries, before_retirement)
+                    self.assertEqual(reopened.list_history(limit=200).entries, before_retirement)
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
@@ -1511,6 +1543,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         from story_writing_agents import writing_commands as commands
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_outline import (
             OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
         )
@@ -1575,6 +1608,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             plot_timeouts.append(timeout_seconds)
             if observer is not None:
                 observer("prompt", {"text": user_request})
+            if timeout_seconds == 300:
+                raise AdvisoryResponseTimeout(timeout_seconds)
             return CodexNativeAdviceResult(guide({
                 "intent": judgment(None),
                 "experience": judgment("미저장 관찰입니다."),
@@ -1609,6 +1644,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(plot_timeouts, [60, 173])
             self.assertEqual([entry.timeout_seconds for entry in session.list_history(activity="outline_guide").entries], [173, 60])
             self.assertEqual(attached.view().original, unsaved)
+            previous = attached.view()
+            session.update_advice_settings(None, None, timeout_seconds=300)
+            with self.assertRaisesRegex(OutlineUnavailable, "Agent response timed out after 300 seconds"):
+                await attached.reevaluate(previous.revision, previous.state_revision)
+            expired = attached.view()
+            self.assertFalse(expired.writing)
+            self.assertEqual((expired.text, expired.assessment, expired.evaluated_sha256, expired.todos, expired.working_context),
+                             (previous.text, previous.assessment, previous.evaluated_sha256, previous.todos, previous.working_context))
+            record = session.read_history(session.list_history(activity="outline_guide").entries[0].record_id)
+            self.assertEqual(record.entry.status, "failed")
+            outcome = next(event.content for event in record.events if event.kind == "outcome")
+            self.assertEqual((outcome["outcome"], outcome["timeout_seconds"]), ("timeout", 300))
+            self.assertIsNone(record.response)
+            session.update_advice_settings(None, None, timeout_seconds=173)
+            await attached.reevaluate(expired.revision, expired.state_revision)
+            self.assertEqual(attached.view().text, previous.text)
+            self.assertEqual(session.load_document(outline_path), saved)
             attached.open_preview(attached.view().revision)
             attached.edit(attached.view().revision, unsaved + "\n## 성찰\n\n새로운 발견입니다.\n")
             edited = attached.view().text

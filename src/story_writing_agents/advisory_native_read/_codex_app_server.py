@@ -7,12 +7,14 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import current_thread
 
+from ..errors import AdvisoryResponseTimeout
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ._codex_executor import CodexReadExecutor
@@ -58,6 +60,27 @@ class CodexNativeAdviceResult:
     receipts: tuple[NativeReadReceipt, ...]
 
 
+@asynccontextmanager
+async def _response_deadline(timeout_seconds: float) -> AsyncIterator[None]:
+    """Translate only cancellation converted by our response deadline."""
+    deadline = asyncio.timeout(timeout_seconds)
+    cancellation = None
+    try:
+        async with deadline:
+            try:
+                yield
+            except asyncio.CancelledError as error:
+                cancellation = error
+                raise
+    except TimeoutError as error:
+        if deadline.expired() and cancellation is not None and error.__cause__ is cancellation:
+            raise AdvisoryResponseTimeout(timeout_seconds) from error
+        raise
+    if deadline.expired():
+        # A consumer that suppressed deadline cancellation must not publish a late result.
+        raise AdvisoryResponseTimeout(timeout_seconds)
+
+
 async def run_codex_native_advice(
     invocation: NativeReadInvocation,
     *,
@@ -75,20 +98,31 @@ async def run_codex_native_advice(
     with invocation, TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp") as process_directory:
         invocation._bind_stream()
         executor = CodexReadExecutor(invocation, observer=observer)
-        async with asyncio.timeout(timeout_seconds), executor.listen() as endpoint:
-            process = await _launch(launched, process_directory)
-            try:
+        # Acquire under the response deadline, but release only after it has exited.
+        cleanup = AsyncExitStack()
+        try:
+            async with _response_deadline(timeout_seconds):
+                endpoint = await cleanup.enter_async_context(executor.listen())
+                process = await _launch(launched, process_directory)
+                cleanup.push_async_callback(stop_process, process)
                 connection = _AppServer(process)
                 thread_id = await connection.open(executor, endpoint, instructions, model, observer=observer)
                 reply = await connection.turn(
                     thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
                     effort=effort, observer=observer,
                 )
+            async with asyncio.timeout(3):
                 await connection.close_input()
-                if await asyncio.wait_for(process.wait(), timeout=3) != 0:
+                if await process.wait() != 0:
                     raise RuntimeError("Codex advisory process did not close successfully")
-            finally:
-                await stop_process(process)
+        except BaseException as error:
+            try:
+                await cleanup.aclose()
+            except (Exception, asyncio.CancelledError) as cleanup_error:
+                error.add_note(f"Codex advisory process cleanup failed: {type(cleanup_error).__name__}")
+            raise
+        else:
+            await cleanup.aclose()
         invocation._record_native_outcome(success=True)
     return CodexNativeAdviceResult(reply, invocation.receipts)
 
@@ -150,20 +184,31 @@ class CodexNativeAdviceThread:
                 invocation._bind_stream()
                 executor = CodexReadExecutor(invocation, observer=observer)
                 self._executor = executor
-                async with asyncio.timeout(timeout_seconds), executor.listen() as endpoint:
-                    reused_thread = self._connection is not None
-                    connection, thread_id = await self._open_turn(executor, endpoint, profile, observer=observer)
-                    self._require_open()
-                    if reused_thread:
-                        observe_exchange(observer, "instructions", {
-                            "text": instructions + "\n\n" + _READ_INSTRUCTIONS,
-                            "thread_id": thread_id, "inherited": True,
-                        })
-                    reply = await connection.turn(
-                        thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
-                        use_current_environment=True, on_submit=on_submit, effort=effort,
-                        observer=observer, reused_thread=reused_thread,
-                    )
+                cleanup = AsyncExitStack()
+                try:
+                    async with _response_deadline(timeout_seconds):
+                        endpoint = await cleanup.enter_async_context(executor.listen())
+                        reused_thread = self._connection is not None
+                        connection, thread_id = await self._open_turn(executor, endpoint, profile, observer=observer)
+                        self._require_open()
+                        if reused_thread:
+                            observe_exchange(observer, "instructions", {
+                                "text": instructions + "\n\n" + _READ_INSTRUCTIONS,
+                                "thread_id": thread_id, "inherited": True,
+                            })
+                        reply = await connection.turn(
+                            thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
+                            use_current_environment=True, on_submit=on_submit, effort=effort,
+                            observer=observer, reused_thread=reused_thread,
+                        )
+                except BaseException as error:
+                    try:
+                        await cleanup.aclose()
+                    except (Exception, asyncio.CancelledError) as cleanup_error:
+                        error.add_note(f"Codex advisory executor cleanup failed: {type(cleanup_error).__name__}")
+                    raise
+                else:
+                    await cleanup.aclose()
                 self._require_open()
                 self._previous_sources = invocation.source_proofs
                 invocation._record_native_outcome(success=True)
