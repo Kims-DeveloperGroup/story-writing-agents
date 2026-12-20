@@ -76,6 +76,18 @@ class _AdvisoryDispatch:
     claimed: bool = False
 
 
+class WritingWarningAcknowledgements:
+    """Own exact saved-revision warning acknowledgements shared by one attachment."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._warnings: dict[tuple[str, ...], set[WritingWarning]] = {}
+
+    def clear(self) -> None:
+        with self._lock:
+            self._warnings.clear()
+
+
 class WritingCommandSession:
     """Serialize command admission, Ignore/Cancel, and dispatch for one editor session.
 
@@ -90,16 +102,21 @@ class WritingCommandSession:
         host: WritingCommandHost,
         *,
         explain: Callable[[tuple[WritingWarning, ...]], str | None] | None = None,
+        acknowledgements: WritingWarningAcknowledgements | None = None,
     ) -> None:
         self._session_id = session_id
         self._worktree_id = worktree_id
         self._host = host
         self._explain = explain
-        self._lock = Lock()
+        self._owns_acknowledgements = acknowledgements is None
+        self._warning_acknowledgements = acknowledgements or WritingWarningAcknowledgements()
+        # Admission and acknowledgement mutations are short synchronous sections.
+        # Each owner's pending command and provider claim remain independent.
+        self._lock = self._warning_acknowledgements._lock
         self._pending: PendingCommand | None = None
         self._advisory: _AdvisoryDispatch | None = None
         self._unresolved: CommandResult | None = None
-        self._acknowledged: dict[tuple[str, ...], set[WritingWarning]] = {}
+        self._acknowledged = self._warning_acknowledgements._warnings
         self._closed = False
 
     def submit_payload(self, name: str, values: Mapping[str, object]) -> CommandResult:
@@ -312,7 +329,8 @@ class WritingCommandSession:
         with self._lock:
             self._pending = None
             self._advisory = None
-            self._acknowledged.clear()
+            if self._owns_acknowledgements:
+                self._acknowledged.clear()
             self._closed = True
 
     def _queue_advisory(

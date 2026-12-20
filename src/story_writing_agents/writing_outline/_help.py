@@ -132,6 +132,7 @@ class OutlineView:
     persistence_notices: tuple[OutlinePersistenceNotice, ...] = ()
     review: OutlineReviewState = field(default_factory=OutlineReviewState)
     restored_work: bool = False
+    evaluating: bool = False
 
     @property
     def current_section(self) -> str | None:
@@ -163,6 +164,7 @@ class OutlineView:
 
 
 _WRITE_MESSAGE = "Plot is updating the outline. You can continue editing when it finishes."
+_EVALUATION_MESSAGE = "Plot is evaluating the outline. You can continue editing when it finishes."
 _FIRST_MESSAGE = "Write a line about your idea to get started."
 _MAX_TURN_INPUT = 32_768
 _RECENT_DIALOGUE = 24
@@ -218,6 +220,7 @@ class OutlineHelp:
         self._guard = RLock()
         self._writer: object | None = None
         self._reader: object | None = None
+        self._evaluating = False
         self._answers: dict[str, str] = {}
         self._applied: set[str] = set()
         self._dialogue: list[dict[str, str]] = []
@@ -331,7 +334,7 @@ class OutlineHelp:
         return "current"
 
     def view(self) -> OutlineView:
-        """Return the authoritative snapshot, including during a pending automatic write."""
+        """Return the authoritative snapshot, including during a pending evaluation or write."""
         with self._guard:
             self._check(self._revision, recovery_allowed=True)
             answers = tuple(OutlineAnswer(id_, text, id_ in self._applied) for id_, text in self._answers.items())
@@ -353,7 +356,9 @@ class OutlineHelp:
                 self._guidance, () if evaluation is None else evaluation.sections, answers, None,
                 self._preset_suggestion, self._switch[0] if self._switch else None,
                 self._proposal[0] if self._proposal else None,
-                _WRITE_MESSAGE if self._writer is not None else self._notice,
+                _EVALUATION_MESSAGE if self._evaluating else (
+                    _WRITE_MESSAGE if self._writer is not None else self._notice
+                ),
                 self._state_revision, _digest(text), status, evaluation_state,
                 None if evaluation is None else evaluation.outline_sha256, counts,
                 section_states(review, structure, current=current), review.todos,
@@ -363,10 +368,10 @@ class OutlineHelp:
                     "unavailable" if "recovery" in self._persistence_notices else "ready"
                 ),
                 None if self._recovery is None else self._recovery.draft_utf8.decode("utf-8"),
-                not current and self._recovery is None and (
+                not current and not self._evaluating and self._recovery is None and (
                     not self._structure.blank or self._structure.preset is not None
                 ),
-                tuple(self._persistence_notices.values()), review, self._restored_work,
+                tuple(self._persistence_notices.values()), review, self._restored_work, self._evaluating,
             )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -416,92 +421,100 @@ class OutlineHelp:
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, _reevaluate: bool = False,
     ) -> OutlineView:
-        """Discuss one topic and assess the current draft without holding a write lease."""
-        with self._read(revision, state_revision=state_revision):
-            captured = None
-            try:
-                with self._guard:
-                    self._check(revision, state_revision=state_revision)
-                    if focus is not None and focus not in ("overall", *SECTION_TITLES):
-                        raise OutlineError("Choose a known outline section.")
-                    if answer is not None:
-                        _validate_turn_input(answer)
-                    if self._structure.blank and self._structure.preset is None and not self._answers and answer is None:
-                        return self.view()
-                    review = self._review or OutlineReviewState()
-                    if focus is not None:
-                        review = navigate_work(review, self._structure, focus, review.recommended_todo_id)
-                    self._review = replace(review, evaluation_needs_refresh=True)
-                    self._state_revision += 1
-                    answer_id = None if answer is None else self._next_answer_id()
-                    dialogue = list(self._dialogue)
-                    if answer_id is not None:
-                        dialogue.append({"role": "author", "id": answer_id, "text": answer})
-                    units = source_units(self._text, sentences=False)
-                    captured = self._state_revision
-                    request = guide_request(
-                        self._structure, self._text, tuple(dialogue[-_RECENT_DIALOGUE:]), focus,
-                        tuple({"preset": preset, "evidence": item.evidence} for preset, item in self._declined.items()),
-                        answer=answer, answer_id=answer_id, review=self._review, units=units, reevaluate=_reevaluate,
-                    )
-                    if answer_id is not None:
-                        self._answers[answer_id] = answer
-                        self._dialogue = dialogue[-_RECENT_DIALOGUE:]
-                        self._state_revision += 1
-                    self._notice = None
-                    captured = self._state_revision
-                def admitted(record_id: str | None) -> None:
-                    nonlocal captured
-                    with self._guard:
-                        self._check(revision, state_revision=captured)
-                        if record_id is not None:
-                            self._admit_history(record_id, answer_id)
-                        captured = self._state_revision
-                        frame = self._frame()
-                    self._checkpoint(frame)
-
-                async with self._receive(request, admitted=admitted) as result:
-                    with self._guard:
-                        self._check(revision, state_revision=captured)
-                        self._record_guidance(result.response, focus, answer, units)
-                        if result.record_id is not None:
-                            self._history_refs = [
-                                replace(ref, plot_accepted=True) if ref.record_id == result.record_id else ref
-                                for ref in self._history_refs
-                            ]
-                        self._state_revision += 1
-                        result.displayed = self._guidance
-            except OutlineStale:
-                raise
-            except OutlineUnavailable as error:
-                self._record_evaluation_failure(revision, captured, str(error))
-                raise
-            except ValueError as error:
-                if captured is None:
-                    raise
-                self._record_evaluation_failure(revision, captured, str(error))
-                raise OutlineError(str(error)) from None
-            finally:
-                self._checkpoint()
+        """Discuss one topic and evaluate an unchanged working draft."""
+        with self._read(revision, state_revision=state_revision, evaluating=True):
+            await self._guide(revision, answer, focus=focus, state_revision=state_revision, reevaluate=_reevaluate)
         return self.view()
+
+    async def _guide(
+        self, revision: int, answer: str | None = None, *, focus: str | None = None,
+        state_revision: int | None = None, reevaluate: bool = False,
+    ) -> None:
+        """Run an evaluation under the caller's existing operation lease."""
+        captured = None
+        try:
+            with self._guard:
+                self._check(revision, state_revision=state_revision)
+                if focus is not None and focus not in ("overall", *SECTION_TITLES):
+                    raise OutlineError("Choose a known outline section.")
+                if answer is not None:
+                    _validate_turn_input(answer)
+                if self._structure.blank and self._structure.preset is None and not self._answers and answer is None:
+                    return
+                review = self._review or OutlineReviewState()
+                if focus is not None:
+                    review = navigate_work(review, self._structure, focus, review.recommended_todo_id)
+                self._review = replace(review, evaluation_needs_refresh=True)
+                self._state_revision += 1
+                answer_id = None if answer is None else self._next_answer_id()
+                dialogue = list(self._dialogue)
+                if answer_id is not None:
+                    dialogue.append({"role": "author", "id": answer_id, "text": answer})
+                units = source_units(self._text, sentences=False)
+                captured = self._state_revision
+                request = guide_request(
+                    self._structure, self._text, tuple(dialogue[-_RECENT_DIALOGUE:]), focus,
+                    tuple({"preset": preset, "evidence": item.evidence} for preset, item in self._declined.items()),
+                    answer=answer, answer_id=answer_id, review=self._review, units=units, reevaluate=reevaluate,
+                )
+                if answer_id is not None:
+                    self._answers[answer_id] = answer
+                    self._dialogue = dialogue[-_RECENT_DIALOGUE:]
+                    self._state_revision += 1
+                self._notice = None
+                captured = self._state_revision
+            def admitted(record_id: str | None) -> None:
+                nonlocal captured
+                with self._guard:
+                    self._check(revision, state_revision=captured)
+                    if record_id is not None:
+                        self._admit_history(record_id, answer_id)
+                    captured = self._state_revision
+                    frame = self._frame()
+                self._checkpoint(frame)
+
+            async with self._receive(request, admitted=admitted) as result:
+                with self._guard:
+                    self._check(revision, state_revision=captured)
+                    self._record_guidance(result.response, focus, answer, units)
+                    if result.record_id is not None:
+                        self._history_refs = [
+                            replace(ref, plot_accepted=True) if ref.record_id == result.record_id else ref
+                            for ref in self._history_refs
+                        ]
+                    self._state_revision += 1
+                    result.displayed = self._guidance
+        except OutlineStale:
+            raise
+        except OutlineUnavailable as error:
+            self._record_evaluation_failure(revision, captured, str(error))
+            raise
+        except ValueError as error:
+            if captured is None:
+                raise
+            self._record_evaluation_failure(revision, captured, str(error))
+            raise OutlineError(str(error)) from None
+        finally:
+            self._checkpoint()
 
     async def reevaluate(self, revision: int, state_revision: int) -> OutlineView:
         return await self.guide(revision, state_revision=state_revision, _reevaluate=True)
 
     async def start_todo(self, revision: int, state_revision: int, todo_id: str) -> OutlineView:
-        with self._guard:
-            self._check(revision, writable=True, state_revision=state_revision)
-            review = self._review or OutlineReviewState()
-            todo = next((item for item in review.todos if item.id == todo_id), None)
-            if todo is None or todo_status(todo, self._structure) is not OutlineTodoStatus.OPEN:
-                raise OutlineError("Choose an open outline TODO.")
-            self._review = replace(
-                review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
-            )
-            self._state_revision += 1
-            selected_state = self._state_revision
-        self._checkpoint()
-        return await self.guide(revision, state_revision=selected_state)
+        with self._read(revision, state_revision=state_revision, evaluating=True):
+            with self._guard:
+                review = self._review or OutlineReviewState()
+                todo = next((item for item in review.todos if item.id == todo_id), None)
+                if todo is None or todo_status(todo, self._structure) is not OutlineTodoStatus.OPEN:
+                    raise OutlineError("Choose an open outline TODO.")
+                self._review = replace(
+                    review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
+                )
+                self._state_revision += 1
+                selected_state = self._state_revision
+            self._checkpoint()
+            await self._guide(revision, state_revision=selected_state)
+        return self.view()
 
     def decide_todo(
         self, revision: int, state_revision: int, todo_id: str, action: str, reason: str | None,
@@ -700,11 +713,16 @@ class OutlineHelp:
                 raise
             except ValueError as error:
                 self._record_rejection(revision, error)
-        self._checkpoint()
-        try:
-            return await self.guide(converted_revision)
-        except OutlineError:
-            return self.view()
+            self._checkpoint()
+            # Keep the conversion lease through the follow-up evaluation so an
+            # author edit cannot interleave between the two phases.
+            with self._guard:
+                self._evaluating = True
+            try:
+                await self._guide(converted_revision)
+            except OutlineError:
+                pass
+        return self.view()
 
     def decline_transform(
         self, revision: int, proposal_id: str, *, state_revision: int | None = None,
@@ -843,6 +861,8 @@ class OutlineHelp:
             raise OutlineStale("The current outline has changed. Reopen the current draft.")
         if not recovery_allowed and self._recovery is not None:
             raise OutlineError("Choose the recovered draft or current original before continuing.")
+        if writable and self._evaluating:
+            raise OutlineBusy(_EVALUATION_MESSAGE)
         if writable and self._writer is not None:
             raise OutlineBusy(_WRITE_MESSAGE)
         if preview and not self._preview:
@@ -856,17 +876,20 @@ class OutlineHelp:
     @contextmanager
     def _read(
         self, revision: int, *, preview: bool = False, state_revision: int | None = None,
+        evaluating: bool = False,
     ) -> Iterator[None]:
         with self._guard:
             self._check(revision, writable=True, preview=preview, state_revision=state_revision)
             if self._reader is not None:
                 raise OutlineBusy("Plot is already preparing guidance.")
             self._reader = object()
+            self._evaluating = evaluating
         try:
             yield
         finally:
             with self._guard:
                 self._reader = None
+                self._evaluating = False
 
     @contextmanager
     def _write(
@@ -882,6 +905,7 @@ class OutlineHelp:
         finally:
             with self._guard:
                 self._writer = None
+                self._evaluating = False
 
     def _admit_history(self, record_id: str, answer_id: str | None) -> None:
         if len(self._history_refs) >= MAX_OUTLINE_HISTORY_REFS:

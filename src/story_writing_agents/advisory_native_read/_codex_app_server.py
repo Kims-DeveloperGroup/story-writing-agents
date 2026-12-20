@@ -17,6 +17,7 @@ from threading import current_thread
 from ..errors import AdvisoryResponseTimeout
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
+from ..writing_request_progress import mark_request_accepted
 from ._codex_executor import CodexReadExecutor
 from ._codex_witness import CodexTurnWitness, object_id
 from ._observation import ExchangeObserver, observe_exchange
@@ -557,6 +558,7 @@ class _AppServer:
             finally:
                 for event in pending:
                     self._observe_execution_notification(event, thread_id, observer, turn_id=turn_id)
+            mark_request_accepted()
             observe_exchange(observer, "turn_started", {"thread_id": thread_id, "turn_id": turn_id})
             witness = CodexTurnWitness(thread_id, turn_id, invocation, executor, observer=observer)
             stage = "receive"
