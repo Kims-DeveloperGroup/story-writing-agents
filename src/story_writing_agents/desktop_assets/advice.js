@@ -571,7 +571,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           if (warning.related_path) warnings.push(note(warning.related_path));
         }
         if (result.advisory_text) warnings.push(note(result.advisory_text));
-        warnings.push(note("Review the warning before sending this request."));
+        warnings.push(note(result.message || "Review the warning before sending this request."));
         const choose = async choice => {
           if (!decision || decision.busy) return;
           decision.busy = true;

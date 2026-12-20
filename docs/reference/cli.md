@@ -76,6 +76,10 @@ conversation records may have unknown dates or unavailable exchange details.
 The browser works offline. Use **Back** or Esc to return to the previous list,
 filter or editing state. In Terminal, use PgUp/PgDn to read long details.
 
+A response timeout identifies the request limit in seconds. Advice and Plot
+retain the current work and allow the existing retry actions. Cancellation and
+other failures have their own outcomes.
+
 When an operation's History record cannot be saved completely, a separate
 recording warning appears with the result. **Current advice** still lets you
 read the retained response in that editor when it is available.

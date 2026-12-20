@@ -1347,6 +1347,120 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertNotIn("opaque fixture credential", json.dumps(events))
         asyncio.run(submission_boundaries())
 
+        async def deadline_boundaries():
+            from tempfile import TemporaryDirectory
+            from story_writing_agents.advisory_native_read import _codex_app_server as native
+            from story_writing_agents.errors import AdvisoryResponseTimeout
+
+            real_timeout = asyncio.timeout
+            deadlines = []
+            shutdown_deadlines = []
+
+            def deadline(seconds):
+                self.assertIn(seconds, (300, 3))
+                timer = real_timeout(seconds)
+                (deadlines if seconds == 300 else shutdown_deadlines).append(timer)
+                return timer
+
+            async def run(failure, continued):
+                async def turn(*_args, **_kwargs):
+                    if failure in ("deadline", "late", "deadline cleanup"):
+                        deadlines[-1].reschedule(asyncio.get_running_loop().time())
+                        try:
+                            await asyncio.sleep(0)
+                        except asyncio.CancelledError:
+                            if failure != "late":
+                                raise
+                    if failure in ("cancel", "cancel cleanup"):
+                        asyncio.current_task().cancel()
+                        await asyncio.sleep(0)
+                    if failure == "provider":
+                        raise TimeoutError("Fixture provider timeout")
+                    if failure == "shutdown" or (continued and failure == "cleanup"):
+                        deadlines[-1].reschedule(asyncio.get_running_loop().time())
+                    return {"message": "Completed"}
+
+                async def close_listener(*_args):
+                    if continued and failure in ("cleanup", "deadline cleanup", "cancel cleanup"):
+                        await asyncio.sleep(0)
+                        raise TimeoutError("Fixture cleanup timeout")
+
+                async def wait_for_shutdown():
+                    if failure == "shutdown":
+                        await asyncio.sleep(0)
+                        raise TimeoutError("Fixture shutdown timeout")
+                    return 0
+
+                process = mock.Mock(wait=mock.AsyncMock(side_effect=wait_for_shutdown))
+                connection = mock.Mock(open=mock.AsyncMock(return_value=_CODEX_THREAD),
+                                       turn=turn, close_input=mock.AsyncMock())
+                thread = native.CodexNativeAdviceThread()
+                invocation = NativeReadInvocation.capture(self.repository, approved,
+                    max_output_utf8_bytes=1024, unique_ids=continued)
+                listener = mock.MagicMock()
+                listener.__aenter__.return_value = ("http://fixture", "fixture-token")
+                listener.__aexit__.side_effect = close_listener
+                with (
+                    mock.patch.object(native, "_validate_launch", return_value=Path("/fixture/codex")),
+                    mock.patch.object(native, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
+                    mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
+                    mock.patch.object(native, "_launch", new=mock.AsyncMock(return_value=process)),
+                    mock.patch.object(native, "_AppServer", return_value=connection),
+                    mock.patch.object(thread, "_open_turn", return_value=(connection, _CODEX_THREAD)),
+                    mock.patch.object(thread, "_require_open"),
+                    mock.patch.object(native, "stop_process", new=mock.AsyncMock(
+                        side_effect=TimeoutError("Fixture cleanup timeout") if failure in ("cleanup", "deadline cleanup", "cancel cleanup") else None)) as stop,
+                    mock.patch.object(asyncio, "timeout", side_effect=deadline),
+                ):
+                    entry = thread.run if continued else native.run_codex_native_advice
+                    try:
+                        return await entry(invocation, executable=Path("/fixture/codex"), model=None,
+                            user_request="Deadline probe", instructions="Respond.",
+                            output_schema={"type": "object"}, timeout_seconds=300)
+                    finally:
+                        listener.__aexit__.assert_awaited_once()
+                        if not continued:
+                            stop.assert_awaited_once_with(process)
+
+            for continued in (False, True):
+                for failure in ("deadline", "late"):
+                    with self.assertRaises(AdvisoryResponseTimeout) as expired:
+                        await run(failure, continued)
+                    self.assertEqual(expired.exception.timeout_seconds, 300)
+                    self.assertEqual(str(expired.exception), "Agent response timed out after 300 seconds.")
+                    self.assertTrue(deadlines[-1].expired())
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.create_task(run("cancel", continued))
+                self.assertFalse(deadlines[-1].expired())
+                with self.assertRaisesRegex(TimeoutError, "Fixture provider timeout") as failed:
+                    await run("provider", continued)
+                self.assertIs(type(failed.exception), TimeoutError)
+                self.assertFalse(deadlines[-1].expired())
+            for continued in (False, True):
+                cleanup_owner = "executor" if continued else "process"
+                cleanup_note = f"Codex advisory {cleanup_owner} cleanup failed: TimeoutError"
+                with self.assertRaisesRegex(TimeoutError, "Fixture cleanup timeout") as cleanup:
+                    await run("cleanup", continued)
+                self.assertIs(type(cleanup.exception), TimeoutError)
+                self.assertFalse(deadlines[-1].expired())
+                with self.assertRaises(AdvisoryResponseTimeout) as expired:
+                    await run("deadline cleanup", continued)
+                self.assertEqual(expired.exception.timeout_seconds, 300)
+                self.assertTrue(deadlines[-1].expired())
+                self.assertIn(cleanup_note, expired.exception.__notes__)
+                with self.assertRaises(asyncio.CancelledError) as cancelled:
+                    await asyncio.create_task(run("cancel cleanup", continued))
+                self.assertFalse(deadlines[-1].expired())
+                self.assertIn(cleanup_note, cancelled.exception.__notes__)
+            shutdown_count = len(shutdown_deadlines)
+            with self.assertRaisesRegex(TimeoutError, "Fixture shutdown timeout") as shutdown:
+                await run("shutdown", False)
+            self.assertIs(type(shutdown.exception), TimeoutError)
+            self.assertFalse(deadlines[-1].expired())
+            self.assertEqual(len(shutdown_deadlines), shutdown_count + 1)
+
+        asyncio.run(deadline_boundaries())
+
         empty_document = self.root / _CORE_PATH
         empty_document.write_bytes(b"")
         empty_approval = (ArtifactReference(_CORE_PATH),)

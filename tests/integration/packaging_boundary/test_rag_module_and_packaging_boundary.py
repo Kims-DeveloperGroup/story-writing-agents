@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 533)
-        self.assertEqual(len(edges), 3332)
+        self.assertEqual(len(edges), 3336)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2612,7 +2612,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('workspace.session_artifact_binding', 'writing_advisory_history', 'writing_history', 'writing_outline_session_state'),
             ),
             'writing_history': (
-                ('agents', 'git.session_contracts', 'history_storage', 'writing_advisory_history'),
+                ('agents', 'errors', 'git.session_contracts', 'history_storage', 'writing_advisory_history'),
                 ('writing_advisory_host', 'writing_desktop_editor', 'writing_history_presentation', 'writing_history_terminal', 'writing_outline_session_state', 'writing_session'),
             ),
             'writing_history_presentation': (
@@ -2642,7 +2642,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ),
             ),
             'writing_outline._help': (
-                ('writing_artifacts', 'writing_outline._assembly', 'writing_outline._document',
+                ('errors', 'writing_artifacts', 'writing_outline._assembly', 'writing_outline._document',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review'),
                 ('writing_outline',),
             ),

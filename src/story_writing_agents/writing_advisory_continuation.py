@@ -123,8 +123,11 @@ class WritingAdvisoryContinuation:
                 effort=effort,
                 **({"observer": observer} if observer is not None else {}),
             )
-        except BaseException:
-            self.close()
+        except BaseException as error:
+            try:
+                self.close()
+            except Exception as cleanup:
+                error.add_note(f"Advisory continuation cleanup failed: {type(cleanup).__name__}")
             raise
         self._finished_at = monotonic()
         self._idle = loop.call_later(_IDLE_SECONDS, self.close)
