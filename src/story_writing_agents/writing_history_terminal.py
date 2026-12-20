@@ -277,7 +277,7 @@ class HistoryBrowser:
             facts += "\nExchange details unavailable or incomplete."
         selected = options[0][0]
         while True:
-            choice = view.choose("Exchanges", (("execution", "Execution settings and timing"), *options),
+            choice = view.choose("Exchanges", (("execution", "Execution info"), *options),
                                  highlighted=selected, note=facts)
             if choice is None:
                 return
