@@ -3470,10 +3470,13 @@ raise SystemExit(main())
             process.send_bytes(draft)
             returned = process.output_mark()
             process.send_bytes(b"\x1b")
-            process.wait_for_text("", after=returned, readiness=lambda: "Story / v3-writing" in rows()[0])
-            self.assertIn("Evaluat", pane_text())
+            # The retained loading screen initially still shows the previous editor.
+            process.wait_for_text("", after=returned, readiness=lambda: "Story / v3-writing" in rows()[0]
+                                  and "Evaluating overall outline" in pane_text() and "Editing locked" in pane_text())
             process.send_bytes(b"BLOCKED-EDITOR")
-            open_help()
+            select(tools, "Get outline help")
+            self.assertNotIn("BLOCKED-EDITOR", pane_text())
+            click("Get outline help", "Outline help")
             process.wait_for_text("", readiness=lambda: "Evaluating overall outline" in outline_text())
             self.assertNotIn("BLOCKED-EDITOR", pane_text())
         finally:
