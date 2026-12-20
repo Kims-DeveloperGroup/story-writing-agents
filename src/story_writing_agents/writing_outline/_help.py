@@ -21,19 +21,23 @@ from ._assembly import (
     conversion_source,
     edited_source,
     source_units,
+    structured_edit,
 )
 from ._document import (
-    REQUIRED_SECTIONS,
+    ALL_SECTION_TITLES,
     SECTION_TITLES,
     Destination,
     OutlinePreset,
     OutlineStructure,
     append_to_section,
+    append_structured_answer,
     blank_outline_with_preset,
     change_deferral,
     inspect_outline,
     suggested_destination,
     substantive_evidence,
+    upgrade_outline,
+    within_scope,
 )
 from ._persistence import (
     MAX_OUTLINE_HISTORY_REFS, OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef,
@@ -42,7 +46,7 @@ from ._persistence import (
 from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts,
     OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, decide_todo, evaluation_keys,
-    navigate_work, recommended_todo, review_status, section_states, todo_status, update_review,
+    is_current_scope, navigate_work, projected_assessments, recommended_todo, review_status, section_states, todo_status, update_review,
 )
 from ._plot import (
     OutlineBusy,
@@ -133,6 +137,17 @@ class OutlineView:
     review: OutlineReviewState = field(default_factory=OutlineReviewState)
     restored_work: bool = False
     evaluating: bool = False
+
+    @property
+    def actual_required_unmet(self) -> bool:
+        if not self.structure.structured:
+            return False
+        return (
+            any(item.actual_required_unmet for item in self.section_states)
+            or bool(self.structure.problems)
+            or any(todo.scope == "overall" and todo.importance == "required"
+                   and not todo.resolved and not todo.withdrawn for todo in self.todos)
+        )
 
     @property
     def current_section(self) -> str | None:
@@ -359,7 +374,7 @@ class OutlineHelp:
                 self._revision, text, self._original, self._conversion_original, structure,
                 self._preview, self._recovery is None and self._may_preview(), self._writer is not None,
                 status in (OutlineWritingStatus.COMPLETE, OutlineWritingStatus.REQUIRED_MET),
-                self._guidance, () if evaluation is None else evaluation.sections, answers, None,
+                self._guidance, projected_assessments(review, structure, current=current), answers, None,
                 self._preset_suggestion, self._switch[0] if self._switch else None,
                 self._proposal[0] if self._proposal else None,
                 _EVALUATION_MESSAGE if self._evaluating else (
@@ -441,8 +456,8 @@ class OutlineHelp:
         try:
             with self._guard:
                 self._check(revision, state_revision=state_revision)
-                if focus is not None and focus not in ("overall", *SECTION_TITLES):
-                    raise OutlineError("Choose a known outline section.")
+                if focus is not None and not is_current_scope(focus, self._structure):
+                    raise OutlineError("Choose a known outline target.")
                 if answer is not None:
                     _validate_turn_input(answer)
                 if self._structure.blank and self._structure.preset is None and not self._answers and answer is None:
@@ -518,8 +533,9 @@ class OutlineHelp:
                 )
                 self._state_revision += 1
                 selected_state = self._state_revision
+                focus = todo.scope if self._structure.structured else None
             self._checkpoint()
-            await self._guide(revision, state_revision=selected_state)
+            await self._guide(revision, focus=focus, state_revision=selected_state)
         return self.view()
 
     def decide_todo(
@@ -549,7 +565,12 @@ class OutlineHelp:
                 chosen = self._preset_suggestion.preset
             proposal = self._proposal
             if self._structure.blank and chosen is not None and chosen != self._structure.preset:
-                self._replace(blank_outline_with_preset(self._text, chosen), keep_guidance=True)
+                scaffold = blank_outline_with_preset(self._text, chosen)
+                if not self._structure.structured and (
+                    proposal is None or proposal[0].kind in ("create_section", "create_group", "create_record", "set_field")
+                ):
+                    scaffold = upgrade_outline(scaffold)
+                self._replace(scaffold, keep_guidance=True)
                 if proposal is not None and proposal[0].preset == chosen:
                     edit, replacement = proposal
                     self._proposal = replace(edit, basis_revision=self._revision,
@@ -604,7 +625,11 @@ class OutlineHelp:
             try:
                 async with self._receive(request) as result:
                     for id_, raw in answers.items():
-                        text = append_to_section(text, destination(result.response["placements"][id_]), raw)
+                        placement = result.response["placements"][id_]
+                        if self._structure.structured:
+                            text = append_structured_answer(text, placement["section"], placement["detail"], raw)
+                        else:
+                            text = append_to_section(text, destination(placement), raw)
                     with self._guard:
                         self._check(revision, state_revision=captured)
                         self._replace(text)
@@ -620,10 +645,15 @@ class OutlineHelp:
         return self.view()
 
     async def propose_edit(
-        self, revision: int, request: str, *, state_revision: int | None = None,
+        self, revision: int, request: str, *, state_revision: int | None = None, focus: str | None = None,
     ) -> OutlineView:
         """Offer a revision to one exact range; keep the current working copy."""
         _validate_turn_input(request)
+        with self._guard:
+            self._check(revision, preview=True, state_revision=state_revision)
+            structured = self._structure.structured
+        if structured:
+            return await self.guide(revision, request, focus=focus, state_revision=state_revision)
         with self._read(revision, preview=True, state_revision=state_revision):
             with self._guard:
                 self._check(revision, preview=True, state_revision=state_revision)
@@ -679,6 +709,8 @@ class OutlineHelp:
             edit, replacement = self._require_proposal(proposal_id)
             if edit.preset is not None and self._structure.preset != edit.preset:
                 raise OutlineError("Choose the proposal's outline preset before applying it.")
+            if edit.kind == "upgrade_structure":
+                self._conversion_original = self._text
             self._replace(replacement)
             self._proposal = None
             self._state_revision += 1
@@ -699,12 +731,15 @@ class OutlineHelp:
                     raise OutlineStale("This preset proposal no longer belongs to the current outline.")
                 original = self._text
                 source = conversion_source(original, preset)
-                request = transform_request(source.units, preset, source.previous) if source.units else None
+                request = transform_request(source.units, preset, source.previous,
+                                            structured=source.structured) if source.units else None
                 captured = self._state_revision
             try:
                 async with (self._receive(request) if request is not None else nullcontext(None)) as result:
                     plan = {} if result is None else conversion_plan(source.units, result.response["units"])
                     converted = assemble_conversion(source, preset, plan)
+                    if self._structure.structured:
+                        converted = upgrade_outline(converted)
                     with self._guard:
                         self._check(revision, state_revision=captured)
                         self._replace(converted)
@@ -997,30 +1032,34 @@ class OutlineHelp:
             item = suggestion["proposal"]
         if item is None:
             return None
-        replacement = item["replacement"]
+        action = item["operation"]
         preset = None
-        original = ""
-        if item["operation"] == "append":
-            section = item["section"]
-            basis = self._text
-            if self._structure.preset is None:
-                suggested = reply["suggested_preset"]
-                if not self._structure.blank or suggested is None:
-                    raise OutlineError("A new outline proposal requires its suggested preset.")
-                preset = OutlinePreset(suggested["preset"])
-                basis = blank_outline_with_preset(basis, preset)
-            result = append_to_section(basis, suggested_destination(section, item["detail"]), replacement)
+        basis = self._text
+        if self._structure.preset is None:
+            if not self._structure.blank or suggestion is None:
+                raise OutlineError("A new outline proposal requires its suggested preset.")
+            preset = OutlinePreset(suggestion["preset"])
+            basis = blank_outline_with_preset(basis, preset)
+        if action in ("create_section", "create_group", "create_record", "set_field", "upgrade_structure"):
+            change = structured_edit(basis, item)
+            section, original, replacement, result = change.scope, change.original, change.replacement, change.text
         else:
-            unit = next(value for value in units if value.id == item["source_id"])
-            section = unit.section
-            original = unit.text
-            result = edited_source(self._text, unit, replacement)
+            replacement = item["replacement"]
+            original = ""
+            if action == "append":
+                section = item["section"]
+                result = append_to_section(basis, suggested_destination(section, item["detail"]), replacement)
+            else:
+                unit = next(value for value in units if value.id == item["source_id"])
+                section = unit.section
+                original = unit.text
+                result = edited_source(self._text, unit, replacement)
         _validate_text(result)
         if result == self._text:
             return None
         return (
             OutlineEdit(uuid4().hex, item["reason"], original, replacement, section,
-                        item["operation"], _digest(self._text), self._revision, preset), result,
+                        action, _digest(self._text), self._revision, preset), result,
         )
 
     def _record_guidance(
@@ -1033,12 +1072,25 @@ class OutlineHelp:
             requested_focus=requested_focus,
         )
         focus = review.current_section or reply["focus"]
-        destination_ = (
-            suggested_destination(focus, reply["detail"] if reply["focus"] == focus else None)
-            if focus in SECTION_TITLES else None
-        )
+        if self._structure.structured:
+            destination_ = Destination(focus) if focus is not None and focus != "overall" and is_current_scope(
+                focus, self._structure,
+            ) else None
+        else:
+            destination_ = (
+                suggested_destination(focus, reply["detail"] if reply["focus"] == focus else None)
+                if focus in ALL_SECTION_TITLES else None
+            )
         proposal = self._guide_proposal(reply, units)
-        if (reply["focus"] in self._structure.deferred
+        if (
+            requested_focus is not None and proposal is not None
+            and (self._structure.structured or proposal[0].kind in (
+                "create_section", "create_group", "create_record", "set_field", "upgrade_structure",
+            ))
+            and not within_scope(proposal[0].section or "overall", requested_focus)
+        ):
+            raise OutlineError("The writing proposal is outside the selected outline target.")
+        if (reply["focus"] is not None and self._structure.is_deferred(reply["focus"])
                 and requested_focus != reply["focus"] and review.current_section != reply["focus"]):
             destination_ = None
             message, question = "That section is deferred. Continue with another part of the outline.", None

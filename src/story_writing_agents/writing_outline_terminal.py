@@ -16,7 +16,7 @@ from .interactive_terminal import MenuTheme
 from .writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineView
 from .writing_history_presentation import warning_text
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
-from .writing_outline_terminal_review import ordered_todos, selected_todo, todo_actions
+from .writing_outline_terminal_review import ordered_todos, section_name, selected_todo, todo_actions
 from .writing_outline_terminal_view import OutlinePresentation
 from .writing_request_progress import RequestProgress
 
@@ -36,15 +36,48 @@ class _PlotWorker:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: Thread | None = None
         self._ready = Event()
+        self._active: tuple[Future[OutlineView], asyncio.Task[OutlineView]] | None = None
 
     def submit(self, operation: Callable[[], Coroutine[Any, Any, OutlineView]]) -> Future[OutlineView]:
         if self._thread is None:
             self._thread = Thread(target=self._run, name="story-outline-help")
             self._thread.start()
             self._ready.wait()
-        if self._loop is None:
+        loop = self._loop
+        if loop is None:
             raise OutlineError("Plot outline help could not start.")
-        return asyncio.run_coroutine_threadsafe(operation(), self._loop)
+        future: Future[OutlineView] = Future()
+
+        def finished(task: asyncio.Task[OutlineView]) -> None:
+            self._active = None
+            # Publish cancellation only after the domain's finally blocks
+            # have released the evaluation/write lease.
+            if task.cancelled():
+                future.cancel()
+            elif (error := task.exception()) is not None:
+                future.set_exception(error)
+            else:
+                future.set_result(task.result())
+
+        def start() -> None:
+            task = loop.create_task(operation())
+            self._active = future, task
+            task.add_done_callback(finished)
+
+        loop.call_soon_threadsafe(start)
+        return future
+
+    def interrupt(self, future: Future[OutlineView]) -> None:
+        loop = self._loop
+        if loop is None:
+            return
+
+        def cancel() -> None:
+            active = self._active
+            if active is not None and active[0] is future and not active[1].cancelling():
+                active[1].cancel()
+
+        loop.call_soon_threadsafe(cancel)
 
     def _run(self) -> None:
         try:
@@ -66,11 +99,12 @@ class _PlotWorker:
 class _Job:
     future: Future[OutlineView]
     action: str
-    revision: int
     writing: bool
+    evaluating: bool
     progress: RequestProgress
     sent: str | None = None
     answer_count: int = 0
+    focus: str | None = None
 
 
 def _revisions(view: OutlineView) -> tuple[int, int]:
@@ -109,12 +143,17 @@ class OutlineTerminalSession:
         self.scroll: dict[str, int] = {}
         self.selected_todo: str | None = None
         self.reveal_todo = True
+        self.selected_section: str | None = None
+        self.requested_section: str | None = None
+        self.caret_requested = False
+        self.reveal_section = True
         self.notice: str | None = None
         self.pressed: tuple[tuple[int, int], tuple[int, int], str] | None = None
         self.result: str | None = None
         self.finished = False
         self.worker = _PlotWorker()
         self.job: _Job | None = None
+        self.interrupting = False
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
         self._opened = False
@@ -164,7 +203,9 @@ class OutlineTerminalSession:
         progress = job.progress.snapshot()
         minutes, seconds = divmod(progress["elapsed_seconds"], 60)
         label = self._operation_label(view)
-        if job.sent is not None and not job.progress.accepted:
+        if self.interrupting:
+            label = "Interrupting Plot request…"
+        elif job.sent is not None and not job.progress.accepted:
             label = "Sending to Plot"
         elif progress["reasoning_observed"]:
             label = "Reasoning observed"
@@ -196,6 +237,9 @@ class OutlineTerminalSession:
                     scroll=self.scroll, selected_todo=self.selected_todo, reveal_todo=self.reveal_todo,
                     history_warning=self.history_warning, warnings=self._warnings(view),
                     mutable=self._mutable(view), pending=self.job is not None,
+                    selected_section=self.selected_section, reveal_section=self.reveal_section,
+                    target_scope=(self.job.focus if self.job and view.structure.structured
+                                  else self._local_focus(view, include_deferred=True)),
                     evaluating=self._evaluating(view), locked=self._locked(view),
                     pending_label=self._pending_label(view), operation_label=self._operation_label(view),
                     elapsed=progress["elapsed_seconds"] if progress else 0,
@@ -203,10 +247,13 @@ class OutlineTerminalSession:
                     submitted=self.job.sent if self.job else None,
                     accepted=self.job.progress.accepted if self.job else False,
                     reasoning_observed=progress["reasoning_observed"] if progress else False,
+                    interrupting=self.interrupting,
                 )
                 frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
                 if any(pane.name == "todo" for pane in frame.panes):
                     self.reveal_todo = False
+                if any(pane.name == "sections" for pane in frame.panes):
+                    self.reveal_section = False
                 present = getattr(self.host, "present_editor_frame", None)
                 if callable(present):
                     if not present(frame.canvas.render(), size=frame.bounds, cursor=frame.cursor):
@@ -244,6 +291,8 @@ class OutlineTerminalSession:
         self.tab = pane
         if pane in _DOCUMENT_PANES:
             self.document_tab = pane
+        if pane == "sections":
+            self.reveal_section = True
         if pane == "todo":
             self.todo_expanded = True
 
@@ -277,9 +326,26 @@ class OutlineTerminalSession:
                 view.todos[0].id if view.todos else None
             )
             self.reveal_todo = True
+        if view.structure.structured:
+            keys = tuple(state.section for state in view.section_states)
+            if self.requested_section not in keys:
+                self.requested_section = None
+            if self.caret_requested and self.tab != "sections":
+                key = view.structure.scope_at(self.draft.cursor)
+                if key != self.selected_section:
+                    self.selected_section = key
+                    self.scroll["guide"] = 0
+                    self.reveal_section = True
+            if self.selected_section not in keys:
+                self.selected_section = view.current_section if view.current_section in keys else next(iter(keys), None)
+                self.reveal_section = True
+        else:
+            self.selected_section = None
+            self.requested_section = None
+            self.caret_requested = False
 
     def _evaluating(self, view: OutlineView) -> bool:
-        return view.evaluating or (self.job is not None and self.job.action in {"guide", "reevaluate", "initial", "todo"})
+        return view.evaluating or (self.job is not None and self.job.evaluating)
 
     def _locked(self, view: OutlineView) -> bool:
         return self._evaluating(view) or view.writing or (self.job is not None and self.job.writing)
@@ -306,6 +372,9 @@ class OutlineTerminalSession:
         if not pointer:
             self.pressed = None
         view = self.help.view()
+        if self.job is not None and self.picker is None and (target == "interrupt" or event == "key\tinterrupt"):
+            self._interrupt()
+            return
         if _revisions(view) != _revisions(frame.view):
             self.pressed = None
             if self.picker is not None:
@@ -319,9 +388,6 @@ class OutlineTerminalSession:
                     or not (event.startswith(("text\t", "line\t")) or event in _CHANGE_EVENTS)):
                 return
         try:
-            if event == "key\tinterrupt" and self.job is not None:
-                self._interrupt()
-                return
             if target is not None and target.startswith("field:"):
                 pane = target.removeprefix("field:")
                 if (pane == "draft" and self._locked(view)) or (pane == "guide" and self.job is not None):
@@ -330,6 +396,8 @@ class OutlineTerminalSession:
                     self._set_pane(pane)
                 _, _, column, row, _ = event.split("\t")
                 frame.move_caret(pane, int(column), int(row))
+                if pane == "draft":
+                    self._track_caret(view)
             elif target is not None:
                 self._activate(target, view)
             elif pointer:
@@ -346,8 +414,8 @@ class OutlineTerminalSession:
                 elif event in ("key\tpage_up", "key\tpage_down"):
                     step = max(1, min(4, frame.line_heights.get("guide", 4)))
                     self._scroll_pane("guide", step if event.endswith("down") else -step)
-                elif self.job is None:
-                    _edit_field(self.reply, event, writable=view.recovery != "conflict", multiline=False)
+                elif self.job is None and self._mutable(view):
+                    _edit_field(self.reply, event, writable=True, multiline=False)
             elif self.tab == "todo":
                 if event in ("key\tup", "key\tdown"):
                     self._move_todo(view, 1 if event.endswith("down") else -1)
@@ -355,6 +423,13 @@ class OutlineTerminalSession:
                     self._open_todo_actions(view)
                 elif event in ("key\tpage_up", "key\tpage_down"):
                     self._scroll_pane("todo", 4 if event.endswith("down") else -4)
+            elif self.tab == "sections" and view.structure.structured:
+                if event in ("key\tup", "key\tdown"):
+                    self._move_section(view, 1 if event.endswith("down") else -1)
+                elif event == "key\tenter":
+                    self._guide_section(view)
+                elif event in ("key\tpage_up", "key\tpage_down"):
+                    self._scroll_pane("sections", 4 if event.endswith("down") else -4)
             elif self.tab == "draft":
                 self._draft_input(event, view)
             elif self.tab in self.readers:
@@ -403,6 +478,9 @@ class OutlineTerminalSession:
         value = self.draft if pane == "draft" else self.readers.get(pane)
         if value is not None:
             value.move(("page_" if abs(amount) > 1 else "") + ("down" if amount > 0 else "up"))
+            if pane == self.tab == "draft":
+                self.requested_section = None
+                self.caret_requested = True
         else:
             self.scroll[pane] = max(0, self.scroll.get(pane, 0) + amount)
 
@@ -410,7 +488,10 @@ class OutlineTerminalSession:
         if self._locked(view):
             return
         writable = self._mutable(view) and view.preview_open
+        cursor = self.draft.cursor
         _edit_field(self.draft, event, writable=writable, multiline=True)
+        if self.draft.cursor != cursor or self.draft.text != view.text:
+            self._track_caret(view)
         if self.draft.text != view.text:
             # Core validates the draft revision. State-only evaluation changes must
             # not reject characters typed into the same document.
@@ -444,6 +525,44 @@ class OutlineTerminalSession:
             self.selected_todo = ids[min(len(ids) - 1, max(0, index + direction))]
             self.reveal_todo = True
 
+    def _track_caret(self, view: OutlineView) -> None:
+        if not view.structure.structured:
+            return
+        self.requested_section = None
+        self.caret_requested = True
+        if self.draft.text == view.text:
+            key = view.structure.scope_at(self.draft.cursor)
+            if key != self.selected_section:
+                self.selected_section = key
+                self.scroll["guide"] = 0
+                self.reveal_section = True
+
+    def _select_section(self, key: str, view: OutlineView) -> None:
+        if key not in {state.section for state in view.section_states}:
+            return
+        self.selected_section = key
+        self.requested_section = key
+        self.caret_requested = False
+        self.reveal_section = True
+        self.scroll["guide"] = 0
+
+    def _move_section(self, view: OutlineView, direction: int) -> None:
+        keys = [state.section for state in view.section_states]
+        if keys:
+            index = keys.index(self.selected_section) if self.selected_section in keys else 0
+            self._select_section(keys[min(len(keys) - 1, max(0, index + direction))], view)
+
+    def _guide_section(self, view: OutlineView) -> None:
+        key = self.selected_section
+        if key is None:
+            return
+        self._select_section(key, view)
+        target = view.structure.target(key) or view.structure.section(key)
+        if target is not None and target.start is not None and not self._locked(view):
+            self.draft.cursor = target.start
+            self.draft.anchor = None
+        self._set_pane("guide")
+
     def _open_todo_actions(self, view: OutlineView) -> None:
         choices = todo_actions(
             view, self.selected_todo, mutable=self._mutable(view), pending=self.job is not None,
@@ -464,6 +583,8 @@ class OutlineTerminalSession:
             self._submit_reason(view)
         elif target == "close":
             self._close(view)
+        elif target == "interrupt":
+            self._interrupt()
         elif target == "send":
             self._send(view)
         elif target == "actions":
@@ -476,6 +597,9 @@ class OutlineTerminalSession:
             self._scroll_pane(pane, int(amount))
         elif target.startswith("focus:"):
             self._set_pane(target.removeprefix("focus:"))
+        elif target.startswith("section:") and view.structure.structured:
+            self._set_pane("sections")
+            self._select_section(target.removeprefix("section:"), view)
         elif target.startswith("todo:"):
             self.selected_todo = target.removeprefix("todo:")
             self._set_pane("todo")
@@ -498,6 +622,12 @@ class OutlineTerminalSession:
         else:
             self._choose_action(target, view)
 
+    def _interrupt(self) -> None:
+        job = self.job
+        if job is not None and not job.future.done() and not self.interrupting:
+            self.interrupting = True
+            self.worker.interrupt(job.future)
+
     def _close(self, view: OutlineView) -> None:
         if self.picker is not None:
             self.picker = None
@@ -507,19 +637,40 @@ class OutlineTerminalSession:
             self.help.leave(*_revisions(view))
             self.finished = True
 
+    def _local_focus(self, view: OutlineView, *, include_deferred: bool = False) -> str | None:
+        if not view.structure.structured:
+            return None
+        # A chosen status row can be unwritten or explicitly held. Only
+        # default caret-derived work skips inherited deferral.
+        if self.requested_section is not None:
+            return self.requested_section
+        if self.caret_requested and view.preview_open and self.draft.text == view.text:
+            key = view.structure.scope_at(self.draft.cursor)
+            if key is not None and (include_deferred or not view.structure.is_deferred(key)):
+                return key
+        return None
+
     def _focus(self, view: OutlineView, *, include_deferred: bool = False) -> str | None:
-        active = None
-        if view.preview_open and self.tab == "draft":
-            position = self.draft.cursor
-            active = next((
-                section.key for section in view.structure.sections
-                if section.start <= position < section.end or position == len(view.text) == section.end
-            ), None)
+        local = self._local_focus(view, include_deferred=include_deferred)
+        if local is not None:
+            return local
+        active = view.structure.scope_at(self.draft.cursor) if view.preview_open and self.tab == "draft" else None
         if active is None:
             active = view.current_section
         if active is None and view.guidance is not None and view.guidance.focus is not None:
             active = view.guidance.focus.section
-        return active if include_deferred or active not in view.structure.deferred else None
+        return active if active is not None and (include_deferred or not view.structure.is_deferred(active)) else None
+
+    def _deferral_target(self, view: OutlineView) -> str | None:
+        key = self._focus(view, include_deferred=True)
+        if key in (None, "overall") or not view.structure.is_deferred(key):
+            return key
+        # Resuming a child cannot remove its parent's explicit hold. Follow
+        # the current target hierarchy to the actual stored deferral.
+        parents = {state.section: state.parent for state in view.section_states}
+        while key is not None and key not in view.structure.deferred:
+            key = parents.get(key)
+        return key
 
     def _actions(self, view: OutlineView) -> None:
         if view.recovery == "conflict":
@@ -529,6 +680,8 @@ class OutlineTerminalSession:
             self.picker = OutlinePicker("actions", "Choose outline source", choices, view)
             return
         choices: list[tuple[str, str]] = []
+        if self.job is not None and not self.interrupting:
+            choices.append(("interrupt", "Interrupt Plot request"))
         if view.can_preview and not view.preview_open and self._mutable(view):
             choices.append(("open_draft", "Open draft"))
         if self.job is None and self._mutable(view):
@@ -549,9 +702,11 @@ class OutlineTerminalSession:
                 choices.append(("decline", "Keep current preset"))
             if view.structure.blank and view.can_preview:
                 choices.append(("preset", "Choose preset"))
-            focus = self._focus(view, include_deferred=True)
+            focus = self._deferral_target(view)
             if view.preview_open and view.preset is not None and focus not in (None, "overall"):
-                choices.append(("defer", "Resume section" if focus in view.structure.deferred else "Defer section"))
+                action = "Resume" if focus in view.structure.deferred else "Defer"
+                label = section_name(focus, view) if view.structure.structured else "section"
+                choices.append(("defer", f"{action} {label}"))
             if view.preview_open:
                 choices.append(("apply", "Apply to editor"))
             if self.tab == "todo":
@@ -630,6 +785,9 @@ class OutlineTerminalSession:
             if result is None:
                 self.finished = True
             else:
+                self.selected_section = self.requested_section = None
+                self.caret_requested = False
+                self.reveal_section = True
                 self._open(result)
         elif choice == "open_draft":
             if self._mutable(view):
@@ -647,10 +805,16 @@ class OutlineTerminalSession:
         elif choice == "ask":
             focus = self._focus(view)
             self._set_pane("guide")
-            self._launch("guide", view, lambda: self.help.guide(view.revision, focus=focus, **_expected(view)))
+            self._launch("guide", view, lambda: self.help.guide(view.revision, focus=focus, **_expected(view)), focus=focus)
         elif choice == "reevaluate":
             self._reevaluate(view)
         elif choice in ("request_edit", "discuss", "correct_context") and self.job is None:
+            if view.structure.structured and choice == "request_edit":
+                self.requested_section = self._focus(view)
+                self.caret_requested = False
+            if choice == "correct_context":
+                self.requested_section = None
+                self.caret_requested = False
             self._set_pane("guide")
             self.request_edit = choice == "request_edit"
         elif choice == "apply_edit":
@@ -676,10 +840,12 @@ class OutlineTerminalSession:
             else:
                 self.help.decline_transform(view.revision, suggestion.id, **_expected(view))
         elif choice == "defer":
-            focus = self._focus(view, include_deferred=True)
+            focus = self._deferral_target(view)
             if focus not in (None, "overall"):
-                self.help.defer(view.revision, focus, focus not in view.structure.deferred, **_expected(view))
-                self.notice = "Section deferred." if focus not in view.structure.deferred else "Section resumed."
+                held = focus in view.structure.deferred
+                self.help.defer(view.revision, focus, not held, **_expected(view))
+                name = section_name(focus, view) if view.structure.structured else "Section"
+                self.notice = name + (" resumed." if held else " deferred.")
         elif choice.startswith("todo_"):
             self._todo_action(choice, view)
         elif choice == "retry":
@@ -720,7 +886,7 @@ class OutlineTerminalSession:
         action = choice.removeprefix("todo_")
         if action == "start":
             self._set_pane("guide")
-            self._launch("todo", view, lambda: self.help.start_todo(*_revisions(view), todo.id))
+            self._launch("todo", view, lambda: self.help.start_todo(*_revisions(view), todo.id), focus=todo.scope)
         else:
             label = "Hold" if action == "defer" else action.title()
             self.picker = OutlinePicker("reason", f"{label} TODO", (), view, reason=TextInput(multiline=False),
@@ -744,9 +910,17 @@ class OutlineTerminalSession:
         if self.job is not None or not text.strip() or not self._mutable(view):
             return
         if self.request_edit:
-            self._launch("edit", view, lambda: self.help.propose_edit(view.revision, text, **_expected(view)), sent=text)
+            focus = self._focus(view) if view.structure.structured else None
+            target = {"focus": focus} if focus is not None else {}
+            self._launch("edit", view, lambda: self.help.propose_edit(
+                view.revision, text, **target, **_expected(view),
+            ), sent=text, focus=focus)
         else:
-            self._launch("guide", view, lambda: self.help.guide(view.revision, text, **_expected(view)), sent=text)
+            focus = self._local_focus(view)
+            target = {"focus": focus} if focus is not None else {}
+            self._launch("guide", view, lambda: self.help.guide(
+                view.revision, text, **target, **_expected(view),
+            ), sent=text, focus=focus)
 
     def _place_answers(self, view: OutlineView) -> None:
         picker = self.picker
@@ -760,7 +934,7 @@ class OutlineTerminalSession:
 
     def _launch(
         self, action: str, view: OutlineView, operation: Callable[[], Coroutine[Any, Any, OutlineView]], *,
-        writing: bool = False, sent: str | None = None,
+        writing: bool = False, sent: str | None = None, focus: str | None = None,
     ) -> None:
         if self.job is not None or not self._mutable(view):
             return
@@ -773,25 +947,25 @@ class OutlineTerminalSession:
             with progress.observe():
                 return await operation()
 
-        self.job = _Job(self.worker.submit(perform), action, view.revision, writing, progress, sent, len(view.answers))
+        evaluating = action in ("guide", "reevaluate", "initial", "todo") or (
+            action == "edit" and view.structure.structured
+        )
+        self.interrupting = False
+        self.job = _Job(self.worker.submit(perform), action, writing, evaluating, progress, sent, len(view.answers), focus)
+        if view.structure.structured and action in ("guide", "edit", "todo"):
+            self.requested_section = None
+            self.caret_requested = False
         if sent is not None:
             self.reply = TextInput(multiline=False)
         self.picker = None
         self.scroll["guide"] = 1_000_000
-
-    def _interrupt(self) -> None:
-        if self.job is None:
-            return
-        self.job.future.cancel()
-        self.worker.close()
-        self.worker = _PlotWorker()
-        self._settle()
 
     def _settle(self) -> None:
         job = self.job
         if job is None or not job.future.done():
             return
         self.job = None
+        self.interrupting = False
         job.progress.close()
         failed = False
         try:
@@ -813,7 +987,11 @@ class OutlineTerminalSession:
             self._on_history_warning(self.history_warning)
         if job.sent is not None:
             self.transcript.append(("You · Sent" if job.progress.accepted or not failed else "You · Unconfirmed", job.sent))
-            if failed and not job.progress.accepted:
+            answer_retained = not self.help.closed and len(self.help.view().answers) > job.answer_count
+            if failed and not job.progress.accepted and not answer_retained:
+                # A guide can already have recorded the author's answer even
+                # when the provider never confirms receipt. Keep the recorded
+                # answer in the transcript without prompting a duplicate.
                 self.reply = TextInput(job.sent, multiline=False)
         if failed:
             self.transcript.append(("Plot · Request ended", self.notice or "Request failed."))

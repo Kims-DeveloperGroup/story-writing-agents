@@ -10,12 +10,15 @@ from typing import Literal, Protocol
 
 from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
 from ..writing_artifacts.outline_review import OutlineReviewError, validate_outline_review
-from ._document import REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text
+from ._document import (
+    ALL_SECTION_TITLES, REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text,
+    valid_scope, within_scope,
+)
 from ._review import (
     MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
     OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineReviewState, OutlineTodo,
     OutlineTodoDecision, OutlineTodoEvidence, OutlineTodoReconsideration, OutlineWorkingContext,
-    related_sections, valid_issue_key,
+    related_sections, structural_todo_scope, valid_issue_key,
 )
 
 MAX_OUTLINE_HISTORY_REFS = 4096
@@ -138,9 +141,16 @@ def _id(value: object) -> str:
     return value
 
 
+def _scope(value: object, *, overall: bool = False) -> str:
+    if type(value) is not str or not valid_scope(value) or (value == "overall" and not overall):
+        raise ValueError("Invalid outline state scope.")
+    return value
+
+
 def _todo_id(value: object) -> str:
-    if type(value) is str and value.startswith("structure:"):
-        _choice(value.removeprefix("structure:"), ("overall", *SECTION_TITLES))
+    scope = structural_todo_scope(value) if type(value) is str else None
+    if scope is not None:
+        _scope(scope, overall=True)
         return value
     return _id(value)
 
@@ -164,12 +174,12 @@ def _list(value: object, *, limit: int = MAX_OUTLINE_HISTORY_REFS) -> list:
 
 
 def _sections(value: object) -> tuple[str, ...]:
-    return tuple(_choice(section, SECTION_TITLES) for section in _list(value, limit=len(SECTION_TITLES)))
+    return tuple(_scope(section) for section in _list(value))
 
 
 def _assessment(value: object) -> OutlineAssessment:
     item = _object(value, "section", "satisfied", "reason", "evidence")
-    result = OutlineAssessment(_choice(item["section"], SECTION_TITLES), _bool(item["satisfied"]),
+    result = OutlineAssessment(_choice(item["section"], ALL_SECTION_TITLES), _bool(item["satisfied"]),
                                _text(item["reason"]), _optional_text(item["evidence"]))
     if result.satisfied and (result.evidence is None or not substantive_text(result.evidence)):
         raise ValueError("Satisfied outline assessment lacks evidence.")
@@ -181,7 +191,7 @@ def _evaluation(value: object) -> OutlineEvaluation | None:
         return None
     item = _object(value, "outline_sha256", "preset", "sections", "overall_observation")
     preset = OutlinePreset(_choice(item["preset"], tuple(p.value for p in OutlinePreset)))
-    assessments = tuple(_assessment(entry) for entry in _list(item["sections"], limit=len(SECTION_TITLES)))
+    assessments = tuple(_assessment(entry) for entry in _list(item["sections"], limit=len(ALL_SECTION_TITLES)))
     keys = tuple(entry.section for entry in assessments)
     if len(set(keys)) != len(keys) or not set(REQUIRED_SECTIONS[preset]).issubset(keys):
         raise ValueError("Incomplete saved outline assessment.")
@@ -208,7 +218,7 @@ def _todo_evidence(value: object, related: tuple[str, ...], *, structural: bool)
     result = []
     for entry in entries:
         item = _object(entry, "section", "quote")
-        section = _choice(item["section"], SECTION_TITLES)
+        section = _scope(item["section"])
         quote = _text(item["quote"], limit=4 * MAX_TODO_QUOTE_LENGTH)
         if section not in related or len(quote) > MAX_TODO_QUOTE_LENGTH:
             raise ValueError("Invalid outline TODO evidence quote.")
@@ -232,11 +242,12 @@ def _todo(value: object) -> OutlineTodo:
             "reason", "evidence", "resolved", "author_decision", "reopen_suggestion")
     has_withdrawn = type(value) is dict and "withdrawn" in value
     item = _object(value, *keys, *(("withdrawn",) if has_withdrawn else ()))
-    scope = _choice(item["scope"], ("overall", *SECTION_TITLES))
+    scope = _scope(item["scope"], overall=True)
     related = related_sections(scope, _sections(item["related_sections"]))
     identity = _todo_id(item["id"])
-    structural = identity.startswith("structure:")
-    if structural and identity.removeprefix("structure:") != scope:
+    structural_scope = structural_todo_scope(identity)
+    structural = structural_scope is not None
+    if structural and structural_scope != scope:
         raise ValueError("Structural outline TODO scope does not match its identity.")
     issue_key = _text(item["issue_key"])
     if not valid_issue_key(issue_key):
@@ -294,13 +305,28 @@ def _review(value: object) -> OutlineReviewState | None:
     section = item.get("current_section")
     if not has_section and current is not None:
         section = next(todo.scope for todo in todos if todo.id == current)
+    evaluation = _evaluation(item["evaluation"])
     if section is not None:
-        section = _choice(section, ("overall", *SECTION_TITLES))
+        section = _scope(section, overall=True)
+        legacy_scopes = {"overall", *SECTION_TITLES}
+        # An older review accepts only its exact selected section. Structured
+        # reviews can select a group or ancestor of an individual field TODO.
+        # The version-one envelope may also retain historical structured paths.
+        structured = (
+            section not in legacy_scopes
+            or (evaluation is not None
+                and any(assessment.section not in legacy_scopes for assessment in evaluation.sections))
+            or any(todo.id.startswith("structure:raw:")
+                   or any(scope not in legacy_scopes for scope in (todo.scope, *todo.related_sections))
+                   for todo in todos)
+        )
         if has_section and any(
-            todo.id in (current, recommended) and todo.scope != section for todo in todos
+            todo.id in (current, recommended)
+            and (not within_scope(todo.scope, section) if structured else todo.scope != section)
+            for todo in todos
         ):
             raise ValueError("Outline work selection does not match the selected section.")
-    return OutlineReviewState(_evaluation(item["evaluation"]), todos, _context(item["working_context"]),
+    return OutlineReviewState(evaluation, todos, _context(item["working_context"]),
                               current, recommended, _bool(item["evaluation_needs_refresh"]), section)
 
 

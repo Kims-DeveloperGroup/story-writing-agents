@@ -41,6 +41,9 @@ class OutlinePresentation:
     warnings: list[str]
     mutable: bool
     pending: bool
+    selected_section: str | None = None
+    reveal_section: bool = False
+    target_scope: str | None = None
     evaluating: bool = False
     locked: bool = False
     pending_label: str = ""
@@ -51,6 +54,7 @@ class OutlinePresentation:
     submitted: str | None = None
     accepted: bool = False
     reasoning_observed: bool = False
+    interrupting: bool = False
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -66,8 +70,12 @@ class OutlinePresentation:
         canvas.put(0, 1, "Outline help · Global outline", frame.width, ink="accent", bold=True)
         canvas.put(1, 1, status_label(view), frame.width, bold=True)
         counts = view.counts
-        canvas.put(2, 1, f"Required {counts.required_remaining}  Improve {counts.improvement_remaining}  "
-                         f"Held {counts.deferred_remaining}", frame.width, ink="muted")
+        counts_text = f"Required {counts.required_remaining}  Improve {counts.improvement_remaining}  Held {counts.deferred_remaining}"
+        if view.structure.structured and view.actual_required_unmet:
+            counts_text = counts_text + " · Required content unmet" if wide else (
+                f"Required {counts.required_remaining} I{counts.improvement_remaining} H{counts.deferred_remaining} · Content unmet"
+            )
+        canvas.put(2, 1, counts_text, frame.width, ink="muted")
         self._paint_tabs(frame, wide)
         top = self._paint_status(frame, wide)
         if self.picker is not None:
@@ -166,7 +174,8 @@ class OutlinePresentation:
                         scroll=self.scroll, reveal=self.reveal_todo, mutable=self.mutable, pending=self.pending)
         elif pane.name in ("context", "sections", "warnings"):
             paint_information(frame, pane, focused=self.tab == pane.name, scroll=self.scroll,
-                              warnings=self.warnings, history_warning=self.history_warning)
+                              warnings=self.warnings, history_warning=self.history_warning,
+                              selected_section=self.selected_section, reveal_section=self.reveal_section)
         else:
             self._paint_text(frame, pane)
 
@@ -194,7 +203,7 @@ class OutlinePresentation:
             if not active and heading == "Previous suggestion" and item.basis_sha256 != view.draft_sha256:
                 heading = "Stale suggestion · Request a new proposal"
             lines += [OutlineLine()]
-            lines += wrapped(f"{heading} · {section_name(item.section)}", width, ink="accent" if active else "muted")
+            lines += wrapped(f"{heading} · {section_name(item.section, view)}", width, ink="accent" if active else "muted")
             lines += wrapped(item.message, width, ink="muted")
             if item.original:
                 lines += wrapped("Current text", width, ink="muted")
@@ -212,10 +221,16 @@ class OutlinePresentation:
 
     def _paint_guide(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view
-        focus = view.current_section or (view.guidance.focus.section if view.guidance and view.guidance.focus else None)
-        frame.heading(pane, "Plot" + (f" · {section_name(focus)}" if focus else ""), focused=self.tab == pane.name)
+        focus = self.target_scope or view.current_section or (
+            view.guidance.focus.section if view.guidance and view.guidance.focus else None
+        )
+        heading = "Plot" if view.structure.structured or not focus else f"Plot · {section_name(focus, view)}"
+        frame.heading(pane, heading, focused=self.tab == pane.name)
         field_row = pane.bottom - 2
         body_bottom = field_row
+        lines = self._plot_lines(view, pane.width)
+        if view.structure.structured and focus:
+            lines = wrapped(f"Target · {section_name(focus, view)}", pane.width, ink="accent") + lines
         if self.pending:
             # The composer keeps the status visible while earlier turns scroll.
             evaluating_in_view = self.evaluating and any(visible.name == "draft" for visible in frame.panes)
@@ -227,7 +242,7 @@ class OutlinePresentation:
                 rows = 3 if height >= 7 else 2
             body_bottom = max(pane.top + 1, pane.bottom - rows)
             frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
-                              self._plot_lines(view, pane.width), self.scroll)
+                              lines, self.scroll)
             for row in range(body_bottom, pane.bottom):
                 frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
             if hidden_evaluation:
@@ -244,12 +259,11 @@ class OutlinePresentation:
             body_bottom -= 1
             frame.canvas.put(body_bottom, pane.left, "Request edit" if self.request_edit else "Reply to Plot",
                              pane.width, ink="muted")
-        lines = self._plot_lines(view, pane.width)
         frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,
-                          editable=True, focused=self.tab == pane.name, surface=True)
+                          editable=self.mutable and not self.pending, focused=self.tab == pane.name, surface=True)
         frame.control(field_row + 1, pane.left, "[Send]", "send", right=pane.right,
                       enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
 
@@ -261,7 +275,9 @@ class OutlinePresentation:
             title = title.replace(" overall", "")
         frame.canvas.put(top, pane.left, prefix + title, pane.width, ink="accent", bold=True)
         status = "Input locked until reply"
-        if self.submitted is not None and not self.accepted:
+        if self.interrupting:
+            status = "Interrupting Plot request…"
+        elif self.submitted is not None and not self.accepted:
             status = "Sending to Plot"
         elif self.reasoning_observed:
             status = "Reasoning observed"
@@ -284,7 +300,11 @@ class OutlinePresentation:
         top = pane.top if compact_draft else pane.top + 1
         if pane.name == "draft":
             available = max(0, min(4 if pane.width >= 39 else 2, pane.bottom - top - 2))
-            summaries = [section_summary(state, compact=True) for state in view.section_states]
+            summaries = [
+                section_summary(state, compact=True, held=view.structure.is_deferred(state.section))
+                for state in view.section_states
+                if not view.structure.structured or (state.parent is None and state.section != "overall")
+            ]
             if available and summaries:
                 if pane.width < 39:
                     summaries = split_cells(" · ".join(summaries), pane.width, wrap_words=True)

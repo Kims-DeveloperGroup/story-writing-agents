@@ -33,6 +33,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     required_deferred: "Required work held", required_met: "Requirements met · Improvements possible",
     complete: "Complete"
   };
+  const needLabels = { required: "Required", conditional: "Conditionally required", optional: "Optional" };
   const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded", withdrawn: "Withdrawn" };
   const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
@@ -51,17 +52,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const live = s => current === s;
   const writing = s => Boolean(s.view?.writing || automaticWrites.has(s.pending) || automaticWrites.has(s.action));
   const evaluating = s => Boolean(s.evaluating || s.view?.evaluating || evaluations.has(s.pending) ||
-    evaluations.has(s.action) || (s.opening && s.view?.needs_initial_evaluation));
+    evaluations.has(s.action) || (s.opening && s.view?.needs_initial_evaluation) ||
+    (s.view?.structured && (s.pending === "propose" || s.action === "propose")));
   const protectedDraft = s => writing(s) || evaluating(s);
   const pendingProvider = s => Boolean(s.pending || providerActions.has(s.action) ||
     (s.opening && s.view?.needs_initial_evaluation));
   const conflict = s => s.view?.recovery === "conflict";
   const busy = s => Boolean(!s.view || s.opening || s.action || s.loadingDraft || protectedDraft(s));
   const qualified = s => ({ revision: s.view.revision, state_revision: s.view.state_revision });
-  const sectionName = key => sectionLabels[key] || key || "";
+  const sectionState = (s, key) => s.view?.section_states?.find(item => item.section === key);
+  const sectionName = (s, key) => {
+    if (!s.view?.structured && Object.hasOwn(sectionLabels, key)) return sectionLabels[key];
+    return sectionState(s, key)?.label || s.scopeLabels.get(key) || sectionLabels[key] || key || "";
+  };
+  const sectionDeferred = (s, key) => Boolean(sectionState(s, key)?.deferred || s.view?.deferred.includes(key));
   const remaining = todo => todo.status === "open" || todo.status === "deferred";
-  const evidenceText = evidence => Array.isArray(evidence)
-    ? evidence.map(item => "Evidence · " + sectionName(item.section) + ": " + item.quote).join("\n")
+  const evidenceText = (s, evidence) => Array.isArray(evidence)
+    ? evidence.map(item => "Evidence · " + sectionName(s, item.section) + ": " + item.quote).join("\n")
     : evidence ? "Evidence: " + evidence : "";
   const put = (id, text) => {
     const item = element(id);
@@ -106,7 +113,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function renderTodos(s) {
     const visible = visibleTodos(s);
     const selected = visible.find(todo => todo.id === s.selectedTodoId);
-    const listKey = JSON.stringify([s.todoSignature, s.showResolved, s.selectedTodoId, evaluating(s), s.view?.evaluation_state]);
+    const listKey = JSON.stringify([s.todoSignature, s.sectionSignature, s.labelSignature, s.showResolved,
+      s.selectedTodoId, evaluating(s), s.view?.evaluation_state]);
     if (listKey !== s.todoListKey) {
       s.todoListKey = listKey;
       const active = document.activeElement?.dataset.outlineTodoId;
@@ -116,7 +124,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         groups.get(todo.scope).push(todo);
       }
       const rows = [];
-      for (const scope of ["overall", ...Object.keys(sectionLabels).filter(key => key !== "overall")]) {
+      const scopeOrder = s.view?.structured ? (s.view.section_states || []).map(item => item.section) : Object.keys(sectionLabels);
+      for (const scope of new Set(["overall", ...scopeOrder, ...groups.keys()])) {
         const todos = groups.get(scope);
         if (!todos?.length) continue;
         const group = node("section", null, "outline-todo-group");
@@ -128,7 +137,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const count = countsText({
           required_remaining: required, improvement_remaining: improvements, deferred_remaining: held
         });
-        group.append(node("h4", sectionName(scope) + (scope !== "overall" && count ? " · " + count : "")));
+        group.append(node("h4", sectionName(s, scope) + (scope !== "overall" && count ? " · " + count : "")));
         if (scope === "overall" && count) {
           const summary = node("p", count);
           summary.toggleAttribute("data-held", held > 0);
@@ -158,11 +167,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["show-resolved"].disabled = !s.view;
     if (!selected) return;
     put("outline-todo-reason", "Reason: " + selected.reason);
-    put("outline-todo-evidence", evidenceText(selected.evidence));
-    put("outline-todo-related", selected.related_sections?.length ? "Related: " + selected.related_sections.map(sectionName).join(", ") : "");
+    put("outline-todo-evidence", evidenceText(s, selected.evidence));
+    put("outline-todo-related", selected.related_sections?.length ?
+      "Related: " + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
     const reconsider = selected.reopen_suggestion;
     put("outline-todo-reconsideration", reconsider ?
-      ["Reconsider: " + reconsider.reason, evidenceText(reconsider.evidence)].filter(Boolean).join("\n") : "");
+      ["Reconsider: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");
     const decision = selected.author_decision;
     controls["todo-reason"].textContent = "Writer decision: " + (decision ?
       (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "none");
@@ -192,11 +202,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function focusSection(s, key) {
     s.selectedSection = key;
     s.requestedSection = key;
+    s.caretRequested = false;
+    s.targetSerial++;
     s.reader = "draft";
     s.pane = "draft";
     render(s);
     const section = s.view?.sections?.find(item => item.key === key);
-    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty) return;
+    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || draft.hidden || protectedDraft(s)) {
+      [...sectionList.querySelectorAll("[data-outline-section]")]
+        .find(row => row.dataset.outlineSection === key)?.focus();
+      return;
+    }
     const caret = normalizeLineEndings([...s.raw].slice(0, section.start).join("")).length;
     draft.focus();
     draft.setSelectionRange(caret, caret);
@@ -206,6 +222,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const key = JSON.stringify([s.sectionSignature, s.todoSignature, s.selectedSection, currentEvaluation]);
     if (key !== s.sectionListKey) {
       s.sectionListKey = key;
+      const active = document.activeElement?.dataset.outlineSection;
       sectionList.replaceChildren(...(s.view?.section_states || []).map(item => {
         const row = button("", () => focusSection(s, item.section), "quiet outline-section-row");
         row.dataset.outlineSection = item.section;
@@ -214,28 +231,41 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         row.toggleAttribute("data-unwritten", unwritten);
         row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
         const label = unwritten ? "Unwritten" : currentEvaluation ? writingLabels[item.status] : "Evaluation needed";
+        const state = s.view.structured ? [
+          needLabels[item.need], label, item.deferred && item.status !== "required_deferred" ? "Held" : "",
+          item.actual_required_unmet ? "Required content unmet" : ""
+        ].filter(Boolean).join(" · ") : label;
         const counts = countsText(item.counts, true);
         const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo));
         const links = related.length ? " · Related " + related.length : "";
-        row.append(node("span", sectionName(item.section)), node("span", label + (counts ? " · " + counts : "") + links));
+        row.append(node("span", sectionName(s, item.section)), node("span", state + (counts ? " · " + counts : "") + links));
         return row;
       }));
+      if (active) [...sectionList.querySelectorAll("[data-outline-section]")]
+        .find(row => row.dataset.outlineSection === active)?.focus();
     }
+    const selected = sectionState(s, s.selectedSection);
     const assessment = s.view?.assessment?.find(item => item.section === s.selectedSection);
     const detail = element("outline-assessment-detail");
-    const relatedIds = s.view?.section_states?.find(item => item.section === s.selectedSection)?.related_todo_ids || [];
-    const related = (s.view?.todos || []).filter(todo => relatedIds.includes(todo.id) && remaining(todo));
-    const assessmentKey = JSON.stringify([assessment, currentEvaluation, s.view?.evaluation?.overall_observation, related]);
+    const relatedIds = selected?.related_todo_ids || [];
+    const related = (s.view?.todos || []).filter(todo => remaining(todo) &&
+      (relatedIds.includes(todo.id) || (s.view.structured && todo.scope === s.selectedSection)));
+    const assessmentKey = JSON.stringify([selected, assessment, currentEvaluation, s.view?.evaluation?.overall_observation, related]);
     if (assessmentKey !== s.assessmentKey) {
       s.assessmentKey = assessmentKey;
       const children = [];
+      if (s.view?.structured && selected?.rule) {
+        children.push(node("strong", sectionName(s, selected.section) + " · " + needLabels[selected.need]));
+        if (!assessment?.reason?.startsWith(selected.rule)) children.push(node("p", selected.rule));
+        if (selected.actual_required_unmet) children.push(node("p", "Required content is still unmet."));
+      }
       if (assessment) {
-        children.push(node("strong", sectionName(assessment.section) + (currentEvaluation ? " · Assessment" : " · Previous assessment")));
+        children.push(node("strong", sectionName(s, assessment.section) + (currentEvaluation ? " · Assessment" : " · Previous assessment")));
         children.push(node("p", assessment.reason));
         if (assessment.evidence) children.push(node("p", "Evidence: " + assessment.evidence));
       }
       for (const todo of related) {
-        const link = button("Overall TODO · " + todo.task, () => {
+        const link = button((todo.scope === "overall" ? "Overall TODO" : sectionName(s, todo.scope)) + " · " + todo.task, () => {
           s.todosOpen = true;
           s.pane = "todo";
           selectTodo(s, todo.id, true);
@@ -281,9 +311,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function taskLabel(s) {
     const action = s.pending || s.action;
+    if (s.action === "interrupt") return "Interrupting Plot request";
     if (action === "transform") return "Converting overall outline";
     if (action === "add") return "Updating overall outline";
-    if (action === "propose") return "Preparing edit proposal";
+    if (action === "propose") return evaluating(s) ? "Evaluating outline for an edit proposal" : "Preparing edit proposal";
     if (action === "reevaluate" && !s.initialEvaluationActive) return "Re-evaluating overall outline";
     if (evaluating(s)) return "Evaluating overall outline";
     return "Preparing Plot response";
@@ -348,7 +379,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (!providerActions.has(operation)) return;
     s.startedAt = performance.now();
     const text = args.answer ?? args.request ?? null;
-    s.currentTurn = { text, response: null, accepted: false, state: "sending", operation };
+    s.currentTurn = { text, response: null, accepted: false, state: "sending", operation, answerCount: s.view.answers.length };
+    s.accepted = false;
     s.turns.push(s.currentTurn);
     if (text !== null) reply.value = "";
   }
@@ -357,13 +389,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const turn = s.currentTurn;
     if (!turn) return;
     if (result.pending) {
+      if (!result.request_id || (turn.id && turn.id !== result.request_id)) return;
       turn.id = result.request_id;
       turn.accepted ||= result.accepted === true;
       turn.state = turn.accepted ? "waiting" : "sending";
       return;
     }
     const settled = result.settled_request;
-    if (!settled || (turn.id && settled.request_id !== turn.id)) return;
+    if (!turn.id || settled?.request_id !== turn.id) return;
     turn.accepted ||= settled.accepted === true;
     turn.state = settled.error || result.error ? "failed" : "completed";
     turn.error = settled.error || result.error || null;
@@ -372,7 +405,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const guidance = s.view.guidance;
       if (guidance) turn.response = [guidance.message, guidance.question].filter(Boolean).join("\n");
     }
-    if (turn.state === "failed" && turn.text && !reply.value) reply.value = turn.text;
+    if (turn.state === "failed" && turn.text && !reply.value && s.view.answers.length <= turn.answerCount) {
+      reply.value = turn.text;
+    }
     if (turn.state === "completed" && s.requestEdit) s.requestEdit = false;
     s.currentTurn = undefined;
     s.initialEvaluationActive = false;
@@ -382,7 +417,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const view = s.view;
     const locked = busy(s);
     const reviewing = locked || Boolean(s.pending);
-    const write = writing(s);
     const evaluation = evaluating(s);
     const protectedTarget = protectedDraft(s);
     const waiting = pendingProvider(s);
@@ -406,10 +440,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     dialog.dataset.todos = s.todosOpen ? "open" : "closed";
     dialog.dataset.recovery = view?.recovery || "ready";
     dialog.toggleAttribute("data-intro", intro);
-    put("outline-writing-status", recovering ? "Recovery needed" : writingLabels[currentStatus] || "Evaluation needed");
+    put("outline-writing-status", recovering ? "Recovery needed" :
+      view?.structured && view.evaluation_state === "insufficient" ? "Evaluation incomplete · Evaluation needed" :
+      writingLabels[currentStatus] || "Evaluation needed");
     if (view) {
       const count = "Required " + view.required_remaining + " · Improvements " +
-        view.improvement_remaining + " · Held " + view.deferred_remaining;
+        view.improvement_remaining + " · Held " + view.deferred_remaining +
+        (view.structured && view.actual_required_unmet ? " · Required content unmet" : "");
       put("outline-counts", count + (!fresh && view.evaluation ? " · Previous review" : ""));
     } else put("outline-counts", "");
     controls["toggle-todo"].textContent = s.todosOpen ? "Hide TODO" : "Show TODO";
@@ -435,7 +472,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     element("outline-section-review").hidden = !draftReader || recovering || !view?.section_states?.length;
     draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened;
     draft.readOnly = !opened || !loaded || protectedTarget || s.loadingDraft || recovering ||
-      ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery"].includes(s.action);
+      ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery", "interrupt"].includes(s.action);
     draftPrompt.hidden = !draftReader || (opened && loaded) || recovering;
     draftPrompt.querySelector("p").textContent = opened ? "Load the current working outline." : "Open the draft to edit the whole outline.";
     controls.preview.textContent = opened ? "Reload draft" : "Open draft";
@@ -462,18 +499,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
     const activeTodo = (view?.todos || []).find(todo => todo.id === view.current_todo_id);
     const recommended = (view?.todos || []).find(todo => todo.id === view.recommended_todo_id);
-    const focus = view?.current_section || activeTodo?.scope || view?.guidance?.focus?.section || recommended?.scope;
+    const selectedFocus = view?.structured ? localFocus(s, true) : null;
+    const focus = selectedFocus || s.pendingFocus || view?.current_section || activeTodo?.scope ||
+      view?.guidance?.focus?.section || recommended?.scope;
     const focusDetail = s.guidance?.focus?.section === focus ? s.guidance?.focus?.detail : null;
-    put("outline-focus", focus ? (view.current_section || activeTodo || view.guidance?.focus ? "Current task · " : "Recommended · ") +
-      [sectionName(focus), activeTodo?.scope === focus ? activeTodo.task : focusDetail].filter(Boolean).join(" › ") : "");
+    const focusLabel = selectedFocus ? "Selected target · " :
+      s.pendingFocus || view?.current_section || activeTodo || view?.guidance?.focus ? "Current task · " : "Recommended · ";
+    put("outline-focus", focus ? focusLabel +
+      [sectionName(s, focus), activeTodo?.scope === focus ? activeTodo.task : focusDetail].filter(Boolean).join(" › ") : "");
     drawTranscript(s);
-    const transcriptShowsGuidance = s.turns.some(turn => turn.response);
+    const guidanceText = [s.guidance?.message, s.guidance?.question].filter(Boolean).join("\n");
+    const transcriptShowsGuidance = guidanceText && s.turns.some(turn => turn.response === guidanceText);
     put("outline-message", transcriptShowsGuidance ? "" : s.guidance?.message);
     put("outline-question", transcriptShowsGuidance ? "" : s.guidance?.question);
     put("outline-edit-label", currentProposal ? "Suggested edit" : s.lastProposalState ||
       (proposal && (s.dirty || proposal.basis_sha256 !== view?.draft_sha256) ? "Stale suggestion · draft changed" : "Previous suggestion"));
     put("outline-edit-target", proposal?.section ?
-      "Target · " + sectionName(proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
+      "Target · " + sectionName(s, proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
     const matchingPreset = !proposal?.preset || view?.preset === proposal.preset ||
       (!view?.preset && chooser.value === proposal.preset);
     put("outline-edit-reason", proposal ? proposal.message + (currentProposal && !matchingPreset ?
@@ -507,6 +549,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
     reply.disabled = !view || recovering || waiting;
     reply.parentElement.hidden = waiting;
+    reply.readOnly = reviewing;
     reply.placeholder = view?.blank && !view.answers.length ? "Write a line about your idea" : "Reply to Plot";
     put("outline-reply-label", s.requestEdit ? "Your edit request" : "Your reply");
     controls.guide.disabled = reviewing || recovering || (Boolean(view?.blank && !view.answers.length) && !reply.value.trim());
@@ -526,8 +569,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["request-edit"].disabled = reviewing || recovering || !opened;
     controls.interrupt.hidden = !s.pending || !s.requestId;
     controls.interrupt.disabled = Boolean(s.action);
-    const deferral = view?.current_section || view?.guidance?.focus?.section;
-    controls.defer.hidden = !opened || !deferral || deferral === "overall" || view.deferred?.includes(deferral) || recovering;
+    const deferral = selectedFocus || view?.current_section || view?.guidance?.focus?.section;
+    controls.defer.textContent = view?.structured && deferral ? "Defer " + sectionName(s, deferral) : "Defer this section";
+    controls.defer.hidden = !opened || !deferral || deferral === "overall" || sectionDeferred(s, deferral) || recovering;
     controls.defer.disabled = locked || recovering;
     element("outline-deferred").querySelectorAll("button").forEach(control => { control.disabled = locked || recovering || !opened; });
     controls.more.disabled = !view || recovering;
@@ -542,6 +586,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
     controls["retry-checkpoint"].disabled = locked || recovering;
 
+    const observation = s.progress?.reasoning_observed ? " Reasoning observed." : "";
     const showOverlay = protectedTarget && draftReader && !recovering;
     if (showOverlay && !documentPanel.hasAttribute("data-protected")) {
       s.documentTop = documentPanel.scrollTop;
@@ -554,8 +599,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (showOverlay) {
       element("outline-evaluation-label").textContent = taskLabel(s);
       element("outline-evaluation-time").textContent = progressTime(s);
-      element("outline-evaluation-reason").textContent = evaluation ? "Editing resumes when evaluation finishes." :
-        "Editing resumes when the outline update finishes.";
+      element("outline-evaluation-reason").textContent = (evaluation ? "Editing resumes when evaluation finishes." :
+        "Editing resumes when the outline update finishes.") + observation;
       if (documentPanel.contains(document.activeElement) && document.activeElement !== overlay) controls.close.focus();
     }
     composerPending.hidden = !waiting;
@@ -563,8 +608,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
       element("outline-composer-label").textContent = "Plot · " + taskLabel(s);
       element("outline-composer-time").textContent = progressTime(s);
-      element("outline-composer-reason").textContent = evaluation ? "Ask Plot when evaluation finishes." :
-        "Send another message when this request finishes.";
+      element("outline-composer-reason").textContent = (evaluation ? "Ask Plot when evaluation finishes." :
+        "Send another message when this request finishes.") + observation;
       composerPending.querySelector(".waiting-track").hidden = Boolean(showOverlay && !intro && !documentPanel.hidden &&
         (!compact.matches || s.pane === "draft"));
       controls.guide.textContent = evaluation ? "Evaluating…" : "Waiting for reply";
@@ -608,11 +653,22 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const old = s.view;
     const view = result.outline;
     if (!view || (old && (view.revision < old.revision || view.state_revision < old.state_revision))) return false;
+    if ((result.request_id && result.request_id === s.settledRequestId) ||
+        (s.requestId && result.request_id !== s.requestId && result.settled_request?.request_id !== s.requestId)) return false;
     retainPersistence(s, result);
     s.view = view;
-    if (old && old.current_section !== view.current_section) s.requestedSection = undefined;
+    for (const [key, label] of Object.entries(view.scope_labels || {})) s.scopeLabels.set(key, label);
+    const known = new Set(["overall", ...view.section_states.map(item => item.section), ...view.sections.map(item => item.key)]);
+    if ((!view.structured && old && old.current_section !== view.current_section) || !known.has(s.requestedSection)) {
+      s.requestedSection = undefined;
+    }
+    if (!known.has(s.selectedSection)) s.selectedSection = undefined;
+    if (view.structured && s.caretRequested && s.draftLoaded && s.loadedRevision === view.revision && !s.dirty) {
+      s.selectedSection = draftFocus(s, true);
+    }
     s.pending = result.pending;
-    s.requestId = result.request_id;
+    s.requestId = s.pending ? result.request_id : undefined;
+    if (result.settled_request) s.settledRequestId = result.settled_request.request_id;
     s.evaluating = Boolean(result.evaluating || view.evaluating);
     s.accepted = result.accepted === true;
     s.progress = s.pending ? result.progress : undefined;
@@ -643,7 +699,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       decisionReason.value = "";
     }
     s.todoSignature = JSON.stringify(view.todos);
-    s.sectionSignature = JSON.stringify(view.section_states);
+    s.sectionSignature = JSON.stringify([view.structured, view.section_states]);
+    s.labelSignature = JSON.stringify(view.scope_labels);
     s.contextSignature = JSON.stringify(view.working_context);
     const answerKey = JSON.stringify(view.answers);
     if (answerKey !== s.answerKey) {
@@ -667,9 +724,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       });
       answers.replaceChildren(...fields);
     }
-    if (!old || old.deferred?.join() !== view.deferred?.join()) {
+    if (!old || old.deferred?.join() !== view.deferred?.join() ||
+        JSON.stringify(old.scope_labels) !== s.labelSignature || old.structured !== view.structured) {
       element("outline-deferred").replaceChildren(...(view.deferred || []).map(section =>
-        button("Resume " + sectionName(section), () => perform("defer", { section, deferred: false }), "quiet")
+        button("Resume " + sectionName(s, section), () => perform("defer", { section, deferred: false }), "quiet")
       ));
     }
     render(s);
@@ -731,15 +789,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (live(s)) render(s);
   }
 
+  function settleRequest(s, prior) {
+    if (s.pending) return;
+    s.pendingFocus = undefined;
+    if (automaticWrites.has(prior) && !s.dirty) {
+      s.reader = "draft";
+      s.pane = "draft";
+    }
+  }
+
   async function refresh(s) {
     const prior = s.pending;
     const result = await call("view");
     if (!live(s) || !snapshot(s, result)) return;
-    if (!s.pending && automaticWrites.has(prior) && !s.dirty) {
-      s.reader = "draft";
-      s.pane = "draft";
-    }
-    if (!s.dirty && !s.edit && !writing(s) && s.view.preview_open) await loadDraft(s);
+    settleRequest(s, prior);
+    if (!s.dirty && !s.edit && !protectedDraft(s) && s.view.preview_open) await loadDraft(s);
     if (live(s)) render(s);
   }
 
@@ -868,7 +932,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   async function perform(action, args = {}) {
     const s = current;
     if (!s?.view || s.opening || s.action || s.loadingDraft ||
-        (protectedDraft(s) && action !== "preview-edit") || (providerActions.has(action) && s.pending)) return;
+        (protectedDraft(s) && !["preview-edit", "interrupt"].includes(action)) ||
+        (providerActions.has(action) && s.pending)) return;
+    const interruptId = action === "interrupt" ? s.requestId : undefined;
+    if (action === "interrupt" && !interruptId) return;
     if (conflict(s) && !["resolve-recovery", "close"].includes(action)) return;
     if (s.composingDraft || s.composingReply) {
       s.error = "Finish composing before continuing.";
@@ -886,12 +953,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     render(s);
     let openAfterRecovery = false;
     try {
-      if (action !== "discard") await flushDraft(s);
+      if (action === "interrupt") {
+        clearTimeout(s.editTimer);
+        if (s.edit) await s.edit;
+      } else if (action !== "discard") await flushDraft(s);
       if (!live(s)) return;
       // An ordinary Plot turn can advance review state while an action is
       // being selected. Refresh before using its expected state revision.
       if (s.pending) await refresh(s);
       if (!live(s) || (providerActions.has(action) && s.pending)) return;
+      if (action === "interrupt") {
+        if (!s.pending || s.requestId !== interruptId) return;
+        args = { request_id: interruptId };
+      }
       if (chosenTodo) {
         const latest = s.view.todos.find(todo => todo.id === chosenTodo.id);
         if (JSON.stringify(latest) !== JSON.stringify(chosenTodo)) {
@@ -916,6 +990,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }
         args = action === "apply" ? { path: entry.path, buffer: entry.buffer } : { ...args, buffer: entry.buffer };
       }
+      if (s.view.structured && (action === "guide" || action === "propose")) {
+        const local = localFocus(s);
+        if (action === "guide") {
+          args = { ...args, focus: local || (!args.answer && !s.view.current_section ? draftFocus(s) : null) };
+        } else {
+          const active = s.view.current_section || s.view.guidance?.focus?.section;
+          const focus = local || (active && !sectionDeferred(s, active) ? active : draftFocus(s));
+          if (focus) args = { ...args, focus };
+        }
+      }
+      if (action === "defer" && args.deferred && s.view.structured && !sectionState(s, args.section)) {
+        throw new Error("This target changed. Choose its current writing state.");
+      }
+      const targetSerial = s.targetSerial;
+      const prior = s.pending;
       const result = await call(action, { ...qualified(s), ...args });
       if (!live(s)) return;
       if (action === "close" || action === "discard" || result.closed) {
@@ -926,8 +1015,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         replaceEditorBuffer(s.entry, result.buffer);
         reportClosed(s, result);
       } else {
-        snapshot(s, result);
-        if (action === "guide") s.requestedSection = undefined;
+        if (!snapshot(s, result)) return;
+        if (action === "interrupt") {
+          settleRequest(s, prior);
+          if (!s.dirty && !s.edit && s.view.preview_open) await loadDraft(s);
+        }
+        if (action === "guide" || (action === "propose" && s.view.structured)) {
+          if (s.view.structured) s.pendingFocus = s.pending ? args.focus : undefined;
+          if (s.targetSerial === targetSerial) {
+            s.requestedSection = undefined;
+            s.caretRequested = false;
+          }
+        }
         if (action === "reject-edit") {
           s.lastProposalState = "Rejected suggestion";
           s.comparison = undefined;
@@ -937,7 +1036,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           s.reasonOpen = false;
           decisionReason.value = "";
         }
-        if (action === "start-todo") { s.requestedSection = undefined; select("guide"); }
+        if (action === "start-todo") {
+          if (s.targetSerial === targetSerial) {
+            s.requestedSection = undefined;
+            s.caretRequested = false;
+          }
+          if (s.view.structured) s.pendingFocus = s.pending ? chosenTodo?.scope : undefined;
+          select("guide");
+        }
         if (action === "resolve-recovery") {
           s.draftLoaded = false;
           s.loadedRevision = undefined;
@@ -946,6 +1052,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           s.initialEvaluationStarted = false;
           s.requestedSection = undefined;
           s.selectedSection = undefined;
+          s.caretRequested = false;
+          s.pendingFocus = undefined;
           original.value = "";
           openAfterRecovery = true;
         }
@@ -986,6 +1094,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (live(s)) {
         render(s);
         schedulePoll(s);
+        if (action === "interrupt" && s.dirty && !protectedDraft(s)) scheduleEdit(s);
       }
     }
     if (openAfterRecovery && live(s)) {
@@ -994,13 +1103,30 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
-  function draftFocus(s) {
+  function draftFocus(s, includeDeferred = false) {
     if (!s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || s.reader !== "draft") return null;
     const offset = rawOffset(s.raw, draft.selectionStart);
     const cursor = [...s.raw.slice(0, offset)].length;
-    const section = (s.view.sections || []).find(item => item.start <= cursor &&
+    const matches = (s.view.sections || []).filter(item => item.start <= cursor &&
       (cursor < item.end || (cursor === item.end && offset === s.raw.length)));
-    return section && !s.view.deferred.includes(section.key) ? section.key : null;
+    const section = matches.sort((a, b) => (a.end - a.start) - (b.end - b.start) ||
+      b.key.split("/").length - a.key.split("/").length)[0];
+    return section && (includeDeferred || !sectionDeferred(s, section.key)) ? section.key : null;
+  }
+
+  function localFocus(s, includeDeferred = false) {
+    // Choosing a row is explicit, including a missing or held target. A
+    // caret only supplies a default for a currently available scope.
+    return s.requestedSection || (s.caretRequested ? draftFocus(s, includeDeferred) : null);
+  }
+
+  function trackCaret(s) {
+    if (!s?.view?.structured || s.reader !== "draft" || protectedDraft(s)) return;
+    s.requestedSection = undefined;
+    s.caretRequested = true;
+    s.targetSerial++;
+    if (!s.dirty) s.selectedSection = draftFocus(s, true);
+    render(s);
   }
 
   async function select(pane) {
@@ -1072,7 +1198,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     const s = current = {
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
-      todosOpen: true, raw: "", readSerial: 0, turns: []
+      todosOpen: true, raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: []
     };
     reply.value = draft.value = original.value = decisionReason.value = "";
     originalSource.value = "original";
@@ -1167,12 +1293,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   reply.addEventListener("compositionstart", () => { if (current) current.composingReply = true; });
   reply.addEventListener("compositionend", () => { if (current) current.composingReply = false; });
   reply.addEventListener("input", () => { if (current) render(current); });
+  draft.addEventListener("pointerup", () => trackCaret(current));
+  draft.addEventListener("keyup", event => {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
+      trackCaret(current);
+    }
+  });
   draft.addEventListener("compositionstart", () => { if (current) current.composingDraft = true; });
   draft.addEventListener("input", event => {
     const s = current;
     if (!s || draft.readOnly) return;
     s.raw = preserveLineEndings(s.raw, draft.value);
     s.dirty = true;
+    if (s.view.structured) {
+      s.requestedSection = undefined;
+      s.caretRequested = true;
+      s.targetSerial++;
+    }
     clearTimeout(s.editTimer);
     if (!event.isComposing && !s.composingDraft) scheduleEdit(s);
     render(s);
@@ -1216,7 +1353,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     });
   }
   controls["discuss-edit"].addEventListener("click", () => { if (current) { current.requestEdit = false; select("guide"); } });
-  controls["correct-context"].addEventListener("click", () => { if (current) { current.requestEdit = false; select("guide"); } });
+  controls["correct-context"].addEventListener("click", () => {
+    const s = current;
+    if (!s) return;
+    s.requestEdit = false;
+    if (s.view?.structured) {
+      s.requestedSection = undefined;
+      s.caretRequested = false;
+      s.targetSerial++;
+    }
+    select("guide");
+  });
   controls["working-context"].addEventListener("click", () => select("context"));
   controls.original.addEventListener("click", showOriginal);
   controls["more-original"].addEventListener("click", () => { showMore(current, false); showOriginal(); });
@@ -1235,27 +1382,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     chooser.focus();
   });
   controls["request-edit"].addEventListener("click", () => {
-    if (!current) return;
-    showMore(current, false);
-    current.requestEdit = true;
+    const s = current;
+    if (!s) return;
+    if (s.pane === "draft" && !s.requestedSection) trackCaret(s);
+    showMore(s, false);
+    s.requestEdit = true;
     select("guide");
   });
-  controls.interrupt.addEventListener("click", async () => {
+  controls.interrupt.addEventListener("click", () => {
     const s = current;
     if (!s?.pending || !s.requestId || s.action) return;
     showMore(s, false);
-    const identity = s.requestId;
-    try {
-      await refresh(s);
-      if (!live(s) || s.requestId !== identity || !s.pending) return;
-      const result = await call("interrupt", { ...qualified(s), request_id: identity });
-      if (live(s) && snapshot(s, result)) render(s);
-    } catch (error) { if (live(s)) { s.error = error.message; render(s); } }
-    finally { if (live(s)) schedulePoll(s); }
+    perform("interrupt");
   });
   controls.defer.addEventListener("click", () => {
     const s = current;
-    const section = s?.view.current_section || s?.view.guidance?.focus?.section;
+    const section = (s?.view?.structured ? localFocus(s, true) : null) ||
+      s?.view.current_section || s?.view.guidance?.focus?.section;
     if (section && section !== "overall") {
       showMore(s, false);
       perform("defer", { section, deferred: true });
@@ -1293,7 +1436,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         s.composingDraft || s.composingReply || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     const actions = {
       F2: () => select("guide"), F3: () => select("draft"), F4: showOriginal,
-      F5: () => { select("guide"); controls.guide.click(); },
+      F5: () => {
+        if (s.pane === "draft" && !s.requestedSection) trackCaret(s);
+        select("guide");
+        controls.guide.click();
+      },
       F6: () => compact.matches ? select("todo") : controls["toggle-todo"].click(),
       F8: () => controls.more.click(), F9: () => controls.apply.click(), Escape: normalClose
     };

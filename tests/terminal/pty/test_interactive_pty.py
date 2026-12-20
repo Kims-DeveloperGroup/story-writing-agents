@@ -2446,6 +2446,12 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             "## 경험 또는 관찰\n\nBread scent.\n\n"
             "## 성찰\n\nAwareness grew.\n"
         )
+        structured_outline = (
+            "# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
+            "## 주제 및 창작 의도\n\n- 핵심 주제: Everyday attention.\n\n"
+            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: Morning walk.\n- 주목한 내용: Bread scent.\n\n"
+            "## 사유 및 성찰\n\n- 중심 생각: Awareness grew.\n- 경험·관찰과의 연결: Notice familiar details.\n"
+        )
 
         transition_source = _WRITING_WAIT_GATE + """
 import asyncio
@@ -2529,6 +2535,23 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
         deadline = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"]).with_suffix(".timeout")
         mark_request_accepted()
         previous = payload["previous_review"] or {}
+        if "- 개요 형식: 구조화 1" in payload["draft"]:
+            hold_writing_operation("outline-structured-guide")
+            field = "intent/f:intention"
+            value = "Reflect on the walk."
+            selected = payload["focus_requested"] or previous.get("current_section")
+            evidence = {"intent": "Everyday attention.", "experience": "Bread scent.", "reflection": "Awareness grew."}
+            return {
+                "message": "Develop the intention.", "question": None, "focus": selected, "detail": None,
+                "assessment": {key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Verified."}
+                               for key in payload["required"]},
+                "suggested_preset": None, "switch": None,
+                "proposal": {"operation": "set_field", "target": field, "value": value, "reason": "Complete the selected field."}
+                            if selected == field and value not in payload["draft"] else None,
+                "evaluation": {"coverage": "complete", "reason": "Reviewed the draft.", "overall_observation": "A focused essay."},
+                "todo_dispositions": {}, "new_todos": [], "recommended_todo_id": None,
+                "context_updates": {"intent": None, "ideas": [], "existing_ideas": {}, "open_questions": [], "next_direction": None},
+            }
         review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
         if review_fixture:
             if payload["author_input"] in {"Keep the walk.", "Fixture failure"}:
@@ -2621,7 +2644,7 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
                 },
             },
         }
-        if payload["preset"] is None and payload["author_input"] == "Direct clue":
+        if payload["preset"] is None and payload["author_input"] in {"Direct clue", "Morning light"}:
             reply["suggested_preset"]["proposal"] = {
                 "operation": "append", "section": "experience", "detail": None,
                 "replacement": "Direct sentence.", "reason": "Develop the clue.",
@@ -3106,6 +3129,15 @@ raise SystemExit(main())
         self._resume_writing_editor(process, lambda: click("outline-review"), wait)
         review_tree = require_ready_session_resources(root, "outline-review").identity.worktree_root
         self._exercise_outline_review_pty(process, review_tree / selected, review_outline, gate)
+        with workspace_git_identity(), WritingSession.create(root, "outline-structured") as structured_session:
+            before = structured_session.load_document(selected)
+            saved = asyncio.run(structured_session.submit(SaveDocument(selected, before.sha256, structured_outline)))
+            self.assertIs(saved.result.status, CommandStatus.COMPLETED)
+        select(b"\x12", "Writing session")
+        click("Writing session", "Writing sessions")
+        self._resume_writing_editor(process, lambda: click("outline-structured"), wait)
+        structured_tree = require_ready_session_resources(root, "outline-structured").identity.worktree_root
+        self._exercise_structured_outline_pty(process, structured_tree / selected, structured_outline, gate)
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
         assert_direct_outline(self._resume_writing_editor(process, lambda: click("draft"), wait, "123ABC"))
@@ -3685,6 +3717,75 @@ raise SystemExit(main())
         action("Discard temporary work", "Discard temporary work?")
         select(b"\x1b[B", "> Discard temporary work")
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
+        process.resize(112, 24)
+
+    def _exercise_structured_outline_pty(self, process: PtyCliProcess, document: Path, original: str, gate: Path) -> None:
+        """Select structured field work in the real terminal and apply its Plot proposal."""
+        process.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+        select(b"\x1b[19~", "Get outline help")
+        click("Get outline help", "Required 1")
+        wait("Items and TODOs")
+        click("Items and TODOs", "[TODO]")
+        wait("창작 의도")
+        select(b"\r", "TODO actions")
+        click("Hold", "Hold TODO")
+        select(b"Later.\r", "Required work held")
+        select(b"\r", "TODO actions")
+        click("Reopen", "Reopen TODO")
+        select(b"Continue.\r", "In progress")
+        mark = process.output_mark()
+        process.resize(38, 12)
+        narrow_wait, _, _, _ = self._v3_pty_controls(process, columns=38, height=12)
+        narrow_wait("Required 1", after=mark)
+        mark = process.output_mark()
+        process.resize(100, 30)
+        wait("[Actions] <F8>", after=mark)
+        wait("[TODO]")
+        select(b"\x1b[19~", "Outline actions")
+        click("Section status", "Section status ·")
+        select(b"\x1b[A" * 8, "> 전체 개요")
+        select(b"\x1b[B" * 3, "unwritten")
+        select(b"\r", "[Plot]")
+        select(b"Suggest an intention.\r", "Suggested edit")
+        self._wait_pty_pane(process, lambda: "\n".join(row[63:] for row in rows()), "Reflect on the walk.")
+        select(b"\x1b[19~", "Outline actions")
+        click("Reject suggestion", "Suggestion rejected")
+        click("Items and TODOs", "[TODO]")
+        select(b"\r", "TODO actions")
+        click("Start", "[Plot]")
+        wait("Suggested edit")
+        self._wait_pty_pane(process, lambda: "\n".join(row[63:] for row in rows()), "Reflect on the walk.")
+        click("[Apply suggestion]", "Evaluation needed")
+        self.assertEqual(document.read_text(), original)
+        select(b"\x1b[19~", "Outline actions")
+        gate.with_suffix(".started").unlink(missing_ok=True)
+        gate.write_text("outline-structured-guide", encoding="utf-8")
+        mark = process.output_mark()
+        try:
+            click("Reevaluate")
+            process.wait_for_text("Reevaluating overall outline", after=mark,
+                                  readiness=lambda: gate.with_suffix(".started").exists()
+                                  and any("Editing locked" in row for row in rows())
+                                  and "[Apply unavailable]" in rows()[-2])
+            self.assertIn("[Apply unavailable]", "\n".join(rows()))
+        finally:
+            gate.unlink(missing_ok=True)
+            gate.with_suffix(".started").unlink(missing_ok=True)
+
+        def evaluation_ready():
+            frame = rows()
+            return (frame[1].strip() == "Complete"
+                    and frame[2].strip() == "Required 0  Improve 0  Held 0"
+                    and "[Apply to editor] <F9> [Close] <Esc>" in frame[-2]
+                    and not any("Reevaluating overall outline" in row or "Editing locked" in row for row in frame))
+
+        process.wait_for_text("Required 0  Improve 0  Held 0", after=mark, readiness=evaluation_ready)
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b[20~"), wait, "Modified")
+        self.assertEqual(document.read_text(), original)
+        select(b"\x13", "Saved")
+        self.assertIn("- 창작 의도: Reflect on the walk.", document.read_text())
+        self.assertIn("- 주목한 내용: Bread scent.", document.read_text())
         process.resize(112, 24)
 
     def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path, gate: Path, legacy_id: str) -> None:

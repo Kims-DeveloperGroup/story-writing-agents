@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 535)
-        self.assertEqual(len(edges), 3358)
+        self.assertEqual(len(modules), 536)
+        self.assertEqual(len(edges), 3362)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2656,8 +2656,26 @@ class RagModuleBoundaryTests(unittest.TestCase):
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review'),
                 ('writing_outline',),
             ),
+            'writing_outline._catalog': (
+                (), ('writing_outline._assembly', 'writing_outline._document',
+                     'writing_outline._plot', 'writing_outline._review'),
+            ),
+            'writing_outline._assembly': (
+                ('writing_outline._catalog', 'writing_outline._document'),
+                ('writing_outline._help', 'writing_outline._plot'),
+            ),
+            'writing_outline._document': (
+                ('writing_outline._catalog',),
+                ('writing_outline', 'writing_outline._assembly', 'writing_outline._help',
+                 'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review'),
+            ),
+            'writing_outline._plot': (
+                ('provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly',
+                 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._review'),
+                ('writing_outline', 'writing_outline._help', 'writing_outline.codex'),
+            ),
             'writing_outline._review': (
-                ('writing_outline._document',),
+                ('writing_outline._catalog', 'writing_outline._document'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot'),
             ),
             'writing_outline._persistence': (
@@ -2718,13 +2736,17 @@ class RagModuleBoundaryTests(unittest.TestCase):
     def test_supported_module_surfaces_do_not_expand_the_root_facade(self) -> None:
         from story_writing_agents import structured_output_validation, validation_findings
         from story_writing_agents import writing_artifacts, writing_outline
-        from story_writing_agents.writing_outline import _review
+        from story_writing_agents.writing_outline import _document, _review
 
         for name in ("SavedOutlineReviewSnapshot", "OutlineReviewError", "OUTLINE_REVIEW_PATH"):
             self.assertFalse(hasattr(story_writing_agents, name))
             self.assertFalse(hasattr(writing_artifacts, name))
         for name in ("OutlineEvidenceQuote", "OutlineTodoEvidence"):
             self.assertIs(getattr(writing_outline, name), getattr(_review, name))
+            self.assertIn(name, writing_outline.__all__)
+            self.assertFalse(hasattr(story_writing_agents, name))
+        for name in ("OutlineTarget", "scope_label"):
+            self.assertIs(getattr(writing_outline, name), getattr(_document, name))
             self.assertIn(name, writing_outline.__all__)
             self.assertFalse(hasattr(story_writing_agents, name))
 

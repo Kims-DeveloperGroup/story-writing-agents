@@ -1845,9 +1845,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             if request.phase == "guide":
                 previous_review = request.payload["previous_review"] or {}
                 if reply["todo_dispositions"] is None:
+                    expected = request.output_schema["properties"]["todo_dispositions"]["properties"]
                     reply["todo_dispositions"] = {
                         todo["id"]: {"disposition": "continuing", "reason": "Retain the existing work.", "evidence": None}
-                        for todo in previous_review.get("todos", ())
+                        for todo in previous_review.get("todos", ()) if todo["id"] in expected
                     }
                 updates = reply["context_updates"]
                 reply["context_updates"] = {
@@ -1929,6 +1930,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             invocation, request, schema = native_requests[0]
             self.assertEqual(invocation.source_proofs, ())
             self.assertIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
+            self.assertIn("미저장 관찰입니다.", request["required"]["experience"]["text"])
             self.assertEqual(set(schema["properties"]["assessment"]["required"]),
                              {"intent", "experience", "reflection"})
             outline_entry, = session.list_history(activity="outline_guide").entries
@@ -2404,8 +2406,549 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotIn("Morning light.", different_preset.view().text)
         different_preset.discard(different_preset.view().revision)
         await self._exercise_active_outline_review(session, responses, guide, judgment, calls)
+        await self._exercise_structured_outline(session, provider, responses, guide, judgment)
         provider_patch.stop()
         self.assertFalse(responses)
+
+    async def _exercise_structured_outline(self, session, provider, responses, guide, judgment) -> None:
+        """Exercise field proposals, actual completeness and durable target identity."""
+        from story_writing_agents.writing_outline import (
+            OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable, OutlineWritingStatus,
+            inspect_outline,
+        )
+
+        def header(preset):
+            return f"# 전체 개요\n\n- 기본 조합: {preset}\n- 개요 형식: 구조화 1\n"
+
+        def queue(evidence=None, **kwargs):
+            async def reply(request):
+                if request.payload.get("structured_format"):
+                    self.assertFalse(any(row.get("text") for row in request.payload["required"].values()))
+                assessment = {key: judgment((evidence or {}).get(key)) for key in request.payload["required"]}
+                return guide(assessment, **kwargs)
+            responses.append(reply)
+
+        async def reject_wire(help_, focus, evidence=None, **kwargs):
+            before = help_.view()
+            queue(evidence, focus=focus, **kwargs)
+            with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                await help_.guide(before.revision, focus=focus)
+            self.assertEqual(help_.view().text, before.text)
+            self.assertEqual(help_.view().todos, before.todos)
+
+        for preset, sections in (
+            (OutlinePreset.NOVEL, ("work", "intent", "world", "characters", "conflicts", "plot", "ending")),
+            (OutlinePreset.ESSAY, ("intent", "material", "experience", "emotion", "reflection", "flow", "essay_ending")),
+            (OutlinePreset.COMMENTARY, ("intent", "background", "issue", "claim", "evidence", "counterarguments", "implications")),
+        ):
+            blank = OutlineHelp("", provider)
+            self.assertIsNone(blank.view().preset)
+            responses.append(guide(suggested_preset={"preset": preset.value, "reason": "Chosen form.", "proposal": None}))
+            await blank.guide(blank.view().revision, "글의 중심 생각부터 정하자.")
+            self.assertEqual(blank.view().text, "")
+            view = blank.open_preview(blank.view().revision, preset)
+            self.assertIn("- 개요 형식: 구조화 1", view.text)
+            states = {state.section: state for state in view.section_states}
+            self.assertEqual({key for key in states if "/" not in key}, {"overall", *sections})
+            self.assertIn("intent/f:theme", states)
+            self.assertEqual(states["intent/f:intention"].content_status, "missing")
+            self.assertTrue(states["intent/f:intention"].rule)
+            self.assertTrue(states["overall"].actual_required_unmet)
+            self.assertFalse(view.complete)
+            blank.discard(blank.view().revision)
+
+        fresh = OutlineHelp("", provider)
+        logline = "어린 여행자가 왕에게 도움을 청한다."
+        values = dict.fromkeys((
+            "title_status", "title", "main_genre", "sub_genres", "logline", "audience",
+            "length_type", "composition", "estimated_length", "volumes", "episodes",
+            "atmosphere", "emotion", "emotional_direction",
+        ))
+        values.update(main_genre="성장 모험 판타지", sub_genres="모험, 우화", logline=logline)
+        unmarked = OutlineHelp("# 전체 개요\n\n- 기본 조합: 소설\n", provider)
+        await reject_wire(unmarked, "intent", proposal={
+            "operation": "create_section", "section": "work", "values": values, "reason": "Outside the requested section.",
+        })
+        queue(focus="intent", proposal={
+            "operation": "create_section", "section": "intent", "reason": "Record the chosen theme.",
+            "values": {"theme": "용기", "intention": "여정을 탐구한다.", "question": None,
+                       "message": None, "reader_experience": None},
+        })
+        await unmarked.guide(unmarked.view().revision, focus="intent")
+        view = unmarked.open_preview(unmarked.view().revision)
+        unmarked.apply_edit(view.revision, view.proposed_edit.id)
+        self.assertTrue(unmarked.view().structure.structured)
+        self.assertIn("- 핵심 주제: 용기", unmarked.view().text)
+        unmarked.discard(unmarked.view().revision)
+        responses.append(guide(suggested_preset={"preset": "novel", "reason": "A fictional journey.", "proposal": {
+            "operation": "create_section", "section": "work", "values": values, "reason": "Record the settled premise.",
+        }}))
+        await fresh.guide(fresh.view().revision, "성장 모험 판타지를 쓰겠다.")
+        self.assertEqual(fresh.view().text, "")
+        view = fresh.open_preview(fresh.view().revision, OutlinePreset.NOVEL)
+        self.assertTrue(view.structure.structured)
+        states = {state.section: state for state in view.section_states}
+        self.assertEqual(states["work/f:main_genre"].parent, "work/g:genre")
+        self.assertTrue(states["work/g:genre"].actual_required_unmet)
+        proposed = view.proposed_edit
+        self.assertIsNotNone(proposed)
+        candidate = fresh.preview_edit(view.revision, view.state_revision, proposed.id)
+        self.assertIn("- 개요 형식: 구조화 1", candidate)
+        self.assertIn("- 주 장르: 성장 모험 판타지", candidate)
+        self.assertIn(logline, candidate)
+        self.assertNotIn(logline, view.text)
+        fresh.apply_edit(view.revision, proposed.id)
+        self.assertEqual(fresh.view().text, candidate)
+        self.assertFalse(fresh.view().complete)
+
+        title_group = "work/g:title"
+        title_values = {"title_status": None, "title": None}
+        group_proposal = {"operation": "create_group", "section": "work", "group": "title",
+                          "values": title_values, "reason": "Establish the title group."}
+        await reject_wire(fresh, title_group, {"work": logline}, proposal=group_proposal)
+        await reject_wire(fresh, title_group, {"work": logline},
+                          proposal={**group_proposal, "values": {**title_values, "title_status": "검토 중"}})
+        queue({"work": logline}, focus=title_group,
+              proposal={**group_proposal, "values": {**title_values, "title_status": "미정"}})
+        await fresh.guide(fresh.view().revision, focus=title_group)
+        view = fresh.view()
+        self.assertEqual(view.proposed_edit.section, title_group)
+        self.assertIn("- 상태: 미정", fresh.preview_edit(view.revision, view.state_revision, view.proposed_edit.id))
+        fresh.apply_edit(view.revision, view.proposed_edit.id)
+        candidate = fresh.view().text
+        states = {state.section: state for state in fresh.view().section_states}
+        self.assertFalse(states[title_group].actual_required_unmet)
+        await reject_wire(fresh, "work/g:genre", {"work": logline}, proposal={
+            "operation": "set_field", "target": "work/f:main_genre", "value": "판타지, 모험",
+            "reason": "A main genre list is invalid.",
+        })
+
+        scope = "work/r:material:"
+        await reject_wire(fresh, scope, {"work": logline}, proposal={
+            "operation": "create_record", "section": "work", "kind": "material", "title": "드래곤",
+            "values": {"name": None, "role": None}, "reason": "An empty record.",
+        })
+        queue({"work": logline}, focus=scope, proposal={
+            "operation": "create_record", "section": "work", "kind": "material", "title": "드래곤",
+            "values": {"name": "드래곤", "role": "여행의 매개"}, "reason": "Separate the chosen material.",
+        })
+        await fresh.guide(fresh.view().revision, focus=scope)
+        view = fresh.view()
+        proposed = view.proposed_edit
+        self.assertIsNotNone(proposed)
+        material_preview = fresh.preview_edit(view.revision, view.state_revision, proposed.id)
+        self.assertIn("### 핵심 소재 — 드래곤", material_preview)
+        self.assertIn("여행의 매개", material_preview)
+        self.assertEqual(view.text, candidate)
+        fresh.apply_edit(view.revision, proposed.id)
+        self.assertEqual(fresh.view().text, material_preview)
+        self.assertIn("work/r:material:드래곤/f:role", {item.section for item in fresh.view().section_states})
+        optional = "work/f:audience"
+        self.assertFalse(any(todo.scope == optional for todo in fresh.view().todos))
+        await reject_wire(fresh, optional, {"work": logline}, proposal={
+            "operation": "set_field", "target": optional, "value": None, "reason": "Clear an unwritten field.",
+        })
+        queue({"work": logline}, focus=optional, proposal={
+            "operation": "set_field", "target": optional, "value": "모험을 좋아하는 독자.",
+            "reason": "The writer chose an optional audience.",
+        })
+        await fresh.guide(fresh.view().revision, focus=optional)
+        view = fresh.view()
+        proposed = view.proposed_edit
+        self.assertIsNotNone(proposed)
+        self.assertIn("- 예상 독자층: 모험을 좋아하는 독자.", fresh.preview_edit(view.revision, view.state_revision, proposed.id))
+        fresh.reject_edit(view.revision, view.state_revision, proposed.id)
+        self.assertEqual(fresh.view().text, material_preview)
+        group = "work/r:distinction:"
+        queue({"work": logline}, focus=group, proposal={
+            "operation": "create_record", "section": "work", "kind": "distinction", "title": "여정",
+            "values": {"feature": "소년의 시점", "impact": None}, "reason": "An optional feature to develop later.",
+        })
+        await fresh.guide(fresh.view().revision, focus=group)
+        view = fresh.view()
+        fresh.apply_edit(view.revision, view.proposed_edit.id)
+        queue({"work": logline})
+        await fresh.reevaluate(fresh.view().revision, fresh.view().state_revision)
+        material_preview = fresh.view().text
+        impact = "work/r:distinction:여정/f:impact"
+        self.assertFalse(fresh.view().structure.target(impact).has_content)
+        self.assertFalse(any(todo.scope.startswith(group) and todo.importance == "required" for todo in fresh.view().todos))
+        queue({"work": logline}, focus="work/f:main_genre", proposal={
+            "operation": "set_field", "target": "work/f:logline", "value": "An unrelated edit.",
+            "reason": "Outside the selected field.",
+        })
+        with self.assertRaises(OutlineError):
+            await fresh.guide(fresh.view().revision, focus="work/f:main_genre")
+        self.assertEqual(fresh.view().text, material_preview)
+        foreign = {"operation": "create_section", "section": "reflection", "reason": "Writer chose another section.",
+                   "values": {"thought": "여정을 돌아본다.", "connection": None,
+                              "remaining_question": None, "attitude": None}}
+        await reject_wire(fresh, None, {"work": logline}, proposal=foreign)
+        queue({"work": logline}, proposal=foreign)
+        await fresh.guide(fresh.view().revision, "성찰 항목도 추가하기로 했다.")
+        view = fresh.view()
+        self.assertIn("## 사유 및 성찰", fresh.preview_edit(view.revision, view.state_revision, view.proposed_edit.id))
+        fresh.apply_edit(view.revision, view.proposed_edit.id)
+        foreign_field = "reflection/f:connection"
+        queue({"work": logline, "reflection": "여정을 돌아본다."}, focus=foreign_field, proposal={
+            "operation": "set_field", "target": foreign_field, "value": "여정의 의미를 돌아본다.",
+            "reason": "Develop the existing additional section.",
+        })
+        await fresh.guide(fresh.view().revision, focus=foreign_field)
+        view = fresh.view()
+        self.assertEqual(view.proposed_edit.section, foreign_field)
+        fresh.reject_edit(view.revision, view.state_revision, view.proposed_edit.id)
+        fresh.discard(fresh.view().revision)
+
+        novel = header("소설") + (
+            "\n## 작품 기본 정보\n\n- 주 장르: 판타지\n- 한 줄 줄거리: " + logline + "\n\n"
+            "### 핵심 소재 — 드래곤\n\n- 소재명: 드래곤\n- 작품에서의 역할: 왕국의 위기를 상징한다.\n\n"
+            "## 주제 및 창작 의도\n\n- 핵심 주제: 용기\n- 창작 의도: 책임의 의미를 탐구한다.\n\n"
+            "## 주요 인물\n\n### 소년\n\n- 이름: 미정\n- 역할: 여행의 중심 인물.\n\n"
+            "### 친구/동료~2:\n\n- 이름: 솔\n- 역할: 여행자를 지지한다.\n\n"
+            "### 친구/동료~2:형\n\n- 이름: 아람\n- 역할: 동료를 돕는다.\n\n"
+            "## 줄거리 전개\n\n### 출발\n\n- 핵심 내용: 원정을 시작한다.\n- 기능 또는 결과: 왕에게 도달한다.\n\n"
+            "## 결말\n\n- 도달점: 왕에게 도움을 청한다.\n"
+        )
+        evidence = {"work": logline, "intent": "용기", "characters": "여행의 중심 인물.",
+                    "plot": "원정을 시작한다.", "ending": "왕에게 도움을 청한다."}
+        name = "characters/r:character:소년/f:name"
+        other_record = "characters/r:character:친구~1동료~02:"
+        other = other_record + "/f:name"
+        duplicate = inspect_outline(novel.replace("- 주 장르: 판타지", "- 주 장르: 판타지\n- 주 장르: 모험"))
+        self.assertTrue(duplicate.problems)
+        self.assertFalse(duplicate.target("work/f:main_genre").has_content)
+        two_genres = novel.replace("- 주 장르: 판타지", "- 주 장르: 판타지, 모험")
+        repair = OutlineHelp(two_genres, provider)
+        self.assertFalse(repair.view().structure.target("work/f:main_genre").has_content)
+        queue(evidence, focus="work/f:main_genre", proposal={
+            "operation": "set_field", "target": "work/f:main_genre", "value": "판타지", "reason": "Choose a single main genre.",
+        })
+        await repair.guide(repair.view().revision, focus="work/f:main_genre")
+        view = repair.open_preview(repair.view().revision)
+        proposed = view.proposed_edit
+        self.assertEqual(repair.preview_edit(view.revision, view.state_revision, proposed.id), novel)
+        repair.apply_edit(view.revision, proposed.id)
+        self.assertTrue(repair.view().structure.target("work/f:main_genre").has_content)
+        queue(evidence, focus=other_record, proposal={
+            "operation": "set_field", "target": other_record + "형/f:name", "value": "솔",
+            "reason": "An edit to a similarly prefixed but unselected record.",
+        })
+        with self.assertRaises(OutlineError):
+            await repair.guide(repair.view().revision, focus=other_record)
+        self.assertEqual(repair.view().text, novel)
+        for value in ("소년", None):
+            queue(evidence, focus=name, proposal={
+                "operation": "set_field", "target": name, "value": value, "reason": "Keep the name undecided.",
+            })
+            await repair.guide(repair.view().revision, focus=name)
+            view = repair.view()
+            repair.apply_edit(view.revision, view.proposed_edit.id)
+            self.assertFalse(repair.view().structure.target(name).has_content)
+            self.assertTrue(repair.view().actual_required_unmet)
+        self.assertIsNone(repair.view().structure.target(name).start)
+        repair.discard(repair.view().revision)
+        helper = session.open_outline_help(novel)
+        self.assertFalse(helper.view().structure.problems)
+        queue(evidence, focus=name)
+        await helper.guide(helper.view().revision, focus=name)
+        view = helper.view()
+        states = {state.section: state for state in view.section_states}
+        self.assertIn(other, states)
+        missing, = (todo for todo in view.todos if todo.scope == name and todo.importance == "required")
+        self.assertEqual(view.required_remaining, 1)
+        self.assertTrue(view.actual_required_unmet)
+        self.assertEqual(states["characters"].counts.required_remaining, 1)
+        self.assertEqual(states["overall"].counts.required_remaining, 1)
+        self.assertFalse(view.complete)
+        for action in ("deferred", "completed", "excluded", "reopen", "excluded"):
+            view = helper.view()
+            helper.decide_todo(view.revision, view.state_revision, missing.id, action, "작가의 작업 결정.")
+            self.assertFalse(helper.view().complete)
+        self.assertEqual(helper.view().required_remaining, 0)
+        self.assertTrue(helper.view().actual_required_unmet)
+        self.assertEqual(helper.view().status, OutlineWritingStatus.IN_PROGRESS)
+
+        view = helper.view()
+        queue(evidence, focus=name, new_todos=[{
+            "issue_key": "wrong-field", "scope": other, "related_sections": [other],
+            "task": "Verify the name.", "importance": "required", "reason": "A fabricated field citation.",
+            "evidence": [{"section": other, "quote": "여행자를 지지한다."}],
+        }])
+        with self.assertRaises(OutlineError):
+            await helper.reevaluate(view.revision, view.state_revision)
+        self.assertEqual(helper.view().todos, view.todos)
+        self.assertEqual(helper.view().text, novel)
+        prior = helper.view()
+        helper.leave(prior.revision, prior.state_revision)
+        helper = session.open_outline_help(novel)
+        self.assertEqual(helper.view().todos, prior.todos)
+        self.assertEqual(helper.view().current_section, name)
+        self.assertFalse(helper.view().complete)
+
+        choice = "이름 없이 소년이라는 호칭만 쓰기로 했다. 이름보다 여정에 집중한다."
+        value = "의도적으로 이름 없음 — 호칭: 소년 — 사유: 이름보다 여정에 집중한다."
+        proposal = {"operation": "set_field", "target": name, "value": value, "reason": "Apply the author's choice."}
+        queue(evidence, focus=name, proposal=proposal, context_updates={
+            "intent": None, "ideas": [{"idea_id": None, "text": value, "status": "confirmed",
+                                     "reason": "Author chose anonymity.", "author_evidence": choice}],
+            "existing_ideas": {}, "open_questions": [], "next_direction": None,
+        })
+        await helper.guide(helper.view().revision, choice, focus=name)
+        view = helper.open_preview(helper.view().revision)
+        proposed = view.proposed_edit
+        self.assertIsNotNone(proposed)
+        revised = novel.replace("- 이름: 미정", f"- 이름: {value}", 1)
+        self.assertEqual(helper.preview_edit(view.revision, view.state_revision, proposed.id), revised)
+        self.assertEqual(view.text, novel)
+        helper.apply_edit(view.revision, proposed.id)
+        self.assertEqual(helper.view().text, revised)
+        with self.assertRaises(OutlineStale):
+            helper.apply_edit(helper.view().revision, proposed.id)
+        queue(evidence, focus=name)
+        view = helper.view()
+        await helper.reevaluate(view.revision, view.state_revision)
+        self.assertTrue(helper.view().complete)
+        self.assertEqual(helper.view().required_remaining, 0)
+        self.assertFalse(helper.view().actual_required_unmet)
+        start = revised.index("### 소년")
+        middle = revised.index("### 친구/동료~2:")
+        end = revised.index("## 줄거리 전개")
+        reordered = (revised[:start] + revised[middle:end] + revised[start:middle] + revised[end:]).replace(
+            f"- 이름: {value}", "- 이름: 솔"
+        )
+        view = helper.view()
+        helper.edit(view.revision, reordered)
+        queue(evidence, focus=name)
+        await helper.reevaluate(helper.view().revision, helper.view().state_revision)
+        self.assertTrue(helper.view().complete)
+        self.assertIn(other, {item.section for item in helper.view().section_states})
+        retained = next(todo for todo in helper.view().todos if todo.id == missing.id)
+        self.assertEqual(retained.author_decision.action, "excluded")
+        renamed = reordered.replace("### 소년\n\n- 이름: 솔", "### 다른 소년\n\n- 이름: 미정")
+        helper.edit(helper.view().revision, renamed)
+        new_name = "characters/r:character:다른 소년/f:name"
+        queue(evidence, focus=new_name)
+        await helper.guide(helper.view().revision, focus=new_name)
+        new_task, = (todo for todo in helper.view().todos if todo.scope == new_name and todo.importance == "required")
+        self.assertNotEqual(new_task.id, missing.id)
+        self.assertIsNone(new_task.author_decision)
+        self.assertFalse(helper.view().complete)
+        helper.discard(helper.view().revision)
+
+        actor_line = "붉은 용왕이 통로를 봉쇄하고 대장장이 라온이 길을 열어 원정의 방향을 바꾼다."
+        actors = OutlineHelp(revised.replace("원정을 시작한다.", actor_line), provider)
+        actor_evidence = {**evidence, "characters": None, "plot": actor_line}
+        actor_group = "characters/r:character:"
+        plot_field = "plot/r:event:출발/f:content"
+        shared_quote = [{"section": plot_field, "quote": actor_line}]
+        absent_actors = [{"issue_key": key, "scope": actor_group, "related_sections": [plot_field],
+                          "task": task, "importance": "required", "reason": "A consequential actor needs a record.",
+                          "evidence": shared_quote}
+                         for key, task in (("missing dragon ruler", "Develop the independent dragon ruler."),
+                                           ("missing smith", "Develop the smith Raon."))]
+        queue(actor_evidence, new_todos=absent_actors)
+        await actors.guide(actors.view().revision)
+        view = actors.view()
+        self.assertEqual({todo.issue_key for todo in view.todos}, {item["issue_key"] for item in absent_actors})
+        states = {state.section: state for state in view.section_states}
+        for scope in (actor_group, "characters", "overall"):
+            self.assertEqual(states[scope].counts.required_remaining, 2)
+        self.assertFalse(view.complete)
+        pending = {todo.issue_key: todo for todo in view.todos}
+        actor_values = dict.fromkeys(("name", "role", "goal", "motivation", "relationship",
+                                     "identity", "change", "additional_traits"))
+        actor_values.update(name="루온", role="통로를 막아 원정의 방향을 바꾼다.")
+        queue(actor_evidence, focus=actor_group, proposal={
+            "operation": "create_record", "section": "characters", "kind": "character", "title": "붉은 용왕",
+            "values": actor_values, "reason": "Develop the independent actor.",
+        })
+        await actors.guide(actors.view().revision, focus=actor_group)
+        view = actors.open_preview(actors.view().revision)
+        actors.apply_edit(view.revision, view.proposed_edit.id)
+        ruler_field = actor_group + "붉은 용왕/f:role"
+        queue(actor_evidence, todo_dispositions={
+            pending["missing dragon ruler"].id: {"disposition": "resolved", "reason": "The ruler's record exists.",
+                                                "evidence": [{"section": ruler_field, "quote": actor_values["role"]}]},
+            pending["missing smith"].id: {"disposition": "continuing", "reason": "The smith's record is still absent.",
+                                          "evidence": shared_quote},
+        })
+        view = actors.view()
+        await actors.reevaluate(view.revision, view.state_revision)
+        view = actors.view()
+        self.assertEqual({todo.issue_key: todo.resolved for todo in view.todos},
+                         {"missing dragon ruler": True, "missing smith": False})
+        self.assertEqual(view.required_remaining, 1)
+        self.assertFalse(view.complete)
+        actors.discard(view.revision)
+
+        essay = header("에세이") + (
+            "\n## 주제 및 창작 의도\n\n- 핵심 주제: 주의 깊은 삶\n- 창작 의도: 일상을 돌아본다.\n\n"
+            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침 산책.\n- 주목한 내용: 새의 노랫소리.\n\n"
+            "## 사유 및 성찰\n\n- 중심 생각: 작은 일에 감사한다.\n"
+            "- 경험·관찰과의 연결: 익숙한 길의 소리를 새롭게 들었다.\n"
+        )
+        essay_help = OutlineHelp(essay, provider)
+        essay_evidence = {"intent": "주의 깊은 삶", "experience": "새의 노랫소리.", "reflection": "작은 일에 감사한다."}
+        queue(essay_evidence)
+        await essay_help.guide(essay_help.view().revision)
+        self.assertTrue(essay_help.view().complete)
+        self.assertFalse(essay_help.view().todos)
+        raw_answer = "나중에 분류할 관찰 메모."
+        queue(essay_evidence)
+        await essay_help.guide(essay_help.view().revision, raw_answer)
+        view = essay_help.open_preview(essay_help.view().revision)
+        answer_id = view.answers[-1].id
+        responses.append({"placements": {answer_id: {"section": "experience", "detail": "존재하지 않는 기록"}}})
+        with self.assertRaises(OutlineUnavailable):
+            await essay_help.add_answers(view.revision, (answer_id,))
+        self.assertEqual(essay_help.view().text, essay)
+        responses.append({"placements": {answer_id: {"section": "experience", "detail": "산책"}}})
+        await essay_help.add_answers(essay_help.view().revision, (answer_id,))
+        self.assertEqual(essay_help.view().text.count(raw_answer), 1)
+        observed = "experience/r:observation:산책/f:observation"
+        self.assertEqual(essay_help.view().structure.target(observed).text, "새의 노랫소리.")
+        queue(essay_evidence)
+        view = essay_help.view()
+        await essay_help.reevaluate(view.revision, view.state_revision)
+        view = essay_help.view()
+        raw, = view.todos
+        self.assertTrue(raw.id.startswith("structure:raw:"))
+        self.assertEqual(raw.importance, "improvement")
+        self.assertTrue(view.complete)
+        self.assertFalse(view.actual_required_unmet)
+        essay_help.discard(essay_help.view().revision)
+
+        commentary = header("논평") + (
+            "\n## 주제 및 창작 의도\n\n- 핵심 주제: 도서관 접근성\n- 창작 의도: 야간 이용을 검토한다.\n\n"
+            "## 논평 대상 및 배경\n\n- 논평 대상: 열람 시간.\n- 논평 범위: 지역 도서관.\n\n"
+            "## 핵심 쟁점\n\n### 야간 이용\n\n- 판단할 문제: 개관 시간.\n- 쟁점의 중요성: 독서 기회.\n\n"
+            "## 주장 및 판단 기준\n\n### 접근성\n\n- 중심 주장: 열람 시간을 늘려야 한다.\n- 관련 쟁점: 야간 이용.\n\n"
+            "## 근거 및 논증\n\n### 통계\n\n- 근거의 요지: 조사에서 야간 수요가 증가했다.\n"
+            "- 관련 주장: 접근성.\n- 논리적 연결: 더 많은 이용 기회를 제공한다.\n"
+        )
+        evidence_key = "evidence/r:evidence:통계/"
+        missing_keys = tuple(evidence_key + "f:" + field for field in ("source", "applicability"))
+        commentary_help = OutlineHelp(commentary, provider)
+        commentary_evidence = {"intent": "도서관 접근성", "background": "열람 시간.", "issue": "개관 시간.",
+                               "claim": "열람 시간을 늘려야 한다.", "evidence": "조사에서 야간 수요가 증가했다."}
+        conditional = [{"issue_key": field, "scope": key, "related_sections": [evidence_key.rstrip("/")],
+                        "task": field, "importance": "required", "reason": "외부 조사에 의존한다.",
+                        "evidence": [{"section": evidence_key + "f:summary", "quote": "조사에서 야간 수요가 증가했다."}]}
+                       for field, key in zip(("source", "applicability"), missing_keys)]
+        await reject_wire(commentary_help, None, commentary_evidence,
+                          new_todos=[{**conditional[0], "evidence": "조사에서 야간 수요가 증가했다."}])
+        queue(commentary_evidence, new_todos=conditional)
+        await commentary_help.guide(commentary_help.view().revision)
+        self.assertEqual({todo.scope for todo in commentary_help.view().todos if todo.importance == "required"},
+                         set(missing_keys))
+        self.assertFalse(commentary_help.view().complete)
+        tasks = {todo.scope: todo for todo in commentary_help.view().todos}
+        source_task = tasks[missing_keys[0]]
+        dispositions = {todo.id: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                        for todo in tasks.values()}
+        await reject_wire(commentary_help, None, commentary_evidence, todo_dispositions={
+            **dispositions, source_task.id: {**dispositions[source_task.id], "disposition": "resolved"},
+        })
+        await reject_wire(commentary_help, None, commentary_evidence, todo_dispositions={
+            **dispositions, source_task.id: {**dispositions[source_task.id],
+                "evidence": [{"section": "intent/f:theme", "quote": "도서관 접근성"}]},
+        })
+        descendant = evidence_key + "f:claim"
+        queue(commentary_evidence, todo_dispositions={
+            **dispositions, source_task.id: {**dispositions[source_task.id],
+                "evidence": [{"section": descendant, "quote": "접근성."}]},
+        })
+        await commentary_help.guide(commentary_help.view().revision)
+        self.assertIn(descendant, next(todo for todo in commentary_help.view().todos
+                                       if todo.id == source_task.id).related_sections)
+        for task in commentary_help.view().todos:
+            view = commentary_help.view()
+            commentary_help.decide_todo(view.revision, view.state_revision, task.id, "excluded", "Review choice.")
+        self.assertEqual(commentary_help.view().required_remaining, 0)
+        self.assertFalse(commentary_help.view().complete)
+        queue(commentary_evidence, focus=missing_keys[0], proposal={
+            "operation": "set_field", "target": missing_keys[0], "value": "작가가 제공한 도서관 이용 조사.",
+            "reason": "Record the specified source.",
+        })
+        await commentary_help.guide(commentary_help.view().revision, focus=missing_keys[0])
+        view = commentary_help.open_preview(commentary_help.view().revision)
+        commentary_help.apply_edit(view.revision, view.proposed_edit.id)
+        queue(commentary_evidence, todo_dispositions={
+            **dispositions, source_task.id: {**dispositions[source_task.id], "disposition": "resolved",
+                "evidence": [{"section": missing_keys[0], "quote": "작가가 제공한 도서관 이용 조사."}]},
+        })
+        view = commentary_help.view()
+        await commentary_help.reevaluate(view.revision, view.state_revision)
+        self.assertTrue(next(todo for todo in commentary_help.view().todos if todo.id == source_task.id).resolved)
+        self.assertTrue(commentary_help.view().actual_required_unmet)
+        commentary_help.discard(commentary_help.view().revision)
+
+        legacy = (
+            "# 전체 개요\n\n- 기본 조합: 소설\n\n## 주제 및 기획 의도\n\n"
+            "평범한 여행자의 선택.\n\n- 아직 이름을 정하지 않았다.\n\n"
+            "| 항목 | 메모 |\n| --- | --- |\n| 결말 | 미정 |\n\n> 보존할 원문.\n"
+            "\n### 자유 메모\n\n책임의 의미.\n"
+        )
+        migration = session.open_outline_help(legacy)
+        upgrade = {"operation": "upgrade_structure", "reason": "Keep the original and enable field work."}
+        queue({"intent": "평범한 여행자의 선택."}, proposal=upgrade)
+        await migration.guide(migration.view().revision)
+        view = migration.open_preview(migration.view().revision)
+        self.assertEqual(view.text, legacy)
+        proposed = view.proposed_edit
+        self.assertIsNotNone(proposed)
+        preview = migration.preview_edit(view.revision, view.state_revision, proposed.id)
+        self.assertIn("- 개요 형식: 구조화 1", preview)
+        self.assertIn("## 주제 및 창작 의도", preview)
+        self.assertIn(legacy.split("## 주제 및 기획 의도\n", 1)[1], preview)
+        migration.reject_edit(view.revision, view.state_revision, proposed.id)
+        self.assertEqual(migration.view().text, legacy)
+        queue({"intent": "평범한 여행자의 선택."}, proposal=upgrade)
+        await migration.guide(migration.view().revision)
+        view = migration.view()
+        migration.apply_edit(view.revision, view.proposed_edit.id)
+        self.assertEqual(migration.view().text, preview)
+        self.assertFalse(migration.view().structure.target("intent/f:theme").has_content)
+        queue({"intent": "평범한 여행자의 선택."}, focus="intent")
+        await migration.guide(migration.view().revision, focus="intent")
+        view = migration.view()
+        raw, = (todo for todo in view.todos if todo.id == "structure:raw:intent")
+        self.assertEqual(raw.importance, "improvement")
+        migration.decide_todo(view.revision, view.state_revision, raw.id, "deferred", "Review the original later.")
+        prior = migration.view()
+        migration.leave(prior.revision, prior.state_revision)
+        migration = session.open_outline_help(legacy)
+        self.assertTrue(migration.view().restored_work)
+        self.assertEqual(migration.view().todos, prior.todos)
+        self.assertEqual(migration.view().text, preview)
+        queue({"intent": "평범한 여행자의 선택."}, focus="intent/f:theme", proposal={
+            "operation": "set_field", "target": "intent/f:theme", "value": "책임의 의미.", "reason": "Classify the confirmed thought.",
+        })
+        await migration.guide(migration.view().revision, focus="intent/f:theme")
+        view = migration.view()
+        migration.apply_edit(view.revision, view.proposed_edit.id)
+        self.assertEqual(migration.view().text.count("책임의 의미."), 2)
+
+        async def remove_classified_source(request):
+            source = next(key for key, unit in request.payload["editable_sources"].items()
+                          if "### 자유 메모" in unit["text"])
+            assessment = {key: judgment("책임의 의미." if key == "intent" else None)
+                          for key in request.payload["required"]}
+            return guide(assessment, focus="intent", proposal={
+                "operation": "replace", "source_id": source, "replacement": "",
+                "reason": "Remove only the redundant text the writer approved.",
+            })
+        responses.append(remove_classified_source)
+        await migration.guide(migration.view().revision, focus="intent")
+        view = migration.view()
+        self.assertIn("책임의 의미.", view.proposed_edit.original)
+        migration.apply_edit(view.revision, view.proposed_edit.id)
+        self.assertEqual(migration.view().text.count("책임의 의미."), 1)
+        self.assertNotIn("### 자유 메모", migration.view().text)
+        self.assertIn("- 핵심 주제: 책임의 의미.", migration.view().text)
+        self.assertIn("> 보존할 원문.", migration.view().text)
+        migration.discard(migration.view().revision)
 
     async def _exercise_active_outline_review(self, session, responses, guide, judgment, calls) -> None:
         import asyncio
