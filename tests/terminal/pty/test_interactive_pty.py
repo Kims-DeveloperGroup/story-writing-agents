@@ -2440,7 +2440,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         transition_source = _WRITING_WAIT_GATE + """
 from story_writing_agents import writing_session as writing_session_module
-from story_writing_agents.agents import LEAD_ORCHESTRATOR
+from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.cli import main
 from story_writing_agents.errors import AdvisoryResponseTimeout
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
@@ -2473,8 +2473,11 @@ async def fixture_explain(self, _warnings, **_):
     return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review the writing prerequisites.")
 
 async def fixture_advise(self, arguments, *, observer=None, **_):
-    limit = self._bindings[arguments.agent_id].timeout_seconds
+    binding = self._bindings[arguments.agent_id]
+    limit = binding.timeout_seconds
     assert limit == 173
+    if arguments.agent_id == PLOT_ARCHITECT:
+        assert (binding.provider, binding.model, binding.effort) == ("codex", "gpt-pty", "low")
     if arguments.question == "Deadline probe":
         raise AdvisoryResponseTimeout(limit)
     if observer is not None:
@@ -2488,8 +2491,8 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
     return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Stored advice")
 
-async def fixture_outline(turn, *, timeout_seconds, observer=None, **_):
-    assert timeout_seconds == 173
+async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, observer=None, **_):
+    assert (provider, model, effort, timeout_seconds) == ("codex", "gpt-pty", "low", 173)
     if turn.phase == "guide":
         payload = turn.payload
         deadline = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"]).with_suffix(".timeout")
@@ -2761,7 +2764,15 @@ raise SystemExit(main())
         assert_inline(process.wait_for_text("|[취소할 이름▏                ]|", after=name_input_mark), lobby, name_rows)
         name_wait("[Create] <F9>")
         dismiss_inline("[Cancel] <Esc>", lobby, name_rows)
-        self.assertEqual(workspace_snapshot(root), before)
+        preference_key = ".git/story-advice-settings.json"
+
+        def assert_private_preferences_only():
+            snapshot = workspace_snapshot(root)
+            self.assertIsNotNone(snapshot.pop(preference_key))
+            self.assertEqual(snapshot, before)
+            self.assertEqual((root / preference_key).stat().st_mode & 0o777, 0o600)
+
+        assert_private_preferences_only()
         process.resize(112)
         select(b"\t", "Browse v2 archive")
         click("[Initialize workspace]", "New workspace folder")
@@ -2776,6 +2787,7 @@ raise SystemExit(main())
         settings_wait, settings_select, settings_click, settings_rows = self._v3_pty_controls(process, columns=100, height=30)
         settings_wait("Browse v2 archive", after=settings_mark)
         settings_click("[Settings]", "[Done] <Esc>")
+        confirmed_preferences = (root / preference_key).read_bytes()
         enter_timeout(137, settings_rows, settings_select)
         settings_select(b"0\r", "positive")
         self.assertTrue(timeout_row(137, settings_rows), settings_rows())
@@ -2783,6 +2795,7 @@ raise SystemExit(main())
         settings_select(b"999", "999")
         settings_select(b"\x1b", "137 s")
         self.assertTrue(timeout_row(137, settings_rows), settings_rows())
+        self.assertEqual((root / preference_key).read_bytes(), confirmed_preferences)
         enter_timeout(137, settings_rows, settings_select)
         settings_select(b"173\r", "173 s")
         self.assertTrue(timeout_row(173, settings_rows), settings_rows())
@@ -2809,6 +2822,12 @@ raise SystemExit(main())
         settings_click("[Model · gpt-pty]", "> [x] [GPT PTY]")
         settings_select(b"\x1b[A\r", "[Reasoning level · Configured default]")
         self.assertIn("[Model · Configured default]", "\n".join(settings_rows()))
+        settings_click("[Provider · Codex]", "[Codex]")
+        settings_select(b"\x1b[B\r", "[Provider · Codex]")
+        settings_click("[Model · Configured default]", "[GPT PTY]")
+        settings_select(b"\x1b[B\r", "[Model · gpt-pty]")
+        settings_click("[Reasoning level · Configured default]", "[low]")
+        settings_select(b"\x1b[B\r", "[Reasoning level · low]")
         settings_select(b"\x1b", "> [Plot & Structure Architect]")
         settings_select(b"\x1b", "[Agent settings]")
         settings_select(b"\x1b", "Browse v2 archive")
@@ -2818,7 +2837,7 @@ raise SystemExit(main())
         process.resize(112)
         wait("Browse v2 archive", after=settings_exit_mark)
         self.assertEqual(preference.read_bytes(), b"dark\n")
-        self.assertEqual(workspace_snapshot(root), before)
+        assert_private_preferences_only()
         self.assertFalse(set(_ANSI_SGR_BYTES.findall(process.normalized_bytes)) - {b"\x1b[0m"})
 
         new_session_key = re.search(r"\[\+ New session\] <([0-9A-Z])>", "\n".join(rows()))
@@ -3071,6 +3090,30 @@ raise SystemExit(main())
         caret_controls = rb"\x1b(?:\[[056] q|\](?:12;[^\x07]*|112)\x07)"
         self.assertRegex(b"".join(re.findall(caret_controls, process.raw_bytes)), rb"\A(?:\x1b\[5 q\x1b\[0 q)+\Z")
 
+        from contextlib import closing
+        from unittest.mock import patch
+        from story_writing_agents import writing_advice_catalog, writing_desktop
+
+        with (
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}),
+            patch.object(writing_advice_catalog, "find_story_codex", return_value=None),
+            closing(writing_desktop._DesktopLobby(root, None)) as graphical,
+        ):
+            def desktop_request(action, **data):
+                reply = graphical.receive(json.dumps({"id": action, "action": action, "data": data}).encode())
+                self.assertTrue(reply["ok"], reply)
+                return reply
+
+            restored = desktop_request("advice-settings")["result"]
+            plot = next(row for row in restored["agents"] if row["agent"] == PLOT_ARCHITECT)
+            self.assertEqual((plot["providerOverride"], plot["modelOverride"], plot["effortOverride"], restored["timeoutSeconds"]),
+                             ("codex", "gpt-pty", "low", 173))
+            desktop_request("open-session", name="notes")
+            binding = graphical._session._commands._service._bindings[PLOT_ARCHITECT]
+            self.assertEqual((binding.provider, binding.model, binding.effort, binding.timeout_seconds),
+                             ("codex", "gpt-pty", "low", 173))
+            self.assertEqual(desktop_request("timeout", value="300")["state"]["timeoutSeconds"], 300)
+
         process = launch(decorative_color=True, session="draft")
         process.resize(100, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
@@ -3135,7 +3178,12 @@ raise SystemExit(main())
         self.assertIn("draft", dark_lobby)
         self.assertIn("\x1b[38;5;255;48;5;234m", dark_lobby)
         click("[Settings]", "[x] Dark ")
-        self.assertTrue(timeout_row(60, rows), rows())
+        self.assertTrue(timeout_row(300, rows), rows())
+        click("[Agent settings]", "[Lead Orchestrator]")
+        select(b"\x1b[B\r", "[Reasoning level · low]")
+        self.assertIn("[Model · gpt-pty]", "\n".join(rows()))
+        select(b"\x1b", "> [Plot & Structure Architect]")
+        select(b"\x1b", "[Agent settings]")
         light = click("[ ] Light ", "[x] Light ")
         self.assertIn("\x1b[38;5;17;48;5;255m", light)
         self.assertEqual(preference.read_bytes(), b"light\n")
@@ -3554,8 +3602,8 @@ raise SystemExit(main())
         click("Exchanges", "Recording incomplete")
         click("Execution info", "Response timeout")
         execution_rows = rows()[13:22]
-        select(b"\x1b[6~", "Local elapsed")
-        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), r"Requested provider.*Response timeout · 173(?:\.0)? s")
+        select(b"\x1b[6~", "Language · KO")
+        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), r"Requested provider.*Response timeout · 173(?:\.0)? s.*Local elapsed \(invocat\s*ion\) · (?:< )?\d+\.\d{3} s")
         select(b"\x1b", "Execution info")
         select(b"\x1b", "Transcript")
         select(b"\x1b", "Filters")

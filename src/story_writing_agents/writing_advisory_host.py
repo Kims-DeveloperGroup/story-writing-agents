@@ -135,6 +135,19 @@ class WritingAdvisoryHost:
             binding=binding, history=history, trace_history=trace_history, trace_profiles=bindings,
         )
 
+    def adopt_execution(self, prepared: WritingAdvisoryHost) -> None:
+        """Install prepared provider values when no command is executing.
+
+        The original host retains warning decisions and command acknowledgements.
+        A new provider connection uses the new settings on its next request.
+        """
+        self._service = prepared._service
+        self._trace_profiles = prepared._trace_profiles
+        previous = self._connection
+        self._connection = WritingAdvisoryContinuation()
+        self._conversation_id = None
+        previous.close()
+
     async def submit(
         self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
     ) -> AdvisoryCommandOutcome:

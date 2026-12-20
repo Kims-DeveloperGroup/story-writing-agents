@@ -1,17 +1,24 @@
-"""Launch-local advice preferences shared by the Story interfaces."""
+"""Workspace-local advice preferences and transient launch options shared by Story interfaces."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .agents import AGENT_SPECS, ROSTER
 from .config import ConfigManager
+from .errors import ConfigurationError
 from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_auth import ProviderAuthService
-from .provider_catalog import ProviderCatalog, ProviderCatalogDiscovery
+from .provider_catalog import CATALOG_MAX_IDENTITY_BYTES, ProviderCatalog, ProviderCatalogDiscovery
 from .workspace.writing_workspace import require_writing_workspace
+from .writing_advice_preferences import load_preferences, save_preferences
 from .writing_session import resolve_writing_advice_profiles
+
+
+_DEFAULT_TIMEOUT = 60
+_MAX_TIMEOUT = 9_007_199_254_740_991
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +50,72 @@ class AdviceSettings:
     model_override: str | None = None
     language_override: str | None = None
     _agents: tuple[_AgentAdviceOptions, ...] = ()
-    timeout_seconds: int = 60
+    timeout_seconds: int = _DEFAULT_TIMEOUT
+
+    def for_workspace(
+        self, root: Path, discovery: ProviderCatalogDiscovery | None = None,
+    ) -> AdviceSettings:
+        """Restore independent valid selections, keeping transient launch options."""
+        stored = load_preferences(root)
+        raw_agents = stored.get("agents")
+        options = []
+        if isinstance(raw_agents, dict):
+            for agent in ROSTER:
+                raw = raw_agents.get(agent)
+                if not isinstance(raw, dict):
+                    continue
+                provider = "codex" if raw.get("provider") == "codex" else None
+                model = _stored_model(raw.get("model"))
+                effort_model = _stored_model(raw.get("effort_model"))
+                try:
+                    effort = ConfigManager.validate_codex_reasoning_effort(raw.get("effort"))
+                except ConfigurationError:
+                    effort = None
+                if effort_model is None or (model is not None and effort_model != model):
+                    effort = None
+                option = _AgentAdviceOptions(agent, provider, model, effort, effort_model if effort else None)
+                if option != _AgentAdviceOptions(agent):
+                    options.append(option)
+        timeout = stored.get("timeout_seconds")
+        if type(timeout) is not int or not 0 < timeout <= _MAX_TIMEOUT:
+            timeout = _DEFAULT_TIMEOUT
+        return replace(self, _agents=tuple(options), timeout_seconds=timeout).for_catalog(discovery)
+
+    def for_catalog(self, discovery: ProviderCatalogDiscovery | None) -> AdviceSettings:
+        """Apply authoritative catalog fallback independently to stored model and effort choices."""
+        catalog = discovery.catalog if discovery is not None else None
+        if catalog is None or catalog.provider != "codex":
+            return self
+        options = []
+        for option in self._agents:
+            if option.model is not None and catalog.model_for(option.model) is None:
+                option = replace(option, model=None)
+            if option.effort is not None and not _supports_effort(catalog, option.effort_model, option.effort):
+                option = replace(option, effort=None, effort_model=None)
+            if option != _AgentAdviceOptions(option.agent):
+                options.append(option)
+        return replace(self, _agents=tuple(options))
+
+    def profiles_after_catalog(
+        self, root: Path, snapshot: Callable[[], ProviderCatalogDiscovery | None],
+    ) -> dict[str, AgentExecutionProfile] | None:
+        """Resolve once the existing startup job settles, without starting another discovery."""
+        discovery = snapshot()
+        if discovery is None:
+            return None
+        return self.for_catalog(discovery).profiles(root)
+
+    def save(self, root: Path) -> None:
+        """Persist only workspace selections, including their model-qualified effort."""
+        save_preferences(root, {
+            "agents": {
+                option.agent: {"provider": option.provider, "model": option.model,
+                               "effort": option.effort, "effort_model": option.effort_model}
+                for option in self._agents
+                if option != _AgentAdviceOptions(option.agent)
+            },
+            "timeout_seconds": self.timeout_seconds,
+        })
 
     def update_timeout(self, value: object) -> AdviceSettings:
         """Accept positive seconds representable exactly by the shared UI and runtime."""
@@ -56,7 +128,7 @@ class AdviceSettings:
             raise ValueError("Timeout cannot be represented.") from None
         if seconds <= 0:
             raise ValueError("Enter positive whole seconds.")
-        if seconds > 9_007_199_254_740_991:
+        if seconds > _MAX_TIMEOUT:
             raise ValueError("Timeout cannot be represented.")
         return replace(self, timeout_seconds=seconds)
 
@@ -102,6 +174,7 @@ class AdviceSettings:
         """Validate one dropdown selection and return a revised value."""
         if agent not in ROSTER:
             raise ValueError("Choose a writing agent.")
+        self = self.for_catalog(discovery)
         option = self._options(agent)
         catalog = discovery.catalog if discovery is not None else None
         match field:
@@ -161,11 +234,7 @@ class AdviceSettings:
                 model = None if value == "default" else ConfigManager.validate_codex_model(value)
                 if model == self.model_override:
                     return self
-                options = tuple(
-                    replace(option, effort=None, effort_model=None) if option.model is None else option
-                    for option in self._agents
-                )
-                return replace(self, model_override=model, _agents=options)
+                return replace(self, model_override=model)
             case ["language", value]:
                 language = None if value == "default" else ConfigManager.validate_language(value)
                 return replace(self, language_override=language)
@@ -188,6 +257,16 @@ class AdviceSettings:
         if args[:1] == ["language"]:
             return (language,)
         return model, language, "Use /settings model MODEL or /settings language LANG. Changes last until Story exits."
+
+
+def _stored_model(value: object) -> str | None:
+    try:
+        model = ConfigManager.validate_codex_model(value)
+    except ConfigurationError:
+        return None
+    if model is None or any(character.isspace() for character in model):
+        return None
+    return model if len(model.encode("utf-8")) <= CATALOG_MAX_IDENTITY_BYTES else None
 
 
 def _supports_effort(catalog: ProviderCatalog | None, model_id: str | None, value: str) -> bool:
