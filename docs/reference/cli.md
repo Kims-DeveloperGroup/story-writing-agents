@@ -71,6 +71,9 @@ request, tool and response details, and **References and evidence** shows the
 recorded scope of selected or delivered materials. The status labels distinguish
 transmission, provider acceptance, result and recording completeness. Older
 conversation records may have unknown dates or unavailable exchange details.
+History details include the requested and observed execution settings, response
+limit in seconds and elapsed time when available. Provider observations and
+unknown or unavailable fields are identified separately.
 The browser works offline. Use **Back** or Esc to return to the previous list,
 filter or editing state. In Terminal, use PgUp/PgDn to read long details.
 

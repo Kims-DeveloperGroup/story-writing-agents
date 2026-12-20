@@ -35,3 +35,7 @@ FR-05, NFR-01·03 및 명세 AC-18. 공통 Git/session/generation 저장 경계�
 Advice·Conversation·Lead 및 Outline의 실행 결과와 오류 화면에는 해당 operation의 기록 경고만 별도로 표시한다. 새 실제 요청을 시작할 때 이전 경고를 정리하고, 취소가 발생하면 worker 종료와 해당 경고 소비를 확인한다. 필터·탐색과 응답 열기는 offline read API를 사용한다. 사용자가 기존 승인 또는 작성 진행을 우회하지 않도록 More의 기존 진입 경계를 유지한다.
 
 현재 승인 비교 기준은 [WebKit 탐색 및 상세](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1056-33555)와 [기록·자료 상태](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1068-33863), [Terminal 탐색 및 상세](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1056-33556)와 [기록·자료 상태](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1068-33864)이다. 실제 구현의 [독립 design QA](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1343#issuecomment-7834345910) 및 [등록 WebKit 시각 검증](https://github.com/Kims-DeveloperGroup/story-writing-agents/actions/runs/50251568452)이 통과했다.
+
+## SPEC-6. 실행 설정과 요청 시간 관찰
+
+[FR-09와 AC-19](../requirements/session-agent-history.md) 및 [#1363 승인 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1363#issuecomment-7882068302). 기존 이력 기록과 상세 조회가 호출의 요청 설정, 관찰된 제공자 구성, 상관관계가 확인된 설정 변경, 제한 시간과 경과 시간의 출처를 소유한다. 요청 설정을 실제 실행 관찰값으로 단정하지 않는다. 제공자 이벤트가 보고한 구성과 모델 변경은 호출과 연결된 사실로 유지하며 확인할 수 없는 값은 구별한다. 기존 기록의 누락 필드를 읽을 수 있고 현재 설정으로 바꾸지 않는다. 기존 상세 정보 영역에서 두 편집기가 같은 실행 정보를 표시한다.

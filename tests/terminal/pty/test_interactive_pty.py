@@ -2417,6 +2417,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
     def _exercise_writing_controls_pty(self) -> None:
         """Use visible v3 controls for Settings, editing, Save and exact selected Commit."""
         import asyncio
+        from hashlib import sha256
 
         from story_writing_agents.agents import PLOT_ARCHITECT
         from story_writing_agents.writing_commands import CommandStatus, SaveDocument
@@ -2483,6 +2484,9 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("turn_submit_attempt", {})
         observer("prompt", {"text": arguments.question})
         observer("turn_started", {"turn_id": "fixture-turn"})
+        observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread", "model": "model-seen"})
+        observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
+                                   "from_model": "model-seen", "to_model": "fallback"})
         observer("raw_response", {"text": "Stored advice"})
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
     return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Stored advice")
@@ -3041,6 +3045,13 @@ raise SystemExit(main())
         self._exercise_advice_docking(process, document)
         with workspace_git_identity(), WritingSession.create(root, "notes") as notes_session:
             notes_session.create_advisory_conversation(PLOT_ARCHITECT, "Unrelated")
+            legacy = notes_session.create_advisory_conversation(PLOT_ARCHITECT, "Legacy")
+            request = {"purpose": "specialist_answer", "question": "Earlier offline", "mode": None, "sources": []}
+            fingerprint = sha256(json.dumps(request, sort_keys=True).encode("utf-8")).hexdigest()
+            with notes_session._advisory_history.claim(legacy.conversation_id, PLOT_ARCHITECT, "a" * 32,
+                                                       fingerprint, request=request) as claim:
+                claim.mark_submitted()
+                claim.finish(request, {"text": "Earlier answer", "read_sources": []})
         select(b"\x12", "Writing session")
         click("Writing session", "Writing sessions")
         mark = self._observe_writing_wait(
@@ -3051,7 +3062,7 @@ raise SystemExit(main())
         self.assertNotIn("Opening session", "\n".join(rows()))
         notes = require_ready_session_resources(root, "notes").identity.worktree_root
         self._exercise_outline_help_pty(process, notes / selected, gate)
-        self._exercise_session_history_pty(process, notes / selected)
+        self._exercise_session_history_pty(process, notes / selected, legacy.conversation_id)
         with workspace_git_identity(), WritingSession.create(root, "outline-review") as review_session:
             before = review_session.load_document(selected)
             saved = asyncio.run(review_session.submit(SaveDocument(selected, before.sha256, review_outline)))
@@ -3562,7 +3573,7 @@ raise SystemExit(main())
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
         process.resize(112, 24)
 
-    def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path) -> None:
+    def _exercise_session_history_pty(self, process: PtyCliProcess, document: Path, legacy_id: str) -> None:
         original = document.read_bytes()
         process.resize(112, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=112, height=30)
@@ -3589,8 +3600,26 @@ raise SystemExit(main())
         select(b"\x1b", "Current advice")
         click("Archive probe", "Transcript")
         click("Exchanges", "Recording incomplete")
+        click("Execution info", "Response timeout")
+        execution_rows = rows()[13:22]
+        select(b"\x1b[6~", "Local elapsed")
+        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), r"Requested provider.*Response timeout · 173(?:\.0)? s")
+        select(b"\x1b", "Execution info")
         select(b"\x1b", "Transcript")
         select(b"\x1b", "Filters")
+        click("Filters", "Conversation")
+        select(b"\r\x1b[6~", legacy_id[:6])
+        click(f"{legacy_id[:6]}…{legacy_id[-4:]}", "Filters")
+        select(b"\x1b", "Earlier offline")
+        click("Earlier offline", "Transcript")
+        click("Exchanges", "Unconfirmed")
+        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), r"Requested provider.*Unconfirmed")
+        select(b"\x1b", "Transcript")
+        select(b"\x1b", "Filters")
+        click("Filters", "Conversation")
+        select(b"\x1b[6~", "Clear filters")
+        click("Clear filters")
+        select(b"\x1b", "Archive probe")
         click("Filters", "Conversation")
         click("Activity", "Review")
         click("Review", "Filters")

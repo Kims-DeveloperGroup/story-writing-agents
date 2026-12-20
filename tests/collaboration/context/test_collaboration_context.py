@@ -967,6 +967,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 on_submit()
                 first_loss = question == "Lost" and sum(call[2].get("question") == "Lost" for call in observed) == 1
                 observe_submission(observer, invocation, user_request, "sent" if first_loss else "accepted")
+                if question == "A" and observer is not None:
+                    observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
+                                                      "model": "reported-model", "model_provider": "reported-provider", "effort": "low"})
                 if first_loss:
                     raise RuntimeError("Connection dropped after submission")
                 if question == "Preference pending":
@@ -1000,7 +1003,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         key, commands.AskSpecialist(PLOT_ARCHITECT, question), request_id=f"{ordinal:032x}",
                     )
 
-                self.assertIs((await submit(first, "A", 1)).result.status, status.COMPLETED)
+                with patch("story_writing_agents.writing_history.monotonic", side_effect=[10.0, 12.5]):
+                    self.assertIs((await submit(first, "A", 1)).result.status, status.COMPLETED)
                 self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
                 self.assertIs(observed[0][0], observed[1][0])
                 self.assertNotEqual(observed[0][1], observed[1][1])
@@ -1045,12 +1049,29 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual([(entry.transmission, entry.acceptance) for entry in explicit_entries],
                                  [("handed_off", "unknown")] + [("handed_off", "accepted")] * 4)
                 self.assertEqual(explicit_entries[3].previous_request_id, explicit_entries[4].request_id)
-                for entry, call in zip(reversed(explicit_entries), observed, strict=True):
+                for entry, call, timeout in zip(reversed(explicit_entries), observed, conversation_timeouts, strict=True):
                     record = first.read_history(entry.record_id)
                     prompt = next(event.content["text"] for event in record.events if event.kind == "prompt")
                     self.assertEqual(json.loads(prompt), call[2])
                     self.assertEqual((entry.provider, entry.model, entry.effort), ("codex", call[3], call[4]))
+                    self.assertEqual(entry.timeout_seconds, timeout)
+                    self.assertGreaterEqual(entry.elapsed_seconds, 0)
+                    self.assertEqual(record.entry.elapsed_seconds, entry.elapsed_seconds)
+                    self.assertEqual(record.events[-1].content["elapsed_seconds"], entry.elapsed_seconds)
                     self.assertEqual(record.response["text"] if record.response else None, None if call[2]["question"] == "Lost" else call[2]["question"])
+                self.assertEqual(explicit_entries[-1].elapsed_seconds, 2.5)
+                from story_writing_agents.writing_history_presentation import detail_payload
+                reported_record = first.read_history(explicit_entries[-1].record_id)
+                reported = {row["label"]: row["value"] for row in detail_payload(reported_record)["execution_metadata"]}
+                self.assertEqual((reported["Requested model"], reported["Requested reasoning effort"]), ("gpt-example", "medium"))
+                self.assertEqual(reported["Last reported thread model"], "reported-model (thread/start)")
+                self.assertEqual(reported["Last reported thread reasoning effort"], "low (thread/start)")
+                self.assertEqual(reported["Local elapsed (invocation)"], "2.500 s")
+                default_record = first.read_history(explicit_entries[1].record_id)
+                self.assertEqual((default_record.entry.model, default_record.entry.effort), (None, None))
+                defaults = {row["label"]: row["value"] for row in detail_payload(default_record)["execution_metadata"]}
+                self.assertEqual((defaults["Requested model"], defaults["Requested reasoning effort"]),
+                                 ("Provider default (requested)", "Provider default (requested)"))
 
                 retried = await first.submit_advisory_turn(key, commands.AskSpecialist(PLOT_ARCHITECT, "Lost"),
                                                            request_id="5" * 32, retry_of_request_id=f"{5:032x}")
@@ -1098,6 +1119,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertIsNone(legacy_entry.started_at)
                 self.assertEqual((legacy_entry.sequence, legacy_entry.provider, legacy_entry.model, legacy_entry.effort, legacy_entry.language), (None,) * 5)
                 self.assertEqual((legacy_entry.transmission, legacy_entry.acceptance), ("unknown", "unknown"))
+                self.assertEqual((legacy_entry.timeout_seconds, legacy_entry.elapsed_seconds), (None, None))
                 self.assertFalse(legacy_entry.has_exchange)
                 earlier_detail = first.read_history(legacy_entry.record_id)
                 no_match = first.list_history(conversation_id=legacy.conversation_id, agent_id=LEAD_ORCHESTRATOR)
@@ -1187,6 +1209,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                             self.assertNotIn(held.question, lead_prompt)
                             self.assertNotIn(part_path, lead_prompt)
                             self.assertEqual(detail.disposition.choice, choice.value)
+                            self.assertEqual(detail.entry.timeout_seconds, 173)
+                            self.assertGreaterEqual(detail.entry.elapsed_seconds, 0)
                             if choice is commands.DecisionChoice.CANCEL:
                                 self.assertIs(decided.result.status, status.CANCELLED)
                                 self.assertEqual(first.list_history(activity="ask").entries, prior_asks)
@@ -1226,12 +1250,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         self.assertTrue(entry.recording_complete)
                         record = first.read_history(entry.record_id)
                         self.assertEqual(record.request["question"], question_text)
+                        self.assertEqual(record.entry.timeout_seconds, 173)
+                        self.assertGreaterEqual(record.entry.elapsed_seconds, 0)
                         self.assertIsNone(record.response)
                     active = asyncio.create_task(first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Cancel history")))
                     try:
                         await asyncio.wait_for(cancel_started.wait(), timeout=5)
                         in_progress = first.list_history(activity="ask").entries[0]
                         self.assertEqual(in_progress.status, "in_progress")
+                        self.assertEqual(in_progress.timeout_seconds, 173)
+                        self.assertIsNone(in_progress.elapsed_seconds)
                         self.assertTrue(in_progress.has_exchange)
                     finally:
                         active.cancel()
@@ -1268,9 +1296,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 review_entry, = (entry for entry in first.list_history(activity="review").entries if entry.conversation_id is None)
                 grouped_asks = first.list_history(agent_id=PLOT_ARCHITECT, activity="ask").entries
                 self.assertEqual(next(entry.status for entry in grouped_asks if entry.title == "Cancel history"), "cancelled")
+                cancelled_entry = next(entry for entry in grouped_asks if entry.title == "Cancel history")
+                self.assertEqual(cancelled_entry.timeout_seconds, 173)
+                self.assertGreaterEqual(cancelled_entry.elapsed_seconds, 0)
                 ordinary = first.read_history(next(entry.record_id for entry in grouped_asks if entry.title == "Ordinary question"))
                 self.assertEqual(ordinary.request["question"], "Ordinary question")
                 self.assertEqual((ordinary.entry.status, ordinary.entry.recording_complete), ("completed", False))
+                self.assertEqual(ordinary.entry.timeout_seconds, 173)
+                self.assertGreaterEqual(ordinary.entry.elapsed_seconds, 0)
+                self.assertEqual(review_entry.timeout_seconds, 173)
                 self.assertIn("recording_error", [event.kind for event in ordinary.events])
                 self.assertTrue(ordinary_timeouts)
                 self.assertEqual(set(ordinary_timeouts), {173})
@@ -1298,6 +1332,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     outcome = next(event.content for event in recorded.events if event.kind == "outcome")
                     self.assertEqual((outcome["outcome"], outcome["timeout_seconds"], outcome["message"]),
                                      ("timeout", 300, expired.result.message))
+                    self.assertEqual((recorded.entry.timeout_seconds, recorded.entry.elapsed_seconds),
+                                     (300, outcome["elapsed_seconds"]))
+                    self.assertGreaterEqual(recorded.entry.elapsed_seconds, 0)
                     self.assertEqual(first.load_document(outline_path), original)
 
                 await self._exercise_overall_outline(first, worktree)
@@ -1375,6 +1412,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual(reopened.list_history(limit=200).entries, entries)
                     self.assertEqual(reopened.read_history(legacy_entry.record_id), earlier_detail)
                     self.assertEqual(reopened.read_history(review_entry.record_id), first.read_history(review_entry.record_id))
+                    restored = reopened.read_history(explicit_entries[-1].record_id)
+                    self.assertEqual((restored.entry, restored.events), (reported_record.entry, reported_record.events))
                 with WritingSession.create(root, "history-other", **session_options) as isolated:
                     self.assertFalse(isolated.list_history().has_records)
                     with self.assertRaises(ValueError):
@@ -1474,6 +1513,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertIsNot(observed[-1][0], previous_connection)
                     self.assertEqual((*observed[-1][3:], conversation_timeouts[-1]), ("gpt-replacement", "high", 600))
                     self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["Preference pending"])
+                    entries = configured.list_history(conversation_id=conversation.conversation_id).entries
+                    self.assertEqual([(entry.model, entry.effort, entry.timeout_seconds) for entry in entries],
+                                     [("gpt-replacement", "high", 600), ("gpt-example", "medium", 300)])
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
@@ -1679,14 +1721,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             outline_history = session.read_history(outline_entry.record_id)
             sent = next(event.content["text"] for event in outline_history.events if event.kind == "prompt")
             self.assertEqual(json.loads(sent), request)
+            self.assertEqual(outline_history.entry.timeout_seconds, 60)
+            self.assertGreaterEqual(outline_history.entry.elapsed_seconds, 0)
             self.assertEqual(session.list_history(conversation_id=outline_entry.group_id).entries, (outline_entry,))
             self.assertEqual(attached.view().guidance.focus.section, "intent")
             self.assertEqual((outline_entry.model, outline_entry.effort), (None, None))
             await attached.guide(attached.view().revision)
             self.assertEqual(plot_timeouts, [60, 173])
             self.assertEqual(plot_profiles, [(None, None), ("gpt-changed", "high")])
-            latest = session.list_history(activity="outline_guide").entries[0]
+            entries = session.list_history(activity="outline_guide").entries
+            latest = entries[0]
             self.assertEqual((latest.model, latest.effort), ("gpt-changed", "high"))
+            self.assertEqual([entry.timeout_seconds for entry in entries], [173, 60])
             session.update_advice_settings(None, None, timeout_seconds=173)
             self.assertEqual(attached.view().original, unsaved)
             previous = attached.view()

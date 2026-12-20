@@ -243,6 +243,7 @@ class WritingSession:
                     agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
                     request={"purpose": request.phase.value, **task}, group_id=group_id, group_title="Outline Help",
                     provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
+                    timeout_seconds=timeout,
                 ) as recording:
                     call = _OutlineCallRecording(
                         recording, persistence, binding, pin, profile=profile,
