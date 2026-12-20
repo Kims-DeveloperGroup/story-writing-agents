@@ -86,6 +86,14 @@
     </aside>
     <section class="writing-panel" aria-label="Manuscript editor">
       <div class="writing-scroll">
+        <div id="editor-outline-pending" class="outline-evaluation-overlay" hidden>
+          <div class="outline-wait-card" role="status">
+            <strong>Plot is working on the overall outline</strong>
+            <div class="waiting-track" role="progressbar" aria-label="Outline progress"></div>
+            <p>Editing resumes when the request finishes.</p>
+            <button type="button" id="editor-resume-outline">Return to Outline Help</button>
+          </div>
+        </div>
         <div class="writing-paper" id="writing-paper" hidden>
           <p class="path" id="current-document-path"></p>
           <p class="writing-status" id="writing-status" role="status"></p>
@@ -149,6 +157,7 @@
             <div id="advice-panel-fields"></div>
             <p class="error" id="advice-panel-error" role="alert" hidden></p>
           </div>
+          <div id="advice-composer" hidden></div>
           <div id="advice-panel-actions"></div>
         </section>
       </aside>
@@ -258,9 +267,21 @@
           <div id="outline-context-content"></div>
           <button type="button" data-outline-action="correct-context">Discuss a correction</button>
         </section>
+        <div id="outline-evaluation-overlay" class="outline-evaluation-overlay" hidden>
+          <div class="outline-wait-card" role="status">
+            <div class="advice-composer-head">
+              <strong id="outline-evaluation-label">Evaluating overall outline</strong>
+              <span class="advice-pending-time" id="outline-evaluation-time"></span>
+            </div>
+            <div class="waiting-track" role="progressbar" aria-label="Outline evaluation progress"></div>
+            <p id="outline-evaluation-reason">Editing resumes when evaluation finishes.</p>
+          </div>
+        </div>
       </section>
       <section id="outline-plot-panel" class="outline-guide" aria-labelledby="outline-guide">
+        <div id="outline-guide-scroll">
         <h3 id="outline-guide">Plot</h3>
+        <div id="outline-transcript" class="advice-transcript" aria-label="Plot conversation messages"></div>
         <p class="eyebrow" id="outline-focus" hidden></p>
         <p id="outline-message" hidden></p>
         <p id="outline-question" hidden></p>
@@ -296,6 +317,21 @@
           <button type="button" data-outline-action="switch" hidden>Change preset</button>
           <button type="button" data-outline-action="keep" hidden>Keep current preset</button>
         </div>
+        <fieldset id="outline-answer-picker" hidden>
+          <legend class="eyebrow">Your answers</legend>
+          <div id="outline-answers"></div>
+          <button type="button" data-outline-action="add">Add selected answers</button>
+        </fieldset>
+        </div>
+        <div class="outline-composer">
+          <div id="outline-composer-pending" class="outline-composer-pending" hidden>
+            <div class="advice-composer-head">
+              <strong id="outline-composer-label" role="status"></strong>
+              <span class="advice-pending-time" id="outline-composer-time"></span>
+            </div>
+            <div class="waiting-track" role="progressbar" aria-label="Plot request progress"></div>
+            <p id="outline-composer-reason" class="advice-note"></p>
+          </div>
         <label class="editor-field outline-reply-field">
           <span class="eyebrow" id="outline-reply-label">Your reply</span>
           <textarea id="outline-reply" rows="2" maxlength="32768"></textarea>
@@ -305,11 +341,7 @@
           <button type="button" data-outline-action="propose" hidden>Request edit</button>
           <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>Add answers</button>
         </div>
-        <fieldset id="outline-answer-picker" hidden>
-          <legend class="eyebrow">Your answers</legend>
-          <div id="outline-answers"></div>
-          <button type="button" data-outline-action="add">Add selected answers</button>
-        </fieldset>
+        </div>
       </section>
     </div>
     <footer class="outline-footer">
@@ -325,6 +357,7 @@
             <button type="button" class="quiet outline-compact-action" data-outline-action="more-reevaluate">Reassess</button>
             <button type="button" class="quiet" data-outline-action="choose-preset">Choose preset / Convert</button>
             <button type="button" class="quiet" data-outline-action="request-edit">Request edit</button>
+            <button type="button" class="quiet" data-outline-action="interrupt" hidden>Interrupt Plot request</button>
             <button type="button" class="quiet" data-outline-action="defer" hidden>Defer this section</button>
             <div id="outline-deferred"></div>
             <button type="button" class="quiet outline-discard" data-outline-action="discard">Discard temporary work</button>

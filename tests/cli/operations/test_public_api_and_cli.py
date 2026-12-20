@@ -3461,8 +3461,8 @@ class CliTests(unittest.TestCase):
         from story_writing_agents import writing_advice, writing_desktop as desktop
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
-        def frame(identifier: str, action: str, **data: object) -> bytes:
-            return (json.dumps({"id": identifier, "action": action, "data": data}, ensure_ascii=False)
+        def frame(identifier: str, operation: str, **data: object) -> bytes:
+            return (json.dumps({"id": identifier, "action": operation, "data": data}, ensure_ascii=False)
                     + "\n").encode("utf-8")
 
         def exchange(*requests: bytes):
@@ -3470,9 +3470,9 @@ class CliTests(unittest.TestCase):
             desktop._serve(lobby, io.BytesIO(b"".join(requests)), output)
             return [json.loads(line) for line in output.getvalue().splitlines()]
 
-        def request(action: str, **data: object):
-            reply, = exchange(frame(action, action, **data))
-            self.assertEqual((reply["id"], reply["ok"]), (action, True), reply)
+        def request(operation: str, **data: object):
+            reply, = exchange(frame(operation, operation, **data))
+            self.assertEqual((reply["id"], reply["ok"]), (operation, True), reply)
             return reply["result"]
 
         worktree = require_ready_session_resources(root, "proof").identity.worktree_root
@@ -3588,6 +3588,7 @@ class CliTests(unittest.TestCase):
             cancelled = request("commit-decide", pending_id=confirmed["pending_id"], choice="cancel")
             self.assertEqual(cancelled["status"], "cancelled", cancelled)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+            waiting_ids = self._assert_graphical_advice_waiting(request, exchange, frame, path)
             detached, = exchange(frame("detach", "back"))
             self.assertEqual((detached["ok"], detached["state"]["session"]), (True, None))
             with contextlib.closing(desktop._DesktopLobby(worktree, None)) as lobby:
@@ -3596,6 +3597,9 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(attached["state"]["timeoutSeconds"], 173)
                 self.assertEqual(request("advice-settings")["timeoutSeconds"], 173)
                 self.assertEqual(request("editor-open", mode=path, path=None)["document"], exact_document)
+                self.assertEqual(request("editor-advice-list"), {"requests": []})
+                old, = exchange(frame("old-advice-request", "editor-advice-poll", request_id=waiting_ids[0]))
+                self.assertFalse(old["ok"], old)
                 self.assertEqual(request("editor-history-read", record_id=remembered["entry"]["record_id"]), remembered)
                 legacy = next(entry for entry in history(conversation_id=conversation["id"])["entries"]
                               if entry["sequence"] is None)
@@ -3857,6 +3861,144 @@ class CliTests(unittest.TestCase):
         finally:
             scope.chmod(0o700)
         return remembered
+
+    def _assert_graphical_advice_waiting(self, request, exchange, frame, path):
+        import asyncio
+        from threading import Event
+        from time import monotonic, sleep
+        from story_writing_agents.agents import CHARACTER_CUSTODIAN, LEAD_ORCHESTRATOR
+        from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
+        from story_writing_agents.writing_commands import ReviewDocument
+        from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer
+
+        entered, accepted, release = Event(), Event(), Event()
+        named_entered, named_release = Event(), Event()
+        part = "core_documents/part_outlines.md"
+        conversation = request("editor-conversation-new", agent_id=PLOT_ARCHITECT, title="Waiting fixture")["conversation"]["id"]
+
+        async def hold(gate):
+            while not gate.is_set():
+                await asyncio.sleep(0.01)
+
+        async def advise(_service, arguments, *, turn=None, observer=None):
+            if isinstance(arguments, ReviewDocument):
+                mark_request_accepted()
+                return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_REVIEW, "Fixture saved review.")
+            question = arguments.question
+            if question == "First waiting request":
+                entered.set()
+                await hold(accepted)
+            if question == "Unsent request":
+                raise OSError("Fixture before send")
+            if turn is not None:
+                turn.on_submit()
+            mark_request_accepted()
+            if observer is not None:
+                observer("turn_submit_attempt", {})
+                observer("prompt", {"text": question})
+                observer("turn_started", {"turn_id": "waiting-fixture"})
+            if question == "First waiting request":
+                reasoning_activity_observer()()
+                await hold(release)
+            elif question == "Named waiting request":
+                named_entered.set()
+                await hold(named_release)
+            return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, "Fixture reply: " + question)
+
+        async def explain(_service, _warnings, **_):
+            mark_request_accepted()
+            return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Check the prerequisites.")
+
+        def start(question, document=path, agent=PLOT_ARCHITECT, *, named=False, mode=None):
+            action = "editor-conversation-ask" if named else "editor-ask"
+            arguments = {"agent_id": agent, "question": question, "sources": [], "mode": mode}
+            if named:
+                arguments.update(conversation_id=conversation, retry_of_request_id=None)
+            return request("editor-advice-start", action=action, arguments=arguments, document_path=document)
+
+        def poll(snapshot, state, predicate=lambda value: True):
+            deadline = monotonic() + 10
+            while monotonic() < deadline:
+                current = request("editor-advice-poll", request_id=snapshot["request_id"])
+                if current["state"] == state and predicate(current):
+                    return current
+                if current["state"] in {"completed", "failed", "cancelled"}:
+                    break
+                sleep(0.01)
+            self.fail(f"Expected {state}, observed {current['state']}: {current.get('error')}")
+
+        with mock.patch.object(WritingAdviceService, "advise", advise), mock.patch.object(WritingAdviceService, "explain", explain):
+            self.assertEqual(request("editor-advice-list"), {"requests": []})
+            first = start("First waiting request")
+            try:
+                self.assertTrue(entered.wait(5))
+                sending = poll(first, "sending")
+                self.assertFalse(sending["accepted"])
+                self.assertEqual((sending["document_path"], sending["agent_id"], sending["question"], sending["conversation_id"]),
+                                 (path, PLOT_ARCHITECT, "First waiting request", None))
+                duplicate, = exchange(frame(
+                    "waiting-duplicate", "editor-advice-start", action="editor-ask",
+                    arguments={"agent_id": PLOT_ARCHITECT, "question": "Duplicate", "sources": [], "mode": None},
+                    document_path=path,
+                ))
+                self.assertFalse(duplicate["ok"])
+                accepted.set()
+                waiting = poll(first, "waiting", lambda value: value["reasoning_observed"])
+                self.assertTrue(waiting["accepted"])
+                self.assertGreaterEqual(waiting["elapsed_seconds"], sending["elapsed_seconds"])
+                other_document = start("Other document", part)
+                other_agent = start("Other specialist", agent=CHARACTER_CUSTODIAN)
+                named = start("Named waiting request", named=True)
+                self.assertTrue(named_entered.wait(5))
+                named_waiting = poll(named, "waiting")
+                self.assertEqual(named_waiting["conversation_id"], conversation)
+                self.assertFalse(named_waiting["reasoning_observed"])
+                for independent in (other_document, other_agent):
+                    completed = poll(independent, "completed")
+                    self.assertTrue(completed["accepted"])
+                    self.assertEqual(completed["question"], independent["question"])
+                    self.assertEqual(completed["outcome"]["status"], "completed")
+                # Switching or reopening a document does not retire another conversation.
+                self.assertEqual(request("editor-open", mode=path, path=None)["status"], "completed")
+                listed = request("editor-advice-list")["requests"]
+                self.assertEqual([item["request_id"] for item in listed],
+                                 [item["request_id"] for item in (first, other_document, other_agent, named)])
+                self.assertEqual(listed[0]["state"], "waiting")
+                request("editor-advice-cancel", request_id=named["request_id"])
+                self.assertEqual(poll(named, "cancelled")["conversation_id"], conversation)
+                self.assertEqual(request("editor-advice-poll", request_id=first["request_id"])["state"], "waiting")
+            finally:
+                accepted.set()
+                release.set()
+                named_release.set()
+            completed = poll(first, "completed")
+            self.assertEqual(completed["question"], "First waiting request")
+            self.assertEqual(completed["outcome"]["advice"]["response_text"], "Fixture reply: First waiting request")
+            failed = poll(start("Unsent request"), "failed")
+            self.assertFalse(failed["accepted"])
+            self.assertTrue(failed["error"])
+            warning = poll(start("Warning cancelled", part, mode=part), "awaiting_decision")
+            self.assertFalse(warning["accepted"])
+            request("editor-advice-decide", request_id=warning["request_id"],
+                    pending_id=warning["outcome"]["pending_id"], choice="cancel")
+            self.assertFalse(poll(warning, "cancelled")["accepted"])
+            warning = poll(start("Warning ignored", part, mode=part), "awaiting_decision")
+            request("editor-advice-decide", request_id=warning["request_id"],
+                    pending_id=warning["outcome"]["pending_id"], choice="ignore")
+            self.assertTrue(poll(warning, "completed")["accepted"])
+            saved = request("editor-conversation-revision", path=path)["sha256"]
+            review = request("editor-advice-start", action="editor-review", document_path=path, arguments={
+                "agent_id": PLOT_ARCHITECT, "path": path, "expected_sha256": saved, "sources": [],
+                "line_range": {"start": 1, "end": 2},
+            })
+            self.assertTrue(review["review"])
+            self.assertIsNone(review["question"])
+            self.assertEqual(review["review_target"], {
+                "path": path, "line_range": {"start": 1, "end": 2}, "expected_sha256": saved,
+            })
+            reviewed = poll(review, "completed")
+            self.assertEqual(reviewed["outcome"]["advice"]["response_text"], "Fixture saved review.")
+        return first["request_id"], named["request_id"]
 
     def _assert_graphical_outline_help(self, request, exchange, frame, path: str) -> None:
         import asyncio

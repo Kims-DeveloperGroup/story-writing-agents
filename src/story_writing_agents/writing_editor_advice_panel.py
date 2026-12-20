@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from time import monotonic
 
 from terminal_text_input import editor_display_width, input_text_units
 
 from .interactive_terminal import sanitize_terminal_text
 from .interactive_terminal.action_shortcuts import ActionShortcuts
+from .writing_advice_requests import AdviceRequestSnapshot
+from .writing_commands import AskSpecialist
+from .writing_history_presentation import warning_text
 
 
 def cell_width(text: str) -> int:
@@ -460,3 +464,148 @@ def _ready_bottom(
         col = history + cell_width(provider) + 2
         role = "status" if provider_status.casefold() == "signed in" else "muted"
         panel.line(7, provider_status, col=col, role=role)
+
+
+
+_ACTIVE_REQUEST_STATES = frozenset({"sending", "waiting", "awaiting_decision"})
+
+
+def request_active(request: AdviceRequestSnapshot) -> bool:
+    return request.state in _ACTIVE_REQUEST_STATES
+
+
+def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> list[tuple[str, str]]:
+    """Project immutable submissions and their verified response in chronological order."""
+    lines: list[tuple[str, str]] = []
+    for request in requests:
+        arguments = request.arguments
+        status = "Sent" if request.accepted else {
+            "awaiting_decision": "Awaiting decision", "waiting": "Waiting", "sending": "Sending",
+        }.get(request.state, "Unconfirmed")
+        body = arguments.question if isinstance(arguments, AskSpecialist) else f"Review saved · {arguments.target.path}"
+        if not isinstance(arguments, AskSpecialist) and arguments.target.line_range is not None:
+            bounds = arguments.target.line_range
+            body += f" · Lines {bounds.start}–{bounds.end}"
+        lines.extend((line, "muted") for line in split_cells(f"You · {status}", width, wrap_words=True))
+        lines.extend((line, "ink") for line in split_cells(body, width, wrap_words=True))
+        outcome = request.outcome
+        if outcome is not None and not request_active(request):
+            warning = warning_text(outcome.history_warnings)
+            if warning:
+                lines.extend((line, "warning") for line in history_warning_lines(warning, width, max_rows=2))
+            text = outcome.advice.response_text if outcome.advice is not None else outcome.result.message or request.error
+            if text:
+                heading = "Advice response" if request.state == "completed" else "Advice unavailable"
+                lines.extend((line, "heading") for line in split_cells(heading, width))
+                lines.extend((line, "ink") for line in split_cells(text, width, wrap_words=True))
+        elif request.error and not request_active(request):
+            lines.extend((line, "warning") for line in split_cells(request.error, width, wrap_words=True))
+        lines.append(("", "ink"))
+    return lines
+
+
+def request_fingerprint(requests: tuple[AdviceRequestSnapshot, ...], *, reduced_motion: bool) -> tuple[object, ...]:
+    """Repaint only when a request changes or its visible pending animation advances."""
+    return (*requests, int(monotonic() * 5) if requests and request_active(requests[-1]) and not reduced_motion else None)
+
+
+def waiting_advice(
+    bounds: AdviceBounds, requests: tuple[AdviceRequestSnapshot, ...], *, specialist: str,
+    scroll: int = 0, reduced_motion: bool = False, detail: bool = False, saved_history: str = "",
+    can_review: bool = True, focus: str | None = None,
+) -> tuple[AdvicePanel, int]:
+    """Keep the request status fixed below scrollable chronological content."""
+    panel = AdvicePanel(bounds, focus)
+    w, h = bounds.width, bounds.height
+    col = int(not bounds.compact)
+    latest = requests[-1]
+    active = request_active(latest)
+    active_label = "Sending" if not latest.accepted else "Waiting for advice"
+    if latest.state == "awaiting_decision":
+        active_label = "Review decision needed"
+    if isinstance(latest.arguments, AskSpecialist):
+        operation = "Question"
+    else:
+        operation = "Review saved"
+    panel.line(0, "Advice", col=col, role="heading")
+    if detail:
+        panel.button(0, "Back", "back", "Esc", column=max(col, w - 14), width=min(w, 14))
+        panel.line(1, specialist if active else "Advice response", col=col, role="accent")
+        top = 2
+    else:
+        panel.button(0, "Hide", "advice", "F7", column=max(col, w - 11), width=min(w, 11))
+        panel.button(1, specialist, "specialist", "F3")
+        if w < 42:
+            half = max(9, (w - col) // 2)
+            panel.button(2, "Ask", "ask", None if active else "F4", column=col, width=half, enabled=not active)
+            panel.button(2, "Review", "review", None if active else "F5", column=col + half,
+                         enabled=not active and can_review)
+            if bounds.compact and active:
+                # At 38×12 the fixed two-row transcript is more useful than
+                # a duplicate set of disabled input actions.
+                panel.button(2, "More", "advice tools", "Ctrl+O", column=col)
+                top = 3
+            elif h >= 9:
+                panel.button(3, "More", "advice tools", "Ctrl+O", column=col)
+                top = 4
+                if h >= 14:
+                    panel.button(4, "Choose references", "references", "F6")
+                    top = 5
+            else:
+                top = 3
+        else:
+            segment = max(9, w // 3)
+            panel.button(2, "Ask", "ask", "F4", column=col, width=segment, enabled=not active)
+            panel.button(2, "Review", "review", "F5", column=col + segment, width=segment, enabled=not active and can_review)
+            panel.button(2, "More", "advice tools", "Ctrl+O", column=col + segment * 2)
+            top = 3
+            if h >= 15:
+                panel.button(3, "Choose references", "references", "F6")
+                top = 4
+    compact_frame = bounds.compact and w >= 32 and h >= 10
+    footer = h - 2 if compact_frame else h - 1
+    bottom = max(top, footer - (3 if h >= 10 else 2))
+    lines = [(line, "ink") for line in split_cells(saved_history, w - col, wrap_words=True)] if saved_history else []
+    lines += request_lines(requests, max(1, w - col))
+    if lines and not lines[-1][0]:
+        lines.pop()
+    # Reserve one row for scrolling controls when available.
+    scroll_controls = not compact_frame or h >= 13
+    span = max(1, bottom - top - int(scroll_controls))
+    scroll = min(max(0, scroll), max(0, len(lines) - span))
+    first = max(0, len(lines) - span - scroll)
+    for row, (line, role) in enumerate(lines[first:first + span], top):
+        panel.line(row, line, col=col, role=role)
+    if scroll_controls and bottom > top:
+        panel.button(bottom - 1, "Prev" if w < 30 else "Earlier", "request earlier", "PgUp", column=col,
+                     width=max(9, w // 2 - col), enabled=first > 0)
+        panel.button(bottom - 1, "Next" if w < 30 else "Later", "request later", "PgDn", column=max(col, w // 2),
+                     enabled=scroll > 0)
+    if active:
+        step = None if reduced_motion else int(monotonic() * 5)
+        spinner = "·" if step is None else "|/-\\"[step % 4]
+        minutes, seconds = divmod(latest.elapsed_seconds, 60)
+        # Fit the state and elapsed time even in the 25-cell side dock.
+        panel.line(bottom, active_label, col=col, role="accent-strong")
+        if footer - bottom >= 2:
+            panel.line(bottom + 1, f"{spinner} {minutes}:{seconds:02d} · {operation}", col=col, role="accent")
+        if footer - bottom >= 3:
+            panel.line(bottom + 2, "Reasoning observed" if latest.reasoning_observed else "Input locked until reply",
+                       col=col, role="disabled")
+        if latest.state == "awaiting_decision":
+            panel.button(footer, "Review warning", "request decision", "F9")
+        else:
+            first = max(10, w // 2)
+            panel.button(footer, "Send off" if w < 30 else "Send locked", "send", enabled=False, width=first)
+            panel.button(footer, "Stop" if w < 30 else "Interrupt", "request interrupt",
+                         column=min(w - 4, first + col))
+    else:
+        status = latest.error or ("Completed" if latest.state == "completed" else latest.state.title())
+        panel.line(bottom, status, col=col, role="muted")
+        if footer - bottom >= 2 and latest.state == "completed":
+            panel.button(bottom + 1, "Read response", "request response")
+        if not detail:
+            panel.button(footer, "Request history", "request open")
+        else:
+            panel.button(footer, "Back", "back", "Esc")
+    return panel, scroll

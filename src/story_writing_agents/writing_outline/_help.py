@@ -309,6 +309,12 @@ class OutlineHelp:
         self._state_revision += 1
 
     @property
+    def history_group_id(self) -> str:
+        """Identify the attached outline dialogue's passive History group."""
+        with self._guard:
+            return self._history_group_id
+
+    @property
     def closed(self) -> bool:
         with self._guard:
             return self._closed

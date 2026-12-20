@@ -23,7 +23,8 @@ from .writing_cli_settings import AdviceSettings
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
 from .writing_desktop_auth import DesktopCodexAuth
 from .writing_desktop_editor import (
-    EDITOR_ACTION_FIELDS, HISTORY_ACTIONS, OUTLINE_ACTION, PREVIEW_ACTION, RETRY_ACTIONS,
+    BACKGROUND_ADVICE_ACTIONS, EDITOR_ACTION_FIELDS, HISTORY_ACTIONS, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION,
+    PREVIEW_ACTION, RETRY_ACTIONS,
     DesktopAdviceError, DesktopEditor,
 )
 from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
@@ -380,7 +381,8 @@ class _DesktopLobby:
         except (StoryWritingAgentsError, OSError, ValueError, RecursionError) as problem:
             error = str(problem)
         response = {"id": identifier, "ok": error is None}
-        if not isinstance(action, str) or action not in (PREVIEW_ACTION, OUTLINE_ACTION) and action not in HISTORY_ACTIONS:
+        if (not isinstance(action, str) or action not in (PREVIEW_ACTION, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION)
+                and action not in HISTORY_ACTIONS and action not in BACKGROUND_ADVICE_ACTIONS):
             response["state"] = self._state(error)
         if result is not None:
             response["result"] = result

@@ -22,6 +22,7 @@ from .workspace.session_artifact_binding import SessionArtifactBindingError
 from .writing_advice import AdviceMessage, AdvicePurpose
 from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn
 from .writing_advisory_host import AdvisoryCommandOutcome
+from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_artifacts import MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference
 from .writing_commands import (
     AskSpecialist,
@@ -52,10 +53,17 @@ _ASK_FIELDS = {"agent_id", "question", "sources", "mode"}
 _REVIEW_FIELDS = {"agent_id", "path", "expected_sha256", "sources", "line_range"}
 HISTORY_ACTIONS = frozenset({"editor-history-list", "editor-history-read", "editor-history-event"})
 RETRY_ACTIONS = frozenset({"editor-conversation-ask", "editor-conversation-review"})
+BACKGROUND_ADVICE_ACTIONS = frozenset({
+    "editor-advice-start", "editor-advice-list", "editor-advice-poll",
+    "editor-advice-decide", "editor-advice-cancel",
+})
+OUTLINE_DIALOGUE_ACTION = "editor-outline-dialogue"
+_ADVICE_ACTIONS = frozenset({"editor-ask", "editor-review"}) | RETRY_ACTIONS
 
 EDITOR_ACTION_FIELDS = {
     PREVIEW_ACTION: {"text"},
     OUTLINE_ACTION: OUTLINE_ACTION_FIELDS,
+    OUTLINE_DIALOGUE_ACTION: {"group_id", "before"},
     "editor-open": {"mode", "path"},
     "editor-save": {"path", "expected_sha256", "buffer"},
     "editor-new": {"path"},
@@ -74,6 +82,11 @@ EDITOR_ACTION_FIELDS = {
     "editor-history-read": {"record_id"},
     "editor-history-event": {"record_id", "event_index"},
     "editor-decide": {"pending_id", "choice"},
+    "editor-advice-start": {"action", "arguments", "document_path"},
+    "editor-advice-list": set(),
+    "editor-advice-poll": {"request_id"},
+    "editor-advice-decide": {"request_id", "pending_id", "choice"},
+    "editor-advice-cancel": {"request_id"},
     "commit-candidates": set(),
     "commit-preview": {"paths", "message"},
     "commit-confirm": {"preview_id"},
@@ -117,7 +130,21 @@ class DesktopEditor:
             return {"html": _render_preview(_text(data["text"]))}
         if action == OUTLINE_ACTION:
             return self._outline.dispatch(data)
+        if action == OUTLINE_DIALOGUE_ACTION:
+            return self._outline_dialogue(_text(data["group_id"]), _optional_text(data["before"]))
         match action:
+            case "editor-advice-start":
+                return self._start_advice(data)
+            case "editor-advice-list":
+                return {"requests": [self._advice_snapshot(item) for item in self._session.list_advice_requests()]}
+            case "editor-advice-poll":
+                return self._advice_snapshot(self._session.poll_advice_request(_text(data["request_id"])))
+            case "editor-advice-decide":
+                return self._advice_snapshot(self._session.decide_advice_request(
+                    _text(data["request_id"]), _decision(data),
+                ))
+            case "editor-advice-cancel":
+                return self._advice_snapshot(self._session.cancel_advice_request(_text(data["request_id"])))
             case "editor-open":
                 return self._submit(OpenDocument(_mode(data["mode"]), _optional_text(data["path"])))
             case "editor-save":
@@ -246,6 +273,73 @@ class DesktopEditor:
             "commit_id": outcome.commit_id,
             "settlement_required": outcome.settlement_required,
         }}
+
+    def _start_advice(self, data: dict[str, object]) -> dict[str, object]:
+        action, raw = data["action"], data["arguments"]
+        if (not isinstance(action, str) or action not in _ADVICE_ACTIONS or type(raw) is not dict
+                or (raw.keys() != EDITOR_ACTION_FIELDS[action] and not (
+                    action in RETRY_ACTIONS and raw.keys() == EDITOR_ACTION_FIELDS[action] - {"retry_of_request_id"}
+                ))):
+            raise ValueError("Unknown advisory request or invalid fields.")
+        references = self._references(raw["sources"])
+        if action.endswith("ask"):
+            mode = raw["mode"]
+            arguments: AskSpecialist | ReviewDocument = AskSpecialist(
+                _text(raw["agent_id"]), _text(raw["question"]), references,
+                None if mode is None else _mode(mode),
+            )
+        else:
+            arguments = ReviewDocument(
+                _text(raw["agent_id"]), ArtifactReference(_text(raw["path"]), _line_range(raw["line_range"])),
+                _text(raw["expected_sha256"]), references,
+            )
+        return self._advice_snapshot(self._session.start_advice_request(
+            arguments, document_path=_text(data["document_path"]),
+            conversation_id=_text(raw["conversation_id"]) if action in RETRY_ACTIONS else None,
+            prior_review_id=_optional_text(raw.get("prior_review_id")),
+            retry_of_request_id=_optional_text(raw.get("retry_of_request_id")),
+        ))
+
+    def _advice_snapshot(self, snapshot: AdviceRequestSnapshot) -> dict[str, object]:
+        arguments = snapshot.arguments
+        review = isinstance(arguments, ReviewDocument)
+        target = None
+        if isinstance(arguments, ReviewDocument):
+            span = arguments.target.line_range
+            target = {
+                "path": arguments.target.path,
+                "line_range": None if span is None else {"start": span.start, "end": span.end},
+                "expected_sha256": arguments.expected_sha256,
+            }
+        return {
+            "request_id": snapshot.request_id, "document_path": snapshot.document_path,
+            "agent_id": snapshot.agent_id, "conversation_id": snapshot.conversation_id,
+            "question": arguments.question if isinstance(arguments, AskSpecialist) else None,
+            "review": review, "review_target": target,
+            "state": snapshot.state, "elapsed_seconds": snapshot.elapsed_seconds,
+            "reasoning_observed": snapshot.reasoning_observed, "accepted": snapshot.accepted,
+            "outcome": None if snapshot.outcome is None else self._project(snapshot.outcome, arguments),
+            "error": snapshot.error,
+        }
+
+    def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
+        page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
+        turns = []
+        for entry in page.entries:
+            if entry.activity not in ("outline_guide", "outline_edit"):
+                continue
+            detail = self._session.read_history(entry.record_id)
+            body, response = detail.request or {}, detail.response or {}
+            text = body.get("answer") if entry.activity == "outline_guide" else body.get("directive")
+            displayed = response.get("text")
+            # Only the retained writer statement and actual displayed response
+            # enter the dialogue. Provider prompt and draft context stay separate.
+            turns.append({
+                "id": entry.record_id, "text": text if isinstance(text, str) else None,
+                "response": displayed if isinstance(displayed, str) else None,
+                "accepted": detail.entry.acceptance == "accepted", "state": detail.entry.status,
+            })
+        return {"turns": turns, "next_cursor": page.next_cursor}
 
     def _submit(
         self, arguments: WritingArguments, *, conversation_id: str | None = None,
