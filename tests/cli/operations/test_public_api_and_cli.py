@@ -3430,7 +3430,7 @@ class CliTests(unittest.TestCase):
                 cleared = preference.read_bytes()
                 try:
                     restored = AdviceSettings(None).for_workspace(root)
-                    self.assertEqual((list(restored.agent_choices(root)), restored.timeout_seconds),
+                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds),
                                      (defaults["agents"], 173))
                     invalid = json.loads(accepted_bytes)
                     invalid["timeout_seconds"] = 0
@@ -3438,20 +3438,20 @@ class CliTests(unittest.TestCase):
                     preference.write_text(json.dumps(invalid), encoding="utf-8")
                     partial = AdviceSettings(None).for_workspace(root)
                     self.assertEqual(partial.timeout_seconds, 60)
-                    expected = [row if row["agent"] != PLOT_ARCHITECT else
-                                {**row, "effort": None, "effortOverride": None} for row in saved["agents"]]
-                    self.assertEqual(list(partial.agent_choices(root)), expected)
+                    expected = tuple(row if row["agent"] != PLOT_ARCHITECT else
+                                     {**row, "effort": None, "effortOverride": None} for row in saved["agents"])
+                    self.assertEqual(partial.agent_choices(root), expected)
                     invalid["timeout_seconds"] = 300
                     invalid["agents"][PLOT_ARCHITECT]["model"] = []
                     preference.write_text(json.dumps(invalid), encoding="utf-8")
                     partial = AdviceSettings(None).for_workspace(root)
                     self.assertEqual(partial.timeout_seconds, 300)
-                    expected = [row if row["agent"] != PLOT_ARCHITECT else
-                                {**row, "providerOverride": "codex"} for row in defaults["agents"]]
-                    self.assertEqual(list(partial.agent_choices(root)), expected)
+                    expected = tuple(row if row["agent"] != PLOT_ARCHITECT else
+                                     {**row, "providerOverride": "codex"} for row in defaults["agents"])
+                    self.assertEqual(partial.agent_choices(root), expected)
                     preference.write_bytes(b"invalid JSON")
                     restored = AdviceSettings(None).for_workspace(root)
-                    self.assertEqual((list(restored.agent_choices(root)), restored.timeout_seconds),
+                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds),
                                      (defaults["agents"], 60))
                 finally:
                     preference.write_bytes(cleared)
