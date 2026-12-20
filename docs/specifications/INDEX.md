@@ -10,6 +10,8 @@ or subsystem. Register durable documents in this index. The
 - [Design and specification template](template.md)
 - [Requirements Analyst and Project Planning requirements](../requirements/requirements-analyst.md)
 - [Overall outline assistance requirements](../requirements/overall-outline-assistance.md)
+- [Agent response waiting requirements](../requirements/agent-response-waiting.md)
+- [Agent response waiting design](agent-response-waiting.md)
 - [Story Advice response timeout requirements](../requirements/story-advice-settings.md)
 - [Overall outline assistance core design](overall-outline-assistance.md)
 - [세션 대화 및 에이전트 통신 이력 요구사항](../requirements/session-agent-history.md)

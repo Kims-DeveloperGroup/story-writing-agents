@@ -12,7 +12,7 @@ from typing import Protocol
 from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from ..structured_output_validation import diagnose_value
 from ._assembly import ConversionUnit, SourceUnit
-from ._catalog import FIXED_GROUPS, SECTIONS, PRESET_SECTIONS
+from ._catalog import FIXED_GROUPS, SECTIONS, PRESET_SECTIONS, rules_for
 from ._document import (
     ALL_SECTION_TITLES,
     DETAIL_PARENTS,
@@ -179,7 +179,8 @@ _SUPPORT = {
         "Use create_section for one first fixed section, create_group for the first writing of one fixed "
         "subgroup, create_record for one new repeatable subject, and set_field for a specifically chosen "
         "field or any revision of existing fields. The target must "
-        "match the current explicitly selected scope. Never append substitute prose to a field. Values maps "
+        "match the current explicitly selected scope. Create new optional sections outside the current preset "
+        "only when the author explicitly requests them. Never append substitute prose to a field. Values maps "
         "include null for undecided/irrelevant fields; fill only author-provided or confirmed information. "
         "Prefer substantive confirmed values. Only stage an explicit undecided placeholder if the author asks "
         "for that draft scaffold; placeholders never fulfill a field. Do not otherwise create placeholder-only sections. "
@@ -197,7 +198,9 @@ _SUPPORT = {
         "is the next work. Do not mark it as resolved or assume inapplicability from a missing value. "
         "When no actual fact or author decision requires that condition, leave the conditional field unwritten "
         "and do not demand an emotional arc, external conflict, separate closing or generic details. "
-        "For structured documents evaluate EVERY actual field and parent using the supplied rules. Complete "
+        "For structured documents the required map gives section statuses; use the full draft and exact "
+        "target values as the source text for evaluation and evidence. Evaluate EVERY actual field and parent "
+        "using the supplied rules. Complete "
         "coverage is a statement of reviewing them all, not completing their content. Produce semantic TODOs "
         "at the most specific target for materially missing people, claims, causes, conditions, incorrect or "
         "out-of-scope values and unresolved contradictions. For several missing significant people or claims "
@@ -371,7 +374,8 @@ def _structured_choices(
     foreign: bool,
 ) -> list[dict[str, object]]:
     """One closed variant per target shape; IDs are scoped by the admitted draft."""
-    active = tuple(SECTIONS[key] for key in (SECTIONS if foreign else PRESET_SECTIONS[preset]))
+    present = tuple(section.key for section in structure.sections) if structure.structured else ()
+    active = tuple(SECTIONS.values()) if foreign else rules_for(preset, present)
 
     def selected(key: str) -> bool:
         return focus is None or within_scope(key, focus)
@@ -596,7 +600,9 @@ def _guide_schema(
     proposals = []
     if structure.preset is not None and not structure.problems:
         if structure.structured:
-            proposals.extend(_structured_choices(structure.preset, structure, focus, definitions, foreign=True))
+            proposals.extend(_structured_choices(
+                structure.preset, structure, focus, definitions, foreign=author_input is not None,
+            ))
         elif structure.blank:
             proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions, foreign=True)))
         else:
@@ -696,10 +702,12 @@ def guide_request(
     answer_id: str | None = None, review: OutlineReviewState | None = None,
     units: tuple[SourceUnit, ...] = (), reevaluate: bool = False,
 ) -> OutlineRequest:
-    required = {}
+    required: dict[str, dict[str, object]] = {}
     for key in evaluation_keys(structure):
-        section = structure.section(key)
-        required[key] = {"status": structure.structural_status(key), "text": section.text if section else None}
+        required[key] = {"status": structure.structural_status(key)}
+        if not structure.structured:
+            section = structure.section(key)
+            required[key]["text"] = section.text if section else None
     payload = {
         "draft": text, "preset": structure.preset, "required": required,
         "answers": answers, "focus_requested": focus, "deferred": sorted(structure.deferred),

@@ -23,6 +23,8 @@ class RequestProgress:
         self._guard = Lock()
         self._active = True
         self._observed = False
+        self._accepted = False
+        self._stopped: float | None = None
         self._on_reasoning = on_reasoning
 
     @contextmanager
@@ -37,7 +39,19 @@ class RequestProgress:
     def close(self) -> None:
         with self._guard:
             self._active = False
+            if self._stopped is None:
+                self._stopped = monotonic()
             self._on_reasoning = None
+
+    def mark_accepted(self) -> None:
+        with self._guard:
+            if self._active:
+                self._accepted = True
+
+    @property
+    def accepted(self) -> bool:
+        with self._guard:
+            return self._accepted
 
     def mark_reasoning_activity(self) -> None:
         with self._guard:
@@ -55,7 +69,7 @@ class RequestProgress:
     def snapshot(self) -> ProgressSnapshot:
         with self._guard:
             return {
-                "elapsed_seconds": int(monotonic() - self._started),
+                "elapsed_seconds": int((self._stopped if self._stopped is not None else monotonic()) - self._started),
                 "reasoning_observed": self._observed,
             }
 
@@ -67,6 +81,24 @@ class RequestProgress:
 
 
 _current: ContextVar[RequestProgress | None] = ContextVar("writing_request_progress", default=None)
+_acceptance_enabled: ContextVar[bool] = ContextVar("writing_request_acceptance_enabled", default=True)
+
+
+@contextmanager
+def without_request_acceptance() -> Iterator[None]:
+    """A Lead explanation is a separate call from the writer's specialist request."""
+    token = _acceptance_enabled.set(False)
+    try:
+        yield
+    finally:
+        _acceptance_enabled.reset(token)
+
+
+def mark_request_accepted() -> None:
+    """Record provider acceptance only for this correlated request."""
+    progress = _current.get()
+    if progress is not None and _acceptance_enabled.get():
+        progress.mark_accepted()
 
 
 def reasoning_activity_observer() -> Callable[[], None] | None:

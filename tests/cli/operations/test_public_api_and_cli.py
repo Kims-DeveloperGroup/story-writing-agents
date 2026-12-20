@@ -3939,7 +3939,13 @@ class CliTests(unittest.TestCase):
                         "replacement": "한 가지 관찰을 발전시킨다.", "reason": "Develop the clue.",
                     }
                 if payload["draft"] == semantic_text:
-                    self.assertEqual(payload["author_input"], semantic_answer if not payload["previous_review"]["todos"] else None)
+                    initial_evaluation = payload["reevaluate"] and not payload["previous_review"]["todos"]
+                    self.assertEqual(payload["author_input"], None if initial_evaluation or payload["previous_review"]["todos"]
+                                     else semantic_answer)
+                    if initial_evaluation:
+                        ready.set()
+                        while not release.is_set():
+                            await asyncio.sleep(0.01)
                     reply["assessment"] = {
                         key: {"satisfied": True, "evidence": evidence, "reason": "Verified."}
                         for key, evidence in (("intent", "산책의 의미."), ("experience", "빵 냄새."),
@@ -4013,6 +4019,8 @@ class CliTests(unittest.TestCase):
                 snapshot = outline("view")
                 if snapshot["pending"] is None:
                     self.assertIsNone(snapshot["progress"])
+                    self.assertFalse(snapshot["evaluating"])
+                    self.assertFalse(snapshot["outline"]["evaluating"])
                     if error is None:
                         self.assertIsNone(snapshot["error"], snapshot)
                     else:
@@ -4140,6 +4148,49 @@ class CliTests(unittest.TestCase):
             self.assertFalse(active["restored_work"])
             self.assertTrue(active["needs_initial_evaluation"])
             active = outline("preview", **revisions(active), preset=None)["outline"]
+            ready.clear()
+            release.clear()
+            started_evaluation = outline("reevaluate", **revisions(active))
+            try:
+                self.assertTrue(started_evaluation["evaluating"])
+                self.assertEqual(started_evaluation["pending"], "reevaluate")
+                self.assertTrue(started_evaluation["outline"]["evaluating"])
+                self.assertFalse(started_evaluation["outline"]["needs_initial_evaluation"])
+                # The synchronous adapter admission owns the lock before polling the worker's lease.
+                blocked, = exchange(frame(
+                    "evaluation-admission-edit", "editor-outline", operation="edit",
+                    arguments={**revisions(active), "buffer": semantic_text + "\nCompeting edit"},
+                ))
+                self.assertFalse(blocked["ok"], blocked)
+                self.assertTrue(ready.wait(5), "The initial evaluation did not reach the gate.")
+                waiting = outline("view")
+                self.assertTrue(waiting["evaluating"])
+                self.assertEqual(waiting["outline"]["draft_sha256"], active["draft_sha256"])
+                self.assertEqual(waiting["outline"]["answers"], active["answers"])
+                blocked, = exchange(frame(
+                    "evaluation-active-edit", "editor-outline", operation="edit",
+                    arguments={**revisions(waiting["outline"]), "buffer": semantic_text + "\nCompeting edit"},
+                ))
+                self.assertFalse(blocked["ok"], blocked)
+                request_id = waiting["request_id"]
+                self.assertEqual(request_id, started_evaluation["request_id"])
+                stale, = exchange(frame(
+                    "stale-evaluation-interrupt", "editor-outline", operation="interrupt",
+                    arguments={**revisions(waiting["outline"]), "request_id": "f" * 32},
+                ))
+                self.assertFalse(stale["ok"], stale)
+                interrupted = outline("interrupt", **revisions(waiting["outline"]), request_id=request_id)
+                self.assertIsNone(interrupted["pending"])
+                self.assertFalse(interrupted["evaluating"])
+                self.assertEqual(interrupted["settled_request"]["request_id"], request_id)
+                self.assertIn("interrupted", interrupted["error"])
+                self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            finally:
+                release.set()
+            outline("reevaluate", **revisions(interrupted["outline"]))
+            active = settled()
+            self.assertFalse(active["needs_initial_evaluation"])
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             outline("guide", **revisions(active), answer=semantic_answer, focus=None)
             active = settled()
             self.assertEqual(active["status"], "in_progress")

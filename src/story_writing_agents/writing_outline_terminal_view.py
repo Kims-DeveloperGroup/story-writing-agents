@@ -141,8 +141,10 @@ class OutlinePresentation:
             left = frame.control(footer, left, "[Apply to editor]", "apply", "F9", enabled=can_apply)
         elif can_apply and self.tab == "draft":
             left = frame.control(footer, left, "[Apply]", "apply", "F9", compact_key=True)
-        frame.control(footer, left, "[Close]", "close", "Esc", compact_key=compact)
-        frame.keys.update({"key\tf8": "actions", "key\tescape": "close"})
+        close_target = "interrupt" if self.pending else "close"
+        close_label = ("[Stop]" if compact else "[Interrupt]") if self.pending else "[Close]"
+        frame.control(footer, left, close_label, close_target, "Esc", compact_key=compact)
+        frame.keys.update({"key\tf8": "actions", "key\tescape": close_target})
         if can_apply:
             frame.keys["key\tf9"] = "apply"
         elif self.tab == "guide" and self.mutable:
@@ -216,7 +218,7 @@ class OutlinePresentation:
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,
-                          editable=True, focused=self.tab == pane.name, surface=True)
+                          editable=self.mutable and not self.pending, focused=self.tab == pane.name, surface=True)
         frame.control(field_row + 1, pane.left, "[Send]", "send", right=pane.right,
                       enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
 

@@ -259,9 +259,13 @@ v2 보관 검증이 병합된 부모 `90140ab1`과 통합한 실측은 162,622�
 
 [#1364](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364)의 기존 native Advice, CLI, Collaboration, Terminal PTY 및 package boundary 사례에서 상관된 활동, 경과 시간, 추론 내용 비저장, 중립 대기, 종료 및 재시도를 검증한다. 기준 `769821b2`의 168,156행에 Artifacts 32행, CLI 58행, Collaboration 22행, Terminal 28행, package boundary 5행, 합계 145행을 추가한다. 테스트 158,795행, 지원 7,956행, 기존 레거시 1,550행의 합계는 168,301행이다. 기존 포괄 승인은 정확한 `168156 → 168301` 전이에 적용한다. 기존 정규 ID 2,544개, subTest 상한 및 시간·worker 한도를 유지한다. 통합 main `ce117995`의 168,369행에 추론 진행 상태의 기존 145행을 합하여 168,514행으로 조정한다. 정확한 `168369 → 168514`, `168301 → 168514` 전이를 추가하며 기존 ID와 상한은 유지한다. History가 병합된 `d4d1c309`의 168,546행에 기존 145행과 상관된 추론 및 History 실행 정보 검증 5행을 합하여 168,696행으로 조정한다. `168546 → 168696`, `168514 → 168696` 전이를 추가하며 기존 ID와 상한은 유지한다. 설정 영속화가 병합된 `d1bf0676`의 168,795행에 위 통합에 사용한 150행을 추가하여 최종 168,945행으로 조정한다. `168795 → 168945`, `168696 → 168945` 전이를 추가하며 2,544개 ID, subTest 및 시간·worker 상한은 유지한다.
 
+### #1372 독립적인 에이전트 요청과 평가 대상 보호 검증
+
+[#1372](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1372)의 기존 Collaboration, CLI, Artifacts 및 모듈 경계 사례에서 요청별 전송 확인과 상태, 독립적인 요청·저장·경고 결정, 평가 대상 잠금과 완료·오류·중단을 검증한다. 기준 `fc58163c`의 168,945행에서 264행을 배정한다. 테스트 159,703행, 지원 7,956행, 레거시 1,550행의 합계는 169,209행이며 정확한 `168945 → 169209` 전이를 허용한다. 정규 ID 2,544개와 기존 subTest·시간·worker 한도를 유지한다.
+
 ### #1374 글 유형별 구조화 전체 개요 검증
 
-[#1374](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1374)의 기존 Collaboration, CLI, workspace session resources, Terminal PTY 및 package boundary 사례에 세 조합의 필드 규칙과 작성·승인 범위, 실제 미충족과 TODO 결정, 조건부 정보, 구분 제목과 정확한 인용, 이전 형식 전환·복원, 양 편집기의 대상 선택 및 패키지 경계를 검증한다. 기준 `fc58163c`의 168,945행에 Collaboration 461행, CLI 63행, workspace 57행, Terminal 76행, package boundary 22행을 추가한 679행을 배정한다. 테스트 160,118행, 지원 7,956행, 레거시 1,550행의 합계는 169,624행이다. 기존 포괄 승인은 정확한 `168945 → 169624` 전이에 적용한다. 정규 ID 2,544개, 각 subTest 상한 및 시간·worker 한도를 유지한다. 별도의 실제 macOS WebKit 모델 실사용 검증은 로컬에 기록한다.
+[#1374](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1374)의 기존 Collaboration, CLI, workspace session resources, Terminal PTY 및 package boundary 사례에 세 조합의 필드 규칙과 작성·승인 범위, 실제 미충족과 TODO 결정, 조건부 정보, 구분 제목과 정확한 인용, 이전 형식 전환·복원, 양 편집기의 대상 선택 및 패키지 경계를 검증한다. 기준 `fc58163c`의 168,945행에 Collaboration 461행, CLI 63행, workspace 57행, Terminal 76행, package boundary 22행을 추가한 679행을 배정한다. 테스트 160,118행, 지원 7,956행, 레거시 1,550행의 합계는 169,624행이다. 기존 포괄 승인은 정확한 `168945 → 169624` 전이에 적용한다. #1372가 통합된 `7483b8f4`의 169,209행에 기존 679행과 평가 잠금 상태 검증 1행, 실제 작성 중 발견한 요청 크기 보완 및 다른 조합의 선택적 항목 작성 경계 검증 21행을 합하여 최종 169,910행으로 조정한다. 테스트 160,404행, 지원 7,956행, 레거시 1,550행의 합계다. 정확한 `169209 → 169910`, `169624 → 169910` 전이를 추가한다. 정규 ID 2,544개, 각 subTest 상한 및 시간·worker 한도를 유지한다. 별도의 실제 macOS WebKit 모델 실사용 검증은 로컬에 기록한다.
 
 ### #1305 화면과 Advice 대기 상태 검증
 

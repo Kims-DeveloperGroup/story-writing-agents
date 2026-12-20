@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 535)
-        self.assertEqual(len(edges), 3346)
+        self.assertEqual(len(modules), 536)
+        self.assertEqual(len(edges), 3352)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2701,8 +2701,13 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_editor_view',),
             ),
             'writing_request_progress': (
-                (), ('advisory_native_read._codex_witness', 'writing_desktop', 'writing_desktop_outline',
-                     'writing_lobby_view', 'writing_outline_terminal'),
+                (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_witness',
+                     'writing_advice_requests', 'writing_advisory_host', 'writing_desktop',
+                     'writing_desktop_outline', 'writing_lobby_view', 'writing_outline_terminal'),
+            ),
+            'writing_advice_requests': (
+                ('writing_advisory_host', 'writing_commands', 'writing_request_progress'),
+                ('writing_session',),
             ),
             'writing_outline_terminal_layout': (
                 ('writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline'),
@@ -3944,6 +3949,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                   for module in ("advice_view", "advice_panel", "canvas", "documents", "dropdown")),
                 "story_writing_agents/writing_history_presentation.py",
                 "story_writing_agents/writing_history_terminal.py",
+                "story_writing_agents/writing_advice_requests.py",
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",
             "story_writing_agents/provider_schema_patterns.py",

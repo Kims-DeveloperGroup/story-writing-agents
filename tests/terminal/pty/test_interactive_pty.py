@@ -3339,7 +3339,7 @@ raise SystemExit(main())
         # Close preserves it; the separate Discard confirmation retires it.
         select(tools, "Get outline help")
         click("Get outline help", "Restored temporary draft")
-        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        process.wait_for_text("", readiness=lambda: not any("Plot is evaluating" in row for row in rows()))
         wait("[Outline]")
         self._wait_pty_pane(process, outline_text, clue)
         mark = process.output_mark()
@@ -3353,7 +3353,7 @@ raise SystemExit(main())
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
         select(tools, "Get outline help")
         click("Get outline help", "Restored temporary draft")
-        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        process.wait_for_text("", readiness=lambda: not any("Plot is evaluating" in row for row in rows()))
         self._wait_pty_pane(process, outline_text, clue)
         select(tools, "Outline actions")
         click("Discard temporary work", "Discard temporary work?")
@@ -3367,7 +3367,7 @@ raise SystemExit(main())
         mark = process.output_mark()
         select(b"Direct clue\r", "Suggested edit")
         wait("History recording incomplete.", after=mark)
-        process.wait_for_text("", readiness=lambda: not any("Plot is preparing" in row for row in rows()))
+        process.wait_for_text("", readiness=lambda: not any("Plot is evaluating" in row for row in rows()))
         self._choose_outline_action_pty("Apply suggestion", "Choose proposal preset", wait=wait, select=select, rows=rows)
         click("Use Essay", "Suggestion applied to temporary draft")
         self._wait_pty_pane(process, outline_text, "Direct sentence.")
@@ -3402,7 +3402,8 @@ raise SystemExit(main())
 
         def settled():
             process.wait_for_text("", readiness=lambda: not any(
-                "Plot is preparing" in row or "Plot is updating" in row for row in rows()
+                any(label in row for label in ("Plot is preparing", "Plot is updating", "Plot is evaluating"))
+                for row in rows()
             ))
 
         def action(label, expected):
@@ -3419,9 +3420,9 @@ raise SystemExit(main())
             try:
                 mark = process.output_mark()
                 process.send_bytes((text + "\r").encode())
-                process.wait_for_text("Plot is preparing", after=mark, readiness=gate.with_suffix(".started").exists)
+                process.wait_for_text("Plot is evaluating", after=mark, readiness=gate.with_suffix(".started").exists)
                 observed = text in {"Keep the walk.", "Fixture failure"}
-                label = ("Reasoning observed · " if observed else "") + "Plot is preparing guidance"
+                label = ("Reasoning observed · " if observed else "") + "Plot is evaluating the outline"
                 clock = r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2})" if text == "Keep the walk." else r"\d+:\d{2}"
                 process.wait_for_text("", after=mark, readiness=lambda: bool(
                     re.search(clock + " · " + re.escape(label), pane_text())

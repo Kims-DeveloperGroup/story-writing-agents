@@ -28,6 +28,7 @@ from .writing_advisory_history import AdvisoryConversationStore, AdvisoryHistory
 from .writing_artifacts.references import ArtifactContentSnapshot, ArtifactLineRange
 from .writing_document_host import open_session_writing_documents
 from .writing_history import HistoryDisposition, HistoryRecording, HistoryWarning, WritingHistoryStore
+from .writing_request_progress import without_request_acceptance
 from .writing_commands import (
     AdvisoryClaim,
     AdvisoryJob,
@@ -40,6 +41,7 @@ from .writing_commands import (
     ReviewDocument,
     WritingArguments,
     WritingCommandSession,
+    WritingWarningAcknowledgements,
 )
 
 
@@ -114,6 +116,7 @@ class WritingAdvisoryHost:
         on_saved: Callable[[str, DocumentRevision], str | None] | None = None,
         history: AdvisoryConversationStore | None = None,
         trace_history: WritingHistoryStore | None = None,
+        acknowledgements: WritingWarningAcknowledgements | None = None,
     ) -> WritingAdvisoryHost:
         """Use the workspace's resolved provider choices for explicit advice."""
         bindings = {
@@ -129,6 +132,7 @@ class WritingAdvisoryHost:
         }
         commands = open_session_writing_documents(
             binding, allow_advice=True, on_opened=on_opened, on_saved=on_saved,
+            acknowledgements=acknowledgements,
         )
         return cls(
             commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings),
@@ -333,7 +337,8 @@ class WritingAdvisoryHost:
             recording = start_recording(None)
             options = _observer_options(recording)
             if job.pending_id is not None:
-                return await self._service.explain(job.warnings, **options)
+                with without_request_acceptance():
+                    return await self._service.explain(job.warnings, **options)
             assert isinstance(arguments, (AskSpecialist, ReviewDocument))
             return await self._service.advise(arguments, **options)
 

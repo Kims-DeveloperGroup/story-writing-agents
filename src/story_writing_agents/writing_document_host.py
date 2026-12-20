@@ -23,6 +23,7 @@ from .writing_commands import (
     WritingCommand,
     WritingCommandSession,
     WritingWarning,
+    WritingWarningAcknowledgements,
     command_readiness_paths,
 )
 
@@ -41,12 +42,13 @@ def open_session_writing_documents(
     allow_advice: bool = False,
     on_opened: Callable[[str, DocumentRevision], None] | None = None,
     on_saved: Callable[[str, DocumentRevision], str | None] | None = None,
+    acknowledgements: WritingWarningAcknowledgements | None = None,
 ) -> WritingCommandSession:
     """Bind file commands and optional advice preflight to the ready worktree."""
     host = _SessionWritingDocumentHost(
         binding, allow_advice=allow_advice, on_opened=on_opened, on_saved=on_saved,
     )
-    return WritingCommandSession(host.session_id, host.worktree_id, host)
+    return WritingCommandSession(host.session_id, host.worktree_id, host, acknowledgements=acknowledgements)
 
 
 def load_session_writing_document(binding: SessionArtifactBinding, path: str) -> DocumentRevision:

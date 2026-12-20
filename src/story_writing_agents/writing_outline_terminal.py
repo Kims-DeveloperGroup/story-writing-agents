@@ -35,15 +35,48 @@ class _PlotWorker:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: Thread | None = None
         self._ready = Event()
+        self._active: tuple[Future[OutlineView], asyncio.Task[OutlineView]] | None = None
 
     def submit(self, operation: Callable[[], Coroutine[Any, Any, OutlineView]]) -> Future[OutlineView]:
         if self._thread is None:
             self._thread = Thread(target=self._run, name="story-outline-help")
             self._thread.start()
             self._ready.wait()
-        if self._loop is None:
+        loop = self._loop
+        if loop is None:
             raise OutlineError("Plot outline help could not start.")
-        return asyncio.run_coroutine_threadsafe(operation(), self._loop)
+        future: Future[OutlineView] = Future()
+
+        def finished(task: asyncio.Task[OutlineView]) -> None:
+            self._active = None
+            # Publish cancellation only after the domain's finally blocks
+            # have released the evaluation/write lease.
+            if task.cancelled():
+                future.cancel()
+            elif (error := task.exception()) is not None:
+                future.set_exception(error)
+            else:
+                future.set_result(task.result())
+
+        def start() -> None:
+            task = loop.create_task(operation())
+            self._active = future, task
+            task.add_done_callback(finished)
+
+        loop.call_soon_threadsafe(start)
+        return future
+
+    def interrupt(self, future: Future[OutlineView]) -> None:
+        loop = self._loop
+        if loop is None:
+            return
+
+        def cancel() -> None:
+            active = self._active
+            if active is not None and active[0] is future and not active[1].cancelling():
+                active[1].cancel()
+
+        loop.call_soon_threadsafe(cancel)
 
     def _run(self) -> None:
         try:
@@ -65,8 +98,8 @@ class _PlotWorker:
 class _Job:
     future: Future[OutlineView]
     action: str
-    revision: int
     writing: bool
+    evaluating: bool
     progress: RequestProgress
     sent: str | None = None
     answer_count: int = 0
@@ -118,6 +151,7 @@ class _OutlineScreen:
         self.finished = False
         self.worker = _PlotWorker()
         self.job: _Job | None = None
+        self.interrupting = False
         self.last_guidance = view.guidance
 
     def run(self) -> str | None:
@@ -235,9 +269,11 @@ class _OutlineScreen:
             self.requested_section = None
             self.caret_requested = False
 
+    def _evaluating(self, view: OutlineView) -> bool:
+        return view.evaluating or (self.job is not None and self.job.evaluating)
+
     def _locked(self, view: OutlineView) -> bool:
-        job = self.job
-        return view.writing or (job is not None and job.writing and view.revision == job.revision)
+        return view.writing or self._evaluating(view) or (self.job is not None and self.job.writing)
 
     def _mutable(self, view: OutlineView) -> bool:
         return view.recovery != "conflict" and not self._locked(view)
@@ -245,14 +281,22 @@ class _OutlineScreen:
     def _warnings(self, view: OutlineView) -> list[str]:
         messages = []
         locked = self._locked(view)
-        waiting = ("Plot is updating the outline. Editing resumes when it finishes."
-                   if locked else "Plot is preparing guidance…")
+        if self.interrupting:
+            waiting = "Interrupting Plot request…"
+        elif self._evaluating(view):
+            waiting = "Plot is evaluating the outline. Editing resumes when it finishes."
+        elif locked:
+            waiting = "Plot is updating the outline. Editing resumes when it finishes."
+        else:
+            waiting = "Plot is preparing guidance…"
         if self.job is not None:
             messages.append(self.job.progress.label(waiting, observed="Reasoning observed · " + waiting))
         elif locked:
             messages.append(waiting)
         for notice in (self.notice, view.notice):
-            if notice and notice not in messages and not (locked and notice.startswith("Plot is updating")):
+            if notice and notice not in messages and not (
+                locked and notice.startswith(("Plot is updating", "Plot is evaluating"))
+            ):
                 messages.append(notice)
         for item in view.persistence_notices:
             label = {"checkpoint": "Temporary work", "saved_review": "Saved review", "recovery": "Recovery"}[item.area]
@@ -267,6 +311,9 @@ class _OutlineScreen:
         if not pointer:
             self.pressed = None
         view = self.help.view()
+        if self.job is not None and self.picker is None and (target == "interrupt" or event == "key\tinterrupt"):
+            self._interrupt()
+            return
         if _revisions(view) != _revisions(frame.view):
             self.pressed = None
             if self.picker is not None:
@@ -282,6 +329,8 @@ class _OutlineScreen:
         try:
             if target is not None and target.startswith("field:"):
                 pane = target.removeprefix("field:")
+                if pane == "draft" and self._evaluating(view):
+                    return
                 if pane != "reason":
                     self._set_pane(pane)
                 _, _, column, row, _ = event.split("\t")
@@ -303,8 +352,8 @@ class _OutlineScreen:
                     self._send(view)
                 elif event in ("key\tpage_up", "key\tpage_down"):
                     self._scroll_pane("guide", 4 if event.endswith("down") else -4)
-                else:
-                    _edit_field(self.reply, event, writable=view.recovery != "conflict", multiline=False)
+                elif self.job is None and self._mutable(view):
+                    _edit_field(self.reply, event, writable=True, multiline=False)
             elif self.tab == "todo":
                 if event in ("key\tup", "key\tdown"):
                     self._move_todo(view, 1 if event.endswith("down") else -1)
@@ -372,6 +421,8 @@ class _OutlineScreen:
             self.scroll[pane] = max(0, self.scroll.get(pane, 0) + amount)
 
     def _draft_input(self, event: str, view: OutlineView) -> None:
+        if self._evaluating(view):
+            return
         writable = self._mutable(view) and view.preview_open
         cursor = self.draft.cursor
         _edit_field(self.draft, event, writable=writable, multiline=True)
@@ -443,7 +494,7 @@ class _OutlineScreen:
             return
         self._select_section(key, view)
         target = view.structure.target(key) or view.structure.section(key)
-        if target is not None and target.start is not None:
+        if target is not None and target.start is not None and not self._evaluating(view):
             self.draft.cursor = target.start
             self.draft.anchor = None
         self._set_pane("guide")
@@ -477,7 +528,8 @@ class _OutlineScreen:
                                     max(0, self.picker.focus + int(target.rsplit(":", 1)[1])))
         elif target.startswith("scroll:"):
             _, pane, amount = target.split(":")
-            self._scroll_pane(pane, int(amount))
+            if pane != "draft" or not self._evaluating(view):
+                self._scroll_pane(pane, int(amount))
         elif target.startswith("focus:"):
             self._set_pane(target.removeprefix("focus:"))
         elif target.startswith("section:") and view.structure.structured:
@@ -505,11 +557,19 @@ class _OutlineScreen:
         else:
             self._choose_action(target, view)
 
+    def _interrupt(self) -> None:
+        job = self.job
+        if job is not None and not job.future.done() and not self.interrupting:
+            self.interrupting = True
+            self.worker.interrupt(job.future)
+
     def _close(self, view: OutlineView) -> None:
         if self.picker is not None:
             self.picker = None
+        elif self.job is not None:
+            self._interrupt()
         elif self._locked(view):
-            self.notice = "Plot is updating the outline. Editing resumes when it finishes."
+            self.notice = self._warnings(view)[0]
         else:
             self.help.leave(*_revisions(view))
             self.finished = True
@@ -820,7 +880,9 @@ class _OutlineScreen:
             with progress.observe():
                 return await operation()
 
-        self.job = _Job(self.worker.submit(perform), action, view.revision, writing, progress, sent, len(view.answers), focus)
+        evaluating = action in ("guide", "reevaluate", "todo") or (action == "edit" and view.structure.structured)
+        self.interrupting = False
+        self.job = _Job(self.worker.submit(perform), action, writing, evaluating, progress, sent, len(view.answers), focus)
         if view.structure.structured and action in ("guide", "edit", "todo"):
             self.requested_section = None
             self.caret_requested = False
@@ -830,6 +892,7 @@ class _OutlineScreen:
         if job is None or not job.future.done():
             return
         self.job = None
+        self.interrupting = False
         job.progress.close()
         try:
             job.future.result()
@@ -848,7 +911,7 @@ class _OutlineScreen:
             take = getattr(self.help, "take_history_warnings", None)
             self.history_warning = warning_text(take()) if callable(take) else ""
             self._on_history_warning(self.history_warning)
-        if job.action == "guide" and job.sent is not None and self.reply.text == job.sent:
+        if job.action in ("guide", "edit") and job.sent is not None and self.reply.text == job.sent:
             if len(self.help.view().answers) > job.answer_count:
                 self.reply = TextInput(multiline=False)
 

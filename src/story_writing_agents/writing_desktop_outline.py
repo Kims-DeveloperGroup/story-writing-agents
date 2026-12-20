@@ -7,12 +7,13 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import asdict
 from threading import Lock
+from uuid import uuid4
 
 from .writing_commands import AuthoringTarget
 from .writing_history_presentation import warning_payload, warning_text
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineHelp, OutlinePersistenceNotice,
-    OutlinePreset, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
+    OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
 
@@ -42,15 +43,22 @@ _OPERATIONS = {
     "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
     "retry-checkpoint": {"revision", "state_revision"},
     "close": {"revision", "state_revision"},
+    "interrupt": {"revision", "state_revision", "request_id"},
 }
 _WRITES = {"add", "transform"}
+_EVALUATIONS = {"guide", "reevaluate", "start-todo"}
+_EVALUATION_MESSAGE = "Plot is evaluating the outline. You can continue editing when it finishes."
+_WRITE_MESSAGE = "Plot is updating the outline. You can continue editing when it finishes."
 
 
 class _PlotJob:
     def __init__(
-        self, operation: str, worker: ThreadPoolExecutor, run: Callable[[], Awaitable[OutlineView]],
+        self, operation: str, worker: ThreadPoolExecutor, run: Callable[[], Awaitable[OutlineView]], *,
+        evaluating: bool,
     ) -> None:
         self.operation = operation
+        self.evaluating = evaluating
+        self.request_id = uuid4().hex
         self.progress = RequestProgress()
         self._guard = Lock()
         self._active: tuple[asyncio.AbstractEventLoop, asyncio.Task[None]] | None = None
@@ -64,7 +72,7 @@ class _PlotJob:
 
         with self._guard:
             if self._retired:
-                return
+                raise asyncio.CancelledError
             task = asyncio.create_task(work())
             self._active = asyncio.get_running_loop(), task
         try:
@@ -90,6 +98,7 @@ class DesktopOutline:
         self._help: OutlineHelp | None = None
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-outline")
         self._job: _PlotJob | None = None
+        self._settled_request: dict[str, object] | None = None
 
     def close(self) -> None:
         if self._help is not None:
@@ -109,7 +118,10 @@ class DesktopOutline:
         if not required <= args.keys() <= required | optional:
             raise OutlineError("Unknown outline action or invalid fields.")
         if action == "start":
+            if self._job is not None or (self._help is not None and not self._help.closed):
+                raise OutlineBusy("An outline help session is already open. Return to its current view.")
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
+            self._settled_request = None
             return self._state(self._help)
         help_session = self._help
         if help_session is None:
@@ -128,9 +140,17 @@ class DesktopOutline:
         if "state_revision" in args and type(state_revision) is not int:
             raise OutlineError("Choose a current outline state revision.")
         expected = {} if state_revision is None else {"state_revision": state_revision}
-        writing = self._job is not None and self._job.operation in _WRITES and not self._job.future.done()
-        if writing and action != "preview-edit":
-            raise OutlineBusy("Plot is updating the outline. You can continue editing when it finishes.")
+        if action == "interrupt":
+            return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))
+
+        # Claim the editor mutation boundary synchronously at launch. The
+        # worker's own lease then protects the domain until cleanup completes.
+        job = self._job
+        if job is not None and action != "preview-edit":
+            if job.evaluating or help_session.view().evaluating:
+                raise OutlineBusy(_EVALUATION_MESSAGE)
+            if job.operation in _WRITES:
+                raise OutlineBusy(_WRITE_MESSAGE)
         match action:
             case "guide":
                 self._launch(action, lambda: help_session.guide(
@@ -152,7 +172,7 @@ class DesktopOutline:
                 target = {"focus": focus} if focus is not None else {}
                 self._launch(action, lambda: help_session.propose_edit(
                     revision, _text(args["request"]), **target, **expected,
-                ))
+                ), evaluating=help_session.view().structure.structured)
             case "apply-edit":
                 help_session.apply_edit(revision, _text(args["proposal_id"]), **expected)
             case "transform":
@@ -200,11 +220,31 @@ class DesktopOutline:
                 return self._warnings(help_session)
         return self._state(help_session)
 
-    def _launch(self, operation: str, run: Callable[[], Awaitable[OutlineView]]) -> None:
+    def _launch(
+        self, operation: str, run: Callable[[], Awaitable[OutlineView]], *, evaluating: bool = False,
+    ) -> None:
         if self._job is not None:
             raise OutlineBusy("Wait for the current Plot request before starting another.")
 
-        self._job = _PlotJob(operation, self._worker, run)
+        self._job = _PlotJob(operation, self._worker, run, evaluating=evaluating or operation in _EVALUATIONS)
+        self._settled_request = None
+
+    def _interrupt(
+        self, session: OutlineHelp, revision: int, state_revision: int, request_id: str,
+    ) -> dict[str, object]:
+        view = session.view()
+        if view.revision != revision or view.state_revision != state_revision:
+            raise OutlineStale("The current outline has changed. Reopen the current draft.")
+        job = self._job
+        if job is None or job.request_id != request_id:
+            raise OutlineStale("This Plot request is no longer pending.")
+        job.retire()
+        try:
+            job.future.result()
+        except (asyncio.CancelledError, CancelledError, OutlineError, OSError, RuntimeError):
+            # _finished_error projects the actual terminal outcome.
+            pass
+        return self._state(session, self._finished_error())
 
     def _retire_job(self) -> None:
         job, self._job = self._job, None
@@ -221,15 +261,24 @@ class DesktopOutline:
     def _finished_error(self) -> str | None:
         if self._job is None or not self._job.future.done():
             return None
-        job = self._job.future
+        job = self._job
         self._job = None
+        job.progress.close()
+        error_text = None
         try:
-            job.result()
+            job.future.result()
         except (asyncio.CancelledError, CancelledError):
-            return "Plot request interrupted."
+            error_text = "Plot request interrupted."
         except (OutlineError, OSError, RuntimeError) as error:
-            return str(error)
-        return None
+            error_text = str(error)
+        self._settled_request = {
+            "request_id": job.request_id,
+            "operation": job.operation,
+            "accepted": job.progress.accepted,
+            "progress": job.progress.snapshot(),
+            "error": error_text,
+        }
+        return error_text
 
     @staticmethod
     def _warnings(session: OutlineHelp) -> dict[str, object]:
@@ -240,8 +289,14 @@ class DesktopOutline:
     def _state(self, session: OutlineHelp, error: str | None = None) -> dict[str, object]:
         view = session.view()
         todo_statuses = dict(view.todo_statuses)
+        operation = None if self._job is None else self._job.operation
+        evaluating = view.evaluating or (self._job is not None and self._job.evaluating)
         return {
-            "pending": self._job.operation if self._job is not None else None,
+            "pending": operation,
+            "request_id": None if self._job is None else self._job.request_id,
+            "accepted": None if self._job is None else self._job.progress.accepted,
+            "settled_request": self._settled_request,
+            "evaluating": evaluating,
             "progress": self._job.progress.snapshot() if self._job is not None else None,
             "error": error,
             **(self._warnings(session) if self._job is None else {"history_warnings": [], "history_warning": ""}),
@@ -272,7 +327,7 @@ class DesktopOutline:
                 "working_context": asdict(view.working_context),
                 "recovery": view.recovery,
                 "restored_work": view.restored_work,
-                "needs_initial_evaluation": view.needs_initial_evaluation,
+                "needs_initial_evaluation": view.needs_initial_evaluation and not evaluating,
                 "document_sources": [
                     "draft", "original", *(["conversion"] if view.conversion_original is not None else []),
                     *(["recovered", "current"] if view.recovered_text is not None else []),
@@ -289,7 +344,8 @@ class DesktopOutline:
                 ],
                 "preview_open": view.preview_open,
                 "can_preview": view.can_preview,
-                "writing": view.writing,
+                "writing": view.writing or (operation is not None and operation in _WRITES),
+                "evaluating": evaluating,
                 "guidance": asdict(view.guidance) if view.guidance is not None else None,
                 "answers": [asdict(answer) for answer in view.answers],
                 "default_answer_id": view.default_answer_id,
