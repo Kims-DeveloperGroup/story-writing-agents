@@ -24,7 +24,7 @@ from .agents import (
     LEAD_ORCHESTRATOR,
     PLOT_ARCHITECT,
 )
-from .errors import WorkspaceFormatError, WorkspaceSecurityError
+from .errors import AdvisoryResponseTimeout, WorkspaceFormatError, WorkspaceSecurityError
 from .provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from .structured_output_validation import diagnose_value
 from .writing_advisory_continuation import WritingAdvisoryTurn
@@ -284,7 +284,7 @@ class WritingAdviceService:
                     previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
                     **({"observer": observer} if observer is not None else {}),
                 )
-        except (AdviceStale, AdvisoryHistoryError):
+        except (AdvisoryResponseTimeout, AdviceStale, AdvisoryHistoryError):
             raise
         except (OSError, RuntimeError, ValueError):
             raise AdviceFailure("Codex writing advice could not be completed.") from None

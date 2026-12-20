@@ -7,6 +7,17 @@ class StoryWritingAgentsError(Exception):
     """Base class for expected runtime errors."""
 
 
+class AdvisoryResponseTimeout(TimeoutError):
+    """Story's native advisory response deadline expired for this request."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        self.timeout_seconds = timeout_seconds
+        seconds = timeout_seconds
+        if isinstance(seconds, float) and seconds.is_integer():
+            seconds = int(seconds)
+        super().__init__(f"Agent response timed out after {seconds} seconds.")
+
+
 class SessionArtifactGuardFailure(StoryWritingAgentsError):
     """Package-internal marker for loss of guarded session artifact access."""
 
