@@ -127,8 +127,11 @@ number in **Response timeout (seconds)** to set the request limit for all agents
 The default is 60 seconds. In Terminal, select the response timeout row and enter
 the number directly. Invalid input and cancelling preserve the existing value.
 The limit applies to subsequent Advice and overall-outline assistance requests,
-including continuations and sessions opened during the same Story launch. Agent
-settings and the timeout last until Story closes. **Done** returns to the current view.
+including continuations and sessions reopened after Story restarts. Story remembers
+per-agent provider, model and reasoning level, plus the response timeout, in the
+current workspace. A separate workspace has independent choices. The default
+entry clears an override, and a save failure preserves the previous settings.
+**Done** returns to the current view.
 
 Story remembers the appearance in its local preferences and uses
 Light when the saved value is missing or invalid. With `NO_COLOR`, focus and

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from asyncio import Runner
 from collections.abc import Awaitable, Mapping
+from functools import partial
 from pathlib import Path
 from time import sleep
 from typing import TYPE_CHECKING, cast
@@ -299,10 +300,14 @@ class _WritingMenu:
                 raise ValueError(f"Writing session {name} is {state.value}. Inspect the workspace for readiness.")
             if self.session is not None and self.session.session_id == name:
                 return self.session
+        discovery = self.catalog.snapshot()
+        settings = self.settings.for_catalog(discovery)
         opening = WritingSession.create if create else WritingSession
         session = opening(
-            self.root, name, profiles=self.settings.profiles(self.root), language_by_agent=self.settings.languages(),
-            timeout_seconds=self.settings.timeout_seconds,
+            self.root, name, profiles=settings.profiles(self.root), language_by_agent=settings.languages(),
+            timeout_seconds=settings.timeout_seconds,
+            refresh_profiles=partial(settings.profiles_after_catalog, self.root, self.catalog.snapshot)
+            if discovery is None else None,
         )
         self._replace_session(session)
         return session
@@ -310,11 +315,23 @@ class _WritingMenu:
     def _apply_settings(self, args: list[str]) -> None:
         self._replace_advice_settings(self.settings.update(args))
 
-    def _replace_advice_settings(self, settings: AdviceSettings) -> None:
-        if settings != self.settings and self.session is not None:
+    def _replace_advice_settings(self, settings: AdviceSettings, *, persist: bool = False) -> None:
+        discovery = self.catalog.snapshot()
+        settings = settings.for_catalog(discovery)
+        if settings == self.settings:
+            return
+        save = None
+        if persist and workspace_format(self.root) == 3:
+            save = partial(settings.save, self.root)
+        if self.session is not None:
             self.session.update_advice_settings(
                 settings.profiles(self.root), settings.languages(), timeout_seconds=settings.timeout_seconds,
+                persist=save,
+                refresh_profiles=partial(settings.profiles_after_catalog, self.root, self.catalog.snapshot)
+                if discovery is None else None,
             )
+        elif save is not None:
+            save()
         self.settings = settings
 
     def _set_appearance(self, theme: MenuTheme) -> str:
@@ -356,7 +373,8 @@ class _WritingMenu:
     def _show_agent_fields(self, agent: str, label: str) -> None:
         selected = None
         while True:
-            profile = next(choice for choice in self.settings.agent_choices(self.root) if choice["agent"] == agent)
+            settings = self.settings.for_catalog(self.catalog.snapshot())
+            profile = next(choice for choice in settings.agent_choices(self.root) if choice["agent"] == agent)
             codex = profile["provider"] == "codex"
             field = self.ui.choose(
                 label,
@@ -370,11 +388,13 @@ class _WritingMenu:
             )
             if field in (None, "back"):
                 return
-            self._show_agent_values(agent, field, profile)
+            self._show_agent_values(agent, field)
             selected = field
 
-    def _show_agent_values(self, agent: str, field: str, profile: dict[str, str | None]) -> None:
+    def _show_agent_values(self, agent: str, field: str) -> None:
         discovery = self.catalog.snapshot()
+        settings = self.settings.for_catalog(discovery)
+        profile = next(choice for choice in settings.agent_choices(self.root) if choice["agent"] == agent)
         catalog = discovery.catalog if discovery is not None else None
         empty = None
         match field:
@@ -399,6 +419,8 @@ class _WritingMenu:
             choices += (Choice("unavailable", empty, enabled=False),)
         current = profile[f"{field}Override"]
         selected = "default" if current is None else f"value:{current}"
+        if current is not None and not any(item.identity == selected for item in choices):
+            choices += (Choice(selected, f"{current} · Unavailable", enabled=False),)
         if not any(item.enabled and item.identity == selected for item in choices):
             selected = None
         action = self.ui.choose(
@@ -406,7 +428,9 @@ class _WritingMenu:
         )
         if action not in (None, "back"):
             value = None if action == "default" else action.removeprefix("value:")
-            self._replace_advice_settings(self.settings.update_agent(self.root, agent, field, value, discovery))
+            self._replace_advice_settings(
+                self.settings.update_agent(self.root, agent, field, value, discovery), persist=True,
+            )
 
     def _show_live_settings(
         self, sessions: tuple[LobbySession, ...], first: int, *, allow_auth: bool = True, allow_agents: bool = True,
@@ -443,7 +467,7 @@ class _WritingMenu:
                     case "timeout":
                         value = self.ui.ask("Response timeout (seconds)")
                         if value is not None:
-                            self._replace_advice_settings(self.settings.update_timeout(value))
+                            self._replace_advice_settings(self.settings.update_timeout(value), persist=True)
                     case "auth":
                         if allow_auth:
                             self._show_auth()
@@ -787,7 +811,10 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
     def archive_settings(current: MenuTheme) -> MenuTheme:
         nonlocal settings
         location = previous_workspace or root
-        menu = _WritingMenu(location, ui, settings, preference=appearance_path(), theme=current, catalog=catalog)
+        restored = settings.for_workspace(location, catalog.snapshot()) if workspace_format(location) == 3 else AdviceSettings(
+            settings.launch_model, settings.model_override, settings.language_override,
+        )
+        menu = _WritingMenu(location, ui, restored, preference=appearance_path(), theme=current, catalog=catalog)
         menu._show_live_settings((), 0, allow_auth=workspace_format(location) == 3, allow_agents=False)
         settings = menu.settings
         return menu._theme
@@ -825,7 +852,8 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                 if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
                     raise WorkspaceFormatError("The workspace belongs to a different writing session.")
                 menu = _WritingMenu(
-                    workspace.main_root, ui, settings, preference=preference, theme=theme, catalog=catalog,
+                    workspace.main_root, ui, settings.for_workspace(workspace.main_root, catalog.snapshot()),
+                    preference=preference, theme=theme, catalog=catalog,
                 )
                 result = menu.run(selected or workspace.session_id)
                 settings = menu.settings

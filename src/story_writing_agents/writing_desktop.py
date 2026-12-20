@@ -7,6 +7,7 @@ import re
 import select
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
@@ -134,13 +135,24 @@ class _DesktopLobby:
         self._startup_notice = None
         _close_attachment(previous_editor, previous_session)
 
-    def _make_session(self, root: Path, name: str, *, create: bool = False) -> WritingSession:
+    def _make_session(
+        self, root: Path, name: str, *, create: bool = False, settings: AdviceSettings | None = None,
+    ) -> WritingSession:
+        if settings is None:
+            settings = (
+                self._advice if self._locations.active.kind == "writing" and root == self.root
+                else self._advice.for_workspace(root)
+            )
+        discovery = self._catalog.snapshot()
+        settings = settings.for_catalog(discovery)
         owner = WritingSession.create if create else WritingSession
         return owner(
             root, name,
-            profiles=self._advice.profiles(root),
-            language_by_agent=self._advice.languages(),
-            timeout_seconds=self._advice.timeout_seconds,
+            profiles=settings.profiles(root),
+            language_by_agent=settings.languages(),
+            timeout_seconds=settings.timeout_seconds,
+            refresh_profiles=partial(settings.profiles_after_catalog, root, self._catalog.snapshot)
+            if discovery is None else None,
         )
 
     def _switch_workspace(self, location: DesktopLocation) -> None:
@@ -148,11 +160,15 @@ class _DesktopLobby:
         editor: DesktopEditor | None = None
         archive: DesktopArchive | None = None
         if location.kind == "writing":
-            location.writing_root()
+            root = location.writing_root()
+            settings = self._advice.for_workspace(root, self._catalog.snapshot())
             if location.session is not None:
-                session = self._make_session(location.path, location.session)
+                session = self._make_session(location.path, location.session, settings=settings)
                 editor = _prepare_editor(session)
         elif location.kind == "archive":
+            settings = AdviceSettings(
+                self._advice.launch_model, self._advice.model_override, self._advice.language_override,
+            )
             archive = DesktopArchive(location, self._make_session)
         else:
             raise ValueError(location.error or "Choose an initialized writing workspace or v2 archive.")
@@ -162,6 +178,7 @@ class _DesktopLobby:
         previous_session, self._session = self._session, session
         previous_archive, self._archive = self._archive, archive
         self._locations.activate(location)
+        self._advice = settings
         self._bind_auth(location.main_root if location.kind == "writing" else None)
         self._last_sessions = []
         self._startup_notice = None
@@ -197,11 +214,24 @@ class _DesktopLobby:
             "settlement_required": result is not None and result.settlement_required,
         }
 
-    def _apply_advice(self, updated: AdviceSettings) -> None:
-        if updated != self._advice and self._session is not None:
+    def _apply_advice(self, updated: AdviceSettings, *, persist: bool = False) -> None:
+        discovery = self._catalog.snapshot()
+        updated = updated.for_catalog(discovery)
+        if updated == self._advice:
+            return
+        save = None
+        if persist and self._locations.active.kind == "writing":
+            root = self._locations.active.writing_root()
+            save = partial(updated.save, root)
+        if self._session is not None:
             self._session.update_advice_settings(
                 updated.profiles(self.root), updated.languages(), timeout_seconds=updated.timeout_seconds,
+                persist=save,
+                refresh_profiles=partial(updated.profiles_after_catalog, self.root, self._catalog.snapshot)
+                if discovery is None else None,
             )
+        elif save is not None:
+            save()
         self._advice = updated
 
     def _advice_settings(self) -> dict[str, object]:
@@ -209,7 +239,7 @@ class _DesktopLobby:
         discovery = self._catalog.snapshot()
         catalog = discovery.catalog if discovery is not None else None
         return {
-            "agents": self._advice.agent_choices(root),
+            "agents": self._advice.for_catalog(discovery).agent_choices(root),
             "timeoutSeconds": self._advice.timeout_seconds,
             "catalogState": discovery.state.value if discovery is not None else "loading",
             "models": [{
@@ -259,7 +289,7 @@ class _DesktopLobby:
             case "model" | "language":
                 self._apply_advice(self._advice.update([action, _short_text(data["value"])]))
             case "timeout":
-                self._apply_advice(self._advice.update_timeout(data["value"]))
+                self._apply_advice(self._advice.update_timeout(data["value"]), persist=True)
             case "advice-settings":
                 return self._advice_settings()
             case "advice-setting":
@@ -268,7 +298,7 @@ class _DesktopLobby:
                 self._apply_advice(self._advice.update_agent(
                     root, _short_text(data["agent"]), _short_text(data["field"]),
                     None if value is None else _short_text(value), self._catalog.snapshot(),
-                ))
+                ), persist=True)
             case "progress":
                 value = data["value"]
                 if type(value) is not bool:
@@ -290,7 +320,8 @@ class _DesktopLobby:
                 if self._session is not None:
                     manuscripts = list(self._session.manuscripts())
                 if self._advice.model_override is None or self._advice.language_override is None:
-                    model_line, language_line, _ = self._advice.lines(self.root, [])
+                    settings = self._advice.for_catalog(self._catalog.snapshot())
+                    model_line, language_line, _ = settings.lines(self.root, [])
                     if self._advice.model_override is None:
                         model = model_line.partition(" · ")[2] or model
                     if self._advice.language_override is None:

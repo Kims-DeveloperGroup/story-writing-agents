@@ -929,6 +929,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents import WritingSession, initialize_writing_workspace
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
+        from story_writing_agents.provider_catalog import (
+            ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
+        )
+        from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
         from story_writing_agents.writing_session import resolve_writing_advice_profiles
@@ -936,6 +940,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         status = commands.CommandStatus
         observed = []
         conversation_timeouts = []
+        preference_started, preference_release = asyncio.Event(), asyncio.Event()
 
         def observe_submission(observer, invocation, user_request, stage="accepted"):
             if observer is None or stage == "before":
@@ -963,6 +968,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 observe_submission(observer, invocation, user_request, "sent" if first_loss else "accepted")
                 if first_loss:
                     raise RuntimeError("Connection dropped after submission")
+                if question == "Preference pending":
+                    preference_started.set()
+                    await preference_release.wait()
                 reads = tuple(NativeReadReceipt(
                     invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
                     proof.source_sha256, proof.source_sha256, 1, "native-test",
@@ -1368,6 +1376,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 before_retirement = first.list_history().entries
 
                 async def retire_before_send(operation, _agent):
+                    first.update_advice_settings(None, None, timeout_seconds=173)
                     first.close()
                     return await operation
 
@@ -1379,6 +1388,63 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(len(observed), 9)
                 with WritingSession(root, "draft", **session_options) as reopened:
                     self.assertEqual(reopened.list_history().entries, before_retirement)
+
+                catalog = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", (
+                    ProviderModel("gpt-example", "Example", None, "medium", (ProviderEffort("medium", "Medium"),)),
+                    ProviderModel("gpt-replacement", "Replacement", None, "high", (ProviderEffort("high", "High"),)),
+                )))
+                settings = AdviceSettings(None).update_timeout("300")
+                for field, value in (("provider", "codex"), ("model", "gpt-example"), ("effort", "medium")):
+                    settings = settings.update_agent(root, PLOT_ARCHITECT, field, value, catalog)
+                settings.save(root)
+                restored = AdviceSettings(None).for_workspace(root)
+                with WritingSession(root, "draft", profiles=restored.profiles(root),
+                                    timeout_seconds=restored.timeout_seconds, **session_options) as configured:
+                    conversation = configured.create_advisory_conversation(PLOT_ARCHITECT, "Preferences")
+                    unrelated = configured.create_advisory_conversation(PLOT_ARCHITECT, "Overlapping request")
+                    active = asyncio.create_task(configured.submit_advisory_turn(
+                        conversation.conversation_id, commands.AskSpecialist(PLOT_ARCHITECT, "Preference pending"),
+                    ))
+                    try:
+                        await asyncio.wait_for(preference_started.wait(), timeout=5)
+                        previous_connection = observed[-1][0]
+                        updated = restored.update_timeout("600")
+                        for field, value in (("model", "gpt-replacement"), ("effort", "high")):
+                            updated = updated.update_agent(root, PLOT_ARCHITECT, field, value, catalog)
+                        configured.update_advice_settings(
+                            updated.profiles(root), updated.languages(), timeout_seconds=updated.timeout_seconds,
+                            persist=lambda: updated.save(root),
+                        )
+                        self.assertTrue(previous_connection.is_open)
+                        observed_before_overlap = len(observed)
+                        history_before_overlap = configured.list_history().entries
+                        with patch("story_writing_agents.writing_advice.run_codex_native_advice",
+                                   side_effect=AssertionError("Overlapping advice reached the provider")) as overlapping:
+                            ordinary = await asyncio.wait_for(configured.submit(
+                                commands.AskSpecialist(PLOT_ARCHITECT, "Overlap ordinary"),
+                            ), timeout=5)
+                            other_turn = await asyncio.wait_for(configured.submit_advisory_turn(
+                                unrelated.conversation_id, commands.AskSpecialist(PLOT_ARCHITECT, "Overlap conversation"),
+                            ), timeout=5)
+                            overlapping.assert_not_awaited()
+                        for blocked in (ordinary, other_turn):
+                            self.assertIs(blocked.result.status, status.NEEDS_INPUT)
+                            self.assertTrue(blocked.result.message)
+                        self.assertEqual(len(observed), observed_before_overlap)
+                        self.assertEqual(configured.list_history().entries, history_before_overlap)
+                        self.assertEqual(configured.read_advisory_conversation(unrelated.conversation_id)[1:], ((), None))
+                    finally:
+                        preference_release.set()
+                        admitted = await asyncio.wait_for(active, timeout=5)
+                    self.assertIs(admitted.result.status, status.COMPLETED)
+                    self.assertEqual((*observed[-1][3:], conversation_timeouts[-1]), ("gpt-example", "medium", 300))
+                    continued = await configured.submit_advisory_turn(
+                        conversation.conversation_id, commands.AskSpecialist(PLOT_ARCHITECT, "Preference changed"),
+                    )
+                    self.assertIs(continued.result.status, status.COMPLETED)
+                    self.assertIsNot(observed[-1][0], previous_connection)
+                    self.assertEqual((*observed[-1][3:], conversation_timeouts[-1]), ("gpt-replacement", "high", 600))
+                    self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["Preference pending"])
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
@@ -1475,6 +1541,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         from story_writing_agents import writing_commands as commands
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
         from story_writing_agents.writing_outline import (
             OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
         )
@@ -1532,11 +1600,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         unsaved = "# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\n미저장 관찰입니다.\n"
         native_requests = []
         plot_timeouts = []
+        plot_profiles = []
+        plot_started, plot_release = asyncio.Event(), asyncio.Event()
 
-        async def native_turn(invocation, *, user_request, output_schema, timeout_seconds, observer=None, **_):
+        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, **_):
             payload = json.loads(user_request)
             native_requests.append((invocation, payload, output_schema))
             plot_timeouts.append(timeout_seconds)
+            plot_profiles.append((model, effort))
+            if len(native_requests) == 1:
+                plot_started.set()
+                await plot_release.wait()
             if observer is not None:
                 observer("prompt", {"text": user_request})
             return CodexNativeAdviceResult(guide({
@@ -1552,9 +1626,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             session.update_advice_settings(None, None, timeout_seconds=60)
             attached = session.open_outline_help(unsaved)
             self.assertEqual(attached.view().original, unsaved)
-            await attached.guide(attached.view().revision)
+            active = asyncio.create_task(attached.guide(attached.view().revision))
+            try:
+                await asyncio.wait_for(plot_started.wait(), timeout=5)
+                source = ExecutionValueSource.LAUNCH_OVERRIDE
+                profile = AgentExecutionProfile(PLOT_ARCHITECT, "codex", source, "gpt-changed", source, "high", source)
+                session.update_advice_settings({PLOT_ARCHITECT: profile}, None, timeout_seconds=173)
+            finally:
+                plot_release.set()
+                await asyncio.wait_for(active, timeout=5)
             self.assertEqual(len(native_requests), 1)
             self.assertEqual(plot_timeouts, [60])
+            self.assertEqual(plot_profiles, [(None, None)])
             invocation, request, schema = native_requests[0]
             self.assertEqual(invocation.source_proofs, ())
             self.assertIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
@@ -1566,9 +1649,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(json.loads(sent), request)
             self.assertEqual(session.list_history(conversation_id=outline_entry.group_id).entries, (outline_entry,))
             self.assertEqual(attached.view().guidance.focus.section, "intent")
-            session.update_advice_settings(None, None, timeout_seconds=173)
+            self.assertEqual((outline_entry.model, outline_entry.effort), (None, None))
             await attached.guide(attached.view().revision)
             self.assertEqual(plot_timeouts, [60, 173])
+            self.assertEqual(plot_profiles, [(None, None), ("gpt-changed", "high")])
+            latest = session.list_history(activity="outline_guide").entries[0]
+            self.assertEqual((latest.model, latest.effort), ("gpt-changed", "high"))
+            session.update_advice_settings(None, None, timeout_seconds=173)
             self.assertEqual(attached.view().original, unsaved)
             attached.open_preview(attached.view().revision)
             attached.edit(attached.view().revision, unsaved + "\n## 성찰\n\n새로운 발견입니다.\n")

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from asyncio import Runner
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from logging import getLogger
 from os.path import abspath
 from pathlib import Path
+from threading import RLock
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
@@ -85,6 +88,7 @@ class WritingSession:
         codex_executable: Path | None = None,
         language_by_agent: Mapping[str, str] | None = None,
         timeout_seconds: float = 60.0,
+        refresh_profiles: Callable[[], Mapping[str, AgentExecutionProfile] | None] | None = None,
     ) -> None:
         workspace = require_writing_workspace(root)
         if workspace.session_id is not None and workspace.session_id != session_id:
@@ -96,12 +100,16 @@ class WritingSession:
             raise ValueError("The configured Codex executable requires an absolute path.")
         self._explicit_codex_executable = codex_executable
         self._timeout_seconds = timeout_seconds
+        self._refresh_profiles = refresh_profiles
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
         self._advisory_history = self._open_advisory_history()
         self._history = self._open_history()
         self._workspace = SessionEditorWorkspace(self._binding)
         self._outline_state = OutlineSessionState(self._binding)
         self._commands = self._open_commands()
+        self._advice_guard = RLock()
+        self._command_users: dict[WritingAdvisoryHost, int] = {}
+        self._active_command_calls = 0
         self._outline_help: OutlineHelp | None = None
         self._commit_host: WritingCommitHost | None = None
         self._editor: WritingEditor | None = None
@@ -122,6 +130,7 @@ class WritingSession:
         codex_executable: Path | None = None,
         language_by_agent: Mapping[str, str] | None = None,
         timeout_seconds: float = 60.0,
+        refresh_profiles: Callable[[], Mapping[str, AgentExecutionProfile] | None] | None = None,
     ) -> WritingSession:
         """Provision the branch, worktree and internal anchor from a v3 main root."""
         workspace = require_writing_workspace(root)
@@ -137,7 +146,7 @@ class WritingSession:
             codex_model_override=codex_model_override,
             codex_executable=codex_executable,
             language_by_agent=language_by_agent,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds, refresh_profiles=refresh_profiles,
         )
 
     @staticmethod
@@ -172,11 +181,12 @@ class WritingSession:
 
     def close(self) -> None:
         """Retire pending decisions and in-memory editor state."""
-        if self._closed:
-            return
-        self._closed = True
+        with self._advice_guard:
+            if self._closed:
+                return
+            self._closed = True
         try:
-            self._commands.close()
+            self._close_commands()
         finally:
             try:
                 if self._outline_help is not None:
@@ -204,15 +214,20 @@ class WritingSession:
         history = self._history
         restore, persistence = self._outline_state.open(history)
         group_id = restore.history_group_id
-        profiles = self._profiles
-        profile = profiles[PLOT_ARCHITECT]
-        language = self._languages.get(PLOT_ARCHITECT)
         explicit_executable = self._explicit_codex_executable
         root = self.root
         current_call: ContextVar[_OutlineCallRecording | None] = ContextVar("outline_call", default=None)
 
         @contextmanager
         def record_call(request: OutlineRequest):
+            # An open guide spans multiple requests; each admission takes its own
+            # immutable execution values, including the History projection.
+            with self._advice_guard:
+                self._refresh_advice_profiles()
+                profiles = self._profiles
+                profile = profiles[PLOT_ARCHITECT]
+                language = self._languages.get(PLOT_ARCHITECT)
+                timeout = self._timeout_seconds
             try:
                 binding = persistence.operation_binding()
                 # No repository lock or creator-owned access crosses an await.
@@ -229,7 +244,11 @@ class WritingSession:
                     request={"purpose": request.phase.value, **task}, group_id=group_id, group_title="Outline Help",
                     provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
                 ) as recording:
-                    call = _OutlineCallRecording(recording, persistence, binding, pin)
+                    call = _OutlineCallRecording(
+                        recording, persistence, binding, pin, profile=profile,
+                        executable=_codex_path(explicit_executable, profiles, root),
+                        language=language, timeout_seconds=timeout,
+                    )
                     call.require_current()
                     token = current_call.set(call)
                     try:
@@ -249,12 +268,12 @@ class WritingSession:
             call.require_current()
             response = await run_plot_outline(
                 request,
-                provider=profile.provider,
-                executable=_codex_path(explicit_executable, profiles, root),
-                model=profile.model,
-                effort=profile.effort,
-                language=language,
-                timeout_seconds=self._timeout_seconds,
+                provider=call.profile.provider,
+                executable=call.executable,
+                model=call.profile.model,
+                effort=call.profile.effort,
+                language=call.language,
+                timeout_seconds=call.timeout_seconds,
                 **({"observer": observer} if observer is not None else {}),
             )
             call.require_current()
@@ -304,25 +323,30 @@ class WritingSession:
     ) -> AdvisoryCommandOutcome:
         """Admit one explicit file or advisory command in the current binding."""
         self._ensure_binding()
-        outcome = await self._commands.submit(arguments, run_advice=run_advice)
-        if isinstance(arguments, CreateManuscript):
-            result = outcome.result
-            if result.status is CommandStatus.COMPLETED:
-                self._new_manuscripts.add(arguments.path)
-            elif result.status is CommandStatus.AWAITING_DECISION and result.pending_id is not None:
-                self._pending_create = result.pending_id, arguments.path
-        return outcome
+        with self._command_admission() as commands:
+            if commands is None:
+                return self._busy_command()
+            outcome = await commands.submit(arguments, run_advice=run_advice)
+            if isinstance(arguments, CreateManuscript):
+                result = outcome.result
+                if result.status is CommandStatus.COMPLETED:
+                    self._new_manuscripts.add(arguments.path)
+                elif result.status is CommandStatus.AWAITING_DECISION and result.pending_id is not None:
+                    self._pending_create = result.pending_id, arguments.path
+            return outcome
 
     async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
         """Consume one current advisory/file warning decision for its exact command."""
         self._ensure_binding()
-        outcome = await self._commands.decide(decision)
-        pending = self._pending_create
-        if pending is not None and pending[0] == decision.pending_id:
-            self._pending_create = None
-            if decision.choice is DecisionChoice.IGNORE and outcome.result.status is CommandStatus.COMPLETED:
-                self._new_manuscripts.add(pending[1])
-        return outcome
+        with self._command_admission(deciding=True) as commands:
+            assert commands is not None
+            outcome = await commands.decide(decision)
+            pending = self._pending_create
+            if pending is not None and pending[0] == decision.pending_id:
+                self._pending_create = None
+                if decision.choice is DecisionChoice.IGNORE and outcome.result.status is CommandStatus.COMPLETED:
+                    self._new_manuscripts.add(pending[1])
+            return outcome
 
     def create_advisory_conversation(self, agent_id: str, title: str) -> AdvisoryConversation:
         """Start an empty specialist conversation without invoking the provider."""
@@ -357,10 +381,13 @@ class WritingSession:
     ) -> AdvisoryCommandOutcome:
         """Submit an explicit request in a selected specialist conversation."""
         self._ensure_binding()
-        return await self._commands.submit_in_conversation(
-            arguments, AdvisoryConversationRequest(conversation_id, request_id, prior_review_id, retry_of_request_id),
-            run_advice=run_advice,
-        )
+        with self._command_admission() as commands:
+            if commands is None:
+                return self._busy_command()
+            return await commands.submit_in_conversation(
+                arguments, AdvisoryConversationRequest(conversation_id, request_id, prior_review_id, retry_of_request_id),
+                run_advice=run_advice,
+            )
 
     def load_document(self, path: str) -> DocumentRevision:
         """Inspect one guarded saved revision without initiating an advisory call."""
@@ -489,15 +516,17 @@ class WritingSession:
 
     def _after_commit(self, result: CommandResult | None) -> CommandResult | None:
         if result is not None and result.status is CommandStatus.COMPLETED:
-            self._commands.close()
-            self._pending_create = None
-            self._rebind_after_commit = True
-            # An open guide can continue directly after a review-only Commit.
-            # Refresh its exact session binding without changing the Commit result.
-            try:
-                self._ensure_binding()
-            except (StoryWritingAgentsError, OSError, ValueError):
-                pass
+            with self._advice_guard:
+                self._require_open()
+                self._close_commands()
+                self._pending_create = None
+                self._rebind_after_commit = True
+                # An open guide can continue directly after a review-only Commit.
+                # Refresh its exact session binding without changing the Commit result.
+                try:
+                    self._ensure_binding()
+                except (StoryWritingAgentsError, OSError, ValueError):
+                    pass
         return result
 
     def _require_open(self) -> None:
@@ -505,20 +534,21 @@ class WritingSession:
             raise RuntimeError("The writing session is closed.")
 
     def _ensure_binding(self) -> None:
-        self._require_open()
-        if workspace_format(self.root) != WRITING_WORKSPACE_SCHEMA_VERSION:
-            raise WorkspaceFormatError("The writing workspace format changed. Reopen the session.")
-        if self._rebind_after_commit:
-            binding = compose_session_artifact_binding(self.root, self.session_id)
-            self._outline_state.rebind(binding)
-            self._binding = binding
-            self._workspace.bind(self._binding)
-            self._advisory_history = self._open_advisory_history()
-            self._history = self._open_history()
-            commands = self._open_commands()
-            self._commands.close()
-            self._commands = commands
-            self._rebind_after_commit = False
+        with self._advice_guard:
+            self._require_open()
+            if workspace_format(self.root) != WRITING_WORKSPACE_SCHEMA_VERSION:
+                raise WorkspaceFormatError("The writing workspace format changed. Reopen the session.")
+            if self._rebind_after_commit:
+                binding = compose_session_artifact_binding(self.root, self.session_id)
+                self._outline_state.rebind(binding)
+                self._binding = binding
+                self._workspace.bind(self._binding)
+                self._advisory_history = self._open_advisory_history()
+                self._history = self._open_history()
+                commands = self._open_commands()
+                self._commands.close()
+                self._commands = commands
+                self._rebind_after_commit = False
 
     def update_advice_settings(
         self, profiles: Mapping[str, AgentExecutionProfile] | None,
@@ -526,22 +556,108 @@ class WritingSession:
         *,
         codex_model_override: str | None = None,
         timeout_seconds: float | None = None,
+        persist: Callable[[], None] | None = None,
+        refresh_profiles: Callable[[], Mapping[str, AgentExecutionProfile] | None] | None = None,
     ) -> None:
-        """Apply launch preferences between completed operations, retaining the editor."""
-        self._ensure_binding()
-        workspace = require_writing_workspace(self.root)
-        resolved, languages = resolve_writing_advice_profiles(
-            workspace, profiles, language_by_agent, codex_model_override=codex_model_override,
-        )
-        timeout = self._timeout_seconds if timeout_seconds is None else timeout_seconds
-        replacement = self._open_commands_with(resolved, languages, timeout_seconds=timeout)
+        """Prepare new request settings and persist before publishing the replacement."""
+        with self._advice_guard:
+            self._ensure_binding()
+            workspace = require_writing_workspace(self.root)
+            resolved, languages = resolve_writing_advice_profiles(
+                workspace, profiles, language_by_agent, codex_model_override=codex_model_override,
+            )
+            timeout = self._timeout_seconds if timeout_seconds is None else timeout_seconds
+            replacement = self._open_commands_with(resolved, languages, timeout_seconds=timeout)
+            try:
+                if persist is not None:
+                    persist()
+                self._require_open()
+            except BaseException:
+                self._retire_commands(replacement)
+                raise
+            previous = self._commands
+            self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
+            self._refresh_profiles = refresh_profiles
+            if previous in self._command_users:
+                self._commands = replacement
+            else:
+                self._install_execution(previous, replacement)
+
+    def _refresh_advice_profiles(self) -> None:
+        """Consume the existing startup catalog result at request admission."""
+        if self._refresh_profiles is not None:
+            profiles = self._refresh_profiles()
+            if profiles is not None:
+                if profiles != self._profiles:
+                    self.update_advice_settings(profiles, self._languages)
+                self._refresh_profiles = None
+
+    def _install_execution(self, commands: WritingAdvisoryHost, prepared: WritingAdvisoryHost) -> None:
         try:
-            self._commands.close()
-        except BaseException:
-            replacement.close()
-            raise
-        self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
-        self._commands = replacement
+            commands.adopt_execution(prepared)
+        except Exception:
+            getLogger(__name__).debug("Previous Advice connection cleanup failed.", exc_info=True)
+        finally:
+            self._retire_commands(prepared)
+
+    def _close_commands(self) -> None:
+        """Revoke every admitted host when session command authority ends."""
+        with self._advice_guard:
+            previous = tuple(commands for commands in self._command_users if commands is not self._commands)
+            # Revoked admissions can still unwind, but must not retire the same host again.
+            self._command_users.clear()
+            try:
+                self._commands.close()
+            finally:
+                for commands in previous:
+                    self._retire_commands(commands)
+
+    @staticmethod
+    def _retire_commands(commands: WritingAdvisoryHost) -> None:
+        # Host close revokes its command authority before closing the provider
+        # connection. Cleanup cannot invalidate a committed settings update or
+        # replace the outcome of a request that has already unwound.
+        try:
+            commands.close()
+        except Exception:
+            getLogger(__name__).debug("Replaced Advice host cleanup failed.", exc_info=True)
+
+    @staticmethod
+    def _busy_command() -> AdvisoryCommandOutcome:
+        return AdvisoryCommandOutcome(CommandResult(
+            CommandStatus.NEEDS_INPUT, uuid4().hex,
+            message="Finish or cancel the active advisory request first.",
+        ))
+
+    @contextmanager
+    def _command_admission(self, *, deciding: bool = False) -> Iterator[WritingAdvisoryHost | None]:
+        """Keep one command authority across settings generations until it unwinds."""
+        with self._advice_guard:
+            self._require_open()
+            if self._active_command_calls:
+                # Decisions retain their exact active owner, including Lead cancellation.
+                # New commands wait even when a revoked or cancelled provider is unwinding.
+                commands = next(iter(self._command_users), self._commands) if deciding else None
+            else:
+                self._refresh_advice_profiles()
+                commands = self._commands
+            if commands is not None:
+                self._active_command_calls += 1
+                self._command_users[commands] = self._command_users.get(commands, 0) + 1
+        try:
+            yield commands
+        finally:
+            if commands is not None:
+                with self._advice_guard:
+                    self._active_command_calls -= 1
+                    users = self._command_users.get(commands, 0)
+                    if users > 1:
+                        self._command_users[commands] = users - 1
+                    elif users == 1:
+                        del self._command_users[commands]
+                        if commands is not self._commands:
+                            prepared, self._commands = self._commands, commands
+                            self._install_execution(commands, prepared)
 
     def _open_commands(self) -> WritingAdvisoryHost:
         return self._open_commands_with(self._profiles, self._languages, timeout_seconds=self._timeout_seconds)
@@ -576,10 +692,13 @@ class _OutlineCallRecording:
 
     def __init__(
         self, recording: HistoryRecording, persistence: OutlineGuidePersistence,
-        binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin,
+        binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin, *,
+        profile: AgentExecutionProfile, executable: Path | None, language: str | None, timeout_seconds: float,
     ) -> None:
         self._recording, self._persistence = recording, persistence
         self._binding, self._pin = binding, pin
+        self.profile, self.executable = profile, executable
+        self.language, self.timeout_seconds = language, timeout_seconds
 
     @property
     def record_id(self) -> str | None:
