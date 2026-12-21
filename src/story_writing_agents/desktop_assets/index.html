@@ -234,15 +234,22 @@
       <section id="outline-document-panel" class="outline-document" aria-labelledby="outline-document-title">
         <h3 id="outline-document-title">Working outline</h3>
         <p id="outline-draft-status">Temporary draft · kept automatically · Save in editor</p>
-        <div id="outline-section-review">
-          <div id="outline-section-states" aria-label="Section writing states"></div>
-          <div id="outline-assessment-detail" hidden></div>
+        <div id="outline-working-area">
+          <div id="outline-section-review" hidden>
+            <button type="button" id="outline-section-toggle" aria-controls="outline-section-content"
+                    aria-expanded="false">Show section states</button>
+            <div id="outline-section-content" hidden>
+              <div id="outline-section-states" role="group" aria-label="Section writing states"
+                   aria-description="Use Up, Down, Home or End to browse. Enter or Space selects. Tab moves to assessment when available."></div>
+              <div id="outline-assessment-detail" role="region" aria-label="Selected section assessment" tabindex="0" hidden></div>
+            </div>
+          </div>
+          <div id="outline-draft-prompt" hidden>
+            <p>Open the draft to edit the whole outline.</p>
+            <button type="button" data-outline-action="preview" hidden>Open draft</button>
+          </div>
+          <textarea id="outline-draft" aria-label="Working outline" spellcheck="false" hidden></textarea>
         </div>
-        <div id="outline-draft-prompt" hidden>
-          <p>Open the draft to edit the whole outline.</p>
-          <button type="button" data-outline-action="preview" hidden>Open draft</button>
-        </div>
-        <textarea id="outline-draft" aria-label="Working outline" spellcheck="false" hidden></textarea>
         <div id="outline-reader-controls" class="outline-reader-controls" hidden>
           <select id="outline-original-source" aria-label="Original version" hidden>
             <option value="original">When help opened</option>

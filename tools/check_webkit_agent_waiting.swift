@@ -19,10 +19,74 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var preview = false
     var tick = 0
     var keys: [String: Int] = [:]
+    let legacyOutline = "# Global outline\n\n## Premise\nA lighthouse keeper finds a ledger with missing entries.\n\n## Characters\nMara, the keeper, wants to protect her brother.\n\n## Plot\nA storm approaches the harbour. Mara must decide who to trust."
+    var sectionFixture: Bool { scenario.hasPrefix("outline-sections") }
+    var sectionCount: Int {
+        if scenario == "outline-sections-empty" { return 0 }
+        if scenario == "outline-sections-short" { return 2 }
+        return 40
+    }
+    var revision = 1
+    var stateRevision = 1
+    var draftBuffer: String?
+    var recovering = false
+    var outline: String {
+        guard sectionFixture, sectionCount > 0 else { return legacyOutline }
+        return "# Global outline\n\n" + (1...sectionCount).map(sectionText).joined()
+    }
+    func sectionText(_ number: Int) -> String {
+        "## Character record \(number)\nThe harbour keeper makes a concrete choice.\n\n"
+    }
+    func sectionKey(_ number: Int) -> String {
+        "characters/r:record-\(number)/f:motivation"
+    }
+    func sectionStates() -> [[String:Any]] {
+        guard sectionFixture, sectionCount > 0 else { return [] }
+        return (1...sectionCount).map { number in
+            let long = number == sectionCount && sectionCount > 2
+            return [
+                "section": sectionKey(number),
+                "label": long ? "Character forty · Motivation and the unusually long unresolved decision about the safety of the whole harbour community" : "Character \(number) · Motivation",
+                "status": long ? "in_progress" : "required_met",
+                "content_status": "present", "need": long ? "conditional" : "optional",
+                "counts": ["required_remaining": long ? 1 : 0, "improvement_remaining": 0, "deferred_remaining": 0],
+                "rule": long ? String(repeating:"Describe why the keeper chooses between safety and loyalty. ",count:12) : "Describe the motivation.",
+                "actual_required_unmet": long, "local_incomplete": long, "deferred": false,
+                "optional_action": long ? "omit_optional" as Any : NSNull(),
+                "related_todo_ids": long ? ["fixture-todo"] : [],
+            ]
+        }
+    }
+    func sections() -> [[String:Any]] {
+        guard sectionFixture, sectionCount > 0 else { return [] }
+        var start = "# Global outline\n\n".count
+        return (1...sectionCount).map { number in
+            let end = start + sectionText(number).count
+            defer { start = end }
+            return ["key": sectionKey(number), "start": start, "end": end]
+        }
+    }
+    func assessment() -> [[String:Any]] {
+        guard sectionFixture, sectionCount > 2 else { return [] }
+        return [["section":sectionKey(sectionCount),
+                 "reason":String(repeating:"The reader needs a concrete reason for the final decision. ",count:16),
+                 "evidence":String(repeating:"The keeper chooses loyalty even as the harbour faces the storm. ",count:8)]]
+    }
+    func todos() -> [[String:Any]] {
+        guard sectionFixture, sectionCount > 2 else { return [] }
+        return [["id":"fixture-todo", "scope":sectionKey(sectionCount), "task":"Clarify the final choice", "status":"open",
+                 "importance":"required", "reason":"The motivation needs specific evidence.", "evidence":[],
+                 "related_sections":[sectionKey(1)], "actions":["start","complete","defer","exclude"]]]
+    }
+    var proposal: Any {
+        guard sectionFixture, sectionCount > 2, !recovering else { return NSNull() }
+        return ["id":"fixture-proposal", "section":sectionKey(1), "basis_revision":revision,
+                "basis_sha256":String(repeating:"1",count:64), "message":"Clarify the motivation.",
+                "original":"The harbour keeper makes a concrete choice.", "replacement":"The keeper chooses loyalty."]
+    }
     var heldHistoryReply: [String: Any]?
     var dialogueAccepted = false
     var checkingDialogueOrder: Bool { scenario.hasPrefix("outline-dialogue-order") }
-    let outline = "# Global outline\n\n## Premise\nA lighthouse keeper finds a ledger with missing entries.\n\n## Characters\nMara, the keeper, wants to protect her brother.\n\n## Plot\nA storm approaches the harbour. Mara must decide who to trust."
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
     }
@@ -49,14 +113,20 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         web = WKWebView(frame: NSRect(x: 0,y: 0,width: width,height: height), configuration: config)
         window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = web
+        web.autoresizingMask = [.width, .height]
         window.orderFront(nil)
+        if sectionFixture {
+            app.activate(ignoringOtherApps:true)
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(web)
+        }
         web.navigationDelegate = self
         web.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { print("fixture timeout"); exit(2) }
         app.run()
     }
     func state() -> [String: Any] {
-        let startsCurrent = checkingDialogueOrder || ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
+        let startsCurrent = sectionFixture || checkingDialogueOrder || ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
         let requestID = checkingDialogueOrder ? "plot-fixture-request-\(keys["outline.guide", default: 0] + keys["outline.reevaluate", default: 0])" : "plot-fixture-request"
         let finished = phase != "pending" || (startsCurrent && pending == nil)
         let evaluating = !finished && (pending == "reevaluate" || pending == "guide")
@@ -71,19 +141,22 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             "evaluating": evaluating,
             "error": phase == "failed" ? "Fixture evaluation timed out" : NSNull() as Any,
             "outline": [
-                "state_revision": 1, "draft_sha256": String(repeating: "1", count: 64),
+                "state_revision": stateRevision, "draft_sha256": String(repeating: "1", count: 64),
                 "status": finished && phase != "failed" ? "in_progress" : "evaluation_needed", "evaluation_state": finished && phase != "failed" ? "current" : "missing",
                 "evaluated_sha256": NSNull(), "evaluation": NSNull(), "evaluation_needs_refresh": true,
-                "required_remaining": 0, "improvement_remaining": 0, "deferred_remaining": 0,
-                "section_states": [], "assessment": [], "complete": false, "todos": [],
+                "required_remaining": todos().count, "improvement_remaining": 0, "deferred_remaining": 0,
+                "section_states": sectionStates(), "assessment": assessment(), "complete": false, "todos": todos(),
+                "structured": sectionFixture, "scope_labels": [:], "actual_required_unmet": !todos().isEmpty,
                 "current_todo_id": NSNull(), "current_section": NSNull(), "recommended_todo_id": NSNull(),
-                "working_context": ["ideas": [], "open_questions": []],
-                "recovery": "ready", "restored_work": false, "needs_initial_evaluation": pending == nil && !startsCurrent,
-                "document_sources": ["draft","original"], "history_group_id":"plot-fixture-group", "revision": 1, "preset": "novel", "blank": false,
-                "deferred": [], "sections": [], "preview_open": preview, "can_preview": true,
+                "working_context": sectionFixture ? ["ideas": [], "open_questions": [], "intent":"The harbour and loyalty."] : ["ideas": [], "open_questions": []],
+                "recovery": recovering ? "conflict" : "ready", "restored_work": false, "needs_initial_evaluation": pending == nil && !startsCurrent,
+                "document_sources": recovering ? ["draft","original","recovered","current"] : ["draft","original"],
+                "history_group_id":"plot-fixture-group", "revision": revision, "preset": scenario == "outline-sections-unopened" && !preview ? NSNull() as Any : "novel",
+                "blank": scenario == "outline-sections-unopened" && !preview,
+                "deferred": [], "sections": sections(), "preview_open": preview, "can_preview": true,
                 "writing": false, "evaluating": evaluating,
                 "guidance": finished && phase != "failed" ? ["message":"The goal and stakes are clear.", "question":"What does Mara fear losing?"] as [String:Any] : NSNull() as Any, "answers": [], "default_answer_id": NSNull(),
-                "preset_suggestion": NSNull(), "switch_suggestion": NSNull(), "proposed_edit": NSNull(),
+                "preset_suggestion": NSNull(), "switch_suggestion": NSNull(), "proposed_edit": proposal,
                 "has_conversion_original": false, "notice": NSNull()
             ] as [String:Any]
         ]
@@ -116,9 +189,37 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             requests[index]["reasoning_observed"] = true
         }
     }
+    func fixtureCommand(_ data: [String:Any]) {
+        guard let command = data["command"] as? String, let serial = data["serial"] as? Int else { return }
+        let done = { self.web.evaluateJavaScript("window.fixtureDone = \(serial)") }
+        switch command {
+        case "resize":
+            guard let width = data["width"] as? Int, let height = data["height"] as? Int else { exit(2) }
+            window.setContentSize(NSSize(width:width,height:height))
+            done()
+        case "key":
+            guard let code = data["code"] as? UInt16, let characters = data["characters"] as? String else {
+                print("invalid native key input"); exit(2)
+            }
+            let flags: NSEvent.ModifierFlags = data["shift"] as? Bool == true ? [.shift] : []
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(with:type, location:.zero, modifierFlags:flags,
+                    timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
+                    context:nil, characters:characters, charactersIgnoringModifiers:characters,
+                    isARepeat:false, keyCode:code) else { exit(2) }
+                app.postEvent(event,atStart:false)
+            }
+            done()
+        case "snapshot":
+            guard let suffix = data["suffix"] as? String else { exit(2) }
+            capture(to:output.deletingPathExtension().appendingPathExtension(suffix+".png"),completion:done)
+        default: print("unknown probe command", command); exit(2)
+        }
+    }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
+            else if sectionFixture { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -163,9 +264,34 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "editor-outline":
             if let action = args["operation"] as? String { keys["outline."+action, default:0] += 1 }
             switch args["operation"] as? String {
-            case "start": reply["result"] = state()
+            case "start":
+                if scenario == "outline-sections-recovery" { recovering = true }
+                reply["result"] = state()
             case "preview": preview = true; reply["result"] = state()
-            case "document": reply["result"] = ["buffer": outline, "revision": 1, "state_revision": 1, "source": "draft", "draft_sha256": String(repeating:"1",count:64)]
+            case "document":
+                let arguments = args["arguments"] as? [String:Any] ?? [:]
+                let source = arguments["source"] as? String ?? "draft"
+                reply["result"] = ["buffer": source == "draft" || source == "recovered" ? draftBuffer ?? outline : outline,
+                                   "revision": revision, "state_revision": stateRevision, "source": source,
+                                   "draft_sha256": String(repeating:"1",count:64)]
+            case "edit" where sectionFixture:
+                let arguments = args["arguments"] as? [String:Any] ?? [:]
+                guard arguments["revision"] as? Int == revision, let buffer = arguments["buffer"] as? String else {
+                    print("invalid fixture edit", arguments); exit(2)
+                }
+                draftBuffer = buffer
+                revision += 1
+                stateRevision += 1
+                reply["result"] = state()
+            case "preview-edit" where sectionFixture:
+                reply["result"] = ["buffer":(draftBuffer ?? outline) + "\nSuggested alternative.", "revision":revision,
+                                   "state_revision":stateRevision, "proposal_id":"fixture-proposal"]
+            case "resolve-recovery" where sectionFixture:
+                recovering = false
+                preview = true
+                reply["result"] = state()
+            case "close" where sectionFixture:
+                reply["result"] = ["closed":true]
             case "reevaluate", "guide", "propose":
                 if checkingDialogueOrder { phase = "pending"; tick = 0; dialogueAccepted = false }
                 pending = args["operation"] as? String
@@ -239,16 +365,325 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(reduced||before!==after,'Indeterminate animation did not advance');
             return {before,after,reduced};
         }
+        async function sectionProbe(scenario) {
+            const dialog=q('#outline-help'), pane=q('#outline-document-panel'), draft=q('#outline-draft');
+            const toggle=q('#outline-section-toggle'), review=q('#outline-section-review');
+            const list=q('#outline-section-states'), detail=q('#outline-assessment-detail');
+            const rows=()=>Array.from(list.querySelectorAll('[data-outline-section]'));
+            const opened=()=>toggle.getAttribute('aria-expanded')==='true';
+            const selected=()=>rows().find(row=>row.getAttribute('aria-pressed')==='true');
+            const action=name=>q('[data-outline-action="'+name+'"]');
+            const tab=name=>q('[data-outline-view="'+name+'"]');
+            const active=()=>document.activeElement;
+            const measures={}, checks=[], keyboardEvents=[];
+            for(const type of ['keydown','keyup']) document.addEventListener(type,event=>{
+                keyboardEvents.push({type,key:event.key,target:event.target.id||event.target.dataset.outlineSection||event.target.tagName});
+            },true);
+            let serial=0;
+            async function command(fields) {
+                const id=++serial;
+                window.webkit.messageHandlers.fixture.postMessage({...fields, serial:id});
+                await waitFor(()=>window.fixtureDone===id);
+            }
+            async function key(code,characters,shift=false) {
+                const prior=keyboardEvents.length;
+                await command({command:'key',code,characters,shift});
+                await waitFor(()=>keyboardEvents.slice(prior).some(event=>event.type==='keyup'));
+                await nextFrame();
+            }
+            const click=async element=>{
+                const rect=element.getBoundingClientRect(), container=element.closest('#outline-section-states')?.getBoundingClientRect()||pane.getBoundingClientRect();
+                const x=(Math.max(rect.left,container.left)+Math.min(rect.right,container.right))/2;
+                const y=(Math.max(rect.top,container.top)+Math.min(rect.bottom,container.bottom))/2;
+                assert(element.contains(document.elementFromPoint(x,y)), 'Pointer does not reach '+element.id+' '+element.textContent.slice(0,40));
+                element.focus();
+                element.click();
+                await nextFrame();
+            };
+            const capture=suffix=>command({command:'snapshot',suffix});
+            const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            const expand=async value=>{
+                if(opened()!==value) { await click(toggle); await waitFor(()=>opened()===value); }
+                await nextFrame();
+            };
+            function intersection(a,b) { return Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)); }
+            function bounds(name, enforceRatio=true) {
+                const area=q('#outline-working-area'), style=getComputedStyle(area), ar=area.getBoundingClientRect();
+                const rr=review.getBoundingClientRect(), dr=draft.getBoundingClientRect(), pr=pane.getBoundingClientRect();
+                const gap=visible(review)?parseFloat(style.rowGap)||0:0;
+                const available=ar.height-(parseFloat(style.paddingTop)||0)-(parseFloat(style.paddingBottom)||0)
+                    -(parseFloat(style.borderTopWidth)||0)-(parseFloat(style.borderBottomWidth)||0)-gap;
+                const shown=intersection(dr,pr);
+                const reviewHeight=visible(review)?rr.height:0;
+                measures[name]={width:innerWidth,height:innerHeight,available,review:reviewHeight,draft:dr.height,shown,
+                    listScroll:list.scrollHeight, listClient:list.clientHeight,detailScroll:detail.scrollHeight,detailClient:detail.clientHeight,
+                    paneScroll:pane.scrollHeight,paneClient:pane.clientHeight,selected:selected()?.dataset.outlineSection||null};
+                if(enforceRatio) {
+                    assert(reviewHeight<=available/3+1,'Review exceeds one third: '+JSON.stringify(measures[name]));
+                    assert(shown>=2*available/3-1,'Visible draft below two thirds: '+JSON.stringify(measures[name]));
+                    assert(pane.scrollHeight<=pane.clientHeight+1,'Draft requires outer scroll: '+JSON.stringify(measures[name]));
+                }
+            }
+            async function openHelp() {
+                q('#editor-tools').click();
+                const menu=await waitFor(()=>Array.from(document.querySelectorAll('#editor-dropdown button')).find(b=>b.textContent.includes('Get outline help')));
+                menu.click();
+                await waitFor(()=>dialog.open && !action('close').disabled);
+            }
+            async function showDraft() {
+                if(visible(tab('draft'))) tab('draft').click();
+                else action('return-draft').click();
+                await waitFor(()=>visible(draft)&&!draft.readOnly);
+            }
+            async function returnFromReader() {
+                if(visible(action('return-draft'))) action('return-draft').click();
+                else await showDraft();
+                await waitFor(()=>visible(draft)&&!draft.readOnly);
+            }
+            async function resize(width,height) {
+                await command({command:'resize',width,height});
+                await waitFor(()=>innerWidth===width&&innerHeight===height);
+                await nextFrame();
+            }
+            function assertCollapsed() {
+                assert(visible(toggle)&&!opened()&&!visible(list)&&!visible(detail),'Status not collapsed');
+                assert(toggle.getAttribute('aria-controls')==='outline-section-content','Toggle controls relationship missing');
+                assert(!q('#outline-section-content').contains(active()),'Hidden status retains keyboard focus');
+            }
+            const initialSize=[innerWidth,innerHeight];
+            if(scenario==='outline-sections-recovery') {
+                await waitFor(()=>visible(q('#outline-recovery')) && q('#outline-original').value.length>0);
+                assert(!visible(review)&&!visible(draft)&&q('#outline-original').readOnly,'Review leaked into recovery');
+                q('[data-outline-recovery-source=current]').click();
+                await waitFor(()=>q('#outline-original').value.length>0);
+                q('[data-outline-recovery-choice=resume]').click();
+                await waitFor(()=>visible(draft)&&!draft.readOnly);
+                assertCollapsed();
+                checks.push('recovery source and resume restore draft with collapsed review');
+                bounds('recovery-resumed');
+                return {scenario,measures,checks};
+            }
+            if(scenario==='outline-sections-unopened') {
+                await waitFor(()=>visible(q('#outline-draft-prompt'))&&!visible(draft)&&visible(action('preview')));
+                assertCollapsed();
+                action('preview').click();
+                await waitFor(()=>visible(draft)&&!draft.readOnly);
+                assertCollapsed();
+                checks.push('unopened draft prompt remains reachable');
+                bounds('opened');
+                return {scenario,measures,checks};
+            }
+            await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
+            assert(visible(q('#outline-writing-status'))&&visible(q('#outline-counts')),'Missing writing summary or counts');
+            if(scenario==='outline-sections-empty') {
+                assert(!visible(review)&&!visible(toggle)&&rows().length===0,'Empty review uses working space');
+                bounds('empty');
+                return {scenario,measures,checks:['empty section review removed']};
+            }
+            assertCollapsed();
+            bounds('collapsed');
+            await capture('collapsed');
+            const buffer=draft.value;
+            draft.focus();
+            draft.setSelectionRange(2,8);
+            await expand(true);
+            assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,'Pointer toggle changed draft/selection');
+            await waitFor(()=>active()===toggle);
+            await key(49,' ');
+            await waitFor(()=>!opened());
+            assertCollapsed();
+            assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,'Keyboard collapse changed draft/selection');
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===draft);
+            checks.push('collapsed content skipped by native Tab');
+            toggle.focus();
+            await key(36,String.fromCharCode(13));
+            await waitFor(opened);
+            bounds('expanded');
+            if(scenario==='outline-sections-short') {
+                assert(rows().length===2&&list.scrollHeight<=list.clientHeight+1,'Short status list forced to scroll');
+                assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
+                await capture('expanded');
+                return {scenario,measures,checks:[...checks,'short list natural sizing']};
+            }
+            assert(rows().length===40&&list.scrollHeight>list.clientHeight,'Expected a genuinely overflowing 40-row list');
+            const first=rows()[0];
+            list.scrollTop=0;
+            await nextFrame();
+            await click(first);
+            await waitFor(()=>selected()?.dataset.outlineSection===first.dataset.outlineSection);
+            assert(active()===draft && draft.selectionStart===buffer.indexOf('## Character record 1'),'Valid first row did not move caret');
+            assert(visible(detail)&&detail.textContent.includes('Describe the motivation.'),'TODO-free field detail unavailable');
+            toggle.focus();
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===rows()[0]);
+            await key(125,String.fromCharCode(0xF701));
+            await waitFor(()=>active()===rows()[1]);
+            await key(119,String.fromCharCode(0xF72B));
+            await waitFor(()=>active()===rows().at(-1));
+            const last=rows().at(-1);
+            assert(intersection(last.getBoundingClientRect(),list.getBoundingClientRect())>0&&list.scrollTop>0,'End did not reach the last row in the list');
+            await key(36,String.fromCharCode(13));
+            await waitFor(()=>selected()?.dataset.outlineSection===last.dataset.outlineSection&&active()===draft);
+            assert(draft.selectionStart===buffer.indexOf('## Character record 40'),'Valid last row did not move caret');
+            assert(detail.textContent.includes('Clarify the final choice')&&detail.textContent.includes('Omit optional writing'),'Missing related TODO or optional action');
+            assert(detail.scrollHeight>detail.clientHeight,'Long detail did not require local scrolling');
+            bounds('long-detail');
+            await capture('expanded');
+            toggle.focus();
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===rows().at(-1));
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>detail.contains(active())||active()===detail);
+            assert(detail.scrollTop<=1,'Keyboard cannot start reading selected detail');
+            const listTop=list.scrollTop;
+            detail.scrollTop=detail.scrollHeight;
+            await nextFrame();
+            assert(detail.scrollTop>0&&Math.abs(list.scrollTop-listTop)<=1,'Detail scrolling moved the list');
+            const related=Array.from(detail.querySelectorAll('button')).find(b=>b.textContent.includes('Clarify the final choice'));
+            assert(intersection(related.getBoundingClientRect(),detail.getBoundingClientRect())>0,'Last detail TODO inaccessible by scroll');
+            assert(!detail.querySelector('[data-outline-optional-action]').disabled,'Allowed action disabled');
+            detail.focus();
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===detail.querySelector('[data-outline-optional-action]'));
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===related);
+            assert(intersection(related.getBoundingClientRect(),detail.getBoundingClientRect())>0,'Keyboard-focused related TODO clipped');
+            checks.push('hit-tested first row, native Tab/ArrowDown/End/Enter last field, independently scrollable detail and keyboard task access');
+            // Keep the selection while viewing another pane and inspecting read-only versions.
+            const lastKey=last.dataset.outlineSection;
+            if(visible(tab('context'))) tab('context').click(); else action('working-context').click();
+            await waitFor(()=>visible(q('#outline-context')));
+            assert(!visible(review)&&!visible(draft),'Review leaked into working context');
+            if(visible(tab('draft'))) tab('draft').click(); else await key(99,String.fromCharCode(0xF706));
+            await waitFor(()=>visible(draft)&&!draft.readOnly);
+            assert(opened()&&selected()?.dataset.outlineSection===lastKey,'Context excursion changed state');
+            if(visible(action('original'))) action('original').click();
+            else { action('more').click(); action('more-original').click(); }
+            await waitFor(()=>visible(q('#outline-original'))&&q('#outline-original').value.length>0);
+            assert(!visible(review)&&q('#outline-original').readOnly,'Review leaked into original');
+            await returnFromReader();
+            assert(opened()&&selected()?.dataset.outlineSection===lastKey&&draft.value===buffer,'Original excursion changed draft state');
+            if(visible(tab('guide'))) tab('guide').click();
+            await waitFor(()=>visible(action('preview-edit'))&&!action('preview-edit').disabled);
+            action('preview-edit').click();
+            await waitFor(()=>visible(q('#outline-original'))&&q('#outline-original').value.includes('Suggested alternative.'));
+            assert(!visible(review)&&q('#outline-original').readOnly,'Review leaked into proposed comparison');
+            q('[data-outline-compare=before]').click();
+            assert(q('#outline-original').value===buffer,'Comparison before text changed');
+            await returnFromReader();
+            assert(opened()&&selected()?.dataset.outlineSection===lastKey&&draft.value===buffer,'Comparison excursion changed state');
+            checks.push('context/original/comparison preserves draft and current review');
+            // A selected row that owns keyboard focus must remain visible when its
+            // label wraps and the list viewport shrinks. Merely retaining DOM focus
+            // or the old scroll offset is insufficient.
+            await resize(1360,860);
+            toggle.focus();
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===rows().at(-1));
+            list.scrollTop=list.scrollHeight;
+            await nextFrame();
+            const focusedRowMeasure=()=>{
+                const row=active(), rowBounds=row.getBoundingClientRect(), listBounds=list.getBoundingClientRect();
+                return {key:row.dataset.outlineSection,scrollTop:list.scrollTop,scrollHeight:list.scrollHeight,
+                    listHeight:list.clientHeight,rowHeight:rowBounds.height,visibleHeight:intersection(rowBounds,listBounds)};
+            };
+            measures['focused-wide']=focusedRowMeasure();
+            assert(measures['focused-wide'].visibleHeight>0,'Focused row not visible in wide list');
+            await resize(650,740);
+            assert(opened()&&active()===selected()&&selected()?.dataset.outlineSection===lastKey,'Compact resize lost selected row focus');
+            measures['focused-compact']=focusedRowMeasure();
+            const compactFocus=measures['focused-compact'];
+            assert(compactFocus.visibleHeight>=Math.min(compactFocus.rowHeight,compactFocus.listHeight)-1,
+                'Focused row clipped after wide-to-compact resize: '+JSON.stringify(compactFocus));
+            await capture('resize-focus');
+            checks.push('selected row retains visible native keyboard focus after wide-to-compact resize');
+            await resize(...initialSize);
+            // Check viewport resize on the existing instance; the selection and focused draft survive.
+            draft.focus();
+            draft.setSelectionRange(draft.selectionStart,draft.selectionStart+4);
+            const range=[draft.selectionStart,draft.selectionEnd];
+            const alternate=initialSize[0]===1360?[650,740]:[1360,860];
+            await resize(...alternate);
+            assert(opened()&&selected()?.dataset.outlineSection===lastKey&&active()===draft&&draft.selectionStart===range[0]&&draft.selectionEnd===range[1],
+                'Resize lost expanded state, selection or keyboard focus');
+            bounds('resized');
+            await resize(420,300);
+            assert(visible(toggle)&&visible(draft)&&opened(),'Small viewport loses available controls');
+            pane.scrollTop=pane.scrollHeight;
+            await nextFrame();
+            assert(intersection(draft.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny viewport cannot scroll to editor');
+            pane.scrollTop=0;
+            await nextFrame();
+            assert(intersection(toggle.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny viewport cannot return to status toggle');
+            measures.tiny={width:innerWidth,height:innerHeight,paneScroll:pane.scrollHeight,paneClient:pane.clientHeight};
+            await capture('tiny');
+            await resize(...initialSize);
+            await nextFrame();
+            pane.scrollTop=0;
+            bounds('restored-size');
+            // A local edit changes the bridge state asynchronously. Before synchronization,
+            // choosing a row may change the selected target but may not move the draft caret.
+            draft.focus();
+            assert(draft.value===buffer,'Native navigation introduced unintended draft input: '+JSON.stringify(keyboardEvents));
+            const end=draft.value.length;
+            draft.value=buffer+'Added local text.';
+            draft.setSelectionRange(end,end+5);
+            draft.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'Added local text.'}));
+            rows()[0].click();
+            assert(draft.selectionStart===end&&draft.selectionEnd===end+5,'Dirty draft selection moved to unrelated field');
+            assert(draft.value===buffer+'Added local text.','Dirty draft overwritten');
+            draft.focus();
+            await waitFor(()=>q('#outline-draft-status').textContent.includes('kept automatically')&&!draft.readOnly);
+            assert(opened()&&active()===draft&&draft.value===buffer+'Added local text.'&&draft.selectionStart===end,'State refresh lost edit, focus, or expansion');
+            await expand(false);
+            await expand(true);
+            assert(draft.value===buffer+'Added local text.'&&draft.selectionStart===end&&draft.selectionEnd===end+5,'Toggle mutated synchronized draft');
+            checks.push('dirty target guard and refreshed draft selection preserved');
+            // Reassessment protects the existing expanded draft panel. Its explicit
+            // evaluation action is the only provider request in this navigation scenario.
+            if(visible(action('reevaluate'))) action('reevaluate').click();
+            else { action('more').click(); action('more-reevaluate').click(); }
+            const overlay=await waitFor(()=>visible(q('#outline-evaluation-overlay'))&&q('#outline-evaluation-overlay'));
+            assert(draft.readOnly&&draft.closest('[inert]')&&toggle.closest('[inert]'),'Expanded review not protected during evaluation');
+            toggle.focus();
+            assert(active()!==toggle,'Protected section toggle remains focusable');
+            toggle.click();
+            assert(opened(),'Protected toggle changed state');
+            assert(overlay.contains(document.elementFromPoint(pane.getBoundingClientRect().left+8,pane.getBoundingClientRect().top+8)),
+                'Pointer reached evaluation-protected draft');
+            await capture('locked');
+            window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
+            await waitFor(()=>!visible(overlay)&&!draft.readOnly);
+            assert(opened()&&draft.value===buffer+'Added local text.'&&!toggle.closest('[inert]'),'Expanded review not restored after evaluation');
+            checks.push('expanded review and draft protected by evaluation overlay, restored after settlement');
+            // Re-entry is a new outline session; kept draft remains, visibility resets.
+            action('close').click();
+            await waitFor(()=>!dialog.open);
+            await openHelp();
+            await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
+            assertCollapsed();
+            assert(draft.value===buffer+'Added local text.','Re-entry did not restore kept draft');
+            checks.push('closed/reopened: default collapsed and persisted edit');
+            bounds('reopened');
+            return {scenario,measures,checks,keyboardEvents};
+        }
         await waitFor(()=>visible(q('#editor-tools'))&&q('#core-choices [aria-current="page"]'));
         await document.fonts.ready;
         if (scenario.startsWith("outline")) {
             q('#editor-tools').click();
             const menu = await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('Get outline help')));
             menu.click();
+            if (scenario.startsWith("outline-sections")) {
+                await waitFor(()=>q('#outline-help').open&&!q('[data-outline-action=close]').disabled);
+            }
             const draft = q('#outline-draft'), pane=q('#outline-document-panel'), reply=q('#outline-reply');
             if (!visible(pane)) {
                 const tab=q('[data-outline-view=draft]'); tab?.click();
                 await waitFor(()=>visible(pane));
+            }
+            if (scenario.startsWith("outline-sections")) {
+                return await sectionProbe(scenario);
             }
             if (scenario.startsWith("outline-dialogue-order")) {
                 await waitFor(()=>!draft.hidden && draft.value.length>0 && !reply.disabled);
@@ -499,6 +934,31 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 print("observations:", value)
                 if self.scenario == "outline-suspend" && self.keys["outline.start",default:0] != 1 {
                     print("Reentry launched a second outline session",self.keys); exit(2)
+                }
+                if self.sectionFixture {
+                    // Apart from explicit preview, one local edit, close/reopen and recovery,
+                    // status navigation and visibility changes must not mutate the bridge.
+                    let expectedEdit = self.scenario == "outline-sections-many" ? 1 : 0
+                    if self.keys["outline.edit",default:0] != expectedEdit {
+                        print("unexpected edit request count",self.keys); exit(2)
+                    }
+                    let expectedEvaluation = self.scenario == "outline-sections-many" ? 1 : 0
+                    if self.keys["outline.reevaluate",default:0] != expectedEvaluation ||
+                        self.keys["outline.start",default:0] != (self.scenario == "outline-sections-many" ? 2 : 1) {
+                        print("unexpected provider or session request count",self.keys); exit(2)
+                    }
+                    for operation in ["apply","apply-edit","discard","defer","decide-todo","decide-optional","start-todo","guide","propose"] {
+                        if self.keys["outline."+operation,default:0] != 0 { print("unexpected write",operation); exit(2) }
+                    }
+                    if self.keys["editor-save",default:0] != 0 { print("unexpected save"); exit(2) }
+                    guard let observations = value as? [String:Any],
+                          let json = try? JSONSerialization.data(withJSONObject:["observations":observations,"bridge_requests":self.keys],options:[.prettyPrinted,.sortedKeys]) else {
+                        print("invalid observations",value); exit(2)
+                    }
+                    do { try json.write(to:self.output.deletingPathExtension().appendingPathExtension("json")) }
+                    catch { print(error); exit(2) }
+                    self.capture(to:self.output){exit(0)}
+                    return
                 }
                 self.capture(to:self.output) {
                     if self.checkingDialogueOrder {
