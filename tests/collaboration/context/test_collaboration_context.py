@@ -2695,7 +2695,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         grown.discard(grown.view().revision)
 
         completed_novel = novel.replace("- 이름: 미정", "- 이름: 테오", 1)
-        for fields, locally_complete in (
+        for title_fields, locally_complete in (
             ("- 상태: 미정\n", True),
             ("- 상태: 가제\n", False),
             ("- 상태: 확정\n", False),
@@ -2704,14 +2704,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             ("- 상태: 가제\n- 작품명: 붉은 날개 아래\n", True),
             ("- 상태: 확정\n- 작품명: 붉은 날개 아래\n", True),
         ):
-            title_case = OutlineHelp(completed_novel.replace("- 주 장르: 판타지", fields + "- 주 장르: 판타지"), provider)
+            title_case = OutlineHelp(completed_novel.replace("- 주 장르: 판타지", title_fields + "- 주 장르: 판타지"), provider)
             queue(evidence)
             await title_case.guide(title_case.view().revision)
             view = title_case.view()
             self.assertEqual(view.required_remaining, 0)
             self.assertFalse(view.actual_required_unmet)
             title_state = next(state for state in view.section_states if state.section == "work/g:title")
-            self.assertEqual(title_state.counts.improvement_remaining == 0, locally_complete, fields)
+            self.assertEqual(title_state.counts.improvement_remaining == 0, locally_complete, title_fields)
             title_case.discard(view.revision)
 
         name = "characters/r:character:소년/f:name"

@@ -3796,15 +3796,14 @@ raise SystemExit(main())
         def evaluation_ready():
             frame = rows()
             return (frame[1].strip() == "In progress"
-                    and frame[2].strip() == "Required 1  Improve 0  Held 0"
+                    and frame[2].strip() == "Required 1  Improve 0  Held 0 · Required content unmet"
                     and "[Apply to editor] <F9> [Close] <Esc>" in frame[-2]
                     and not any("Reevaluating overall outline" in row or "Editing locked" in row for row in frame))
 
         process.wait_for_text("Required 1  Improve 0  Held 0", after=mark, readiness=evaluation_ready)
-        click("Items and TODOs", "[TODO]")
-        click("Retain or condense")
+        click("Retain or", "> R Retain or")
         select(b"\r", "TODO actions")
-        click("Keep detail")
+        click("Keep detail", "Keep detail TODO")
         select(b"Keep the detail.\r", "Complete")
         self.assertEqual(document.read_text(), original)
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b[20~"), wait, "Modified")

@@ -299,7 +299,7 @@ v2 보관 검증이 병합된 부모 `90140ab1`과 통합한 실측은 162,622�
 
 ### #1383 전체 개요 상세 필드 명세 및 명시적 결정 검증
 
-[#1383](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1383)의 기존 Collaboration, CLI, workspace session resources, Terminal PTY, packaging boundary 사례에서 89개 필드 및 문서 생성의 일치, 의미 평가 규칙 전달, 정상·상한 요청, 범위 초과 확인과 정확한 인용·개정·작가 권한의 보존, 선택 기록 자체 충족과 의도적 미작성, 이전 평가 및 승인 복원, 패키지 데이터 포함을 검증한다. 기준 `d3e00279`의 170,476행에서 기존 포괄 행 승인에 따라 405행을 배정한다. 정규 테스트 161,375행, 등록 지원 7,956행, 기존 보조 1,550행의 합계 170,881행이며 정확한 `170476 → 170881` 전이를 허용한다. 정규 2,544개 ID, 각 subTest 상한, 시간·worker 한도를 유지한다.
+[#1383](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1383)의 기존 Collaboration, CLI, workspace session resources, Terminal PTY, packaging boundary 사례에서 89개 필드 및 문서 생성의 일치, 의미 평가 규칙 전달, 정상·상한 요청, 범위 초과 확인과 정확한 인용·개정·작가 권한의 보존, 선택 기록 자체 충족과 의도적 미작성, 이전 평가 및 승인 복원, 패키지 데이터 포함을 검증한다. 기준 `d3e00279`의 170,476행에서 기존 포괄 행 승인에 따라 첫 후보에 405행을 배정했다. 첫 영향 실행에서 title fixture의 변수 이름과 실제 Terminal 필수 확인 상태 검사를 고치며 유효행 1개를 줄였다. 최종 404행 증가, 정규 테스트 161,374행, 등록 지원 7,956행, 기존 보조 1,550행의 합계 170,880행이며 정확한 `170476 → 170880` 전이를 허용한다. 정규 2,544개 ID, 각 subTest 상한, 시간·worker 한도를 유지한다.
 
 ### #1305 화면과 Advice 대기 상태 검증
 
