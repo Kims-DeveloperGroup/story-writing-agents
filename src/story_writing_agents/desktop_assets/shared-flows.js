@@ -1,5 +1,27 @@
 "use strict";
 
+// The existing waiting card owns this bounded, noninteractive text projection.
+function renderWaitingSummary(node, text) {
+  if (!text) {
+    node.hidden = true;
+    node.replaceChildren();
+    return;
+  }
+  node.hidden = false;
+  if (!node.firstElementChild) {
+    const label = document.createElement("span");
+    label.className = "waiting-summary-label";
+    const copy = document.createElement("div");
+    copy.className = "waiting-summary-copy";
+    node.append(label, copy);
+  }
+  const [label, copy] = node.children;
+  if (copy.textContent !== text) copy.textContent = text;
+  const omitted = text.startsWith("…") || copy.scrollHeight > copy.clientHeight + 1;
+  label.textContent = omitted ? "Reasoning summary · …" : "Reasoning summary";
+  copy.scrollTop = copy.scrollHeight;
+}
+
 async function readCodexStatus(request, operation, data, current) {
   let status = await request(operation, data);
   while (status.status === "checking" && current()) {

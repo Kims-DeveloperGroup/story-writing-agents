@@ -128,9 +128,11 @@ UI-01–12 검증은 실제 native WebKit과 Terminal의 현재 빌드에서 독
 - 접기·펼치기 및 단순 탐색은 편집본 내용, 기존 선택 대상, 캐럿 또는 선택 범위를 변경하거나 저장·반영 요청을 발행하지 않는다. 현재 유효한 revision의 편집 가능한 초안에서만 기존 항목 선택에 따른 위치 이동을 실행한다. 원본·맥락·비교·복구 및 평가 보호의 화면과 권한은 기존 코어와 reader 상태가 결정한다.
 - 1360×860 및 650×740 Light/Dark에서 높이, 넘치는 목록과 상세, 키보드·포인터 선택·초점·재진입, 묵시적 쓰기 여부 및 평가 잠금 회귀를 native WKWebView로 검증한다. 기존 Terminal 표시 정책과 도메인 API는 유지한다.
 
-## 요청 진행 상태 (#1364)
+## 요청 진행 상태 (#1364, #1390)
 
-[FR-55 · AC-68](../requirements/overall-outline-assistance.md)의 관찰 상태는 현재 요청의 수명에 귀속한다. Codex App Server에서 상관관계가 확인된 추론 통지는 내용이 없는 활동 신호로만 전달한다. Advice와 Plot의 기존 대기 상태가 경과 시간을 표시하며 신호가 없는 조건에는 일반 대기를 표시한다. 종료 시 현재 요청 표시를 폐기하고 이후 호출은 별도의 관찰 상태로 시작한다. 기존 검증·편집 및 취소 범위는 유지한다. [채택된 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364#issuecomment-7882068303).
+[FR-55 · AC-68](../requirements/overall-outline-assistance.md)의 관찰 상태는 현재 요청의 수명에 귀속한다. Codex App Server의 turn/start에서 공개 추론 요약을 자동 요청한다. 현재 thread 및 turn과 대응하는 reasoning item의 공개 요약 조각 및 문단 경계와 검증된 작업 사실을 임시 RequestProgress에 전달한다. 자료 읽기 성공과 모델 전달 확인은 기존 증거에 따라 구별하며, 진행 문구에는 자료 내용이나 경로를 포함하지 않는다. 요약은 일반 텍스트로 제한된 최근 부분을 보존한다. 비공개 추론 원문과 암호화 데이터는 무시한다.
+
+Advice와 Plot의 기존 WebKit 및 Terminal 대기 영역은 경과 시간과 실제 확인된 상태를 표시하고, 공개 요약이 있으면 최신 내용을 함께 표시한다. 요약이 없는 호출도 정상 대기를 유지한다. 좁은 영역에서는 실제 표현 가능한 양으로 축약하고 기존 상태 표시와 조작을 유지한다. 요청 및 호출 간 관찰을 격리하고 결정 대기·완료·실패·취소·시간 초과 시 임시 표시를 폐기한다. 기존 History와 최종 응답·인용 검증 및 편집·취소 권한을 유지한다. [개정 채택 기준 #1390](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1390#issuecomment-7916337383) · [이전 기준 #1364](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364#issuecomment-7882068303).
 
 ## 구조화 개요와 필드별 작성 지원 (#1374)
 

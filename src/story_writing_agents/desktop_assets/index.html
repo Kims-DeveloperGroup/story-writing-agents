@@ -88,9 +88,13 @@
       <div class="writing-scroll">
         <div id="editor-outline-pending" class="outline-evaluation-overlay" hidden>
           <div class="outline-wait-card" role="status">
-            <strong>Plot is working on the overall outline</strong>
+            <div class="advice-composer-head">
+              <strong>Plot is working on the overall outline</strong>
+              <span class="advice-pending-time" id="editor-outline-pending-time"></span>
+            </div>
             <div class="waiting-track" role="progressbar" aria-label="Outline progress"></div>
-            <p>Editing resumes when the request finishes.</p>
+            <p id="editor-outline-pending-reason">Editing resumes when the request finishes.</p>
+            <div class="waiting-summary" id="editor-outline-pending-summary" hidden></div>
             <button type="button" id="editor-resume-outline">Return to Outline Help</button>
           </div>
         </div>
@@ -282,6 +286,7 @@
             </div>
             <div class="waiting-track" role="progressbar" aria-label="Outline evaluation progress"></div>
             <p id="outline-evaluation-reason">Editing resumes when evaluation finishes.</p>
+            <div class="waiting-summary" id="outline-evaluation-summary" hidden></div>
           </div>
         </div>
       </section>
@@ -338,6 +343,7 @@
             </div>
             <div class="waiting-track" role="progressbar" aria-label="Plot request progress"></div>
             <p id="outline-composer-reason" class="advice-note"></p>
+            <div class="waiting-summary" id="outline-composer-summary" hidden></div>
           </div>
         <label class="editor-field outline-reply-field">
           <span class="eyebrow" id="outline-reply-label">Your reply</span>
@@ -389,6 +395,7 @@
       <p id="operation-wait-detail"></p>
     </div>
     <div class="waiting-track" role="progressbar" aria-labelledby="operation-wait-label"></div>
+    <div class="waiting-summary" id="operation-wait-summary" hidden></div>
   </dialog>
 
   <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">

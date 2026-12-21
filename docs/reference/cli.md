@@ -67,8 +67,10 @@ history with Codex offline. A follow-up uses the conversation's specialist
 and your current references. Re-review shows the earlier revision and the
 current saved revision before sending the request. **Retry** lets you review
 an interrupted request and submit it again. While Advice or Plot is waiting,
-Story shows elapsed request time and any observed reasoning activity. When
-reasoning activity is unavailable, the ordinary waiting status remains active.
+Story shows elapsed request time and the latest observed work status. Codex
+reasoning summaries appear during a request when the provider supplies them.
+When a summary or work observation is unavailable, the ordinary waiting status
+remains active. The temporary summary is discarded when the request settles.
 
 In either writing editor, open **More → History** to find earlier activities
 in the current writing session, including questions, reviews, conversation turns,

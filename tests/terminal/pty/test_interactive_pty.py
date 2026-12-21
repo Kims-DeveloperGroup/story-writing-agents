@@ -2462,7 +2462,7 @@ from story_writing_agents.errors import AdvisoryResponseTimeout
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
 from story_writing_agents.writing_outline_session_state import OutlineSessionState
-from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer
+from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer, request_progress_observer
 from story_writing_agents.writing_session import WritingSession
 
 attach, editor_event = WritingSession.__init__, WritingEditor.handle
@@ -2510,6 +2510,7 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
                 await asyncio.sleep(.02)
         mark_request_accepted()
         reasoning_activity_observer()()
+        request_progress_observer().append_reasoning_summary("Advice summary")
         while gate.exists():
             if time.monotonic() >= deadline:
                 raise RuntimeError("The parent did not release the waiting frame.")
@@ -2576,6 +2577,7 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
         if review_fixture:
             if payload["author_input"] in {"Keep the walk.", "Fixture failure"}:
                 reasoning_activity_observer()()
+                request_progress_observer().append_reasoning_summary("Plot summary")
             hold_writing_operation("outline-review-guide")
         if deadline.exists():
             assert payload["reevaluate"]
@@ -3474,7 +3476,8 @@ raise SystemExit(main())
                     frame = plot_text()
                     return bool(re.search(clock, frame) and re.search(sent, frame)
                                 and "Input locked until reply" in frame and "[Send] Locked" in frame
-                                and ("Reasoning observed" in frame) == observed)
+                                and ("Reasoning observed" in frame) == observed
+                                and ("Summary: Plot summary" in frame) == observed)
 
                 process.wait_for_text("You · Sent", after=mark, readiness=pending_turn)
                 if "Working outline" not in outline_text():
@@ -3496,7 +3499,8 @@ raise SystemExit(main())
                 gate.with_suffix(".started").unlink(missing_ok=True)
             settled()
             wait(expected)
-            process.wait_for_text("", readiness=lambda: "Reasoning observed" not in pane_text())
+            process.wait_for_text("", readiness=lambda: "Reasoning observed" not in pane_text()
+                                  and "Summary: Plot summary" not in plot_text())
 
         def decide(label, reason, expected):
             select(b"\r", "TODO actions")
@@ -3845,7 +3849,8 @@ raise SystemExit(main())
             self.assertIn("Input locked", "\n".join(rows()))
             accepted.touch()
             pending()
-            process.wait_for_text("", readiness=lambda: "Reasoning observed" in "\n".join(rows()))
+            process.wait_for_text("", readiness=lambda: "Reasoning observed" in "\n".join(rows())
+                                  and "Summary: Advice summary" in " ".join(line[87:].strip(" │┃") for line in rows()))
             self.assertIn("Archive probe", "\n".join(rows()))
             def composer_spinner():
                 match = re.search(r"([|/\\-]) \d+:\d{2} · Question", "\n".join(rows()))
@@ -3889,6 +3894,7 @@ raise SystemExit(main())
             accepted.unlink(missing_ok=True)
         wait("Advice response", after=mark)
         self.assertNotIn("Reasoning observed", "\n".join(rows()))
+        self.assertNotIn("Summary: Advice summary", " ".join(line[87:].strip(" │┃") for line in rows()))
         check_response()
         select(b"\x1b", "Choose references")
         select(b"\x0f", "Sign-in status")

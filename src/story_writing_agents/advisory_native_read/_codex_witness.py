@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 
-from ..writing_request_progress import reasoning_activity_observer
+from ..writing_request_progress import request_progress_observer
 from ._codex_executor import CodexReadExecutor, CodexVirtualRead
 from ._invocation import NativeReadInvocation, NativeReadReceipt
 from ._observation import ExchangeObserver, observe_exchange
@@ -27,7 +27,11 @@ class CodexTurnWitness:
         executor: CodexReadExecutor, *, observer: ExchangeObserver | None = None,
     ) -> None:
         self._observer = observer
-        self._reasoning_observer = reasoning_activity_observer()
+        self._progress = request_progress_observer()
+        self._reasoning_item: str | None = None
+        self._reasoning_index = -1
+        self._reasoning_section = False
+        self._reasoning_items: set[str] = set()
         self._thread_id = thread_id
         self._turn_id = turn_id
         self._invocation = invocation
@@ -48,8 +52,7 @@ class CodexTurnWitness:
         method = event.get("method")
         if method in ("thread/compacted", "thread/compaction/started"):
             raise RuntimeError("Codex advisory context was compacted")
-        if method == "item/started":
-            self._observe_reasoning_start(event.get("params"))
+        if self.observe_reasoning(event):
             return
         if method == "item/agentMessage/delta":
             self._observe_agent_message_delta(event.get("params"))
@@ -97,16 +100,63 @@ class CodexTurnWitness:
         else:
             self._observe_model_item(item)
 
-    def _observe_reasoning_start(self, params: object) -> None:
-        if (self.done or type(params) is not dict or params.get("threadId") != self._thread_id
-                or params.get("turnId") != self._turn_id):
-            return
-        item = params.get("item")
-        if type(item) is not dict or item.get("type") != "reasoning":
-            return
-        identifier = item.get("id")
-        if type(identifier) is str and _ID.fullmatch(identifier) and self._reasoning_observer is not None:
-            self._reasoning_observer()
+    def observe_reasoning(self, event: dict[str, object]) -> bool:
+        """Observe public summary only; tolerate malformed presentation events."""
+        method = event.get("method")
+        params = event.get("params")
+        if method in ("item/started", "item/completed"):
+            item = params.get("item") if type(params) is dict else None
+            if type(item) is not dict or item.get("type") != "reasoning":
+                return method == "item/started"
+        elif method not in ("item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded"):
+            return False
+        if (self.done or self._progress is None or type(params) is not dict
+                or params.get("threadId") != self._thread_id or params.get("turnId") != self._turn_id):
+            return True
+        if method in ("item/started", "item/completed"):
+            identifier = item.get("id")
+            if type(identifier) is not str or _ID.fullmatch(identifier) is None:
+                return True
+            if method == "item/started":
+                if identifier not in self._reasoning_items:
+                    self._reasoning_items.add(identifier)
+                    self._reasoning_item = identifier
+                    self._reasoning_index = -1
+                    self._reasoning_section = True
+                    self._progress.begin_reasoning_summary()
+            else:
+                summary = item.get("summary")
+                # A completion can be observed without deltas; its typed item
+                # identifies exactly the public summary from that turn.
+                if self._reasoning_item is None and identifier not in self._reasoning_items:
+                    self._reasoning_items.add(identifier)
+                    self._reasoning_item = identifier
+                    self._progress.begin_reasoning_summary()
+                if identifier == self._reasoning_item:
+                    if type(summary) is list and all(type(part) is str for part in summary):
+                        self._progress.complete_reasoning_summary(summary)
+                    self._reasoning_item = None
+            return True
+        if self._reasoning_item is None or params.get("itemId") != self._reasoning_item:
+            return True
+        index = params.get("summaryIndex")
+        if (type(index) is not int or index < 0
+                or index not in (self._reasoning_index, self._reasoning_index + 1)):
+            return True
+        new_section = self._reasoning_section or index != self._reasoning_index
+        if method == "item/reasoning/summaryPartAdded":
+            self._reasoning_index = index
+            self._reasoning_section = new_section
+        else:
+            delta = params.get("delta")
+            if type(delta) is str and self._progress.append_reasoning_summary(delta, new_section=new_section):
+                self._reasoning_index = index
+                self._reasoning_section = False
+        return True
+
+    def _mark_activity(self, activity: str) -> None:
+        if self._progress is not None and not self.done:
+            self._progress.mark_activity(activity)
 
     def _observe_agent_message_delta(self, params: object) -> None:
         if (type(params) is not dict or params.get("threadId") != self._thread_id
@@ -114,6 +164,8 @@ class CodexTurnWitness:
             return
         item_id, delta = params.get("itemId"), params.get("delta")
         if type(item_id) is str and _ID.fullmatch(item_id) and type(delta) is str:
+            if delta:
+                self._mark_activity("Response received")
             observe_exchange(self._observer, "agent_message_delta", {
                 "item_id": item_id, "text": delta, "partial": True,
             })
@@ -127,6 +179,7 @@ class CodexTurnWitness:
                 if type(item_id) is str and _ID.fullmatch(item_id):
                     content["item_id"] = item_id
                 if item.get("phase") in (None, "final_answer"):
+                    self._mark_activity("Response received")
                     self.answer = item["text"]
                     observe_exchange(self._observer, "raw_response", content)
                 else:
@@ -158,6 +211,7 @@ class CodexTurnWitness:
         self._invocation._observe_completion(read.request, identifier, read.stdout, success=True)
         self._call_reads[identifier] = read
         self._observed_executions.add(identifier)
+        self._mark_activity("Source read")
 
     def _observe_model_item(self, item: dict[str, object]) -> None:
         kind = item.get("type")
@@ -234,6 +288,7 @@ class CodexTurnWitness:
         # the invocation will ultimately issue accepted citation receipts.
         for receipt in self._pending_deliveries:
             if self._invocation._has_provisional_delivery(receipt):
+                self._mark_activity("Source delivered")
                 span = receipt.line_range
                 observe_exchange(self._observer, "source_delivery", {
                     "execution_id": receipt.execution_id, "read_id": receipt.read_id,

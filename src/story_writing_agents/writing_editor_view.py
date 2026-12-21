@@ -52,7 +52,7 @@ _WaitResult = TypeVar("_WaitResult")
 
 def _editor_wait_paint(
     background: EditorCanvas, size: tuple[int, int], theme: MenuTheme, color: bool,
-    title: str, detail: str, step: int | None,
+    title: str, detail: str, step: int | None, summary: str = "",
 ) -> str:
     columns, rows = size
     canvas = background.resized(max(1, columns - 1), rows, theme, color)
@@ -63,7 +63,7 @@ def _editor_wait_paint(
     def put(row: int, col: int, value: str, ink: str, width: int | None) -> None:
         canvas.put(row, col, clean(value), width, ink=ink, bold=ink == "accent")
 
-    paint_writing_wait(canvas.width, canvas.height, size, title, detail, step, cover=cover, put=put)
+    paint_writing_wait(canvas.width, canvas.height, size, title, detail, step, cover=cover, put=put, summary=summary)
     return canvas.render()
 
 
@@ -389,7 +389,7 @@ class _EditorChrome:
         provider_status: Callable[[], str] | None = None, documents_visited: bool = False,
         history_warning: Callable[[], str] | None = None,
         requests: Callable[[], tuple[AdviceRequestSnapshot, ...]] | None = None,
-        outline_status: Callable[[], tuple[str, int, bool] | None] | None = None,
+        outline_status: Callable[[], tuple[str, int, bool, str | None, str] | None] | None = None,
     ) -> None:
         self._host = host
         self._retained = retained
@@ -676,9 +676,10 @@ class _EditorChrome:
                 canvas.hit(row, center, text_stop - center, _DRAFT)
         outline_status = self._outline_status()
         if body and outline_status is not None:
-            title, elapsed, _ = outline_status
+            title, elapsed, _, activity, summary = outline_status
             paint_outline_wait(canvas, center, layout.first, text_stop - center, layout.last - layout.first,
-                               title, elapsed, None if self._reduced_motion else int(monotonic() * 5))
+                               title, elapsed, None if self._reduced_motion else int(monotonic() * 5),
+                               activity=activity, summary=summary)
             shifted = None
         if (layout.advice is not None or compact_advice) and not compact_docs:
             bounds = layout.advice or self._compact_advice_bounds(layout.physical)
@@ -1538,7 +1539,7 @@ class WritingEditorView:
         dirty_paths: frozenset[str] = frozenset(),
         has_outline_help: bool = False,
         requests: Callable[[], tuple[AdviceRequestSnapshot, ...]] | None = None,
-        outline_status: Callable[[], tuple[str, int, bool] | None] | None = None,
+        outline_status: Callable[[], tuple[str, int, bool, str | None, str] | None] | None = None,
     ) -> EditorAction | DocumentSelection | None:
         action = None
 

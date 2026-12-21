@@ -212,13 +212,18 @@ function completeReply(line) {
     }
     // A bounded progress frame belongs to the active request. It must not
     // release the pipe slot or resolve that request before its terminal reply.
-    if (line.length <= 256) {
+    if (line.length <= 32768) {
         const message = JSON.parse(line);
         if (Object.prototype.hasOwnProperty.call(message, "progress")) {
-            if (Object.keys(message).length === 2 && message.id === active.id
-                && message.progress === "reasoning_activity") {
-                writeNativeReply(message);
-            }
+            const snapshot = message.snapshot;
+            const legacy = Object.keys(message).length === 2 && message.progress === "reasoning_activity";
+            const current = Object.keys(message).length === 3 && message.progress === "request_progress"
+                && snapshot && Object.keys(snapshot).length === 4
+                && Number.isSafeInteger(snapshot.elapsed_seconds) && snapshot.elapsed_seconds >= 0
+                && typeof snapshot.reasoning_observed === "boolean"
+                && (snapshot.activity === null || typeof snapshot.activity === "string")
+                && typeof snapshot.reasoning_summary === "string" && snapshot.reasoning_summary.length <= 4096;
+            if (message.id === active.id && (legacy || current)) writeNativeReply(message);
             return;
         }
     }

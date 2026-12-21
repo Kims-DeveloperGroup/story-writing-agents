@@ -36,6 +36,8 @@ class AdviceRequestSnapshot:
     accepted: bool
     outcome: AdvisoryCommandOutcome | None
     error: str | None
+    activity: str | None = None
+    reasoning_summary: str = ""
 
 
 @dataclass(slots=True)
@@ -65,7 +67,7 @@ class _Request:
             self.request_id, self.document_path, self.arguments.agent_id,
             self.conversation.conversation_id if self.conversation is not None else None,
             self.arguments, state, progress["elapsed_seconds"], progress["reasoning_observed"], accepted,
-            self.outcome, self.error,
+            self.outcome, self.error, progress["activity"], progress["reasoning_summary"],
         )
 
 
