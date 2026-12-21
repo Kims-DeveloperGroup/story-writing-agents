@@ -73,13 +73,15 @@ reasoning activity is unavailable, the ordinary waiting status remains active.
 In either writing editor, open **More → History** to find earlier activities
 in the current writing session, including questions, reviews, conversation turns,
 Lead warnings and Outline help. Filter by conversation, agent or activity, and
-select a record to open its **Transcript**. **Exchanges** opens the observed
+select a record by its request title to open its **Transcript**. **Exchanges** shows each
+recorded event with a concise request, response, tool, or outcome title, then opens the observed
 request, tool and response details, and **References and evidence** shows the
 recorded scope of selected or delivered materials. The status labels distinguish
 transmission, provider acceptance, result and recording completeness. Older
 conversation records may have unknown dates or unavailable exchange details.
 JSON request, schema and response details use an indented reading view, including
-nested objects and arrays encoded in structured request fields. An observed complete message
+nested objects and arrays encoded in structured request fields. WebKit uses themed
+syntax colors for JSON keys and values while preserving the text and original. An observed complete message
 appears as one response entry. If only message fragments were received, History
 shows their combined text as one partial response, formatting a JSON prefix without
 adding missing content. Open the original action for the exact request or whole

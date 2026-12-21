@@ -51,6 +51,21 @@ _WARNING_LABELS = {
     "unavailable": "History recording unavailable.",
     "incomplete": "History recording incomplete.",
 }
+_TITLE_LENGTH = 80
+_TITLE_DOCUMENT_CHARS = 256 * 1024
+_RESPONSE_TITLE_FIELDS = ("message", "answer", "summary", "text")
+_OUTCOME_STAGES = {
+    "provider_turn": "Provider turn", "turn": "Native turn", "submit": "Request submission",
+    "receive": "Response receipt", "response_validation": "Response validation",
+    "provider_rpc": "Provider RPC", "provider_notification": "Provider notification",
+}
+
+
+def _short_title(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    title = " ".join("".join(char if char.isprintable() else " " for char in value[:512]).split())
+    return title if len(title) <= _TITLE_LENGTH else title[:_TITLE_LENGTH - 1].rstrip() + "…"
 
 
 def _started_label(value: str | None) -> str:
@@ -76,6 +91,7 @@ def entry_payload(entry: HistoryEntry) -> dict[str, object]:
     return {
         **values,
         "agent_label": AGENT_LABELS[entry.agent_id],
+        "display_title": _short_title(entry.title) or ACTIVITY_LABELS[entry.activity],
         "activity_label": ACTIVITY_LABELS[entry.activity],
         "status_label": STATUS_LABELS.get(entry.status, entry.status),
         "transmission_label": TRANSMISSION_LABELS[entry.transmission],
@@ -151,7 +167,8 @@ def _is_json_document(value: str, *, partial: bool = False) -> bool:
             or error.msg.startswith("Unterminated string")
             or (error.msg == "Invalid \\uXXXX escape" and _TRUNCATED_UNICODE.fullmatch(tail) is not None)
             or (error.msg == "Expecting value" and (tail == "-" or any(word.startswith(tail) for word in ("true", "false", "null"))))
-            or (error.msg == "Expecting ',' delimiter" and _TRUNCATED_NUMBER.search(value) is not None)
+            or (error.msg == "Expecting ',' delimiter" and tail in (".", "e", "E", "e+", "e-", "E+", "E-")
+                and _TRUNCATED_NUMBER.search(value) is not None)
         )
     except (ValueError, RecursionError):
         return False
@@ -171,6 +188,8 @@ def _format_json_tokens(value: str, maximum: int, fields: dict, *, initial_depth
         token = match.group()
         prefix = ""
         if token in ("}", "]"):
+            if not containers or containers[-1] != ("{" if token == "}" else "["):
+                return None
             containers.pop()
             allowed.pop()
             keys.pop()
@@ -271,6 +290,118 @@ def _response_groups(detail: HistoryDetail) -> dict[int, tuple[HistoryEvent, ...
     return groups
 
 
+def _response_title(value: object, *, partial: bool = False) -> str:
+    if not isinstance(value, str):
+        return ""
+    partial = partial or len(value) > _TITLE_DOCUMENT_CHARS
+    value = value[:_TITLE_DOCUMENT_CHARS]
+    if not value.lstrip().startswith(("{", "[")):
+        title = _short_title(value)
+        return title if any(char.isalnum() for char in title) else ""
+    if not value.lstrip().startswith("{") or not _is_json_document(value, partial=partial):
+        return ""
+
+    candidates = {}
+    depth = 0
+    previous = ""
+    key = None
+    for match in _JSON_TOKEN.finditer(value):
+        token = match.group()
+        if depth == 1 and token.startswith('"'):
+            if previous in ("{", ","):
+                try:
+                    key = json.loads(token)
+                except ValueError:
+                    break
+            elif previous == ":" and key in _RESPONSE_TITLE_FIELDS:
+                try:
+                    observed = json.loads(token)
+                except ValueError:
+                    observed = token[1:] if partial else ""
+                candidate = _short_title(observed)
+                if candidate:
+                    candidates[key] = candidate
+                    if key == "message":
+                        return candidate
+        if token in ("{", "["):
+            depth += 1
+        elif token in ("}", "]"):
+            depth -= 1
+        previous = token
+    return next((candidates[key] for key in _RESPONSE_TITLE_FIELDS if key in candidates), "")
+
+
+def _fragment_prefix(fragments: tuple[HistoryEvent, ...]) -> str:
+    parts = []
+    remaining = _TITLE_DOCUMENT_CHARS
+    for fragment in fragments:
+        if not remaining:
+            break
+        text = fragment.content["text"][:remaining]
+        parts.append(text)
+        remaining -= len(text)
+    return "".join(parts)
+
+
+def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
+                 fragments: tuple[HistoryEvent, ...] = ()) -> str:
+    content = event.content
+    kind = event.kind
+    agent = AGENT_LABELS[detail.entry.agent_id]
+    request = _short_title(detail.entry.title)
+    title = label
+    if kind == "instructions":
+        title = f"{agent} · {'Inherited instructions' if content.get('inherited') is True else 'Role instructions'}"
+    elif kind == "prompt":
+        title = request or label
+    elif kind == "turn_submit_attempt":
+        title = f"Send request to {agent}"
+    elif kind == "turn_started":
+        title = f"Provider accepted {agent} request"
+    elif kind in ("raw_response", "agent_message", "agent_message_delta"):
+        partial = kind == "agent_message_delta" and bool(fragments)
+        if partial:
+            title = _response_title(_fragment_prefix(fragments), partial=True) or (f"Partial response to {request}" if request else label)
+        elif kind != "agent_message_delta":
+            title = _response_title(content.get("text")) or (f"Response to {request}" if request else label)
+    elif kind == "outcome":
+        if content.get("outcome") == "timeout":
+            title = label
+        else:
+            stage = _short_title(content.get("stage"))
+            status = _short_title(content.get("status")) or _short_title(content.get("outcome"))
+            title = " · ".join(filter(None, (_OUTCOME_STAGES.get(stage, stage or "Recorded operation"),
+                                              STATUS_LABELS.get(status, status))))
+    elif kind == "tool_call":
+        name = _short_title(content.get("name")) or _short_title(content.get("tool"))
+        title = f"Requested {name}" if name else label
+    elif kind == "tool_result":
+        name = _short_title(content.get("name")) or _short_title(content.get("tool"))
+        call = content.get("call_id")
+        if not name and type(call) is str and call and type(event.ordinal) is int:
+            matching = [item for item in detail.events if item.kind == "tool_call" and item.content.get("call_id") == call
+                        and type(item.ordinal) is int and item.ordinal < event.ordinal]
+            if len(matching) == 1:
+                name = _short_title(matching[0].content.get("name")) or _short_title(matching[0].content.get("tool"))
+        title = f"Result of {name}" if name else label
+    elif kind in ("host_snapshot", "source_read", "source_delivery", "tool_return"):
+        path = _short_title(content.get("path"))
+        if path:
+            title = f"{path} · {_range_label(content, 'line_range')}"
+        elif kind == "tool_return" and (transport := _short_title(content.get("transport"))):
+            title = f"{transport} · {_short_title(content.get('status')) or label}"
+    elif kind == "thread_configuration":
+        title = " · ".join(filter(None, (_short_title(content.get("model")),
+                                         _short_title(content.get("model_provider")),
+                                         _short_title(content.get("effort"))))) or label
+    elif kind == "model_rerouted":
+        before = _short_title(content.get("from_model"))
+        after = _short_title(content.get("to_model"))
+        if before and after:
+            title = f"{before} → {after}"
+    return _short_title(title) or label
+
+
 def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> list[dict[str, object]]:
     groups = _response_groups(detail)
     hidden = {fragment.ordinal for anchor, fragments in groups.items()
@@ -279,15 +410,16 @@ def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) ->
     for event in detail.events:
         if event.ordinal in hidden:
             continue
-        partial = event.kind == "agent_message_delta" and event.ordinal in groups
+        fragments = groups.get(event.ordinal, ())
+        partial = event.kind == "agent_message_delta" and bool(fragments)
+        label = "Partial response" if partial else _event_label(event, delivered)
         rows.append({"ordinal": event.ordinal, "kind": event.kind,
-                     "label": "Partial response" if partial else _event_label(event, delivered)})
+                     "label": label, "title": _event_title(detail, event, label, fragments)})
     return rows
 
 
-def _message_payload(detail: HistoryDetail, event: HistoryEvent, text: str, label: str,
-                     is_json: bool) -> dict[str, object] | None:
-    fragments = _response_groups(detail).get(event.ordinal)
+def _message_payload(event: HistoryEvent, text: str, label: str, is_json: bool,
+                     fragments: tuple[HistoryEvent, ...]) -> dict[str, object] | None:
     if not fragments:
         return None
     partial = event.kind == "agent_message_delta"
@@ -473,13 +605,16 @@ def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
     if event is None:
         raise ValueError("The selected exchange is unavailable.")
     label = _event_label(event, _deliveries(detail))
+    fragments = _response_groups(detail).get(event.ordinal, ())
+    display_label = "Partial response" if event.kind == "agent_message_delta" and fragments else label
     original_text, text, is_json = _exchange_projection(event.kind, event.content)
     return {
         "ordinal": event.ordinal, "kind": event.kind, "label": label,
+        "title": _event_title(detail, event, display_label, fragments),
         "text": text, "content": event.content, "is_json": is_json,
         "original_text": original_text if original_text != text else None,
         "original_is_json": _is_json_document(original_text),
-        "message": _message_payload(detail, event, text, label, is_json),
+        "message": _message_payload(event, text, label, is_json, fragments),
     }
 
 

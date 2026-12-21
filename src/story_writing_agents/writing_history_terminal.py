@@ -70,7 +70,7 @@ class HistoryBrowser:
                 compact_labels = {}
                 for entry in entries:
                     identity = entry["record_id"]
-                    rows.append((identity, entry["title"]))
+                    rows.append((identity, entry["display_title"]))
                     secondary[identity] = _row_metadata(entry)
                     compact_labels[identity] = _compact_label(entry)
                 if self._previous:
@@ -201,7 +201,7 @@ class HistoryBrowser:
                 stack.pop()
                 continue
             entry = payload["entry"]
-            summary = [entry["title"], f'{entry["agent_label"]} · {entry["activity_label"]} · {entry["status_label"]}']
+            summary = [entry["display_title"], f'{entry["agent_label"]} · {entry["activity_label"]} · {entry["status_label"]}']
             response = next((item["text"] for item in payload["transcript"] if item["label"] == "Displayed response"), "")
             if response:
                 summary.append(response.split("\n", 1)[0][:160])
@@ -267,7 +267,9 @@ class HistoryBrowser:
         entry = payload["entry"]
         facts = "\n".join((entry["status_label"], entry["transmission_label"], entry["acceptance_label"], entry["recording_label"]))
         events = payload["events"]
-        options = tuple((str(event["ordinal"]), event["label"]) for event in events)
+        options = tuple((str(event["ordinal"]), event["title"]) for event in events)
+        secondary = {str(event["ordinal"]): f'{event["ordinal"] + 1} · {event["label"]}' for event in events}
+        compact = {str(event["ordinal"]): f'{event["title"]} · {event["label"]}' for event in events}
         if not options:
             missing = bool(payload["read_issues"]) or not entry["recording_complete"] or entry["sequence"] is None
             message = "Exchange details unavailable or incomplete." if missing else "No observed exchange."
@@ -278,7 +280,7 @@ class HistoryBrowser:
         selected = options[0][0]
         while True:
             choice = view.choose("Exchanges", (("execution", "Execution info"), *options),
-                                 highlighted=selected, note=facts)
+                                 highlighted=selected, note=facts, secondary=secondary, compact_labels=compact)
             if choice is None:
                 return
             selected = choice
@@ -299,7 +301,10 @@ class HistoryBrowser:
         title = "Original event"
         if message:
             title = "Original partial response" if event["kind"] == "agent_message_delta" else "Original response"
-        while view.page(displayed["label"], displayed["text"], confirm=title if original is not None else None):
+        body = displayed["text"]
+        if event["title"] != displayed["label"]:
+            body = event["title"] + "\n\n" + body
+        while view.page(displayed["label"], body, confirm=title if original is not None else None):
             view.page(title, original)
 
 
@@ -326,7 +331,7 @@ def _short_agent(entry: dict[str, object]) -> str:
 
 def _compact_label(entry: dict[str, object]) -> str:
     agent = _short_agent(entry)
-    return f'{_activity_short(entry)} · {entry["title"]} · {agent} · {_row_time(entry)}'
+    return f'{entry["display_title"]} · {_activity_short(entry)} · {agent} · {_row_time(entry)}'
 
 
 _SOURCE_TITLES = {

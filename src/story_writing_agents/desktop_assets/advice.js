@@ -914,13 +914,17 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       return row;
     }
 
-    function recordRow(entry, run) {
-      const row = keyed("", run, entry.record_id);
+    function historyRow(title, metadata, run, key) {
+      const row = keyed("", run, key);
       row.classList.add("history-record-row");
-      const title = entry.activity_label + " · " + (entry.title || entry.agent_label);
-      row.append(node("strong", title), node("span",
-        [entry.agent_label, entry.group_id ? entry.group_label : "", entry.status_label, entry.started_label]
-          .filter(Boolean).join(" · "), "history-row-meta"));
+      row.append(node("strong", title), node("span", metadata, "history-row-meta"));
+      return row;
+    }
+
+    function recordRow(entry, run) {
+      const metadata = [entry.activity_label, entry.agent_label, entry.group_id ? entry.group_label : "",
+        entry.status_label, entry.started_label].filter(Boolean).join(" · ");
+      const row = historyRow(entry.display_title || entry.title || entry.agent_label, metadata, run, entry.record_id);
       row.title = entry.group_label;
       return row;
     }
@@ -1080,7 +1084,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
             ? "Recorded exchange details are unavailable." : "No exchange was observed.";
         items.push(note(noDetails));
       }
-      for (const event of events) items.push(keyed((event.ordinal + 1) + " · " + event.label,
+      for (const event of events) items.push(historyRow(event.title || event.label, (event.ordinal + 1) + " · " + event.label,
         () => openEvent(entry.record_id, event.ordinal, position(draw, String(event.ordinal))), String(event.ordinal)));
       drawPage("exchanges", "Exchanges", items, back, focusKey);
     }
@@ -1101,13 +1105,51 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
 
     function exchangeBody(text, isJson) {
-      return node(isJson ? "pre" : "p", text, isJson ? "advice-copy path" : "advice-copy");
+      if (!isJson) return node("p", text, "advice-copy");
+      const body = node("pre", undefined, "advice-copy path history-json");
+      // Highlight only bounded content. Large documents still show the complete
+      // literal text without creating a DOM node for every lexical token.
+      if (text.length > 512 * 1024) {
+        body.textContent = text;
+        return body;
+      }
+      const fragment = document.createDocumentFragment();
+      const tokens = /"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|[{}\[\],:]|[^"{}\[\],: \t\r\n]+/g;
+      let cursor = 0;
+      let highlighted = 0;
+      for (const match of text.matchAll(tokens)) {
+        const start = match.index;
+        const token = match[0];
+        const end = start + token.length;
+        let type;
+        if (token.startsWith('"')) {
+          let next = end;
+          while (next < text.length && " \t\r\n".includes(text[next])) next++;
+          type = text[next] === ":" ? "key" : "string";
+        } else if (token === "-" || /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][+-]?[0-9]*)?$/.test(token)) {
+          type = "number";
+        } else if ("true".startsWith(token) || "false".startsWith(token)) {
+          type = "boolean";
+        } else if ("null".startsWith(token)) {
+          type = "null";
+        }
+        if (!type) continue;
+        if (++highlighted > 9999) {
+          body.textContent = text;
+          return body;
+        }
+        fragment.append(text.slice(cursor, start), node("span", token, "history-json-" + type));
+        cursor = end;
+      }
+      fragment.append(text.slice(cursor));
+      body.append(fragment);
+      return body;
     }
 
     function eventDetail(event, back, focusKey) {
       function draw(key) { eventDetail(event, back, key); }
       const displayed = event.message || event;
-      const items = [eyebrow(displayed.label)];
+      const items = [node("h3", event.title || displayed.label), eyebrow((event.ordinal + 1) + " · " + displayed.label)];
       if (displayed.original_text != null) {
         const title = event.message
           ? (event.kind === "agent_message_delta" ? "Original partial response" : "Original response") : "Original event";

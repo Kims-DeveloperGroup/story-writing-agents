@@ -823,6 +823,18 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
 .advice-detail strong { font: 600 15px / 21px Inter, sans-serif; }
 .advice-copy, .advice-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre.advice-copy { margin: 0; min-width: 0; }
+.history-json {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font: 400 13px / 21px "JetBrains Mono", monospace;
+}
+.history-json-key { color: var(--accent); }
+.history-json-string { color: var(--success); }
+.history-json-number { color: var(--warning); }
+.history-json-boolean { color: var(--danger); }
+.history-json-null { color: var(--muted); }
 .advice-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .advice-transcript { display: grid; gap: 12px; min-width: 0; }
 .advice-message {
