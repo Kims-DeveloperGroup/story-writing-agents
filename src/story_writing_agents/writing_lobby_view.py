@@ -492,7 +492,7 @@ def _new_frame(size: tuple[int, int]) -> _Frame:
 
 
 _WaitResult = TypeVar("_WaitResult")
-_WaitPaint = Callable[[tuple[int, int], MenuTheme, bool, str, str, int | None], str]
+_WaitPaint = Callable[[tuple[int, int], MenuTheme, bool, str, str, int | None, str], str]
 
 
 class WritingWaitScreen:
@@ -511,12 +511,13 @@ class WritingWaitScreen:
 
         def initial(
             size: tuple[int, int], theme: MenuTheme, color: bool, title: str, detail: str, step: int | None,
+            summary: str = "",
         ) -> str:
             frame = _new_frame(size)
             frame.text(0, 1, "Story / Workspace lobby")
             if self.workspace:
                 frame.text(2, 1, self.workspace, "muted")
-            return _lobby_wait_paint(frame, size, theme, color, title, detail, step)
+            return _lobby_wait_paint(frame, size, theme, color, title, detail, step, summary)
 
         return initial
 
@@ -525,11 +526,29 @@ def paint_writing_wait(
     width: int, height: int, size: tuple[int, int], title: str, detail: str, step: int | None,
     *, cover: Callable[[int, int, int, int], None],
     put: Callable[[int, int, str, str, int | None], None],
+    summary: str = "",
 ) -> None:
     """Stand out from the retained screen using the same cell geometry in both views."""
     columns, rows = size
     wide = columns >= 74 and rows >= 23
     panel_width, panel_height = min(width, 44 if wide else 32), 7 if wide else 6
+    summary_rows: list[str] = []
+    if summary.strip() and panel_width >= 20:
+        # CJK and emoji may use two cells per glyph; use the native width when
+        # selecting a conservative wrap for each paragraph.
+        text_width = max(1, panel_width - 4 - len("Summary: …"))
+        lines = [
+            line for paragraph in summary.strip().split("\n")
+            for line in wrap(paragraph, width=max(1, text_width // (
+                1 if editor_display_width(paragraph, joined_emoji=False) <= len(paragraph) else 2
+            ))) or [""]
+        ]
+        available = max(0, min(3 if wide else 2, height - panel_height))
+        if available and lines:
+            summary_rows = lines[-available:]
+            marker = "…" if len(lines) > available and not summary_rows[0].startswith("…") else ""
+            summary_rows[0] = "Summary: " + marker + summary_rows[0]
+            panel_height += len(summary_rows)
     if panel_width < 20 or height < panel_height:
         cover(0, 0, width, min(height, 2))
         put(0, 0, title, "ink", width)
@@ -548,6 +567,8 @@ def paint_writing_wait(
     text_left, text_width = left + 2, panel_width - 4
     put(top + 1, text_left, title, "ink", text_width)
     put(top + 2, text_left, detail, "muted", text_width)
+    for row, line in enumerate(summary_rows, top + 3):
+        put(row, text_left, line, "muted", text_width)
     bar_row = top + panel_height - 2
     segment = min(text_width, 12 if wide else 8)
     travel = text_width - segment
@@ -559,7 +580,7 @@ def paint_writing_wait(
 
 def _lobby_wait_paint(
     background: _Frame, size: tuple[int, int], theme: MenuTheme, color: bool,
-    title: str, detail: str, step: int | None,
+    title: str, detail: str, step: int | None, summary: str = "",
 ) -> str:
     frame = _new_frame(size)
     for row, old in zip(frame._rows, background._rows):
@@ -583,7 +604,7 @@ def _lobby_wait_paint(
     def put(row: int, col: int, value: str, ink: str, width: int | None) -> None:
         frame.text(row, col, value, ink, stop=col + width if width is not None else None)
 
-    paint_writing_wait(frame.width, frame.height, size, title, detail, step, cover=cover, put=put)
+    paint_writing_wait(frame.width, frame.height, size, title, detail, step, cover=cover, put=put, summary=summary)
     return frame.paint(theme, None, color=color)
 
 
@@ -598,16 +619,18 @@ def run_writing_wait_on_host(
     still = callable(motion_preference) and motion_preference() is not False
     drawn_size: tuple[int, int] | None = None
     drawn_title: str | None = None
+    drawn_summary: str | None = None
     progress = RequestProgress() if title == "Waiting for advice" else None
     present_editor_frame = getattr(host, "present_editor_frame", None)
 
     def draw(step: int | None) -> bool:
-        nonlocal drawn_size, drawn_title
+        nonlocal drawn_size, drawn_title, drawn_summary
         size = host.terminal_size()
         label = progress.label(title) if progress is not None else title
-        if step is None and size == drawn_size and label == drawn_title:
+        summary = progress.snapshot()["reasoning_summary"] if progress is not None else ""
+        if step is None and size == drawn_size and label == drawn_title and summary == drawn_summary:
             return True
-        frame = paint(size, theme, host.color_enabled(), label, detail, step)
+        frame = paint(size, theme, host.color_enabled(), label, detail, step, summary)
         if callable(present_editor_frame):
             # The borrowed editor retains acknowledged rows, so a stable tick writes
             # only the moving bar instead of flooding the terminal with full frames.
@@ -615,7 +638,7 @@ def run_writing_wait_on_host(
                 return False
         else:
             host.present(frame)
-        drawn_size, drawn_title = size, label
+        drawn_size, drawn_title, drawn_summary = size, label, summary
         return True
 
     def animate() -> None:

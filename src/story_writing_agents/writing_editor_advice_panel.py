@@ -81,6 +81,18 @@ def history_warning_lines(warning: str, width: int, *, max_rows: int = 1) -> lis
     return [line for state in states for line in split_cells(f"! History {state}", width, wrap_words=True)]
 
 
+def reasoning_summary_lines(summary: str, width: int, rows: int) -> list[str]:
+    """Keep the most recent plain-text lines within the waiting area."""
+    if not summary.strip() or rows <= 0 or width < 12:
+        return []
+    prefix = "Summary: "
+    lines = split_cells(summary.strip(), width - len(prefix) - 1, wrap_words=True)
+    latest = lines[-rows:]
+    omitted = len(lines) > rows or summary.startswith("…")
+    latest[0] = prefix + ("…" if omitted and not latest[0].startswith("…") else "") + latest[0]
+    return latest
+
+
 def clip_cells(text: str, width: int) -> str:
     if width <= 0:
         return ""
@@ -564,7 +576,12 @@ def waiting_advice(
                 top = 4
     compact_frame = bounds.compact and w >= 32 and h >= 10
     footer = h - 2 if compact_frame else h - 1
-    bottom = max(top, footer - (3 if h >= 10 else 2))
+    reserved = 3 if h >= 10 else 2
+    summary = reasoning_summary_lines(
+        latest.reasoning_summary if active and latest.state == "waiting" else "",
+        w - col, max(0, min(3, footer - top - reserved - 1)),
+    )
+    bottom = max(top, footer - reserved - len(summary))
     lines = [(line, "ink") for line in split_cells(saved_history, w - col, wrap_words=True)] if saved_history else []
     lines += request_lines(requests, max(1, w - col))
     if lines and not lines[-1][0]:
@@ -590,8 +607,11 @@ def waiting_advice(
         if footer - bottom >= 2:
             panel.line(bottom + 1, f"{spinner} {minutes}:{seconds:02d} · {operation}", col=col, role="accent")
         if footer - bottom >= 3:
-            panel.line(bottom + 2, "Reasoning observed" if latest.reasoning_observed else "Input locked until reply",
-                       col=col, role="disabled")
+            panel.line(bottom + 2, latest.activity or (
+                "Reasoning observed" if latest.reasoning_observed else "Input locked until reply"
+            ) if latest.state == "waiting" else "Input locked until reply", col=col, role="disabled")
+        for row, line in enumerate(summary, bottom + reserved):
+            panel.line(row, line, col=col, role="muted")
         if latest.state == "awaiting_decision":
             panel.button(footer, "Review warning", "request decision", "F9")
         else:

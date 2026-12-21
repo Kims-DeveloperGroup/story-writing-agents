@@ -662,14 +662,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     track.setAttribute("role", "progressbar");
     track.setAttribute("aria-label", "Request progress");
     const reason = note("");
-    pending.append(head, track, reason);
+    const summary = node("div", undefined, "waiting-summary");
+    summary.hidden = true;
+    pending.append(head, track, reason, summary);
     const back = context.thread ? conversations : ready;
     const submitButton = page({ view: "advice-conversation", title: context.thread?.conversation.title || context.expert.label,
       items: [transcript], back, skipFocus, primary: ["Send question", send, true] });
     // Keep the composer outside the scrolling transcript and footer controls.
     composer.hidden = false;
     composer.replaceChildren(pending, field("Your message", input));
-    laneView = { context, transcript, input, pending, status, elapsed, track, reason, submitButton, signature: "" };
+    laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, submitButton, signature: "" };
     input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
     function send() {
       if (activeRequest(context.key) || !input.value.trim()) return;
@@ -683,7 +685,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function drawLane(initial = false) {
     const view = laneView;
     if (!view) return;
-    const { context, transcript, input, pending, status, elapsed, track, reason, submitButton } = view;
+    const { context, transcript, input, pending, status, elapsed, track, reason, summary, submitButton } = view;
     const records = laneRequests(context.key);
     const active = activeRequest(context.key);
     const signature = JSON.stringify([records.map(item => [item.request_id, item.state, item.accepted, item.outcome, item.error]),
@@ -771,8 +773,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       track.hidden = active?.state === "awaiting_decision";
       reason.textContent = active?.state === "awaiting_decision" ? "Choose Ignore once or Cancel before sending another request." :
         "Another message can be sent when this request finishes.";
-      if (active?.reasoning_observed && active.state === "waiting") reason.textContent += " Reasoning activity observed.";
+      if (active?.state === "waiting") {
+        const activity = active.activity || (active.reasoning_observed ? "Reasoning activity observed" : "");
+        if (activity) reason.textContent += " " + activity + ".";
+      }
     }
+    renderWaitingSummary(summary, active?.state === "waiting" ? active.reasoning_summary : "");
   }
 
   async function decideRequest(item, choice) {

@@ -19,6 +19,7 @@ const waitingLabels = {
 const waitingDialog = byId("operation-wait");
 const waitingLabel = byId("operation-wait-label");
 const waitingDetail = byId("operation-wait-detail");
+const waitingSummary = byId("operation-wait-summary");
 let waitingRequest;
 let waitingProgress;
 let latestDocumentRead;
@@ -48,8 +49,13 @@ window.storyReceive = message => {
   const call = calls.get(message.id);
   if (!call) return;
   if (Object.hasOwn(message, "progress")) {
-    if (waitingRequest === message.id && waitingProgress && message.progress === "reasoning_activity") {
-      waitingProgress.observed = true;
+    if (waitingRequest === message.id && waitingProgress) {
+      if (message.progress === "reasoning_activity") waitingProgress.observed = true;
+      else if (message.progress === "request_progress" && message.snapshot) {
+        waitingProgress.observed = message.snapshot.reasoning_observed;
+        waitingProgress.activity = message.snapshot.activity;
+        waitingProgress.summary = message.snapshot.reasoning_summary;
+      }
       updateWaitingProgress();
     }
     return;
@@ -88,12 +94,15 @@ function updateWaitingProgress() {
   if (!waitingProgress) return;
   const elapsed = Math.floor((performance.now() - waitingProgress.started) / 1000);
   const time = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
-  waitingLabel.textContent = time + " · " + (waitingProgress.observed ? "Reasoning observed" : "Waiting for advice");
+  waitingLabel.textContent = time + " · " + (waitingProgress.activity ||
+    (waitingProgress.observed ? "Reasoning observed" : "Waiting for advice"));
+  renderWaitingSummary(waitingSummary, waitingProgress.summary);
 }
 
 function clearWaitingProgress() {
   if (waitingProgress) clearInterval(waitingProgress.timer);
   waitingProgress = undefined;
+  renderWaitingSummary(waitingSummary, "");
 }
 
 function finishWaiting(id) {

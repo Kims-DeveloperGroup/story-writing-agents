@@ -404,7 +404,9 @@ class _DesktopLobby:
                     ))):
                 raise ValueError("Unknown desktop action or invalid fields.")
             if on_progress is not None and action in _ADVICE_PROGRESS_ACTIONS:
-                progress = RequestProgress(lambda: on_progress({"id": identifier, "progress": "reasoning_activity"}))
+                progress = RequestProgress(on_update=lambda snapshot: on_progress({
+                    "id": identifier, "progress": "request_progress", "snapshot": snapshot,
+                }))
                 with progress.observe():
                     result = self._dispatch(action, data)
             else:

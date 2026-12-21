@@ -141,6 +141,7 @@ class OutlineTerminalSession:
         self.comparison_id: str | None = None
         self.comparison_revision: int | None = None
         self.scroll: dict[str, int] = {}
+        self._guide_viewport: tuple[int, int] | None = None
         self.selected_todo: str | None = None
         self.reveal_todo = True
         self.selected_section: str | None = None
@@ -176,7 +177,7 @@ class OutlineTerminalSession:
         self.worker.close()
         self.help.close()
 
-    def status(self) -> tuple[str, int, bool] | None:
+    def status(self) -> tuple[str, int, bool, str | None, str] | None:
         """Describe an active mutation lock without borrowing a Terminal."""
         self._settle()
         if self.help.closed:
@@ -185,8 +186,10 @@ class OutlineTerminalSession:
         if not self._locked(view):
             return None
         job = self.job
-        elapsed = job.progress.snapshot()["elapsed_seconds"] if job is not None else 0
-        return (self._operation_label(view), elapsed, self._evaluating(view))
+        progress = job.progress.snapshot() if job is not None else None
+        return (self._operation_label(view), progress["elapsed_seconds"] if progress else 0,
+                self._evaluating(view), progress["activity"] if progress else None,
+                progress["reasoning_summary"] if progress else "")
 
     def _operation_label(self, view: OutlineView) -> str:
         action = self.job.action if self.job is not None else ""
@@ -207,6 +210,8 @@ class OutlineTerminalSession:
             label = "Interrupting Plot request…"
         elif job.sent is not None and not job.progress.accepted:
             label = "Sending to Plot"
+        elif progress["activity"]:
+            label = progress["activity"]
         elif progress["reasoning_observed"]:
             label = "Reasoning observed"
         elif self._evaluating(view):
@@ -247,9 +252,13 @@ class OutlineTerminalSession:
                     submitted=self.job.sent if self.job else None,
                     accepted=self.job.progress.accepted if self.job else False,
                     reasoning_observed=progress["reasoning_observed"] if progress else False,
-                    interrupting=self.interrupting,
+                    activity=progress["activity"] if progress else None,
+                    reasoning_summary=progress["reasoning_summary"] if progress else "",
+                    interrupting=self.interrupting, guide_viewport=self._guide_viewport,
                 )
                 frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
+                if "guide" in frame.line_heights:
+                    self._guide_viewport = (frame.line_heights["guide"], frame.line_tails["guide"])
                 if any(pane.name == "todo" for pane in frame.panes):
                     self.reveal_todo = False
                 if any(pane.name == "sections" for pane in frame.panes):

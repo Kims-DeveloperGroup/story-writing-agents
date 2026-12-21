@@ -3763,7 +3763,7 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents import writing_history
-        from story_writing_agents.writing_request_progress import reasoning_activity_observer
+        from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
         prior = {"purpose": "specialist_answer", "question": "Earlier question", "mode": None, "sources": []}
         fingerprint = sha256(json.dumps(prior, sort_keys=True).encode("utf-8")).hexdigest()
@@ -3795,9 +3795,10 @@ class CliTests(unittest.TestCase):
                     "execution_id": "fixture-execution", "read_id": "fixture-read"}
         lost = True
         retired_observer = None
+        retired_progress = None
 
         async def advise(_service, arguments, *, turn=None, observer=None):
-            nonlocal lost, retired_observer
+            nonlocal lost, retired_observer, retired_progress
             limit = _service._bindings[arguments.agent_id].timeout_seconds
             if arguments.question == "Deadline" and limit == 300:
                 if observer is not None:
@@ -3828,14 +3829,18 @@ class CliTests(unittest.TestCase):
                 retired_observer = reasoning_activity_observer()
                 self.assertIsNotNone(retired_observer)
                 retired_observer()
+                retired_progress = request_progress_observer()
+                retired_progress.append_reasoning_summary("Transient fixture summary")
                 raise RuntimeError("Fixture connection loss")
             if arguments.question == "Retry this":
                 retired_observer()
+                self.assertFalse(retired_progress.append_reasoning_summary("Late stale summary"))
             if arguments.question in {"Incomplete", "Interrupt", "Timed out"}:
                 activity = reasoning_activity_observer()
                 self.assertIsNotNone(activity)
                 activity()
                 activity()
+                request_progress_observer().append_reasoning_summary("Transient fixture summary")
                 if arguments.question == "Timed out":
                     raise TimeoutError("Fixture provider timeout")
             if observer is not None:
@@ -3889,7 +3894,16 @@ class CliTests(unittest.TestCase):
             replies = exchange(frame(identifier, action, agent_id=PLOT_ARCHITECT, question=question,
                                      sources=[path], mode=None, **fields), frame("after-advice", "state"))
             *progress, reply, following = replies
-            self.assertEqual(progress, [{"id": identifier, "progress": "reasoning_activity"}] if observed else [])
+            self.assertEqual(len(progress), 2 if observed else 0)
+            if observed:
+                self.assertEqual([(value["id"], value["progress"]) for value in progress],
+                                 [(identifier, "request_progress")] * 2)
+                self.assertEqual([value["snapshot"]["reasoning_summary"] for value in progress],
+                                 ["", "Transient fixture summary"])
+                for value in progress:
+                    self.assertEqual(value["snapshot"]["activity"], "Reasoning observed")
+                    self.assertTrue(value["snapshot"]["reasoning_observed"])
+                    self.assertGreaterEqual(value["snapshot"]["elapsed_seconds"], 0)
             self.assertEqual((reply["id"], reply["ok"], following["id"], following["ok"]),
                              (identifier, True, "after-advice", True))
             self.assertNotIn("progress", reply)
@@ -3969,9 +3983,11 @@ class CliTests(unittest.TestCase):
             self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
             self.assertEqual(ask("Incomplete", observed=True)["history_warnings"][0]["code"], "incomplete")
-            activity, interrupted = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
-                                                    question="Interrupt", sources=[path], mode=None))
-            self.assertEqual(activity, {"id": "interrupted", "progress": "reasoning_activity"})
+            activity, summary, interrupted = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
+                                                             question="Interrupt", sources=[path], mode=None))
+            self.assertEqual((activity["id"], activity["progress"], summary["id"], summary["progress"]),
+                             ("interrupted", "request_progress", "interrupted", "request_progress"))
+            self.assertEqual(summary["snapshot"]["reasoning_summary"], "Transient fixture summary")
             self.assertEqual((interrupted["ok"], interrupted["error"], interrupted["history_warnings"][0]["code"]),
                              (False, "Advice request interrupted.", "incomplete"))
             self.assertNotIn("progress", interrupted)
@@ -4202,7 +4218,7 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, LEAD_ORCHESTRATOR
         from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
         from story_writing_agents.writing_commands import ReviewDocument
-        from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer
+        from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer, request_progress_observer
 
         entered, accepted, release = Event(), Event(), Event()
         named_entered, named_release = Event(), Event()
@@ -4232,6 +4248,8 @@ class CliTests(unittest.TestCase):
                 observer("turn_started", {"turn_id": "waiting-fixture"})
             if question == "First waiting request":
                 reasoning_activity_observer()()
+                request_progress_observer().append_reasoning_summary("Advice waiting summary")
+                request_progress_observer().mark_activity("Source read")
                 await hold(release)
             elif question == "Named waiting request":
                 named_entered.set()
@@ -4267,6 +4285,7 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(entered.wait(5))
                 sending = poll(first, "sending")
                 self.assertFalse(sending["accepted"])
+                self.assertEqual((sending["activity"], sending["reasoning_summary"]), (None, ""))
                 self.assertEqual((sending["document_path"], sending["agent_id"], sending["question"], sending["conversation_id"]),
                                  (path, PLOT_ARCHITECT, "First waiting request", None))
                 duplicate, = exchange(frame(
@@ -4276,8 +4295,10 @@ class CliTests(unittest.TestCase):
                 ))
                 self.assertFalse(duplicate["ok"])
                 accepted.set()
-                waiting = poll(first, "waiting", lambda value: value["reasoning_observed"])
+                waiting = poll(first, "waiting", lambda value: value["activity"] == "Source read")
                 self.assertTrue(waiting["accepted"])
+                self.assertTrue(waiting["reasoning_observed"])
+                self.assertEqual(waiting["reasoning_summary"], "Advice waiting summary")
                 self.assertGreaterEqual(waiting["elapsed_seconds"], sending["elapsed_seconds"])
                 other_document = start("Other document", part)
                 other_agent = start("Other specialist", agent=CHARACTER_CUSTODIAN)
@@ -4286,6 +4307,7 @@ class CliTests(unittest.TestCase):
                 named_waiting = poll(named, "waiting")
                 self.assertEqual(named_waiting["conversation_id"], conversation)
                 self.assertFalse(named_waiting["reasoning_observed"])
+                self.assertEqual((named_waiting["activity"], named_waiting["reasoning_summary"]), (None, ""))
                 for independent in (other_document, other_agent):
                     completed = poll(independent, "completed")
                     self.assertTrue(completed["accepted"])
@@ -4306,6 +4328,7 @@ class CliTests(unittest.TestCase):
                 named_release.set()
             completed = poll(first, "completed")
             self.assertEqual(completed["question"], "First waiting request")
+            self.assertEqual((completed["activity"], completed["reasoning_summary"]), (None, ""))
             self.assertEqual(completed["outcome"]["advice"]["response_text"], "Fixture reply: First waiting request")
             failed = poll(start("Unsent request"), "failed")
             self.assertFalse(failed["accepted"])
@@ -4338,7 +4361,7 @@ class CliTests(unittest.TestCase):
         from threading import Event
         from time import monotonic, sleep
         from story_writing_agents.errors import AdvisoryResponseTimeout
-        from story_writing_agents.writing_request_progress import reasoning_activity_observer
+        from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
         ready, release = Event(), Event()
         placement_observer = None
@@ -4482,6 +4505,7 @@ class CliTests(unittest.TestCase):
                 placement_observer = reasoning_activity_observer()
                 self.assertIsNotNone(placement_observer)
                 placement_observer()
+                request_progress_observer().append_reasoning_summary("Plot placement summary")
                 ready.set()
                 if not await asyncio.to_thread(release.wait, 10):
                     raise TimeoutError("The outline placement gate was not released.")
@@ -4551,8 +4575,12 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(ready.wait(5), "The provider did not reach the placement gate.")
                 waiting = outline("view")
                 self.assertEqual(waiting["pending"], "add")
-                self.assertEqual(set(waiting["progress"]), {"elapsed_seconds", "reasoning_observed"})
+                self.assertEqual(set(waiting["progress"]), {
+                    "elapsed_seconds", "reasoning_observed", "activity", "reasoning_summary",
+                })
                 self.assertTrue(waiting["progress"]["reasoning_observed"])
+                self.assertEqual((waiting["progress"]["activity"], waiting["progress"]["reasoning_summary"]),
+                                 ("Reasoning observed", "Plot placement summary"))
                 self.assertGreaterEqual(waiting["progress"]["elapsed_seconds"], 0)
                 deadline = monotonic() + 3
                 while monotonic() < deadline:
@@ -4562,6 +4590,7 @@ class CliTests(unittest.TestCase):
                     sleep(0.05)
                 self.assertGreater(tick["elapsed_seconds"], waiting["progress"]["elapsed_seconds"])
                 self.assertTrue(tick["reasoning_observed"])
+                self.assertEqual(tick["reasoning_summary"], "Plot placement summary")
                 self.assertTrue(waiting["outline"]["writing"])
                 self.assertTrue(waiting["outline"]["notice"])
                 self.assertNotIn(answer, outline("document", source="draft")["buffer"])
@@ -4584,6 +4613,7 @@ class CliTests(unittest.TestCase):
                 waiting = outline("view")
                 self.assertEqual(waiting["pending"], "propose")
                 self.assertFalse(waiting["progress"]["reasoning_observed"])
+                self.assertEqual((waiting["progress"]["activity"], waiting["progress"]["reasoning_summary"]), (None, ""))
             finally:
                 release.set()
             proposed = settled()

@@ -266,6 +266,13 @@ dialog h2 { font-size: 23px; line-height: 30px; }
   padding: 21px 23px;
   outline: none;
 }
+#operation-wait:has(.waiting-summary:not([hidden])) { height: auto; min-height: 132px; }
+.waiting-summary { margin-top: 8px; min-width: 0; color: var(--ink); font: 13px / 18px Inter, sans-serif; }
+.waiting-summary-label { display: block; color: var(--muted); font-size: 12px; font-weight: 600; }
+.waiting-summary-copy { max-height: 54px; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 760px), (max-height: 740px) {
+  .waiting-summary-copy { max-height: 36px; }
+}
 #operation-wait[data-over-dialog]::backdrop { background: transparent; }
 .operation-wait-status { outline: none; }
 #operation-wait h2 { font-size: 20px; line-height: 28px; }

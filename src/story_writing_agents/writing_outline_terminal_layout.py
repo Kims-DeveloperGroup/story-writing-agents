@@ -64,6 +64,7 @@ class OutlineFrame:
     fields: dict[str, OutlineField] = field(default_factory=dict)
     panes: list[OutlinePane] = field(default_factory=list)
     line_heights: dict[str, int] = field(default_factory=dict)
+    line_tails: dict[str, int] = field(default_factory=dict)
 
     @property
     def width(self) -> int:
@@ -100,10 +101,19 @@ class OutlineFrame:
         self.canvas.hit(pane.top, pane.left, pane.width, "focus:" + pane.name)
 
     def paint_lines(self, pane: OutlinePane, lines: list[OutlineLine], scroll: dict[str, int], *,
-                    reveal: str | None = None) -> None:
+                    reveal: str | None = None, previous_viewport: tuple[int, int] | None = None) -> None:
         height = max(0, pane.bottom - pane.top)
+        tail = max(0, len(lines) - height)
         self.line_heights[pane.name] = height
-        offset = max(0, min(scroll.get(pane.name, 0), len(lines) - height))
+        self.line_tails[pane.name] = tail
+        offset = scroll.get(pane.name, 0)
+        # Keep a tail-following reader at the newest line when pending
+        # summary rows change the viewport, without moving an earlier scroll.
+        if previous_viewport is not None:
+            previous_height, previous_tail = previous_viewport
+            if height != previous_height and offset >= previous_tail:
+                offset = tail
+        offset = max(0, min(offset, tail))
         if reveal:
             index = next((i for i, line in enumerate(lines) if line.target == reveal), None)
             if index is not None and not offset <= index < offset + height:
