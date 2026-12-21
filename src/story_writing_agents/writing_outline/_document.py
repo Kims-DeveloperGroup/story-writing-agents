@@ -11,7 +11,7 @@ from types import MappingProxyType
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from ._catalog import FIXED_GROUPS, FieldRule, RecordRule, SECTIONS, rules_for, section_need
+from ._catalog import FIXED_GROUPS, FieldRule, RecordRule, SECTIONS, guide_rule, rules_for, section_need
 
 
 class OutlinePreset(StrEnum):
@@ -98,6 +98,9 @@ class OutlineTarget:
     end: int | None = None
     text: str = field(default="", repr=False)
     has_content: bool = False
+    local_need: str = "optional"
+    purpose: str = ""
+    spec_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,13 +443,13 @@ def _record_for_heading(section: str, title: str) -> tuple[RecordRule, str] | No
 
 def field_value_valid(section: str, rule: FieldRule, value: str) -> bool:
     value = value.strip()
-    if section == "work" and rule.key == "title_status":
-        return value in ("미정", "가제", "확정")
+    if rule.validation.kind == "title_status":
+        return value in rule.validation.allowed_values
     if not value or _FIELD_PLACEHOLDER.fullmatch(value) or not substantive_text(value):
         return False
-    if section == "work" and rule.key == "main_genre":
+    if rule.validation.kind == "single_genre":
         return not any(separator in value for separator in (",", "，", ";", "；", "\n", "\r"))
-    if section == "characters" and rule.key == "name":
+    if rule.validation.kind == "character_name":
         if value.startswith("의도적으로 이름 없음"):
             match = _OMISSION.fullmatch(value)
             return bool(match and all(
@@ -534,8 +537,8 @@ def _inspect_fields(
         valid = len(matches) == 1 and field_value_valid(section, rule, value)
         targets.append(OutlineTarget(
             key, scope_label(key), "field", need, required,
-            rule.purpose + (f" 적용 조건: {rule.condition}" if rule.condition else ""),
-            parent, left, right, value, valid,
+            guide_rule(rule), parent, left, right, value, valid,
+            local_need=rule.need, purpose=rule.purpose, spec_id=rule.id,
         ))
     return targets, _unclassified_ranges(text, parent, start, end, occupied) if exists else [], problems
 
@@ -572,8 +575,9 @@ def _inspect_targets(text: str, tokens: list[Token], lines: tuple[int, ...],
                         "conditional" if any(target.need == "conditional" for target in children) else "optional"
                     )
                     targets.append(OutlineTarget(
-                        group_key, scope_label(group_key), "fixed_group", group_need, required, group.purpose,
+                        group_key, scope_label(group_key), "fixed_group", group_need, required, guide_rule(group),
                         rule.key, has_content=any(target.has_content for target in children),
+                        local_need=group.need, purpose=group.purpose, spec_id=group.id,
                     ))
                     visible_groups.add(group_key)
                 item = replace(item, parent=group_key)
@@ -596,7 +600,7 @@ def _inspect_targets(text: str, tokens: list[Token], lines: tuple[int, ...],
             group_need = "optional" if need == "optional" else group.need
             targets.append(OutlineTarget(
                 group_key, scope_label(group_key), "group", group_need, group_need == "required",
-                group.purpose, rule.key, has_content=bool(entries),
+                guide_rule(group), rule.key, has_content=bool(entries), local_need=group.need, purpose=group.purpose, spec_id=group.id,
             ))
             for child, end, record, title in entries:
                 key = record_scope(rule.key, group.key, title)
@@ -604,8 +608,9 @@ def _inspect_targets(text: str, tokens: list[Token], lines: tuple[int, ...],
                     text, tokens, lines, key, rule.key, record.fields, child.end, end, group_need, exists=True,
                 )
                 targets.append(OutlineTarget(
-                    key, scope_label(key), "record", group_need, group_need == "required", record.purpose,
+                    key, scope_label(key), "record", group_need, group_need == "required", guide_rule(record),
                     group_key, child.start, end, text[child.end:end], any(item.has_content for item in record_fields),
+                    local_need=record.need, purpose=record.purpose, spec_id=record.id,
                 ))
                 targets.extend(record_fields)
                 unclassified.extend(residue)

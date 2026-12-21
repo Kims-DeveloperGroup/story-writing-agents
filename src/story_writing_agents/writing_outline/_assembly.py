@@ -236,11 +236,10 @@ def _field_line(section: str, rule: FieldRule, value: str, newline: str) -> str:
         or any(ord(character) < 32 for character in value)
     ):
         raise ValueError(f"Write one nonblank line for {rule.label} or leave it undecided.")
-    if section == "work":
-        if rule.key == "title_status" and value not in ("미정", "가제", "확정"):
-            raise ValueError("Choose the title status from 미정, 가제 or 확정.")
-        if rule.key == "main_genre" and any(separator in value for separator in (",", "，", ";", "；")):
-            raise ValueError("Write one main genre name.")
+    if rule.validation.kind == "title_status" and value not in rule.validation.allowed_values:
+        raise ValueError(f"Choose the title status from {', '.join(rule.validation.allowed_values)}.")
+    if rule.validation.kind == "single_genre" and any(separator in value for separator in (",", "，", ";", "；")):
+        raise ValueError("Write one main genre name.")
     return f"- {rule.label}: {value}{newline}"
 
 

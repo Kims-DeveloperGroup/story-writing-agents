@@ -35,7 +35,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   };
   const needLabels = { required: "Required", conditional: "Conditionally required", optional: "Optional" };
   const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded", withdrawn: "Withdrawn" };
-  const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen" };
+  const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen",
+    keep_detail: "Keep detail", omit_optional: "Omit optional" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
   const automaticWrites = new Set(["add", "transform"]);
   const evaluations = new Set(["guide", "reevaluate", "start-todo", "transform"]);
@@ -233,7 +234,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const label = unwritten ? "Unwritten" : currentEvaluation ? writingLabels[item.status] : "Evaluation needed";
         const state = s.view.structured ? [
           needLabels[item.need], label, item.deferred && item.status !== "required_deferred" ? "Held" : "",
-          item.actual_required_unmet ? "Required content unmet" : ""
+          item.actual_required_unmet ? "Required content unmet" : "",
+          item.local_incomplete ? "Record incomplete" : "",
+          item.optional_action === "reopen" ? "Intentionally omitted" : ""
         ].filter(Boolean).join(" · ") : label;
         const counts = countsText(item.counts, true);
         const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo));
@@ -258,6 +261,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         children.push(node("strong", sectionName(s, selected.section) + " · " + needLabels[selected.need]));
         if (!assessment?.reason?.startsWith(selected.rule)) children.push(node("p", selected.rule));
         if (selected.actual_required_unmet) children.push(node("p", "Required content is still unmet."));
+        if (selected.local_incomplete) children.push(node("p", "The optional record still has incomplete internal information."));
+        if (selected.optional_action) {
+          const omitted = selected.optional_action === "reopen";
+          const control = button(omitted ? "Reopen optional writing" : "Omit optional writing", () =>
+            perform("decide-optional", { section: selected.section, action: selected.optional_action }), "quiet");
+          control.dataset.outlineOptionalAction = selected.optional_action;
+          children.push(control);
+        }
       }
       if (assessment) {
         children.push(node("strong", sectionName(s, assessment.section) + (currentEvaluation ? " · Assessment" : " · Previous assessment")));
@@ -278,6 +289,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
       detail.replaceChildren(...children);
     }
+    detail.querySelectorAll("[data-outline-optional-action]").forEach(control => {
+      control.disabled = busy(s) || conflict(s);
+    });
     detail.hidden = !s.selectedSection || !detail.childElementCount;
   }
 
@@ -999,6 +1013,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           const focus = local || (active && !sectionDeferred(s, active) ? active : draftFocus(s));
           if (focus) args = { ...args, focus };
         }
+      }
+      if (action === "decide-optional" && sectionState(s, args.section)?.optional_action !== args.action) {
+        throw new Error("This optional target changed. Review its current writing state.");
       }
       if (action === "defer" && args.deferred && s.view.structured && !sectionState(s, args.section)) {
         throw new Error("This target changed. Choose its current writing state.");

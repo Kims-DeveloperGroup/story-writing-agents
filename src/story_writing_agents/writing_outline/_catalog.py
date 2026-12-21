@@ -1,281 +1,311 @@
-"""Author-facing writing rules for the structured overall outline."""
+"""Immutable writing rules loaded from the packaged overall-outline specification."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import re
+from collections import Counter
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+from importlib.resources import files
 from types import MappingProxyType
 from typing import Literal
 
 Need = Literal["required", "conditional", "optional"]
+ValueKind = Literal["text", "title_status", "single_genre", "character_name"]
 
 
 @dataclass(frozen=True, slots=True)
-class FieldRule:
-    key: str
-    label: str
-    need: Need
-    purpose: str
-    condition: str = ""
+class RuleExamples:
+    valid: str
+    insufficient: str
+    excessive: str
 
 
 @dataclass(frozen=True, slots=True)
-class RecordRule:
+class Cardinality:
+    min: int
+    max: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class FieldValidation:
+    kind: ValueKind
+    semantic: bool
+    allowed_values: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GuideRule:
+    id: str
+    purpose: str
+    core_question: str
+    included_scope: str
+    excluded_scope: str
+    minimum_specificity: str
+    detail_level: str
+    examples: RuleExamples
+    rule_refs: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldRule(GuideRule):
     key: str
     label: str
     need: Need
-    purpose: str
+    condition: str
+    overall_need: Need
+    applicability: str
+    format: str
+    boundaries: tuple[str, ...]
+    cardinality: Cardinality
+    validation: FieldValidation
+    acceptance_id: str
+    exception_policy: str
+    writing_rules: str
+    evaluation_rules: str
+    dependencies: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRule(GuideRule):
+    key: str
+    label: str
+    need: Need
+    condition: str
+    cardinality: Cardinality
+    validation: str
     fields: tuple[FieldRule, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class SectionRule:
+class SectionRule(GuideRule):
     key: str
     title: str
     need: Need
-    purpose: str
-    fields: tuple[FieldRule, ...] = ()
-    records: tuple[RecordRule, ...] = ()
+    validation: str
+    fields: tuple[FieldRule, ...]
+    records: tuple[RecordRule, ...]
 
 
-def _required(key: str, label: str, purpose: str) -> FieldRule:
-    return FieldRule(key, label, "required", purpose)
+@dataclass(frozen=True, slots=True)
+class FixedGroupRule(GuideRule):
+    key: str
+    label: str
+    need: Need
+    validation: str
+    fields: tuple[str, ...]
 
 
-def _conditional(key: str, label: str, purpose: str, condition: str) -> FieldRule:
-    return FieldRule(key, label, "conditional", purpose, condition)
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate key in outline specification: {key}")
+        result[key] = value
+    return result
 
 
-def _optional(key: str, label: str, purpose: str) -> FieldRule:
-    return FieldRule(key, label, "optional", purpose)
+def _string_tuple(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or any(type(item) is not str or not item.strip() for item in value):
+        raise ValueError("Expected a list of nonblank outline specification strings.")
+    if len(value) != len(set(value)):
+        raise ValueError("Duplicate string in outline specification list.")
+    return tuple(value)
 
 
-_intent = SectionRule(
-    "intent", "주제 및 창작 의도", "required", "작품 전체의 중심 생각과 탐구 방향. 개인사·확정 교훈은 요구하지 않는다.",
-    (
-        _required("theme", "핵심 주제", "작품 전체의 중심 생각 하나. 제목이나 소재만으로 대신하지 않는다."),
-        _required("intention", "창작 의도", "다루는 이유와 탐구하거나 드러낼 방향."),
-        _optional("question", "핵심 질문", "작품으로 탐구할 질문."),
-        _optional("message", "전달 메시지", "전달할 생각. 열린 질문에 메시지를 강제하지 않는다."),
-        _optional("reader_experience", "독자 경험", "기대하는 경험과 감정."),
-    ),
-    (RecordRule("subtheme", "부주제", "optional", "부가 주제와 중심 주제의 관계.", (
-        _required("theme", "부주제", "부가적인 의미."),
-        _required("relation", "핵심 주제와의 연결", "보완·대조·확장의 관계."),
-    )),),
-)
+def _nonblank(value: object) -> bool:
+    return type(value) is str and bool(value.strip())
 
-_work = SectionRule(
-    "work", "작품 기본 정보", "required", "작품의 중심 구상과 거시적인 규모. 파트별 분량 배분은 이후 작업.",
-    (
-        _optional("title_status", "상태", "미정, 가제, 확정 중 작품명의 상태."),
-        _optional("title", "작품명", "작가가 정한 가제 또는 정식 명칭."),
-        _required("main_genre", "주 장르", "주 장르 하나. 사용자 정의 장르명 허용."),
-        _optional("sub_genres", "부장르", "복수의 부가 장르. 개수 제한 없음."),
-        _required("logline", "한 줄 줄거리", "중심 인물 또는 대상, 핵심 상황과 해당 목표·갈등·변화. 한 문장 기본."),
-        _optional("audience", "예상 독자층", "연령, 취향, 관심, 기대 경험 등을 자유롭게 요약."),
-        _optional("length_type", "분량 유형", "단편, 중편, 장편 등."),
-        _optional("composition", "작품 구성", "단일 작품, 연작, 시리즈 등."),
-        _optional("estimated_length", "예상 분량", "전체의 예상 글자 수나 분량."),
-        _optional("volumes", "권수", "예상 권수."),
-        _optional("episodes", "회차", "예상 회차."),
-        _optional("atmosphere", "기본 분위기", "작품 전반의 분위기."),
-        _optional("emotion", "주요 정서", "전체 독서 경험의 주요 정서."),
-        _optional("emotional_direction", "정서적 변화 방향", "작품 전체의 정서 변화."),
-    ),
-    (
-        RecordRule("material", "핵심 소재", "required", "핵심 구상을 결정하는 소재 하나.", (
-            _required("name", "소재명", "주요 대상이나 개념."),
-            _required("role", "작품에서의 역할", "핵심 구상에 중요한 이유."),
-        )),
-        RecordRule("distinction", "차별점", "optional", "작가가 강조하려는 고유 특징과 영향.", (
-            _required("feature", "특징", "소재·설정·인물·전개·주제의 특징."),
-            _required("impact", "작품에 미치는 영향", "작품의 전체 방향과 연결. 비교 입증은 요구하지 않는다."),
-        )),
-    ),
-)
 
-_world = SectionRule(
-    "world", "배경 및 세계관", "conditional", "인물 선택이나 사건을 제한하는 세계 전제. 역사·지리·마법 세칙은 세부 문서.",
-    records=(RecordRule("setting", "배경 및 세계관", "conditional",
-                        "시대·공간·사회·세계 전제가 사건 또는 선택을 제한할 때 필요한 설정.", (
-        _required("premise", "핵심 전제", "거시적인 세계 전제."),
-        _required("impact", "작품에 미치는 영향", "사건·인물의 선택을 어떻게 제한하거나 가능하게 하는지."),
-        _optional("background", "부가 배경", "이해에 필요한 간결한 맥락."),
-    )),),
-)
+def _valid_key(value: object) -> bool:
+    return type(value) is str and re.fullmatch(r"[a-z][a-z0-9_]*", value) is not None
 
-_characters = SectionRule(
-    "characters", "주요 인물", "required", "중심 주체와 독립적으로 전개에 기여하는 각 주요 인물. "
-    "동행 여부와 관계없이 갈등·전환·귀결을 좌우하는 선택이나 행동을 기준으로 한다. "
-    "다른 항목에서 확인된 주요 인물도 개별 항목으로 등록한다. 단순 등장 인물과 외모·이력·능력 목록은 인물 세부 문서.",
-    records=(RecordRule("character", "인물", "required", "중심 주체 또는 주요 인물 한 명. 집단·비인간·의도적 익명도 허용.", (
-        _required("name", "이름", "실제 이름 또는 작가가 결정한 의도적 호칭과 사유. H3 구분 제목이나 임시 호칭은 근거가 아니다."),
-        _required("role", "역할", "전체 이야기와 주요 전개에서의 역할."),
-        _conditional("goal", "목표", "행동을 이끄는 거시적 목표.", "목표가 행동·전개·귀결을 설명할 때."),
-        _conditional("motivation", "동기", "선택과 행동의 주요 이유.", "동기가 행동·전개·귀결을 설명할 때."),
-        _conditional("relationship", "핵심 관계", "관련 인물·집단과 주요 관계.", "관계가 행동·전개·귀결을 설명할 때."),
-        _conditional("identity", "신분 및 정체", "이야기에 필요한 신분·실제 정체.", "신분·정체가 행동·전개·귀결을 설명할 때."),
-        _conditional("change", "변화", "전체 이야기에서의 변화 방향.", "변화가 행동·전개·귀결을 설명할 때."),
-        _optional("additional_traits", "보조 특징", "거시적인 역할을 보완하는 특징."),
-    )),),
-)
 
-_conflicts = SectionRule(
-    "conflicts", "주요 갈등", "conditional", "전개를 좌우하는 대립·딜레마·제약. 내적 갈등을 허용하며 대결을 강제하지 않는다.",
-    records=(RecordRule("conflict", "갈등", "conditional", "전개에 중요한 갈등 하나.", (
-        _required("parties", "대립하는 주체 또는 힘", "대립 대상, 가치 또는 힘."),
-        _required("content", "갈등의 내용", "충돌하는 요구, 선택이나 제약."),
-        _required("impact", "전개에 미치는 영향", "주요 전개 방향과 선택에 미치는 영향."),
-        _optional("tension", "긴장 변화", "전체 긴장의 거시 흐름."),
-    )),),
-)
+def _valid_label(value: object) -> bool:
+    return _nonblank(value) and not any(char in value for char in (":", "\r", "\n"))
 
-_plot = SectionRule(
-    "plot", "줄거리 전개", "required", "전체 출발 상황과 주요 흐름. 장·파트·장면별 사건 진행이나 대사·연출은 이후 작업.",
-    records=(RecordRule("event", "전개", "required", "이야기의 방향을 좌우하는 전개 단위 하나. 정해진 단계 수·기승전결은 강제하지 않는다.", (
-        _required("content", "핵심 내용", "거시적으로 중요한 사건이나 전개의 요약."),
-        _required("outcome", "기능 또는 결과", "전체 사건 전개에서의 기능, 주요 선택 또는 결과."),
-        _conditional("connection", "계기 및 연결", "전개의 원인이나 배열 이유.", "다음 흐름에 인과나 배열 이유가 필요할 때."),
-    )),),
-)
 
-_ending = SectionRule(
-    "ending", "결말", "required", "전체 이야기의 도달점. 마지막 장면의 실제 표현은 본문.",
-    (
-        _required("destination", "도달점", "이야기가 도달하는 결정된 상태."),
-        _conditional("resolution", "귀결 또는 열린 지점", "갈등의 처리 방향이나 작가가 결정한 열린 지점.", "중심 선택·갈등의 처리 방향이 필요할 때."),
-        _optional("aftertaste", "여운", "독자에게 남길 의미나 정서."),
-    ),
-)
+def _base_fields(item: dict[str, object]) -> dict[str, object]:
+    result = {**item, "examples": RuleExamples(**item["examples"]), "rule_refs": _string_tuple(item["rule_refs"])}
+    return result
 
-_material = SectionRule(
-    "material", "중심 소재", "conditional", "경험을 묶거나 성찰을 이끄는 매개. 사물의 전체 목록 제외.",
-    records=(RecordRule("material", "소재", "conditional", "경험 또는 성찰에서 중심적인 매개.", (
-        _required("subject", "소재", "글의 중심 소재."),
-        _required("function", "글에서의 기능", "경험·성찰을 연결하는 역할."),
-        _optional("additional_material", "부가 소재", "필요한 보조 소재."),
-    )),),
-)
 
-_experience = SectionRule(
-    "experience", "경험 및 관찰", "required", "직접 경험·타인 관찰·읽거나 사유한 대상 중 중요한 단위. 감각 묘사와 디테일은 본문.",
-    records=(RecordRule("observation", "경험·관찰", "required", "성찰의 출발점이 되는 경험이나 관찰 하나.", (
-        _required("subject", "대상 및 상황", "경험 또는 관찰의 대상과 핵심 상황."),
-        _required("observation", "주목한 내용", "사건·관찰에서 중요하게 본 점."),
-        _conditional("context", "관점 또는 맥락", "의미를 바꾸는 관점·맥락.", "배경이 해석을 바꿀 때."),
-    )),),
-)
+def _field_rule(item: dict[str, object]) -> FieldRule:
+    validation = item["validation"]
+    return FieldRule(**{
+        **_base_fields(item),
+        "boundaries": _string_tuple(item["boundaries"]),
+        "dependencies": _string_tuple(item["dependencies"]),
+        "cardinality": Cardinality(**item["cardinality"]),
+        "validation": FieldValidation(**{
+            **validation, "allowed_values": _string_tuple(validation["allowed_values"]),
+        }),
+    })
 
-_emotion = SectionRule(
-    "emotion", "감정 및 인식", "conditional", "의미를 좌우하는 감정 또는 시선의 변화. 감정 변화 강제 없음.",
-    records=(RecordRule("emotion", "감정·인식", "conditional", "글의 의미에서 중요한 감정·인식 단위.", (
-        _required("perception", "핵심 감정 또는 인식", "의미에 중요한 감정·시선."),
-        _required("change", "계기 및 변화", "감정이나 인식이 생긴 계기와 변화의 의미."),
-        _optional("nuance", "정서적 뉘앙스", "전체 정서의 보조 방향."),
-    )),),
-)
 
-_reflection = SectionRule(
-    "reflection", "사유 및 성찰", "required", "경험·관찰에 관련된 생각. 정해진 교훈이나 실천 계획을 강제하지 않는다.",
-    (
-        _required("thought", "중심 생각", "도달한 생각 또는 열린 질문이 뜻하는 바."),
-        _required("connection", "경험·관찰과의 연결", "중심 생각이 경험·관찰에서 비롯된 관계."),
-        _optional("remaining_question", "남은 질문", "성찰 뒤 남은 질문."),
-        _optional("attitude", "이후 태도", "이후의 관점이나 태도."),
-    ),
-)
+def _record_rule(item: dict[str, object]) -> RecordRule:
+    return RecordRule(**{
+        **_base_fields(item), "cardinality": Cardinality(**item["cardinality"]),
+        "fields": tuple(_field_rule(field) for field in item["fields"]),
+    })
 
-_flow = SectionRule(
-    "flow", "글의 전개", "conditional", "여러 조각의 배치·대조·시간 이동이 의미를 좌우할 때 작성. 문단별 계획 제외.",
-    records=(RecordRule("flow", "흐름", "conditional", "거시적 의미를 좌우하는 전개 단위.", (
-        _required("content", "주요 흐름", "조각이나 생각이 이어지는 흐름."),
-        _required("connection", "연결 이유", "배치, 대조 또는 시간 이동의 필요성."),
-        _optional("direction", "진행 방향", "후속 흐름의 방향."),
-    )),),
-)
 
-_essay_ending = SectionRule(
-    "essay_ending", "마무리", "conditional", "성찰과 구별되는 회귀·전환·질문이 필요한 경우. 실제 마지막 문장은 본문.",
-    (
-        _conditional("direction", "끝맺는 방향", "글의 마무리 방향.", "성찰과 구별되는 마무리가 필요할 때."),
-        _conditional("function", "마무리의 기능", "회귀, 전환 또는 질문의 기능.", "성찰과 구별되는 마무리가 필요할 때."),
-        _optional("aftertaste", "여운", "남길 감정과 의미."),
-    ),
-)
+def _section_rule(item: dict[str, object]) -> SectionRule:
+    return SectionRule(**{
+        **_base_fields(item), "fields": tuple(_field_rule(field) for field in item["fields"]),
+        "records": tuple(_record_rule(record) for record in item["records"]),
+    })
 
-_background = SectionRule(
-    "background", "논평 대상 및 배경", "required", "논평할 대상·범위와 핵심 맥락. 사건 전체의 연혁이나 확인되지 않은 사실 제외.",
-    (
-        _required("subject", "논평 대상", "논평할 사건, 정책, 주장 등."),
-        _required("scope", "논평 범위", "판단할 범위와 관점."),
-        _conditional("context", "핵심 배경", "판단을 바꾸는 상황과 당사자.", "시점·상황·당사자·정책 내용이 판단을 바꿀 때."),
-        _optional("additional_context", "부가 맥락", "거시적인 이해를 돕는 맥락."),
-    ),
-)
 
-_issue = SectionRule(
-    "issue", "핵심 쟁점", "required", "판단할 문제와 중요성. 단순 사건명으로는 부족.",
-    records=(RecordRule("issue", "쟁점", "required", "판단할 핵심 쟁점 하나.", (
-        _required("problem", "판단할 문제", "판단이 필요한 핵심 문제."),
-        _required("importance", "쟁점의 중요성", "판단이 중요한 이유."),
-    )),),
-)
+def _group_rule(item: dict[str, object]) -> FixedGroupRule:
+    return FixedGroupRule(**{**_base_fields(item), "fields": _string_tuple(item["fields"])})
 
-_claim = SectionRule(
-    "claim", "주장 및 판단 기준", "required", "각 핵심 쟁점의 중심 주장. 조건부 판단을 허용하며 찬반을 강제하지 않는다.",
-    records=(RecordRule("claim", "주장", "required", "독립적인 중심 주장 하나.", (
-        _required("claim", "중심 주장", "핵심 쟁점에 관한 판단 또는 주장."),
-        _required("issue", "관련 쟁점", "주장이 다루는 쟁점."),
-        _conditional("criterion", "판단 기준", "주장이 의존하는 가치·비교 기준.", "특정 가치·기준·비교에 의존할 때."),
-        _optional("supporting_claim", "보조 주장", "중심 주장을 보조하는 판단."),
-    )),),
-)
 
-_evidence = SectionRule(
-    "evidence", "근거 및 논증", "required", "각 중심 주장을 뒷받침하는 근거. 자료 전문·완성 각주 제외, 수치와 출처를 만들지 않는다.",
-    records=(RecordRule("evidence", "논거", "required", "한 주장에 연결되는 주요 근거 하나.", (
-        _required("summary", "근거의 요지", "주장을 뒷받침하는 확인된 근거."),
-        _required("claim", "관련 주장", "이 근거가 뒷받침하는 주장."),
-        _required("reasoning", "논리적 연결", "근거에서 주장을 지지하는 논리."),
-        _conditional("source", "출처", "확인 가능한 실제 출처.", "외부 자료·수치·인용에 의존할 때."),
-        _conditional("applicability", "적용 범위", "근거가 적용되는 범위와 제약.", "외부 자료·수치·인용에 의존할 때."),
-        _optional("example", "보조 사례", "논리를 보조하는 사례."),
-    )),),
-)
+def _inherited_need(parent: Need, local: Need) -> Need:
+    if "optional" in (parent, local):
+        return "optional"
+    if "conditional" in (parent, local):
+        return "conditional"
+    return "required"
 
-_counterarguments = SectionRule(
-    "counterarguments", "반론 및 한계", "conditional", "알려진 반례·대안·한계가 주장의 타당성을 바꿀 때. 형식적 반대 의견 강제 없음.",
-    records=(RecordRule("counterargument", "반론·한계", "conditional", "타당성에 영향을 미치는 반론 또는 한계 하나.", (
-        _required("objection", "핵심 이견 또는 한계", "중요한 이견이나 적용 한계."),
-        _required("response", "대응 또는 수용 범위", "대응 방향이나 받아들이는 범위."),
-        _optional("additional_view", "추가 관점", "다른 관련 관점."),
-    )),),
-)
 
-_implications = SectionRule(
-    "implications", "결론 및 시사점", "conditional", "주장의 종합·제안·독립 함의, 행동 요구가 필요할 때. 실행 계획과 본문 문장 제외.",
-    (
-        _conditional("judgment", "최종 판단", "논의에서 도달하는 판단.", "주장 종합·제안·독립 함의가 필요할 때."),
-        _conditional("implications", "시사점", "판단에서 도출하는 의미나 제안.", "주장 종합·제안·독립 함의가 필요할 때."),
-        _conditional("action_target", "행동 대상", "행동을 요청받는 당사자.", "행동을 요구할 때."),
-        _conditional("action_direction", "행동 방향", "요구하는 행동의 거시 방향.", "행동을 요구할 때."),
-        _optional("followup_question", "후속 질문", "논평 뒤 남은 질문."),
-    ),
-)
+def _validate_common(rule: GuideRule, identity: str, policies: dict[str, str], identities: set[str]) -> None:
+    if rule.id != identity or rule.id in identities:
+        raise ValueError(f"Invalid or duplicate outline specification ID: {rule.id}")
+    identities.add(rule.id)
+    if not all(_nonblank(value) for value in (
+        rule.purpose, rule.core_question, rule.included_scope, rule.excluded_scope, rule.minimum_specificity,
+        rule.detail_level, rule.examples.valid, rule.examples.insufficient, rule.examples.excessive,
+    )) or not rule.rule_refs or any(ref not in policies for ref in rule.rule_refs):
+        raise ValueError(f"Incomplete writing rule: {rule.id}")
 
-SECTIONS = MappingProxyType({
-    rule.key: rule for rule in (
-        _work, _intent, _world, _characters, _conflicts, _plot, _ending,
-        _material, _experience, _emotion, _reflection, _flow, _essay_ending,
-        _background, _issue, _claim, _evidence, _counterarguments, _implications,
-    )
-})
 
-PRESET_SECTIONS = MappingProxyType({
-    "novel": ("work", "intent", "world", "characters", "conflicts", "plot", "ending"),
-    "essay": ("intent", "material", "experience", "emotion", "reflection", "flow", "essay_ending"),
-    "commentary": ("intent", "background", "issue", "claim", "evidence", "counterarguments", "implications"),
-})
+def _validate_need(need: Need) -> None:
+    if need not in ("required", "conditional", "optional"):
+        raise ValueError(f"Unknown outline requirement level: {need}")
+
+
+def _validate_cardinality(rule: FieldRule | RecordRule) -> None:
+    cardinality = rule.cardinality
+    if (type(cardinality.min) is not int or cardinality.min != int(rule.need == "required")
+            or (cardinality.max is not None and type(cardinality.max) is not int)
+            or cardinality.max != (1 if isinstance(rule, FieldRule) else None)):
+        raise ValueError(f"Invalid outline cardinality: {rule.id}")
+
+
+def _validate_fields(
+    fields: tuple[FieldRule, ...], parent_id: str, parent_need: Need,
+    policies: dict[str, str], identities: set[str], field_index: dict[str, FieldRule],
+) -> None:
+    keys, labels = set(), set()
+    for rule in fields:
+        _validate_common(rule, f"{parent_id}.{rule.key}", policies, identities)
+        _validate_need(rule.need)
+        _validate_cardinality(rule)
+        if (not _valid_key(rule.key) or not _valid_label(rule.label) or rule.key in keys or rule.label in labels
+                or rule.overall_need != _inherited_need(parent_need, rule.need)
+                or type(rule.condition) is not str or (rule.need == "conditional" and not rule.condition.strip())
+                or rule.acceptance_id != f"FIELD-{rule.id}"
+                or not all(_nonblank(value) for value in (
+                    rule.applicability, rule.format, rule.exception_policy, rule.writing_rules, rule.evaluation_rules,
+                ))):
+            raise ValueError(f"Invalid outline field rule: {rule.id}")
+        validation = rule.validation
+        if (validation.kind not in ("text", "title_status", "single_genre", "character_name")
+                or validation.semantic is not True
+                or bool(validation.allowed_values) != (validation.kind == "title_status")):
+            raise ValueError(f"Invalid outline field validation: {rule.id}")
+        keys.add(rule.key)
+        labels.add(rule.label)
+        field_index[rule.id] = rule
+
+
+def _validate_catalog(
+    sections: dict[str, SectionRule], presets: dict[str, tuple[str, ...]],
+    groups: dict[str, tuple[FixedGroupRule, ...]], policies: dict[str, str],
+) -> None:
+    if (set(presets) != {"novel", "essay", "commentary"} or any(not keys or not set(keys) <= sections.keys()
+            for keys in presets.values()) or {key for keys in presets.values() for key in keys} != sections.keys()):
+        raise ValueError("Invalid outline preset section references.")
+    if not policies or not all(_nonblank(key) and _nonblank(value) for key, value in policies.items()):
+        raise ValueError("Invalid outline writing policies.")
+    identities: set[str] = set()
+    field_index: dict[str, FieldRule] = {}
+    section_titles = set()
+    for key, section in sections.items():
+        _validate_need(section.need)
+        _validate_common(section, key, policies, identities)
+        if (section.key != key or not _valid_key(section.key) or not _valid_label(section.title)
+                or section.title in section_titles or section.validation != "structure_and_semantics"):
+            raise ValueError(f"Invalid outline section: {key}")
+        section_titles.add(section.title)
+        _validate_fields(section.fields, key, section.need, policies, identities, field_index)
+        record_keys, record_labels = set(), set()
+        for record in section.records:
+            _validate_common(record, f"{key}.{record.key}", policies, identities)
+            _validate_need(record.need)
+            _validate_cardinality(record)
+            if (not _valid_key(record.key) or not _valid_label(record.label) or record.key in record_keys
+                    or record.label in record_labels or record.validation != "structure_and_semantics"
+                    or type(record.condition) is not str
+                    or (record.need == "conditional" and not record.condition.strip())):
+                raise ValueError(f"Invalid outline record: {record.id}")
+            record_keys.add(record.key)
+            record_labels.add(record.label)
+            _validate_fields(record.fields, record.id, _inherited_need(section.need, record.need),
+                             policies, identities, field_index)
+    if not groups.keys() <= sections.keys():
+        raise ValueError("Unknown section for outline fixed group.")
+    for section, section_groups in groups.items():
+        assigned = set()
+        section_fields = {field.key: field for field in sections[section].fields}
+        for group in section_groups:
+            _validate_common(group, f"{section}.group.{group.key}", policies, identities)
+            _validate_need(group.need)
+            if (not _valid_key(group.key) or not _valid_label(group.label) or group.validation != "structure_and_semantics"
+                    or not group.fields or not set(group.fields) <= section_fields.keys()
+                    or assigned.intersection(group.fields)):
+                raise ValueError(f"Invalid outline fixed group: {group.id}")
+            member_needs = {section_fields[key].need for key in group.fields}
+            expected_need = "required" if "required" in member_needs else (
+                "conditional" if "conditional" in member_needs else "optional"
+            )
+            if group.need != expected_need:
+                raise ValueError(f"Incorrect outline fixed group requirement level: {group.id}")
+            assigned.update(group.fields)
+    validation_by_kind: dict[ValueKind, FieldValidation] = {}
+    for field in field_index.values():
+        if not set((*field.boundaries, *field.dependencies)) <= field_index.keys():
+            raise ValueError(f"Unknown related outline field: {field.id}")
+        prior = validation_by_kind.setdefault(field.validation.kind, field.validation)
+        if prior != field.validation:
+            raise ValueError(f"Conflicting validation profiles: {field.id}")
+
+
+def _load_catalog() -> tuple[
+    str, str, dict[str, SectionRule], dict[str, tuple[str, ...]], dict[str, tuple[FixedGroupRule, ...]], dict[str, str],
+]:
+    raw = json.loads(files(__package__).joinpath("field_specs.json").read_text(encoding="utf-8"),
+                     object_pairs_hook=_unique_object)
+    if set(raw) != {"version", "sections", "preset_sections", "fixed_groups", "policies"} or not _nonblank(raw["version"]):
+        raise ValueError("Invalid outline specification envelope.")
+    sections = {key: _section_rule(value) for key, value in raw["sections"].items()}
+    presets = {key: _string_tuple(value) for key, value in raw["preset_sections"].items()}
+    groups = {key: tuple(_group_rule(group) for group in value) for key, value in raw["fixed_groups"].items()}
+    _validate_catalog(sections, presets, groups, raw["policies"])
+    canonical = json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    revision = raw["version"] + ":" + sha256(canonical).hexdigest()
+    return raw["version"], revision, sections, presets, groups, raw["policies"]
+
+
+_version, _revision, _sections, _presets, _groups, _policies = _load_catalog()
+FIELD_SPEC_VERSION = _version
+FIELD_SPEC_REVISION = _revision
+SECTIONS = MappingProxyType(_sections)
+PRESET_SECTIONS = MappingProxyType(_presets)
+FIXED_GROUPS = MappingProxyType(_groups)
+FIELD_POLICIES = MappingProxyType(_policies)
 
 
 def rules_for(preset: str | None, present: tuple[str, ...] = ()) -> tuple[SectionRule, ...]:
@@ -288,23 +318,81 @@ def section_need(preset: str, rule: SectionRule) -> Need:
     return rule.need if rule.key in PRESET_SECTIONS.get(preset, ()) else "optional"
 
 
-@dataclass(frozen=True, slots=True)
-class FixedGroupRule:
-    key: str
-    label: str
-    purpose: str
-    fields: tuple[str, ...]
+def field_rules() -> tuple[FieldRule, ...]:
+    return tuple(field for section in SECTIONS.values()
+                 for field in (*section.fields, *(item for record in section.records for item in record.fields)))
 
 
-FIXED_GROUPS = MappingProxyType({
-    "work": (
-        FixedGroupRule("title", "작품명", "작품명과 가제·확정의 상태.", ("title_status", "title")),
-        FixedGroupRule("genre", "장르", "주 장르 하나와 필요한 부장르.", ("main_genre", "sub_genres")),
-        FixedGroupRule("scale", "작품 규모", "전체 분량과 작품 구성.", (
-            "length_type", "composition", "estimated_length", "volumes", "episodes",
-        )),
-        FixedGroupRule("tone", "분위기 및 정서", "전체 분위기와 정서 변화의 방향.", (
-            "atmosphere", "emotion", "emotional_direction",
-        )),
-    ),
-})
+def guide_rule(rule: GuideRule) -> str:
+    """Detailed author-facing rule shared by both outline help adapters."""
+    parts = [rule.purpose, f"핵심 질문: {rule.core_question}", f"포함 범위: {rule.included_scope}",
+             f"제외 범위: {rule.excluded_scope}", f"상세 수준: {rule.detail_level}",
+             f"충족 조건: {rule.minimum_specificity}"]
+    if isinstance(rule, FieldRule):
+        parts.extend((f"형식: {rule.format}", f"적용 조건: {rule.applicability}",
+                      f"예외: {rule.exception_policy}", f"인접 필드: {', '.join(rule.boundaries)}",
+                      f"작성 규칙: {rule.writing_rules}", f"평가 규칙: {rule.evaluation_rules}"))
+    elif isinstance(rule, RecordRule) and rule.condition:
+        parts.append(f"적용 조건: {rule.condition}")
+    parts.extend((f"적합: {rule.examples.valid}", f"부족: {rule.examples.insufficient}",
+                  f"범위 검토: {rule.examples.excessive}"))
+    return "\n".join(parts)
+
+
+def _shared_attributes(items: tuple[dict[str, object], ...], keys: tuple[str, ...]) -> dict[str, object]:
+    if not items:
+        return {}
+    return {key: items[0][key] for key in keys if all(item[key] == items[0][key] for item in items)}
+
+
+def catalog_payload(active: tuple[SectionRule, ...]) -> dict[str, object]:
+    """Supply complete applicable rules while transmitting identical rule attributes once."""
+    sections = {rule.key: asdict(rule) for rule in active}
+    groups = {key: [asdict(group) for group in FIXED_GROUPS[key]] for key in sections if key in FIXED_GROUPS}
+    nodes = tuple((*sections.values(), *(record for section in sections.values() for record in section["records"]),
+                   *(group for group_list in groups.values() for group in group_list)))
+    leaves = tuple(field for section in sections.values()
+                   for field in (*section["fields"], *(field for record in section["records"] for field in record["fields"])))
+    node_defaults = _shared_attributes(nodes, ("detail_level", "rule_refs", "validation"))
+    field_defaults = _shared_attributes(leaves, ("detail_level", "rule_refs", "writing_rules", "evaluation_rules"))
+    # The common validation profile and stable admission rules are provided once.
+    common_validation = {"kind": "text", "semantic": True, "allowed_values": ()}
+    field_defaults["validation"] = common_validation
+    defaults_by_need: dict[str, dict[str, str]] = {}
+    for need in ("required", "conditional", "optional"):
+        defaults = {}
+        for key in ("applicability", "exception_policy"):
+            ranked = Counter(item[key] for item in leaves if item["overall_need"] == need).most_common(1)
+            if ranked and ranked[0][1] > 1:
+                defaults[key] = ranked[0][0]
+        if defaults:
+            defaults_by_need[need] = defaults
+    for node in nodes:
+        for key in node_defaults:
+            del node[key]
+        if node["examples"]["valid"] == node["included_scope"]:
+            del node["examples"]["valid"]
+        if node["examples"]["excessive"] == node["excluded_scope"]:
+            del node["examples"]["excessive"]
+    for leaf in leaves:
+        for key, value in field_defaults.items():
+            if leaf[key] == value:
+                del leaf[key]
+        for key, value in defaults_by_need.get(leaf["overall_need"], {}).items():
+            if leaf[key] == value:
+                del leaf[key]
+        if leaf["condition"] == "":
+            del leaf["condition"]
+        if leaf["cardinality"] == {"min": int(leaf["need"] == "required"), "max": 1}:
+            del leaf["cardinality"]
+        if leaf["dependencies"] == leaf["boundaries"]:
+            del leaf["dependencies"]
+        if leaf["acceptance_id"] == f"FIELD-{leaf['id']}":
+            del leaf["acceptance_id"]
+    return {
+        "version": FIELD_SPEC_VERSION, "revision": FIELD_SPEC_REVISION,
+        "preset_sections": dict(PRESET_SECTIONS), "sections": sections,
+        "fixed_groups": groups, "policies": dict(FIELD_POLICIES),
+        "node_defaults": node_defaults, "field_defaults": field_defaults,
+        "field_defaults_by_need": defaults_by_need,
+    }

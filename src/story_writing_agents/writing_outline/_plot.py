@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
+from string import ascii_letters, digits
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
 from typing import Protocol
@@ -12,7 +14,7 @@ from typing import Protocol
 from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from ..structured_output_validation import diagnose_value
 from ._assembly import ConversionUnit, SourceUnit
-from ._catalog import FIXED_GROUPS, SECTIONS, PRESET_SECTIONS, rules_for
+from ._catalog import FIXED_GROUPS, SECTIONS, PRESET_SECTIONS, FieldRule, catalog_payload, field_rules, rules_for
 from ._document import (
     ALL_SECTION_TITLES,
     DETAIL_PARENTS,
@@ -33,7 +35,7 @@ from ._document import (
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
-    OutlineReviewState, evaluation_keys, is_current_scope, review_payload, scope_keys,
+    OutlineReviewState, evaluation_keys, is_current_scope, optional_scope_blank, review_payload, scope_keys,
 )
 
 
@@ -75,6 +77,7 @@ class OutlineProvider(Protocol):
 
 
 _MAX_REQUEST_BYTES = 192 * 1024
+_MAX_STRUCTURED_GUIDE_BYTES = 256 * 1024
 _MAX_SOURCE_UNITS = 512
 _MAX_ANSWERS = 64
 _MAX_SCHEMA_ENUM_VALUES = 1000
@@ -118,13 +121,12 @@ _SUPPORT = {
         "placeholders cannot establish fulfillment. Use insufficient coverage if the full review "
         "cannot be completed. In that case keep TODO dispositions tentative and do not claim "
         "completion. With insufficient coverage prefer no new TODOs, no recommendation and continuing "
-        "for every prior TODO; the host ignores all incomplete TODO judgments and recommendations. "
+        "for every TODO ID offered in todo_dispositions; the host ignores all incomplete TODO judgments and recommendations. "
         "It may retain valid working context and the author's new section direction. "
         "The host creates required-section and structural TODOs for missing "
-        "sections itself. For each known "
-        "TODO ID explicitly account for the same issue; do not rename/recreate it as a new issue. "
+        "sections itself. For each ID offered in todo_dispositions explicitly account for the same issue; do not rename/recreate it as a new issue. "
         "One cross-section issue belongs to overall with its related sections. Use required importance "
-        "only for consequential omissions or contradictions in the actual outline. Describe the problem "
+        "only for consequential omissions, contradictions in the actual outline, or any unapproved scope excess including optional fields. Describe the problem "
         "and what needs to be addressed; present unconfirmed creative ideas as optional alternatives, "
         "without making adoption of a particular idea a required task. Optional improvements are "
         "improvement tasks. For a non-structural TODO with an incorrect task, importance or related "
@@ -172,7 +174,48 @@ _SUPPORT = {
         "the host derives its target section. An append has a destination and plain body, never a heading. "
         "When upgrade_structure is available, offer the named-field format with a reason when requested "
         "or helpful. The conversion preserves written legacy prose for explicit author review and acceptance. "
-        "When structured_catalog is supplied, use the following writing rules and operation branches. "
+        "When structured_catalog is supplied, its sections and fixed groups are the authoritative writing rules. "
+        "Read node_defaults for omitted node attributes, field_defaults for omitted field attributes, "
+        "and field_defaults_by_need using the field's overall_need. A missing node examples.valid equals "
+        "included_scope, and missing node examples.excessive equals excluded_scope. "
+        "A missing dependencies attribute equals boundaries; a missing acceptance_id is FIELD- plus the rule id. "
+        "A missing field condition is empty. A missing field cardinality is minimum 1 if local need is required, "
+        "otherwise 0, and maximum 1. For target fields derive the label from their spec_id and record scope; "
+        "required is equivalent to need=required. "
+        "Resolve rule_refs through the catalog policies. The target spec_id names its rule; target need is "
+        "its current overall obligation and local_need is its own completion condition. "
+        "For every applicable field, use its question, included and excluded scope, detail level, format, "
+        "minimum specificity, applicability, boundaries, examples, exceptions, writing and evaluation rules. "
+        "Do not demand information written only to complete a genre convention. Mention a fact in multiple "
+        "fields only when it answers a distinct core question or provides essential context. "
+        "In a chosen optional record, missing local required children are improvements for that record, "
+        "not required work for the whole outline. Independent optional fields have no such dependency "
+        "unless the detailed rule explicitly says otherwise. "
+        "Keep new proposals in the specified range, and flag observed excess during every writing, correction "
+        "or evaluation turn. For each exact excess passage in a current structured field, create or maintain "
+        "a required TODO with a stable issue_key starting scope_excess., scoped to that field. Evidence must "
+        "be a nonempty array of exact excerpt STRINGS from that same selected field. For this reserved "
+        "scope_excess. branch send only quote strings, with no section/quote objects. The host binds each "
+        "string to the supplied field scope. Never cite merely the field's label or a related section. "
+        "For scope_excess. only, set reason to an object with four required strings in the author's language: "
+        "purpose_and_range explains the field's purpose and recommended scope, why explains why these "
+        "excerpts exceed it, later_document names the appropriate subsequent document, and condensed_version "
+        "gives a concise alternative preserving the core information. Keep each value concise (maximum "
+        "200 characters). The application displays these as labeled guidance. Ordinary TODO reasons remain strings. "
+        "Use insufficient coverage if the exact excess text cannot be identified. "
+        "Keep detail is an explicit writer action, never infer approval from general TODO completion, "
+        "exclusion, saved text, silence or a declined edit. A previous writer-approved excess is valid only "
+        "for its exact field scope, quoted content and current specification version. Do not repeat the same "
+        "warning when those facts remain valid. Unrelated edits do not invalidate identical excerpts; identify "
+        "new or changed excess independently. Retain other unresolved requirements. When an optional absent "
+        "field or repeat group is worth presenting, an optional_omission. TODO (improvement, null evidence) "
+        "offers the writer that deliberate omission choice. Do not create repeated recommendations for "
+        "optional targets explicitly omitted by the writer unless reopened or actually written. "
+        "Existing scope_excess. and optional_omission. tasks with a policy_version are app-owned decisions. "
+        "Do not send dispositions for them. Detect new independent excess or an available optional omission "
+        "using the appropriate new_todos branch, but the host manages existing exact excerpts, validity, "
+        "status and author decisions. "
+        "Use the following writing rules and operation branches. "
         "For an empty new outline, the default is a structured create_section, create_group, create_record or set_field "
         "proposal (also inside suggested_preset before selection). Only use legacy append when the writer "
         "explicitly chooses free-form or legacy drafting. A create_section branch is available only before "
@@ -181,7 +224,9 @@ _SUPPORT = {
         "subgroup, create_record for one new repeatable subject, and set_field for a specifically chosen "
         "field or any revision of existing fields. The target must "
         "match the current explicitly selected scope. Create new optional sections outside the current preset "
-        "only when the author explicitly requests them. Never append substitute prose to a field. Values maps "
+        "only when the author explicitly requests them and their detailed rules are supplied. If the writer "
+        "requests an unavailable foreign section, ask for its standard section name to load that writing rule. "
+        "Never append substitute prose to a field. Values maps "
         "include null for undecided/irrelevant fields; fill only author-provided or confirmed information. "
         "Prefer substantive confirmed values. Only stage an explicit undecided placeholder if the author asks "
         "for that draft scaffold; placeholders never fulfill a field. Do not otherwise create placeholder-only sections. "
@@ -218,8 +263,9 @@ _SUPPORT = {
         "out-of-scope values and unresolved contradictions. For several missing significant people or claims "
         "under the same group, distinguish each in task and stable issue_key; do not repeat an identical task. "
         "A field's filling is evidenced only by its own "
-        "value, not another field or legacy source. In structured mode, use the array of named exact "
-        "scope quotes for all semantic TODO evidence, or null for absence. For existing TODO dispositions "
+        "value, not another field or legacy source. In structured mode, ordinary semantic TODO evidence "
+        "is an array of named exact scope quotes or null for absence. The scope_excess. branch alone "
+        "uses exact excerpt strings from the selected field; optional_omission. uses null. For existing ordinary TODO dispositions "
         "cite only their eligible related scope keys or their exact current descendants unless correcting "
         "the TODO. For a previously missing record in a repeatable group, use the newly created record's own "
         "field quote that proves the named missing subject was addressed; another record does not resolve it. "
@@ -230,8 +276,8 @@ _SUPPORT = {
         "marked complete or excluded. Unclassified material never fills a field, but intentionally retained "
         "raw source need not block completion once required fields are independently written and no material "
         "scope or consistency problem remains. Review actual scope problems with precise semantic TODOs. "
-        "In structured mode do not send dispositions for structure:* TODOs or "
-        "historical retired scope tasks (these keys are absent from the response schema). Keep all other "
+        "In structured mode do not send dispositions for structure:* TODOs, versioned scope_excess. or "
+        "optional_omission. tasks, or historical retired scope tasks (these keys are absent from the response schema). Keep all other "
         "dispositions and author decisions; resolve author-protected tasks when actual need has ceased while "
         "preserving the prior decision. Never resolve a previously open material issue solely from an author "
         "answer or a new interpretation of unchanged text; withdraw or correct a mistaken judgment instead. "
@@ -324,15 +370,11 @@ def _todo_evidence_schema(sections: tuple[str, ...], *, allow_bare: bool = True)
 
 
 
-def _field_value_kind(section: str, key: str) -> str:
-    if section == "work":
-        if key == "title_status":
-            return "titleStatusValue"
-        if key == "main_genre":
-            return "genreValue"
-    if section == "characters" and key == "name":
-        return "nameValue"
-    return "fieldValue"
+def _field_value_kind(rule: FieldRule) -> str:
+    return {
+        "text": "fieldValue", "title_status": "titleStatusValue",
+        "single_genre": "genreValue", "character_name": "nameValue",
+    }[rule.validation.kind]
 
 
 def _value_ref(kind: str, *, nullable: bool) -> dict[str, object]:
@@ -347,7 +389,8 @@ def _structured_value_definitions() -> dict[str, object]:
     }
     specific = {
         "fieldValue": text,
-        "titleStatusValue": _enum(("미정", "가제", "확정")),
+        "titleStatusValue": _enum(next(rule.validation.allowed_values for rule in field_rules()
+                                       if rule.validation.kind == "title_status")),
         "genreValue": {
             **text, "pattern": r"^[^\s\u0000-\u001f,，;；](?:[^\u0000-\u001f,，;；]*[^\s\u0000-\u001f,，;；])?\z",
             "description": "One genre name, not a comma- or semicolon-separated list.",
@@ -365,12 +408,13 @@ def _structured_value_definitions() -> dict[str, object]:
 
 
 def _creation_values(
-    definitions: dict[str, object], name: str, section: str, keys: tuple[str, ...],
+    definitions: dict[str, object], name: str, fields: tuple[FieldRule, ...],
 ) -> dict[str, object]:
     """A disjoint branch identifies the first supplied field; an all-null map is impossible."""
     identity = "fields_" + name
     if identity not in definitions:
-        kinds = tuple(_field_value_kind(section, key) for key in keys)
+        keys = tuple(field.key for field in fields)
+        kinds = tuple(_field_value_kind(field) for field in fields)
         branches = []
         for anchor in range(len(keys)):
             branches.append(_object(**{
@@ -383,11 +427,11 @@ def _creation_values(
 
 def _structured_choices(
     preset: OutlinePreset, structure: OutlineStructure, focus: str | None, definitions: dict[str, object], *,
-    foreign: bool,
+    foreign_sections: tuple[str, ...],
 ) -> list[dict[str, object]]:
     """One closed variant per target shape; IDs are scoped by the admitted draft."""
     present = tuple(section.key for section in structure.sections) if structure.structured else ()
-    active = tuple(SECTIONS.values()) if foreign else rules_for(preset, present)
+    active = rules_for(preset, (*present, *foreign_sections))
 
     def selected(key: str) -> bool:
         return focus is None or within_scope(key, focus)
@@ -400,9 +444,9 @@ def _structured_choices(
     )
     by_shape: dict[tuple[str, bool], list[str]] = {}
     for key in targets:
-        section, rule = field_rule_for_scope(key)
+        _, rule = field_rule_for_scope(key)
         target = structure.target(key)
-        by_shape.setdefault((_field_value_kind(section, rule.key), target is not None and target.start is not None), []).append(key)
+        by_shape.setdefault((_field_value_kind(rule), target is not None and target.start is not None), []).append(key)
     choices = [
         _object(
             operation=_enum(("set_field",)), target=_enum(keys),
@@ -416,7 +460,7 @@ def _structured_choices(
         ):
             choices.append(_object(
                 operation=_enum(("create_section",)), section=_enum((rule.key,)),
-                values=_creation_values(definitions, rule.key, rule.key, tuple(item.key for item in rule.fields)),
+                values=_creation_values(definitions, rule.key, rule.fields),
                 reason=_guide_text(),
             ))
         for group in FIXED_GROUPS.get(rule.key, ()):
@@ -426,7 +470,8 @@ def _structured_choices(
             ):
                 choices.append(_object(
                     operation=_enum(("create_group",)), section=_enum((rule.key,)), group=_enum((group.key,)),
-                    values=_creation_values(definitions, f"{rule.key}_group_{group.key}", rule.key, group.fields),
+                    values=_creation_values(definitions, f"{rule.key}_group_{group.key}",
+                                            tuple(item for key in group.fields for item in rule.fields if item.key == key)),
                     reason=_guide_text(),
                 ))
         for record in rule.records:
@@ -437,16 +482,80 @@ def _structured_choices(
                         **_text(100 if len(rule.records) == 1 and not rule.fields else 100 - len(record.label + " — ")),
                         "pattern": DETAIL_TITLE_PATTERN,
                     },
-                    values=_creation_values(definitions, f"{rule.key}_record_{record.key}", rule.key,
-                                            tuple(item.key for item in record.fields)),
+                    values=_creation_values(definitions, f"{rule.key}_record_{record.key}", record.fields),
                     reason=_guide_text(),
                 ))
     return choices
 
 
+_SPECIAL_ISSUE_PREFIXES = ("scope_excess.", "optional_omission.")
+
+
+def _ordinary_issue_key_pattern() -> str:
+    """Disjoint from the two reserved prefixes, using regular character classes only."""
+    alphabet = " " + ascii_letters + digits + "_.-"
+    def character_class(characters: str) -> str:
+        # Only letters, digits, space, underscore, dot and a final literal hyphen.
+        return "[" + characters.replace("-", "") + ("-" if "-" in characters else "") + "]"
+    tail = r"[ A-Za-z0-9_.-]*"
+    # The first letter can account for the required alphanumeric character.
+    starts = "".join(prefix[0] for prefix in _SPECIAL_ISSUE_PREFIXES)
+    alternatives = [
+        character_class("".join(char for char in ascii_letters + digits if char not in starts)) + tail,
+        r"[ _.-]+" + r"[A-Za-z0-9]" + tail,
+    ]
+    for prefix in _SPECIAL_ISSUE_PREFIXES:
+        for length in range(1, len(prefix)):
+            alternatives.append(re.escape(prefix[:length]))
+            alternatives.append(re.escape(prefix[:length]) + character_class(
+                "".join(char for char in alphabet if char != prefix[length])
+            ) + tail)
+    return r"^(?:" + "|".join(alternatives) + r")\z"
+
+
+def _special_issue_key(prefix: str) -> dict[str, object]:
+    return {**_text(160), "pattern": r"^" + re.escape(prefix) + r"[ A-Za-z0-9_.-]*[A-Za-z0-9][ A-Za-z0-9_.-]*\z"}
+
+
+def _new_todo_schema(
+    structure: OutlineStructure, scope_schema: dict[str, object], sections: dict[str, object],
+    evidence: dict[str, object], definitions: dict[str, object],
+) -> dict[str, object]:
+    common = {"related_sections": sections, "task": _guide_text()}
+    ordinary = _object(
+        issue_key={**_text(160), "pattern": _ordinary_issue_key_pattern() if structure.structured else ISSUE_KEY_PATTERN},
+        scope=scope_schema, **common, importance=_enum(("required", "improvement")), reason=_guide_text(),
+        evidence=evidence,
+    )
+    variants = [ordinary]
+    if structure.structured:
+        present_fields = tuple(target.key for target in structure.targets
+                               if target.kind == "field" and target.start is not None and target.text.strip())
+        if present_fields:
+            definitions["scopeExcessField"] = _enum(present_fields)
+            field_scope_ref = {"$ref": "#/$defs/scopeExcessField"}
+            guidance = _object(
+                purpose_and_range=_guide_text(200), why=_guide_text(200),
+                later_document=_guide_text(200), condensed_version=_guide_text(200),
+            )
+            variants.append(_object(
+                issue_key=_special_issue_key("scope_excess."), scope=field_scope_ref, **common,
+                importance=_enum(("required",)), reason=guidance,
+                evidence={**_array(_guide_text(MAX_TODO_QUOTE_LENGTH), MAX_TODO_EVIDENCE_QUOTES), "minItems": 1},
+            ))
+        optional = tuple(target.key for target in structure.targets if optional_scope_blank(target.key, structure))
+        if optional:
+            variants.append(_object(
+                issue_key=_special_issue_key("optional_omission."), scope=_enum(optional), **common,
+                importance=_enum(("improvement",)), reason=_guide_text(), evidence=_NULL,
+            ))
+    return {"anyOf": variants} if len(variants) > 1 else ordinary
+
+
 def _guide_schema(
     structure: OutlineStructure, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
     author_input: str | None, focus: str | None = None, draft_sha256: str | None = None,
+    foreign_sections: tuple[str, ...] = (),
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -519,6 +628,8 @@ def _guide_schema(
         and review.evaluation.outline_sha256 == draft_sha256
     )
     for todo in todos:
+        if todo.scope_excess or todo.optional_omission:
+            continue
         if todo.id.startswith("structure:"):
             if not structure.structured:
                 dispositions[todo.id] = {"$ref": "#/$defs/structuralTodoDisposition"}
@@ -602,7 +713,7 @@ def _guide_schema(
             *(
                 _object(
                     preset=_enum((preset,)), reason=_guide_text(),
-                    proposal={"anyOf": [append, *_structured_choices(preset, structure, focus, definitions, foreign=False), _NULL]},
+                    proposal={"anyOf": [append, *_structured_choices(preset, structure, focus, definitions, foreign_sections=()), _NULL]},
                 ) for preset in OutlinePreset
             ), _NULL,
         ]}
@@ -614,10 +725,10 @@ def _guide_schema(
     if structure.preset is not None and not structure.problems:
         if structure.structured:
             proposals.extend(_structured_choices(
-                structure.preset, structure, focus, definitions, foreign=author_input is not None,
+                structure.preset, structure, focus, definitions, foreign_sections=foreign_sections,
             ))
         elif structure.blank:
-            proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions, foreign=True)))
+            proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions, foreign_sections=foreign_sections)))
         else:
             proposals.append(append)
             if focus in (None, "overall"):
@@ -641,12 +752,7 @@ def _guide_schema(
                 reason=_guide_text(), overall_observation=_guide_text(),
             ),
             todo_dispositions=_object(**dispositions),
-            new_todos=_array(_object(
-                issue_key={**_text(160), "pattern": ISSUE_KEY_PATTERN}, scope=scope_schema,
-                related_sections=sections,
-                task=_guide_text(), importance=_enum(("required", "improvement")),
-                reason=_guide_text(), evidence=evidence,
-            ), 64),
+            new_todos=_array(_new_todo_schema(structure, scope_schema, sections, evidence, definitions), 64),
             context_updates=_object(
                 intent=_nullable(_guide_text()), ideas=_array(ideas, 64), existing_ideas=_object(**existing_ideas),
                 open_questions=_array(_guide_text(), 64), next_direction=_nullable(_guide_text()),
@@ -706,6 +812,19 @@ def _source_payload(units: tuple[SourceUnit, ...]) -> dict[str, object]:
     }
 
 
+def _explicit_foreign_sections(structure: OutlineStructure, focus: str | None, answer: str | None) -> tuple[str, ...]:
+    if structure.preset is None:
+        return ()
+    selected = focus.split("/", 1)[0] if focus is not None else ""
+    answer = answer or ""
+    current = PRESET_SECTIONS[structure.preset]
+    return tuple(key for key, rule in SECTIONS.items() if key not in current and (
+        selected == key or rule.title in answer or (key in SECTION_TITLES and SECTION_TITLES[key] in answer)
+        or bool(re.search(r"(?<![A-Za-z0-9_])" + re.escape(key)
+                                                                + r"(?![A-Za-z0-9_])", answer))
+    ))
+
+
 def guide_request(
     structure: OutlineStructure,
     text: str,
@@ -729,11 +848,12 @@ def guide_request(
         "reevaluate": reevaluate, "author_input": answer,
         "structured_format": structure.structured,
     }
+    foreign_sections = _explicit_foreign_sections(structure, focus, answer)
     if structure.structured or structure.blank:
-        payload["structured_catalog"] = {
-            "preset_sections": dict(PRESET_SECTIONS), "sections": {key: asdict(rule) for key, rule in SECTIONS.items()},
-            "fixed_groups": {key: [asdict(group) for group in groups] for key, groups in FIXED_GROUPS.items()},
-        }
+        active = (tuple(SECTIONS.values()) if structure.preset is None else rules_for(
+            structure.preset, (*tuple(section.key for section in structure.sections), *foreign_sections),
+        ))
+        payload["structured_catalog"] = catalog_payload(active)
         if structure.structured:
             payload["sections"] = dict(ALL_SECTION_TITLES)
             payload["presets"] = {
@@ -743,15 +863,17 @@ def guide_request(
             }
             payload["targets"] = {
                 target.key: {
-                    "kind": target.kind, "label": target.label, "need": target.need,
-                    "required": target.required, "status": structure.structural_status(target.key),
+                    "kind": target.kind, "need": target.need, "local_need": target.local_need,
+                    "spec_id": target.spec_id,
+                    **({"label": target.label} if target.kind != "field" else {}),
+                    "status": structure.structural_status(target.key),
                     "value": target.text if target.kind == "field" and target.start is not None else None,
                 }
                 for target in structure.targets
             }
             payload["unclassified_scopes"] = tuple(dict.fromkeys(item.scope for item in structure.unclassified))
     return _request(OutlinePhase.GUIDE, payload, _guide_schema(
-        structure, review, units, answer, focus, sha256(text.encode("utf-8")).hexdigest(),
+        structure, review, units, answer, focus, sha256(text.encode("utf-8")).hexdigest(), foreign_sections,
     ), {
         "answer": answer, "answer_id": answer_id, "focus": focus, "reevaluate": reevaluate,
     })
@@ -854,7 +976,15 @@ def _request(
         raise OutlineUnavailable("The outline response schema exceeds Codex's supported property and enum text limit. "
                                  "Continue editing or reduce the review scope.")
     wire = json.dumps([payload, schema], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(wire) > _MAX_REQUEST_BYTES:
+    limit = _MAX_REQUEST_BYTES
+    if phase is OutlinePhase.GUIDE and "structured_catalog" in payload:
+        # Detailed rules are additional to the established bound on writer material.
+        material = tuple(payload.get(key) for key in ("draft", "answers", "author_input", "editable_sources"))
+        material_size = len(json.dumps(material, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if material_size > _MAX_REQUEST_BYTES:
+            raise OutlineUnavailable("The outline request is too large. Use a smaller scope or edit directly.")
+        limit = _MAX_STRUCTURED_GUIDE_BYTES
+    if len(wire) > limit:
         raise OutlineUnavailable("The outline request is too large. Use a smaller scope or edit directly.")
     return OutlineRequest(phase, payload, schema, writer_task)
 

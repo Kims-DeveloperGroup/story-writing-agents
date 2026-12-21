@@ -33,6 +33,7 @@ from ._document import (
     append_structured_answer,
     blank_outline_with_preset,
     change_deferral,
+    field_inventory,
     inspect_outline,
     suggested_destination,
     substantive_evidence,
@@ -45,8 +46,11 @@ from ._persistence import (
 )
 from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts,
-    OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, decide_todo, evaluation_keys,
-    is_current_scope, navigate_work, projected_assessments, recommended_todo, review_status, section_states, todo_status, update_review,
+    OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, available_todo_actions,
+    decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current,
+    is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
+    projected_assessments, recommended_todo, refresh_optional_omissions, review_status,
+    scope_excess_current, scope_is_omitted, section_states, todo_status, update_review,
 )
 from ._plot import (
     OutlineBusy,
@@ -137,6 +141,16 @@ class OutlineView:
     review: OutlineReviewState = field(default_factory=OutlineReviewState)
     restored_work: bool = False
     evaluating: bool = False
+
+    def actions_for_todo(self, todo_id: str) -> tuple[str, ...]:
+        todo = next((item for item in self.todos if item.id == todo_id), None)
+        if todo is None:
+            return ()
+        omitted = omitted_optional_scopes(self.todos, self.structure)
+        return available_todo_actions(todo, self.structure, omitted=omitted)
+
+    def optional_action(self, scope: str) -> str | None:
+        return optional_scope_action(self.review, self.structure, scope)
 
     @property
     def actual_required_unmet(self) -> bool:
@@ -263,7 +277,8 @@ class OutlineHelp:
         self._saved_source_sha256 = restore.saved_outline_sha256
         self._history_group_id = restore.history_group_id
         self._saved_review = None if restore.saved_review is None else restore.saved_review.review
-        self._review = self._saved_review
+        self._review = (None if self._saved_review is None else
+                        refresh_optional_omissions(self._saved_review, self._structure))
         self._persistence_notices = {notice.area: notice for notice in restore.notices}
         frame = restore.checkpoint
         if frame is None:
@@ -287,7 +302,7 @@ class OutlineHelp:
             None if frame.conversion_original_utf8 is None else frame.conversion_original_utf8.decode("utf-8")
         )
         self._preview = frame.preview_open
-        self._review = frame.review
+        self._review = (None if frame.review is None else refresh_optional_omissions(frame.review, self._structure))
         self._declined = {item.preset: item for item in frame.declined_presets}
         self._history_refs = list(frame.history_refs)
         by_record = {turn.ref.record_id: turn for turn in self._restored_history}
@@ -339,7 +354,10 @@ class OutlineHelp:
         evaluation = None if review is None else review.evaluation
         if evaluation is None:
             return "insufficient" if review is not None and review.evaluation_needs_refresh else "missing"
-        if evaluation.outline_sha256 != _digest(self._text) or evaluation.preset != self._structure.preset:
+        if (
+            evaluation.outline_sha256 != _digest(self._text) or evaluation.preset != self._structure.preset
+            or not evaluation_rule_current(evaluation, self._structure)
+        ):
             return "stale"
         if review.evaluation_needs_refresh:
             return "insufficient"
@@ -368,7 +386,8 @@ class OutlineHelp:
             evaluation = review.evaluation
             evaluation_state = "stale" if self._recovery is not None else self._evaluation_state()
             current = evaluation_state == "current" and self._recovery is None
-            status, counts = review_status(review.todos, structure, current=current)
+            omitted = omitted_optional_scopes(review.todos, structure)
+            status, counts = review_status(review.todos, structure, current=current, omitted=omitted)
             recommendation = None if self._recovery is not None else recommended_todo(review, structure)
             return OutlineView(
                 self._revision, text, self._original, self._conversion_original, structure,
@@ -383,7 +402,7 @@ class OutlineHelp:
                 self._state_revision, _digest(text), status, evaluation_state,
                 None if evaluation is None else evaluation.outline_sha256, counts,
                 section_states(review, structure, current=current), review.todos,
-                tuple((todo.id, todo_status(todo, structure)) for todo in review.todos),
+                tuple((todo.id, todo_status(todo, structure, omitted=omitted)) for todo in review.todos),
                 review.current_todo_id, recommendation, review.working_context,
                 "conflict" if self._recovery is not None else (
                     "unavailable" if "recovery" in self._persistence_notices else "ready"
@@ -526,7 +545,8 @@ class OutlineHelp:
             with self._guard:
                 review = self._review or OutlineReviewState()
                 todo = next((item for item in review.todos if item.id == todo_id), None)
-                if todo is None or todo_status(todo, self._structure) is not OutlineTodoStatus.OPEN:
+                omitted = omitted_optional_scopes(review.todos, self._structure)
+                if todo is None or todo_status(todo, self._structure, omitted=omitted) is not OutlineTodoStatus.OPEN:
                     raise OutlineError("Choose an open outline TODO.")
                 self._review = replace(
                     review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
@@ -546,7 +566,25 @@ class OutlineHelp:
             if reason is not None:
                 _validate_turn_input(reason)
             action = {"complete": "completed", "defer": "deferred", "exclude": "excluded"}.get(action, action)
-            self._review = decide_todo(self._review or OutlineReviewState(), todo_id, action, reason)
+            try:
+                self._review = decide_todo(
+                    self._review or OutlineReviewState(), todo_id, action, reason, structure=self._structure,
+                )
+            except ValueError as error:
+                raise OutlineError(str(error)) from None
+            self._state_revision += 1
+        self._checkpoint()
+        return self.view()
+
+    def decide_optional(self, revision: int, state_revision: int, scope: str, action: str) -> OutlineView:
+        with self._guard:
+            self._check(revision, writable=True, state_revision=state_revision)
+            try:
+                self._review = decide_optional_scope(
+                    self._review or OutlineReviewState(), self._structure, scope, action,
+                )
+            except ValueError as error:
+                raise OutlineError(str(error)) from None
             self._state_revision += 1
         self._checkpoint()
         return self.view()
@@ -796,7 +834,8 @@ class OutlineHelp:
             if choice == "resume":
                 self._restore_frame(self._recovery, current_buffer)
             elif choice == "current":
-                self._review = self._saved_review
+                self._review = (None if self._saved_review is None else
+                                refresh_optional_omissions(self._saved_review, self._structure))
                 self._recovery = None
                 self._restored_work = False
                 self._restored_history = ()
@@ -882,7 +921,9 @@ class OutlineHelp:
         self._revision += 1
         self._state_revision += 1
         if self._review is not None:
-            self._review = replace(self._review, evaluation_needs_refresh=True)
+            self._review = replace(
+                refresh_optional_omissions(self._review, structure), evaluation_needs_refresh=True,
+            )
         self._switch = self._proposal = None
         self._notice = None
         if not keep_guidance:
@@ -1067,8 +1108,9 @@ class OutlineHelp:
         units: tuple[SourceUnit, ...],
     ) -> None:
         requested_focus = focus
+        previous = self._review or OutlineReviewState()
         review = update_review(
-            self._review or OutlineReviewState(), self._structure, self._text, reply, answer,
+            previous, self._structure, self._text, reply, answer,
             requested_focus=requested_focus,
         )
         focus = review.current_section or reply["focus"]
@@ -1097,6 +1139,29 @@ class OutlineHelp:
             proposal = None
         else:
             message, question = reply["message"], reply["question"]
+        omitted = omitted_optional_scopes(review.todos, self._structure)
+        proposal_omitted = False
+        if proposal is not None and omitted:
+            proposal_omitted = scope_is_omitted(proposal[0].section or "overall", omitted)
+            if not proposal_omitted and self._structure.structured:
+                current = field_inventory(self._structure)
+                proposed = field_inventory(inspect_outline(proposal[1]))
+                # Group and section proposals can write children whose field
+                # identities differ from the proposal's parent scope.
+                proposal_omitted = any(
+                    current.get(key) != value and scope_is_omitted(key, omitted)
+                    for key, value in proposed.items()
+                )
+        focus_omitted = reply["focus"] is not None and scope_is_omitted(reply["focus"], omitted)
+        if proposal_omitted or focus_omitted:
+            proposal, destination_, question = None, None, None
+            message = "This optional target is intentionally omitted. Reopen its writing decision before developing it."
+        known = {todo.id for todo in previous.todos}
+        discovered = tuple(todo for todo in review.todos if todo.id not in known
+                           and scope_excess_current(todo, self._structure))
+        if discovered:
+            labels = tuple(dict.fromkeys(self._structure.target(todo.scope).label for todo in discovered))
+            message += "\n\nScope-excess confirmation required. Review the exact excerpts and writing guidance in Items and TODOs: " + ", ".join(labels)
         suggested = reply["suggested_preset"]
         suggestion = None if suggested is None else OutlinePresetSuggestion(
             OutlinePreset(suggested["preset"]), suggested["reason"],

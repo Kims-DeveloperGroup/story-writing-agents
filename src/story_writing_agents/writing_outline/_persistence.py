@@ -18,12 +18,14 @@ from ._review import (
     MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
     OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineReviewState, OutlineTodo,
     OutlineTodoDecision, OutlineTodoEvidence, OutlineTodoReconsideration, OutlineWorkingContext,
-    related_sections, structural_todo_scope, valid_issue_key,
+    exact_scope_quotes, related_sections, scope_excess_identity, structural_todo_scope, valid_issue_key,
+    valid_scope_guidance,
 )
 
 MAX_OUTLINE_HISTORY_REFS = 4096
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{32}")
+_RULE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+:[0-9a-f]{64}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,24 +188,33 @@ def _assessment(value: object) -> OutlineAssessment:
     return result
 
 
+def _rule_version(value: object) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or _RULE_VERSION.fullmatch(value) is None or len(value) > 96:
+        raise ValueError("Invalid outline field rule version.")
+    return value
+
+
 def _evaluation(value: object) -> OutlineEvaluation | None:
     if value is None:
         return None
-    item = _object(value, "outline_sha256", "preset", "sections", "overall_observation")
+    keys = ("outline_sha256", "preset", "sections", "overall_observation")
+    item = _object(value, *keys, *(("rule_version",) if type(value) is dict and "rule_version" in value else ()))
     preset = OutlinePreset(_choice(item["preset"], tuple(p.value for p in OutlinePreset)))
     assessments = tuple(_assessment(entry) for entry in _list(item["sections"], limit=len(ALL_SECTION_TITLES)))
     keys = tuple(entry.section for entry in assessments)
     if len(set(keys)) != len(keys) or not set(REQUIRED_SECTIONS[preset]).issubset(keys):
         raise ValueError("Incomplete saved outline assessment.")
     return OutlineEvaluation(_digest(item["outline_sha256"]), preset, assessments,
-                             _text(item["overall_observation"]))
+                             _text(item["overall_observation"]), _rule_version(item.get("rule_version")))
 
 
 def _decision(value: object) -> OutlineTodoDecision | None:
     if value is None:
         return None
     item = _object(value, "action", "reason")
-    return OutlineTodoDecision(_choice(item["action"], ("completed", "deferred", "excluded", "reopen")),
+    return OutlineTodoDecision(_choice(item["action"], ("completed", "deferred", "excluded", "reopen", "keep_detail", "omit_optional")),
                                _optional_text(item["reason"]))
 
 
@@ -240,8 +251,11 @@ def _reconsideration(
 def _todo(value: object) -> OutlineTodo:
     keys = ("id", "issue_key", "scope", "related_sections", "task", "importance",
             "reason", "evidence", "resolved", "author_decision", "reopen_suggestion")
-    has_withdrawn = type(value) is dict and "withdrawn" in value
-    item = _object(value, *keys, *(("withdrawn",) if has_withdrawn else ()))
+    optional = ("withdrawn", "policy_version", "decision_history")
+    item = _object(value, *keys, *(key for key in optional if type(value) is dict and key in value))
+    decisions = tuple(_decision(entry) for entry in _list(item.get("decision_history", [])))
+    if any(decision is None for decision in decisions):
+        raise ValueError("Invalid outline writer decision history.")
     scope = _scope(item["scope"], overall=True)
     related = related_sections(scope, _sections(item["related_sections"]))
     identity = _todo_id(item["id"])
@@ -258,8 +272,35 @@ def _todo(value: object) -> OutlineTodo:
         _todo_evidence(item["evidence"], related, structural=structural),
         _bool(item["resolved"]), _decision(item["author_decision"]),
         _reconsideration(item["reopen_suggestion"], related, structural=structural),
-        withdrawn=_bool(item["withdrawn"]) if has_withdrawn else False,
+        withdrawn=_bool(item["withdrawn"]) if "withdrawn" in item else False,
+        policy_version=_rule_version(item.get("policy_version")), decision_history=decisions,
     )
+    if todo.policy_version is not None and not (todo.scope_excess or todo.optional_omission):
+        raise ValueError("Unknown versioned outline decision policy.")
+    if todo.scope_excess and (
+        structural or todo.importance != "required" or "/f:" not in todo.scope
+        or not exact_scope_quotes(todo.scope, todo.evidence) or not valid_scope_guidance(todo.reason)
+        or scope_excess_identity(todo.scope, todo.evidence, todo.policy_version) != todo.id
+        or todo.issue_key != "scope_excess." + todo.id
+    ):
+        raise ValueError("Invalid saved scope-excess confirmation identity or guidance.")
+    if todo.optional_omission and (structural or todo.importance != "improvement" or todo.scope == "overall"):
+        raise ValueError("Invalid saved optional omission target.")
+    for decision in (*todo.decision_history, todo.author_decision):
+        if decision is None:
+            continue
+        if todo.scope_excess and decision.action not in ("keep_detail", "deferred", "reopen"):
+            raise ValueError("A generic TODO decision cannot authorize scope excess.")
+        if decision.action == "keep_detail" and not todo.scope_excess:
+            raise ValueError("Saved scope approval lacks exact field confirmation.")
+        if decision.action == "omit_optional" and todo.scope == "overall":
+            raise ValueError("Saved omission decision is outside an optional target.")
+    if todo.author_decision is not None and todo.author_decision.action == "omit_optional" and (
+        todo.importance != "improvement"
+    ):
+        # A reopened ordinary improvement can subsequently become a required
+        # issue. Historical decisions preserve the then-valid choice.
+        raise ValueError("Current omission decision requires an optional improvement.")
     if todo.withdrawn and (structural or todo.resolved or todo.author_protected):
         raise ValueError("Invalid withdrawn outline TODO state.")
     return todo
