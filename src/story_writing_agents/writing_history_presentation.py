@@ -112,11 +112,14 @@ def _record_text(values: dict[str, object]) -> str:
     return "\n\n".join(f"{name.replace('_', ' ').capitalize()}\n{_literal(value)}" for name, value in values.items())
 
 
-_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^"{}\[\],: \t\r\n]+')
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\[\s\S])*(?:"|\\?\Z)|[{}\[\],:]|[^"{}\[\],: \t\r\n]+')
 _HISTORY_ITEM_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
-_JSON_DOCUMENT_FIELDS = {
-    "prompt": ("text", "schema"), "raw_response": ("text",), "agent_message": ("text",),
-    "tool_call": ("arguments", "input"), "tool_result": ("output",),
+_TRUNCATED_NUMBER = re.compile(r"(?:^|[,\[:])[ \t\r\n]*-?(?:0|[1-9][0-9]*)(?:\.|(?:\.[0-9]+)?[eE][+-]?)\Z")
+_TRUNCATED_UNICODE = re.compile(r"u[0-9a-fA-F]{0,4}\Z")
+_TRANSPORT_FIELDS = {
+    "prompt": {"text": {"user_request": {}}, "schema": {}},
+    "tool_call": {"arguments": {}, "input": {}},
+    "tool_result": {"output": {}},
 }
 
 
@@ -133,57 +136,99 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
-def _json_document_text(value: str) -> str:
+def _is_json_document(value: str, *, partial: bool = False) -> bool:
     if not value.lstrip().startswith(("{", "[")):
-        return _literal(value)
+        return False
     try:
         json.loads(value, object_pairs_hook=_unique_object, parse_constant=_reject_constant,
                    parse_int=str, parse_float=str)
+    except json.JSONDecodeError as error:
+        if not partial:
+            return False
+        tail = value[error.pos:]
+        return (
+            not tail
+            or error.msg.startswith("Unterminated string")
+            or (error.msg == "Invalid \\uXXXX escape" and _TRUNCATED_UNICODE.fullmatch(tail) is not None)
+            or (error.msg == "Expecting value" and (tail == "-" or any(word.startswith(tail) for word in ("true", "false", "null"))))
+            or (error.msg == "Expecting ',' delimiter" and _TRUNCATED_NUMBER.search(value) is not None)
+        )
     except (ValueError, RecursionError):
-        return _literal(value)
+        return False
+    return True
 
-    # Change whitespace only. In particular, retain exact numeric spellings and
-    # escaped strings without a float conversion or a second serialization.
-    # Limit expansion of hostile or unusually deep JSON. The literal remains
-    # available at full length when its indentation would be excessive.
-    maximum = max(len(value), min(8 * 1024 * 1024, max(64 * 1024, len(value) * 8)))
+
+def _format_json_tokens(value: str, maximum: int, fields: dict, *, initial_depth: int = 0) -> str | None:
+    # The caller validates a complete document or a plausible acquired prefix.
+    # Preserve ordinary tokens, expanding only the explicitly identified
+    # transport envelopes. A writer's JSON-looking prose stays a string.
     output = StringIO()
-    depth = 0
+    containers: list[str] = []
+    allowed: list[dict] = []
+    keys: list[str | None] = []
     previous = ""
     for match in _JSON_TOKEN.finditer(value):
         token = match.group()
         prefix = ""
         if token in ("}", "]"):
-            depth -= 1
+            containers.pop()
+            allowed.pop()
+            keys.pop()
             if previous not in ("{", "["):
-                prefix = "\n" + "  " * depth
+                prefix = "\n" + "  " * (initial_depth + len(containers))
         elif previous in ("{", "[", ","):
-            prefix = "\n" + "  " * depth
-        if token in ("{", "["):
-            depth += 1
+            prefix = "\n" + "  " * (initial_depth + len(containers))
+
         part = ": " if token == ":" else token
+        child = allowed[-1].get(keys[-1], {}) if containers and previous == ":" else {}
+        if token.startswith('"') and allowed and allowed[-1]:
+            if previous in ("{", ",") and containers[-1] == "{":
+                keys[-1] = json.loads(token)
+            elif previous == ":" and keys[-1] in allowed[-1]:
+                decoded = json.loads(token)
+                if _is_json_document(decoded):
+                    nested = _format_json_tokens(decoded, maximum - output.tell() - len(prefix), child,
+                                                 initial_depth=initial_depth + len(containers))
+                    if nested is not None:
+                        part = nested
+        if token in ("{", "["):
+            allowed.append((fields if not containers else child) if token == "{" else {})
+            keys.append(None)
+            containers.append(token)
         if output.tell() + len(prefix) + len(part) > maximum:
-            return _literal(value)
+            return None
         output.write(prefix)
         output.write(part)
         previous = token
-    return _literal(output.getvalue())
+    return output.getvalue()
 
 
-def _exchange_text(kind: str, content: dict[str, object]) -> str:
-    if kind == "agent_message_delta":
-        return _record_text(content)
-    documents = _JSON_DOCUMENT_FIELDS.get(kind, ())
-    rows = []
-    for name, value in content.items():
-        if isinstance(value, str) and name in documents:
-            text = _json_document_text(value)
-        elif isinstance(value, (dict, list)):
-            text = _json_document_text(_literal(value))
-        else:
-            text = _literal(value)
-        rows.append(f"{name.replace('_', ' ').capitalize()}\n{text}")
-    return "\n\n".join(rows)
+def _display_json(value: str, *, partial: bool = False, fields: dict | None = None) -> tuple[str, bool]:
+    if not _is_json_document(value, partial=partial):
+        return _literal(value), False
+    # Bound indentation and nested-document expansion. Fall back to the acquired
+    # text at full length rather than dropping any recorded content.
+    maximum = max(len(value), min(8 * 1024 * 1024, max(64 * 1024, len(value) * 8)))
+    formatted = _format_json_tokens(value, maximum, fields or {})
+    return _literal(value if formatted is None else formatted), True
+
+
+def _exchange_projection(kind: str, content: dict[str, object]) -> tuple[str, str, bool]:
+    value = content.get("text")
+    if kind in ("raw_response", "agent_message") and isinstance(value, str):
+        original = _literal(value) if len(content) == 1 else _literal(content)
+        text, is_json = _display_json(value)
+        return original, text, is_json
+    if kind not in _TRANSPORT_FIELDS:
+        original = _record_text(content)
+        return original, original, False
+    # A sole text field is the message itself; multiple input fields make one
+    # event document with its structured input, output and metadata together.
+    sole_text = len(content) == 1 and isinstance(value, str)
+    original = _literal(value) if sole_text else _literal(content)
+    fields = _TRANSPORT_FIELDS[kind]
+    text, is_json = _display_json(original, fields=fields.get("text", {}) if sole_text else fields)
+    return original, text, is_json
 
 
 def _response_groups(detail: HistoryDetail) -> dict[int, tuple[HistoryEvent, ...]]:
@@ -240,15 +285,20 @@ def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) ->
     return rows
 
 
-def _message_payload(detail: HistoryDetail, event: HistoryEvent, text: str, label: str) -> dict[str, object] | None:
+def _message_payload(detail: HistoryDetail, event: HistoryEvent, text: str, label: str,
+                     is_json: bool) -> dict[str, object] | None:
     fragments = _response_groups(detail).get(event.ordinal)
     if not fragments:
         return None
-    if event.kind == "agent_message_delta":
+    partial = event.kind == "agent_message_delta"
+    original = event.content["text"]
+    if partial:
         label = "Partial response"
-        combined = "".join(fragment.content["text"] for fragment in fragments)
-        text = _record_text({"text": combined, "item_id": event.content["item_id"], "partial": True})
-    return {"label": label, "text": text, "fragments": [
+        original = "".join(fragment.content["text"] for fragment in fragments)
+        text, is_json = _display_json(original, partial=True)
+    return {"label": label, "text": text, "is_json": is_json,
+            "original_text": _literal(original), "original_is_json": _is_json_document(original, partial=partial),
+            "fragments": [
         {"ordinal": fragment.ordinal, "label": EVENT_LABELS[fragment.kind]} for fragment in fragments
     ]}
 
@@ -423,13 +473,13 @@ def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
     if event is None:
         raise ValueError("The selected exchange is unavailable.")
     label = _event_label(event, _deliveries(detail))
-    original_text = _record_text(event.content)
-    text = _exchange_text(event.kind, event.content)
+    original_text, text, is_json = _exchange_projection(event.kind, event.content)
     return {
         "ordinal": event.ordinal, "kind": event.kind, "label": label,
-        "text": text, "content": event.content,
+        "text": text, "content": event.content, "is_json": is_json,
         "original_text": original_text if original_text != text else None,
-        "message": _message_payload(detail, event, text, label),
+        "original_is_json": _is_json_document(original_text),
+        "message": _message_payload(detail, event, text, label, is_json),
     }
 
 

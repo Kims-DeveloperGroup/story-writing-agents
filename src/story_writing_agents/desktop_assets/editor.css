@@ -822,6 +822,7 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
 .advice-detail span { color: var(--muted); font: 600 12px / 16px Inter, sans-serif; }
 .advice-detail strong { font: 600 15px / 21px Inter, sans-serif; }
 .advice-copy, .advice-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.advice-copy { margin: 0; min-width: 0; }
 .advice-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .advice-transcript { display: grid; gap: 12px; min-width: 0; }
 .advice-message {

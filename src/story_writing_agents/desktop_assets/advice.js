@@ -1100,43 +1100,28 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       drawPage("references", "References and evidence", items, back, focusKey);
     }
 
-    function recordedEvents(recordId, event, back, focusKey) {
-      function draw(key) { recordedEvents(recordId, event, back, key); }
-      const items = [];
-      if (event.original_text != null || (event.message && event.kind !== "agent_message_delta")) {
-        items.push(keyed("Original event", () => drawPage("original-event", "Original event", [eyebrow(event.label),
-          node("p", event.original_text ?? event.text, "advice-copy")], position(draw, "original")), "original"));
-      }
-      for (const fragment of event.message?.fragments || []) {
-        const key = String(fragment.ordinal);
-        items.push(keyed((fragment.ordinal + 1) + " · " + fragment.label,
-          () => openEvent(recordId, fragment.ordinal, position(draw, key), true), key));
-      }
-      drawPage("recorded-events", "Recorded events", items, back, focusKey);
+    function exchangeBody(text, isJson) {
+      return node(isJson ? "pre" : "p", text, isJson ? "advice-copy path" : "advice-copy");
     }
 
-    function eventDetail(recordId, event, back, focusKey) {
-      function draw(key) { eventDetail(recordId, event, back, key); }
+    function eventDetail(event, back, focusKey) {
+      function draw(key) { eventDetail(event, back, key); }
       const displayed = event.message || event;
       const items = [eyebrow(displayed.label)];
-      if (event.message || event.original_text != null) {
-        items.push(keyed("Recorded events", () => recordedEvents(recordId, event, position(draw, "recorded")), "recorded"));
+      if (displayed.original_text != null) {
+        const title = event.message
+          ? (event.kind === "agent_message_delta" ? "Original partial response" : "Original response") : "Original event";
+        items.push(keyed(title, () => drawPage("original-event", title,
+          [exchangeBody(displayed.original_text, displayed.original_is_json)], position(draw, "original")), "original"));
       }
-      items.push(node("p", displayed.text, "advice-copy"));
+      items.push(exchangeBody(displayed.text, displayed.is_json));
       drawPage("event", "Exchange detail", items, back, focusKey);
     }
 
-    function openEvent(recordId, ordinal, back, originalOnly = false) {
+    function openEvent(recordId, ordinal, back) {
       return query("event", "Exchange detail", back, () => request("editor-history-event", {
         record_id: recordId, event_index: ordinal
-      }), event => {
-        if (originalOnly) {
-          drawPage("original-event", event.label, [eyebrow(event.label),
-            node("p", event.original_text ?? event.text, "advice-copy")], back);
-        } else {
-          eventDetail(recordId, event, back);
-        }
-      });
+      }), event => eventDetail(event, back));
     }
 
     return loadList();

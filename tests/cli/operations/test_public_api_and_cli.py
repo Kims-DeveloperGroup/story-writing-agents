@@ -3636,10 +3636,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual((no_match["entries"], no_match["has_records"]), ([], True))
 
         raw = "<script>alert('literal')</script>\n한글"
-        prompt = '{"task":["한글",{"action":"review"}]}'
+        request_body = '{"task":["한글",{"action":"review"}],"draft":"[1,2]"}'
+        prompt = json.dumps({"user_request": request_body, "approved_sources": [], "read_ids": []}, ensure_ascii=False)
         schema = {"type": "object", "properties": {"answer": {"type": "array"}}}
         completed = '{"answer":["한글",{"number":12345678901234567890}]}'
         fragments = ('{"answer":', '["한글",{"number":12345678901234567890}]}')
+        partial_fragments = ('{"pending":[1,{"message":"한글 ', r'\"unfinished')
         deep_array = "[" * 100 + ",".join(["0"] * 1000) + "]" * 100
         selected = {"path": path, "sha256": digest, "line_range": [1, 1], "selected_sha256": "e" * 64,
                     "execution_id": "fixture-execution", "read_id": "fixture-read"}
@@ -3664,6 +3666,8 @@ class CliTests(unittest.TestCase):
                 observer("turn_submit_attempt", {})
                 if arguments.question == "Retry this" and not lost:
                     observer("prompt", {"text": prompt, "schema": schema})
+                elif arguments.question == "Healthy":
+                    observer("prompt", {"text": '{"user_request":"{invalid"}'})
                 else:
                     observer("prompt", {"text": arguments.question})
             if arguments.question == "Retry this" and lost:
@@ -3694,10 +3698,11 @@ class CliTests(unittest.TestCase):
                 observer("raw_response", {"text": raw})
                 if arguments.question == "Retry this":
                     observer("agent_message_delta", {"item_id": "answer", "text": fragments[0], "partial": True})
-                    observer("agent_message_delta", {"item_id": "partial", "text": '[1,2]', "partial": True})
-                    observer("tool_call", {"tool": "fixture"})
+                    observer("agent_message_delta", {"item_id": "partial", "text": partial_fragments[0], "partial": True})
+                    observer("tool_call", {"tool": "fixture", "arguments": '[{"action":"read"}]'})
                     observer("agent_message_delta", {"item_id": "answer", "text": fragments[1], "partial": True})
-                    observer("agent_message_delta", {"item_id": "partial", "text": '{"pending":', "partial": True})
+                    observer("agent_message_delta", {"item_id": "partial", "text": partial_fragments[1], "partial": True})
+                    observer("agent_message_delta", {"item_id": "invalid-partial", "text": '[1,2]{"pending":', "partial": True})
                     observer("raw_response", {"item_id": "answer", "text": completed})
                     observer("agent_message", {"item_id": "commentary", "text": '{"unfinished":', "phase": "commentary"})
                     observer("agent_message", {"item_id": "array", "text": r'[1.2300e+04,-0,{"value":"\uD55C"}]', "phase": "commentary"})
@@ -3798,7 +3803,7 @@ class CliTests(unittest.TestCase):
             ordinal = raw_event["ordinal"]
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
             self._assert_history_response_projection(session, request, entry["record_id"], events, prompt, schema,
-                                                     completed, fragments)
+                                                     completed, fragments, partial_fragments)
             self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
             self.assertEqual(ask("Incomplete", observed=True)["history_warnings"][0]["code"], "incomplete")
@@ -3823,10 +3828,14 @@ class CliTests(unittest.TestCase):
             for event in durable.events:
                 if event.content.get("item_id") == "crossed":
                     self.assertIsNone(request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)["message"])
+                if event.kind == "prompt":
+                    invalid = request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)
+                    self.assertEqual(json.loads(invalid["text"]), {"user_request": "{invalid"})
                 if event.content.get("item_id") == "expanded":
                     large = request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)
-                    self.assertIn(deep_array, large["text"])
-                    self.assertIsNone(large["original_text"])
+                    self.assertEqual(large["content"]["text"], deep_array)
+                    self.assertLess(len(large["text"]), 64 * 1024)
+                    self.assertEqual(large["text"], deep_array)
 
             deadline_conversation = request("editor-conversation-new", agent_id=PLOT_ARCHITECT, title="Deadline")["conversation"]["id"]
             updated, = exchange(frame("deadline-timeout", "timeout", value="300"))
@@ -3906,7 +3915,8 @@ class CliTests(unittest.TestCase):
             scope.chmod(0o700)
         return remembered
 
-    def _assert_history_response_projection(self, session, request, record_id, events, prompt, schema, completed, fragments):
+    def _assert_history_response_projection(self, session, request, record_id, events, prompt, schema, completed, fragments,
+                                            partial_fragments):
         stored = session.read_history(record_id).events
         by_ordinal = {event.ordinal: event for event in stored}
         def inspect(ordinal):
@@ -3919,27 +3929,36 @@ class CliTests(unittest.TestCase):
         before = {path.name: path.read_bytes() for path in directory.glob("*.json")}
         expected_prompt = next(event for event in stored if event.kind == "prompt" and event.content["text"] == prompt)
         detail = inspect(expected_prompt.ordinal)
-        self.assertIn(json.dumps(json.loads(prompt), ensure_ascii=False, indent=2), detail["text"])
-        self.assertIn(json.dumps(schema, ensure_ascii=False, indent=2), detail["text"])
-        self.assertIn(prompt, detail["original_text"])
-        self.assertIn(json.dumps(schema, ensure_ascii=False), detail["original_text"])
+        expected = json.loads(prompt)
+        expected["user_request"] = json.loads(expected["user_request"])
+        self.assertTrue(detail["is_json"])
+        self.assertEqual(json.loads(detail["text"]), {"text": expected, "schema": schema})
+        self.assertEqual(json.loads(detail["original_text"]), expected_prompt.content)
+        tool = next(event for event in stored if event.kind == "tool_call")
+        self.assertEqual(json.loads(inspect(tool.ordinal)["text"])["arguments"], [{"action": "read"}])
 
         primary = next(event for event in stored if event.kind == "raw_response" and event.content.get("item_id") == "answer")
         detail = inspect(primary.ordinal)
-        self.assertIn(json.dumps(json.loads(completed), ensure_ascii=False, indent=2), detail["message"]["text"])
-        self.assertIn(completed, detail["original_text"])
+        self.assertTrue(detail["message"]["is_json"])
+        self.assertEqual(detail["message"]["text"], json.dumps(json.loads(completed), ensure_ascii=False, indent=2))
+        self.assertEqual(detail["message"]["original_text"], completed)
         complete_rows = detail["message"]["fragments"]
         self.assertEqual([inspect(row["ordinal"])["content"]["text"] for row in complete_rows], list(fragments))
         self.assertTrue(all(inspect(row["ordinal"])["message"] is None for row in complete_rows))
 
         partial = next(row for row in events if row["label"] == "Partial response")
         partial_detail = inspect(partial["ordinal"])
-        self.assertIn('[1,2]{"pending":', partial_detail["message"]["text"])
+        self.assertTrue(partial_detail["message"]["is_json"])
+        self.assertEqual(partial_detail["message"]["text"],
+                         '{\n  "pending": [\n    1,\n    {\n      "message": "한글 \\"unfinished')
+        self.assertEqual(partial_detail["message"]["original_text"], "".join(partial_fragments))
         partial_rows = partial_detail["message"]["fragments"]
-        self.assertEqual([inspect(row["ordinal"])["content"]["text"] for row in partial_rows], ['[1,2]', '{"pending":'])
-        first_delta = inspect(partial_rows[0]["ordinal"])
-        self.assertIn("[1,2]", first_delta["text"])
-        self.assertIsNone(first_delta["original_text"])
+        self.assertEqual([inspect(row["ordinal"])["content"]["text"] for row in partial_rows], list(partial_fragments))
+        malformed = next(event for event in stored if event.content.get("item_id") == "invalid-partial")
+        malformed_message = inspect(malformed.ordinal)["message"]
+        self.assertFalse(malformed_message["is_json"])
+        self.assertEqual(malformed_message["text"], malformed.content["text"])
+        self.assertEqual(malformed_message["original_text"], malformed.content["text"])
 
         visible_ordinals = {row["ordinal"] for row in events}
         hidden = {row["ordinal"] for row in complete_rows + partial_rows} - {partial["ordinal"]}
@@ -3947,12 +3966,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual([row["ordinal"] for row in events], sorted(visible_ordinals))
         commentary = next(event for event in stored if event.content.get("item_id") == "commentary")
         invalid = inspect(commentary.ordinal)
-        self.assertIn('{"unfinished":', invalid["text"])
-        self.assertIsNone(invalid["original_text"])
+        self.assertFalse(invalid["is_json"])
+        self.assertEqual(invalid["text"], '{"unfinished":')
+        self.assertEqual(json.loads(invalid["original_text"]), commentary.content)
         array = next(event for event in stored if event.content.get("item_id") == "array")
         projected = inspect(array.ordinal)
-        self.assertIn('  1.2300e+04,\n  -0,\n  {\n    "value": "\\uD55C"\n  }\n]', projected["text"])
-        self.assertIn(array.content["text"], projected["original_text"])
+        self.assertRegex(projected["text"], r'1\.2300e\+04,\n\s*-0,')
+        self.assertIn(r'"value": "\uD55C"', projected["text"])
+        self.assertEqual(json.loads(projected["original_text"]), array.content)
         for event in stored:
             if event.content.get("item_id") in ("ambiguous", "bad id") or event.content.get("text") == "unidentified":
                 self.assertIn(event.ordinal, visible_ordinals)
@@ -3968,6 +3989,7 @@ class CliTests(unittest.TestCase):
             after_damage = inspect(primary.ordinal)
             self.assertEqual(after_damage["message"]["fragments"], complete_rows[1:])
             self.assertEqual(after_damage["message"]["text"], detail["message"]["text"])
+            self.assertEqual(after_damage["message"]["original_text"], completed)
         finally:
             fragment_file.write_bytes(before[fragment_file.name])
 
