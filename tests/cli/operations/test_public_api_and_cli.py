@@ -3636,6 +3636,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual((no_match["entries"], no_match["has_records"]), ([], True))
 
         raw = "<script>alert('literal')</script>\n한글"
+        prompt = '{"task":["한글",{"action":"review"}]}'
+        schema = {"type": "object", "properties": {"answer": {"type": "array"}}}
+        completed = '{"answer":["한글",{"number":12345678901234567890}]}'
+        fragments = ('{"answer":', '["한글",{"number":12345678901234567890}]}')
+        deep_array = "[" * 100 + ",".join(["0"] * 1000) + "]" * 100
         selected = {"path": path, "sha256": digest, "line_range": [1, 1], "selected_sha256": "e" * 64,
                     "execution_id": "fixture-execution", "read_id": "fixture-read"}
         lost = True
@@ -3657,7 +3662,10 @@ class CliTests(unittest.TestCase):
                 turn.on_submit()
             if observer is not None:
                 observer("turn_submit_attempt", {})
-                observer("prompt", {"text": arguments.question})
+                if arguments.question == "Retry this" and not lost:
+                    observer("prompt", {"text": prompt, "schema": schema})
+                else:
+                    observer("prompt", {"text": arguments.question})
             if arguments.question == "Retry this" and lost:
                 lost = False
                 retired_observer = reasoning_activity_observer()
@@ -3684,6 +3692,28 @@ class CliTests(unittest.TestCase):
                 observer("tool_return", {**selected, "read_id": "other-read", "status": "returned", "output": "Undelivered"})
                 observer("source_delivery", selected)
                 observer("raw_response", {"text": raw})
+                if arguments.question == "Retry this":
+                    observer("agent_message_delta", {"item_id": "answer", "text": fragments[0], "partial": True})
+                    observer("agent_message_delta", {"item_id": "partial", "text": '[1,2]', "partial": True})
+                    observer("tool_call", {"tool": "fixture"})
+                    observer("agent_message_delta", {"item_id": "answer", "text": fragments[1], "partial": True})
+                    observer("agent_message_delta", {"item_id": "partial", "text": '{"pending":', "partial": True})
+                    observer("raw_response", {"item_id": "answer", "text": completed})
+                    observer("agent_message", {"item_id": "commentary", "text": '{"unfinished":', "phase": "commentary"})
+                    observer("agent_message", {"item_id": "array", "text": r'[1.2300e+04,-0,{"value":"\uD55C"}]', "phase": "commentary"})
+                    observer("agent_message_delta", {"item_id": "bad id", "text": "a", "partial": True})
+                    observer("agent_message_delta", {"item_id": "bad id", "text": "b", "partial": True})
+                    observer("agent_message", {"item_id": "bad id", "text": "ab"})
+                    observer("agent_message_delta", {"item_id": "ambiguous", "text": "part", "partial": True})
+                    observer("agent_message", {"item_id": "ambiguous", "text": "first"})
+                    observer("agent_message", {"item_id": "ambiguous", "text": "second"})
+                    observer("agent_message_delta", {"text": "unidentified", "partial": True})
+                if arguments.question == "Healthy":
+                    observer("agent_message_delta", {"item_id": "crossed", "text": "before", "partial": True})
+                    observer("turn_started", {"turn_id": "fixture-second"})
+                    observer("agent_message_delta", {"item_id": "crossed", "text": "after", "partial": True})
+                    observer("raw_response", {"item_id": "crossed", "text": "complete"})
+                    observer("agent_message", {"item_id": "expanded", "text": deep_array})
                 if arguments.question in {"Incomplete", "Interrupt"}:
                     observer("recording_error", {"stage": "copy", "kind": "tool_result"})
             if arguments.question == "Interrupt":
@@ -3767,6 +3797,8 @@ class CliTests(unittest.TestCase):
             raw_event = next(event for event in events if event["kind"] == "raw_response")
             ordinal = raw_event["ordinal"]
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
+            self._assert_history_response_projection(session, request, entry["record_id"], events, prompt, schema,
+                                                     completed, fragments)
             self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
             self.assertEqual(ask("Incomplete", observed=True)["history_warnings"][0]["code"], "incomplete")
@@ -3783,6 +3815,18 @@ class CliTests(unittest.TestCase):
                              ("completed", "History recording unavailable."))
             healthy = ask("Healthy")
             self.assertEqual((healthy["status"], healthy["history_warning"], healthy["history_warnings"]), ("completed", "", []))
+            healthy_entry, = history(activity="ask", limit=1)["entries"]
+            healthy_record = healthy_entry["record_id"]
+            durable = session.read_history(healthy_record)
+            projected = request("editor-history-read", record_id=healthy_record)
+            self.assertEqual({row["ordinal"] for row in projected["events"]}, {event.ordinal for event in durable.events})
+            for event in durable.events:
+                if event.content.get("item_id") == "crossed":
+                    self.assertIsNone(request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)["message"])
+                if event.content.get("item_id") == "expanded":
+                    large = request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)
+                    self.assertIn(deep_array, large["text"])
+                    self.assertIsNone(large["original_text"])
 
             deadline_conversation = request("editor-conversation-new", agent_id=PLOT_ARCHITECT, title="Deadline")["conversation"]["id"]
             updated, = exchange(frame("deadline-timeout", "timeout", value="300"))
@@ -3861,6 +3905,71 @@ class CliTests(unittest.TestCase):
         finally:
             scope.chmod(0o700)
         return remembered
+
+    def _assert_history_response_projection(self, session, request, record_id, events, prompt, schema, completed, fragments):
+        stored = session.read_history(record_id).events
+        by_ordinal = {event.ordinal: event for event in stored}
+        def inspect(ordinal):
+            projected = request("editor-history-event", record_id=record_id, event_index=ordinal)
+            self.assertEqual(projected["content"], by_ordinal[ordinal].content)
+            self.assertEqual(projected["ordinal"], ordinal)
+            return projected
+
+        directory = session.root / ".git" / "story-agent-history-v1" / session.session_id / session._history._generation / record_id
+        before = {path.name: path.read_bytes() for path in directory.glob("*.json")}
+        expected_prompt = next(event for event in stored if event.kind == "prompt" and event.content["text"] == prompt)
+        detail = inspect(expected_prompt.ordinal)
+        self.assertIn(json.dumps(json.loads(prompt), ensure_ascii=False, indent=2), detail["text"])
+        self.assertIn(json.dumps(schema, ensure_ascii=False, indent=2), detail["text"])
+        self.assertIn(prompt, detail["original_text"])
+        self.assertIn(json.dumps(schema, ensure_ascii=False), detail["original_text"])
+
+        primary = next(event for event in stored if event.kind == "raw_response" and event.content.get("item_id") == "answer")
+        detail = inspect(primary.ordinal)
+        self.assertIn(json.dumps(json.loads(completed), ensure_ascii=False, indent=2), detail["message"]["text"])
+        self.assertIn(completed, detail["original_text"])
+        complete_rows = detail["message"]["fragments"]
+        self.assertEqual([inspect(row["ordinal"])["content"]["text"] for row in complete_rows], list(fragments))
+        self.assertTrue(all(inspect(row["ordinal"])["message"] is None for row in complete_rows))
+
+        partial = next(row for row in events if row["label"] == "Partial response")
+        partial_detail = inspect(partial["ordinal"])
+        self.assertIn('[1,2]{"pending":', partial_detail["message"]["text"])
+        partial_rows = partial_detail["message"]["fragments"]
+        self.assertEqual([inspect(row["ordinal"])["content"]["text"] for row in partial_rows], ['[1,2]', '{"pending":'])
+        first_delta = inspect(partial_rows[0]["ordinal"])
+        self.assertIn("[1,2]", first_delta["text"])
+        self.assertIsNone(first_delta["original_text"])
+
+        visible_ordinals = {row["ordinal"] for row in events}
+        hidden = {row["ordinal"] for row in complete_rows + partial_rows} - {partial["ordinal"]}
+        self.assertEqual(visible_ordinals, set(by_ordinal) - hidden)
+        self.assertEqual([row["ordinal"] for row in events], sorted(visible_ordinals))
+        commentary = next(event for event in stored if event.content.get("item_id") == "commentary")
+        invalid = inspect(commentary.ordinal)
+        self.assertIn('{"unfinished":', invalid["text"])
+        self.assertIsNone(invalid["original_text"])
+        array = next(event for event in stored if event.content.get("item_id") == "array")
+        projected = inspect(array.ordinal)
+        self.assertIn('  1.2300e+04,\n  -0,\n  {\n    "value": "\\uD55C"\n  }\n]', projected["text"])
+        self.assertIn(array.content["text"], projected["original_text"])
+        for event in stored:
+            if event.content.get("item_id") in ("ambiguous", "bad id") or event.content.get("text") == "unidentified":
+                self.assertIn(event.ordinal, visible_ordinals)
+                self.assertIsNone(inspect(event.ordinal)["message"])
+
+        self.assertEqual({path.name: path.read_bytes() for path in directory.glob("*.json")}, before)
+        fragment_file = directory / f'{complete_rows[0]["ordinal"]:05d}.json'
+        try:
+            fragment_file.write_bytes(b"invalid event")
+            damaged = request("editor-history-read", record_id=record_id)
+            self.assertTrue(damaged["read_issues"])
+            self.assertIn(primary.ordinal, {row["ordinal"] for row in damaged["events"]})
+            after_damage = inspect(primary.ordinal)
+            self.assertEqual(after_damage["message"]["fragments"], complete_rows[1:])
+            self.assertEqual(after_damage["message"]["text"], detail["message"]["text"])
+        finally:
+            fragment_file.write_bytes(before[fragment_file.name])
 
     def _assert_graphical_advice_waiting(self, request, exchange, frame, path):
         import asyncio

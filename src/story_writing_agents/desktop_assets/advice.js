@@ -1100,11 +1100,43 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       drawPage("references", "References and evidence", items, back, focusKey);
     }
 
-    function openEvent(recordId, ordinal, back) {
+    function recordedEvents(recordId, event, back, focusKey) {
+      function draw(key) { recordedEvents(recordId, event, back, key); }
+      const items = [];
+      if (event.original_text != null || (event.message && event.kind !== "agent_message_delta")) {
+        items.push(keyed("Original event", () => drawPage("original-event", "Original event", [eyebrow(event.label),
+          node("p", event.original_text ?? event.text, "advice-copy")], position(draw, "original")), "original"));
+      }
+      for (const fragment of event.message?.fragments || []) {
+        const key = String(fragment.ordinal);
+        items.push(keyed((fragment.ordinal + 1) + " · " + fragment.label,
+          () => openEvent(recordId, fragment.ordinal, position(draw, key), true), key));
+      }
+      drawPage("recorded-events", "Recorded events", items, back, focusKey);
+    }
+
+    function eventDetail(recordId, event, back, focusKey) {
+      function draw(key) { eventDetail(recordId, event, back, key); }
+      const displayed = event.message || event;
+      const items = [eyebrow(displayed.label)];
+      if (event.message || event.original_text != null) {
+        items.push(keyed("Recorded events", () => recordedEvents(recordId, event, position(draw, "recorded")), "recorded"));
+      }
+      items.push(node("p", displayed.text, "advice-copy"));
+      drawPage("event", "Exchange detail", items, back, focusKey);
+    }
+
+    function openEvent(recordId, ordinal, back, originalOnly = false) {
       return query("event", "Exchange detail", back, () => request("editor-history-event", {
         record_id: recordId, event_index: ordinal
-      }), event => drawPage("event", "Exchange detail", [eyebrow(event.label),
-        node("p", event.text, "advice-copy")], back));
+      }), event => {
+        if (originalOnly) {
+          drawPage("original-event", event.label, [eyebrow(event.label),
+            node("p", event.original_text ?? event.text, "advice-copy")], back);
+        } else {
+          eventDetail(recordId, event, back);
+        }
+      });
     }
 
     return loadList();

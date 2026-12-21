@@ -287,9 +287,29 @@ class HistoryBrowser:
                 continue
             try:
                 event = event_payload(detail, int(choice))
-                view.page(event["label"], event["label"] + "\n\n" + event["text"])
+                HistoryBrowser._event_detail(view, detail, event)
             except _READ_ERRORS:
                 view.page("Exchange unavailable", "The recorded event could not be safely read.")
+
+    @staticmethod
+    def _event_detail(view: WritingEditorView, detail: HistoryDetail, event: dict[str, object]) -> None:
+        message = event["message"]
+        displayed = message or event
+        options = []
+        if event["original_text"] is not None or (message and event["kind"] != "agent_message_delta"):
+            options.append(("original", "Original event"))
+        if message:
+            options.extend((str(fragment["ordinal"]), f'{fragment["ordinal"] + 1} · {fragment["label"]}')
+                           for fragment in message["fragments"])
+        label = displayed["label"]
+        while view.page(label, label + "\n\n" + displayed["text"], confirm="Recorded events" if options else None):
+            selected = None
+            while (choice := view.choose("Recorded events", options, highlighted=selected)) is not None:
+                selected = choice
+                recorded = event if choice == "original" else event_payload(detail, int(choice))
+                title = "Original event" if choice == "original" else recorded["label"]
+                original = recorded["original_text"] if recorded["original_text"] is not None else recorded["text"]
+                view.page(title, recorded["label"] + "\n\n" + original)
 
 
 def _row_time(entry: dict[str, object]) -> str:

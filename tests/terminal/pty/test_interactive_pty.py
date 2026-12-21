@@ -2524,7 +2524,12 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread", "model": "model-seen"})
         observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
                                    "from_model": "model-seen", "to_model": "fallback"})
-        observer("raw_response", {"text": reply})
+        if arguments.question == "Archive probe":
+            observer("agent_message_delta", {"item_id": "answer", "text": '{"wire":', "partial": True})
+            observer("agent_message_delta", {"item_id": "answer", "text": '"Stored advice"}', "partial": True})
+            observer("raw_response", {"item_id": "answer", "text": '{"wire":"Stored advice"}'})
+        else:
+            observer("raw_response", {"text": reply})
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
     return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, reply)
 
@@ -3883,6 +3888,22 @@ raise SystemExit(main())
         select(b"\x1b[6~", "Language · KO")
         self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), r"Requested provider.*Response timeout · 173(?:\.0)? s.*Local elapsed \(invocat\s*ion\) · (?:< )?\d+\.\d{3} s")
         select(b"\x1b", "Execution info")
+        select(b"\x1b[B" * 6, "Raw response")
+        self.assertNotIn("Response fr", "\n".join(rows()))
+        click("Raw response", '"wire": "Stored')
+        click("Recorded events", "Original event")
+        # The existing narrow Advice rail truncates the row's last characters.
+        fragment_labels = [match[0] for row in rows() for match in re.finditer(r"\d+ · Response fr", row[87:])]
+        self.assertEqual(len(fragment_labels), 2, rows())
+        self.assertEqual([int(label.split()[0]) for label in fragment_labels], [6, 7], rows())
+        click("Original event", '{"wire":"Stored')
+        select(b"\x1b", "Recorded events")
+        click(fragment_labels[0], '{"wire":')
+        select(b"\x1b", "Recorded events")
+        click(fragment_labels[1], '"Stored advice"}')
+        select(b"\x1b", "Recorded events")
+        select(b"\x1b", "Raw response")
+        select(b"\x1b", "Exchanges")
         select(b"\x1b", "Transcript")
         select(b"\x1b", "Archive probe")
         select(b"\x1b[5~", "Filters")
