@@ -208,7 +208,8 @@ class HistoryBrowser:
             note = "\n".join(summary)
             if payload["read_issues"]:
                 note += "\n\nSome details could not be read."
-            options = [("read", "Read transcript"), ("exchanges", "Exchanges"), ("references", "References")]
+            options = [("read", "Read transcript"), ("exchanges", "Exchanges"),
+                       ("execution", "Execution details"), ("references", "References")]
             for item in payload["related_entries"]:
                 options.append((item["record_id"], f'Related · {item["activity_label"]} · {item["title"]}'))
             if payload["read_issues"]:
@@ -221,6 +222,9 @@ class HistoryBrowser:
                 stack[-1] = (record, choice)
             elif choice == "exchanges":
                 self._exchanges(view, detail, payload)
+                stack[-1] = (record, choice)
+            elif choice == "execution":
+                self._execution_details(view, detail, payload)
                 stack[-1] = (record, choice)
             elif choice == "references":
                 self._references(view, detail, payload)
@@ -265,27 +269,64 @@ class HistoryBrowser:
     @staticmethod
     def _exchanges(view: WritingEditorView, detail: HistoryDetail, payload: dict[str, object]) -> None:
         entry = payload["entry"]
-        facts = "\n".join((entry["status_label"], entry["transmission_label"], entry["acceptance_label"], entry["recording_label"]))
-        events = payload["events"]
-        options = tuple((str(event["ordinal"]), event["title"]) for event in events)
-        secondary = {str(event["ordinal"]): f'{event["ordinal"] + 1} · {event["label"]}' for event in events}
-        compact = {str(event["ordinal"]): f'{event["title"]} · {event["label"]}' for event in events}
-        if not options:
-            missing = bool(payload["read_issues"]) or not entry["recording_complete"] or entry["sequence"] is None
-            message = "Exchange details unavailable or incomplete." if missing else "No observed exchange."
-            view.page("Exchanges", facts + "\n\n" + _execution_text(payload) + "\n\n" + message)
+        events = payload["model_exchanges"]
+        if not events:
+            if entry["sequence"] is None:
+                message = "Legacy model input/output details are unavailable."
+            elif entry["status"] == "in_progress":
+                message = "Model input/output details are not yet available."
+            elif not entry["recording_complete"] or payload["read_issues"]:
+                message = "Recorded model input/output details are unavailable or incomplete."
+            else:
+                message = "No model input or output was observed."
+            view.page("Exchanges", message)
             return
-        if (not entry["has_exchange"] and (not entry["recording_complete"] or payload["read_issues"])):
-            facts += "\nExchange details unavailable or incomplete."
+        notes = []
+        if payload["read_issues"]:
+            notes.append("Some recorded details could not be read.")
+        if not entry["recording_complete"] and entry["status"] != "in_progress":
+            notes.append("History recording incomplete.")
+        HistoryBrowser._event_list(view, detail, "Exchanges", events, "\n".join(notes))
+
+    @staticmethod
+    def _execution_details(view: WritingEditorView, detail: HistoryDetail, payload: dict[str, object]) -> None:
+        entry = payload["entry"]
+        facts = [entry["status_label"], entry["transmission_label"], entry["acceptance_label"], entry["recording_label"]]
+        execution_info = _execution_text(payload)
+        if payload["read_issues"]:
+            facts.append("Some recorded details could not be read.")
+            execution_info += "\n\n" + _issues_text(payload["read_issues"])
+        events = payload["execution_events"]
+        if not events:
+            if entry["sequence"] is None:
+                facts.append("Legacy execution details are unavailable.")
+            elif entry["status"] == "in_progress":
+                facts.append("Execution details are not yet available.")
+            elif not entry["recording_complete"] or payload["read_issues"]:
+                facts.append("Recorded execution details are unavailable or incomplete.")
+            else:
+                facts.append("No recorded execution events.")
+        HistoryBrowser._event_list(view, detail, "Execution details", events, "\n".join(facts), execution_info=execution_info)
+
+    @staticmethod
+    def _event_list(view: WritingEditorView, detail: HistoryDetail, title: str, events: list[dict[str, object]],
+                    note: str, *, execution_info: str | None = None) -> None:
+        options = tuple((str(event["ordinal"]), event["title"]) for event in events)
+        if execution_info is not None:
+            options = (("execution", "Execution info"), *options)
+        categories = {str(event["ordinal"]):
+                      f'{event["direction"].capitalize()} · {event["label"]}' if event.get("direction") else event["label"]
+                      for event in events}
+        secondary = {str(event["ordinal"]): f'{event["ordinal"] + 1} · {categories[str(event["ordinal"])]}' for event in events}
+        compact = {str(event["ordinal"]): f'{event["title"]} · {categories[str(event["ordinal"])]}' for event in events}
         selected = options[0][0]
         while True:
-            choice = view.choose("Exchanges", (("execution", "Execution info"), *options),
-                                 highlighted=selected, note=facts, secondary=secondary, compact_labels=compact)
+            choice = view.choose(title, options, highlighted=selected, note=note, secondary=secondary, compact_labels=compact)
             if choice is None:
                 return
             selected = choice
-            if choice == "execution":
-                view.page("Execution settings and timing", _execution_text(payload))
+            if choice == "execution" and execution_info is not None:
+                view.page("Execution settings and timing", execution_info)
                 continue
             try:
                 event = event_payload(detail, int(choice))
