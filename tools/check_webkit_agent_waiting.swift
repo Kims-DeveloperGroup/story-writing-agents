@@ -540,6 +540,31 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await returnFromReader();
             assert(opened()&&selected()?.dataset.outlineSection===lastKey&&draft.value===buffer,'Comparison excursion changed state');
             checks.push('context/original/comparison preserves draft and current review');
+            // A selected row that owns keyboard focus must remain visible when its
+            // label wraps and the list viewport shrinks. Merely retaining DOM focus
+            // or the old scroll offset is insufficient.
+            await resize(1360,860);
+            toggle.focus();
+            await key(48,String.fromCharCode(9));
+            await waitFor(()=>active()===rows().at(-1));
+            list.scrollTop=list.scrollHeight;
+            await nextFrame();
+            const focusedRowMeasure=()=>{
+                const row=active(), rowBounds=row.getBoundingClientRect(), listBounds=list.getBoundingClientRect();
+                return {key:row.dataset.outlineSection,scrollTop:list.scrollTop,scrollHeight:list.scrollHeight,
+                    listHeight:list.clientHeight,rowHeight:rowBounds.height,visibleHeight:intersection(rowBounds,listBounds)};
+            };
+            measures['focused-wide']=focusedRowMeasure();
+            assert(measures['focused-wide'].visibleHeight>0,'Focused row not visible in wide list');
+            await resize(650,740);
+            assert(opened()&&active()===selected()&&selected()?.dataset.outlineSection===lastKey,'Compact resize lost selected row focus');
+            measures['focused-compact']=focusedRowMeasure();
+            const compactFocus=measures['focused-compact'];
+            assert(compactFocus.visibleHeight>=Math.min(compactFocus.rowHeight,compactFocus.listHeight)-1,
+                'Focused row clipped after wide-to-compact resize: '+JSON.stringify(compactFocus));
+            await capture('resize-focus');
+            checks.push('selected row retains visible native keyboard focus after wide-to-compact resize');
+            await resize(...initialSize);
             // Check viewport resize on the existing instance; the selection and focused draft survive.
             draft.focus();
             draft.setSelectionRange(draft.selectionStart,draft.selectionStart+4);

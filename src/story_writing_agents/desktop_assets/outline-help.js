@@ -215,6 +215,45 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     row.tabIndex = 0;
   }
 
+  function focusedSectionRow() {
+    const row = document.activeElement;
+    return row?.parentElement === sectionList ? row : null;
+  }
+
+  function sectionRowVisible(row) {
+    if (!row || !sectionList.clientHeight) return false;
+    const viewport = sectionList.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+  }
+
+  function revealSectionRow(row) {
+    if (!row || !sectionList.clientHeight) return;
+    const viewport = sectionList.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    // For rows taller than the viewport, align the nearest edge instead of
+    // repeatedly trying to expose the entire row.
+    const taller = bounds.height > viewport.height;
+    const top = bounds.top - viewport.top;
+    const bottom = bounds.bottom - viewport.bottom;
+    if (taller ? top > 0 : top < 0) sectionList.scrollTop += top;
+    else if (taller ? bottom < 0 : bottom > 0) sectionList.scrollTop += bottom;
+  }
+
+  let sectionViewport;
+  function rememberSectionViewport() {
+    const row = focusedSectionRow();
+    sectionViewport = {
+      width: sectionList.clientWidth, height: sectionList.clientHeight,
+      row, visible: sectionRowVisible(row)
+    };
+  }
+
+  function sectionViewportChanged() {
+    return !sectionViewport || sectionList.clientWidth !== sectionViewport.width ||
+      sectionList.clientHeight !== sectionViewport.height;
+  }
+
   function focusSection(s, key) {
     s.selectedSection = key;
     s.requestedSection = key;
@@ -240,7 +279,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const key = JSON.stringify([s.sectionSignature, s.todoSignature, s.selectedSection, currentEvaluation]);
     if (key !== s.sectionListKey) {
       s.sectionListKey = key;
-      const active = document.activeElement?.dataset.outlineSection;
+      const activeRow = focusedSectionRow();
+      const active = activeRow?.dataset.outlineSection;
+      const revealActive = sectionRowVisible(activeRow) || (sectionViewportChanged() &&
+        sectionViewport?.row === activeRow && sectionViewport.visible);
       const previousTabStop = sectionList.querySelector('[tabindex="0"]')?.dataset.outlineSection;
       const items = s.view?.section_states || [];
       const focusKey = [active, s.selectedSection, previousTabStop, items[0]?.section]
@@ -269,7 +311,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }));
       sectionList.scrollTop = scrollTop;
       if (active && sectionContent.getClientRects().length && !sectionContent.closest("[inert]")) {
-        (sectionRow(active) || sectionRow(focusKey) || sectionToggle).focus();
+        const row = sectionRow(active) || sectionRow(focusKey);
+        (row || sectionToggle).focus({ preventScroll: true });
+        if (row && (revealActive || row.dataset.outlineSection !== active)) revealSectionRow(row);
+        rememberSectionViewport();
       }
     }
     const selected = sectionState(s, s.selectedSection);
@@ -1336,8 +1381,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   });
   sectionList.addEventListener("focusin", event => {
-    if (event.target.matches("[data-outline-section]")) sectionTabStop(event.target);
+    if (event.target.matches("[data-outline-section]")) {
+      sectionTabStop(event.target);
+      rememberSectionViewport();
+    }
   });
+  sectionList.addEventListener("scroll", () => {
+    // Keep intentional browsing away from the focused row intact. A scroll
+    // caused by a new viewport size must not replace the previous geometry.
+    if (!sectionViewportChanged()) rememberSectionViewport();
+  }, { passive: true });
+  new ResizeObserver(() => {
+    const row = focusedSectionRow();
+    if (sectionViewportChanged() && sectionViewport?.row === row && sectionViewport.visible) {
+      revealSectionRow(row);
+    }
+    rememberSectionViewport();
+  }).observe(sectionList);
   sectionList.addEventListener("keydown", event => {
     if (!event.target.matches("[data-outline-section]") || event.altKey || event.metaKey || event.ctrlKey ||
         event.shiftKey || event.isComposing || event.defaultPrevented) return;
