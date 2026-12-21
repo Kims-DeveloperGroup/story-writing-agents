@@ -57,6 +57,7 @@ class OutlinePresentation:
     interrupting: bool = False
     activity: str | None = None
     reasoning_summary: str = ""
+    guide_viewport: tuple[int, int] | None = None
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -247,7 +248,7 @@ class OutlinePresentation:
             )
             body_bottom = max(pane.top + 1, pane.bottom - rows - len(summary))
             frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
-                              lines, self.scroll)
+                              lines, self.scroll, previous_viewport=self.guide_viewport)
             for row in range(body_bottom, pane.bottom):
                 frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
             if hidden_evaluation:

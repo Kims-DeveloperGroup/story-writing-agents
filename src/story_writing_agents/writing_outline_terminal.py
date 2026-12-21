@@ -141,6 +141,7 @@ class OutlineTerminalSession:
         self.comparison_id: str | None = None
         self.comparison_revision: int | None = None
         self.scroll: dict[str, int] = {}
+        self._guide_viewport: tuple[int, int] | None = None
         self.selected_todo: str | None = None
         self.reveal_todo = True
         self.selected_section: str | None = None
@@ -253,9 +254,11 @@ class OutlineTerminalSession:
                     reasoning_observed=progress["reasoning_observed"] if progress else False,
                     activity=progress["activity"] if progress else None,
                     reasoning_summary=progress["reasoning_summary"] if progress else "",
-                    interrupting=self.interrupting,
+                    interrupting=self.interrupting, guide_viewport=self._guide_viewport,
                 )
                 frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
+                if "guide" in frame.line_heights:
+                    self._guide_viewport = (frame.line_heights["guide"], frame.line_tails["guide"])
                 if any(pane.name == "todo" for pane in frame.panes):
                     self.reveal_todo = False
                 if any(pane.name == "sections" for pane in frame.panes):
