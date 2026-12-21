@@ -57,7 +57,8 @@ This adds no lifecycle authority or extra approval stage.
    executable leaf is unblocked `Ready` before first implementation. For resumed work,
    verify equivalent readiness without
    regressing its current status. Preserve successful mutations and repair only missing state.
-6. Record a passed gate only after the plan and required readiness state are verified,
+6. Record the [discovery verification](../../../GITHUB_WORKFLOW.md#planning-discovery-verification)
+   outcome and a passed gate only after actual discovery/accepted requirements, the plan, and required readiness state are verified,
    accounting for any explicit maintainer-approved mechanical exception. Scope expansion,
    missing material decisions, or unmet dependencies stop dependent writes; report the owner/action.
 7. When the accepted feature specification requires a repository change, apply the

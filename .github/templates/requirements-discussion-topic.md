@@ -15,6 +15,11 @@ and their owner/action when suspended.}}
 | Item | Record |
 | --- | --- |
 | Background | {{Why the decision was needed}} |
+| Topic ID | {{T-N matching summary index}} |
+| Initial entries or parent | {{R-N, A-N, derived:T-N with necessity assessment, or review:N}} |
+| Discovery state | {{Matching topic state}} |
+| Discovery rounds | {{Count 0–2; distinct from specification review}} |
+| Decision authority | {{Existing decision, user, or scope of delegation}} |
 | Related requirements | {{Applicable PR, FR, NFR, AC and RC IDs}} |
 | Summary | {{Summary comment permalink}} |
 | Related topics | {{Links to independently decidable derived topics, or none}} |
@@ -24,7 +29,7 @@ and their owner/action when suspended.}}
 | Sequence or round | Actor | Proposal, finding, reply or user decision | Reason, revision and result |
 | --- | --- | --- | --- |
 | {{Initial proposal}} | {{Proposer}} | {{Proposed policy}} | {{Available rationale}} |
-| {{Round or acceptance}} | {{Root}} | {{Review finding or acceptance without changes}} | {{Known reason and affected RC/requirement/scenario}} |
+| {{Discovery round 1–2 or specification review round 1–3}} | {{Root}} | {{Review finding or acceptance with concrete reason}} | {{Known reason and affected RC/requirement/scenario}} |
 | {{Reply when present}} | {{Analyst}} | {{Answer and changes}} | {{Version and result}} |
 
 {{Repeat real rounds and user rulings only. For acceptance without disagreement remove

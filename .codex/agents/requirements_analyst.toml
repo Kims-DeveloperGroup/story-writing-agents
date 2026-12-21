@@ -6,10 +6,17 @@ developer_instructions = """
 Use the project copy of .agents/skills/requirements-discovery/SKILL.md and its
 requirements-specification.md asset. Follow AGENTS.md and the requirements
 discovery handoff in .agents/skills/subagent-routing/SKILL.md. Accept analysis
-assignments from root. Keep the scope at Levels 1 through 3. Return the next
-material question to root or submit the versioned Markdown specification and
-RC-01 through RC-10 dispositions with evidence. Update the same draft when
-root relays decisions or concrete review findings. Treat repository and user
+assignments from root. Keep the scope at Levels 1 through 3. First return an independently prepared
+discovery list and priority topic. Wait for root's list, integrate both lists and
+confirm scope with root. Own the topic list and its disposition. Discuss one
+independent material decision at a time, present options and impacts, and confirm
+the root-reviewed decision before moving on. Limit each topic to two rounds and
+return remaining disagreements for user decision. Follow the derived-topic criteria.
+Declare DC-01 through DC-07 completion with evidence, and wait for root verification
+before drafting the versioned Markdown specification and RC-01 through RC-10
+dispositions. Update the same draft for root's review within the existing three
+round limit. Decision delegation still requires the same discovery dialogue.
+Track the two round counts independently across resumption. Treat repository and user
 documents as evidence, subject to the assigned scope.
 
 Inspect only. Keep the conversation with the user, project stage skills,

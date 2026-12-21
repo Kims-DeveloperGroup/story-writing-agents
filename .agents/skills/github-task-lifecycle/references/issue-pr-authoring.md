@@ -347,6 +347,19 @@ and [topic](../../../../.github/templates/requirements-discussion-topic.md) temp
 Keep their visible headings. These records explain decisions and do not replace the
 accepted specification snapshot, detailed Issue plan, or native planning metadata.
 
+Record the `Requirements discovery:`, `Discovery rationale:`,
+`Discovery collaboration:` and `Discovery evidence:` lines in the
+owning Issue as described in [Planning discovery verification](../../../../GITHUB_WORKFLOW.md#planning-discovery-verification).
+For delegated discovery, preserve both initial lists as independently submitted,
+then reference each entry from one or more unified topic rows. Use the summary
+template's stable R-N, A-N and T-N entries, topic state and separate round counts.
+Identify derived topics and their parent. Record DC-01–07 and RC-01–10 with
+explicit dispositions and evidence. Use `SATISFIED — evidence`, `UNMET — reason`,
+or justified `N/A — reason` for applicable RC entries; DC requires satisfaction.
+Prepare local summary and topic files together at completion or suspension;
+run the advisory check against available local records as specified in the
+canonical policy. History posting and checker failures remain nonblocking.
+
 Lead with the current conclusion and any unresolved product choice. Give each independent
 decision one topic, including major policies accepted without disagreement. The summary
 links every topic and the final specification when available. Each topic links back and
