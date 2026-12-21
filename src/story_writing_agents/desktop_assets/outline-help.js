@@ -350,10 +350,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function drawTranscript(s) {
     const signature = JSON.stringify(s.turns);
     if (s.transcriptSignature === signature) return;
-    const top = guideScroll.scrollTop;
-    const bottom = guideScroll.scrollHeight - guideScroll.clientHeight - top < 35;
+    const top = s.transcriptSignature ? guideScroll.scrollTop : 0;
     transcript.replaceChildren();
-    for (const turn of s.turns) {
+    for (const turn of [...s.turns].reverse()) {
       if (turn.text) {
         const state = turn.accepted ? "✓ Sent" : turn.state === "sending" ? "Sending…" :
           turn.state === "waiting" ? "Transmission unconfirmed" : turn.state === "completed" ? "Completed" : "Not confirmed";
@@ -364,7 +363,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (turn.response) transcript.append(plotCard("Plot", turn.response, "", "agent"));
       if (turn.error) transcript.append(node("p", turn.error, "error"));
     }
-    guideScroll.scrollTop = bottom || !s.transcriptSignature ? guideScroll.scrollHeight : top;
+    guideScroll.scrollTop = top;
     s.transcriptSignature = signature;
   }
 
@@ -396,7 +395,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.currentTurn = { text, response: null, accepted: false, state: "sending", operation, answerCount: s.view.answers.length };
     s.accepted = false;
     s.turns.push(s.currentTurn);
-    if (text !== null) reply.value = "";
+    if (text !== null) {
+      reply.value = "";
+      guideScroll.scrollTop = 0;
+    }
   }
 
   function finishTurn(s, result) {
