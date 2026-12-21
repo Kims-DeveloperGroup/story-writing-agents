@@ -73,10 +73,13 @@ reasoning activity is unavailable, the ordinary waiting status remains active.
 In either writing editor, open **More → History** to find earlier activities
 in the current writing session, including questions, reviews, conversation turns,
 Lead warnings and Outline help. Filter by conversation, agent or activity, and
-select a record by its request title to open its **Transcript**. **Exchanges** shows each
-recorded event with a concise request, response, tool, or outcome title, then opens the observed
-request, tool and response details, and **References and evidence** shows the
-recorded scope of selected or delivered materials. The status labels distinguish
+select a record by its request title to open its **Transcript**. **Exchanges** lists
+only observed model input and output: newly transmitted role instructions,
+submitted prompts, observed messages and provider tool calls or results. Each
+entry has a concise title, direction, and original event ordinal. Open
+**Execution details** from Transcript to inspect settings, transport and outcomes,
+recording issues, host operations, and individually recorded uncertain fragments.
+**References and evidence** shows the recorded scope of selected or delivered materials. The status labels distinguish
 transmission, provider acceptance, result and recording completeness. Older
 conversation records may have unknown dates or unavailable exchange details.
 JSON request, schema and response details use an indented reading view, including

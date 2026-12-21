@@ -1048,6 +1048,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const items = [eyebrow(entry.agent_label + " · " + entry.activity_label),
         keyed("References and evidence", () => referencesPage(data, position(draw, "references")), "references"),
         keyed("Exchanges", () => exchanges(data, position(draw, "exchanges")), "exchanges"),
+        keyed("Execution details", () => executionDetails(data, position(draw, "execution")), "execution"),
         detail("Activity", entry.title || entry.activity_label),
         detail("Conversation", entry.group_label), detail("Submitted", entry.started_label),
         detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
@@ -1069,24 +1070,50 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
 
     function exchanges(data, back, focusKey) {
-      const { entry, events } = data;
+      const { entry, model_exchanges: events } = data;
       function draw(key) { exchanges(data, back, key); }
+      const items = [eyebrow(entry.activity_label + " · " + entry.agent_label)];
+      if (!events.length) {
+        const noDetails = entry.sequence === null ? "Legacy model input/output details are unavailable."
+          : entry.status === "in_progress" ? "Model input/output details are not yet available."
+          : (!entry.recording_complete || data.read_issues.length)
+            ? "Recorded model input/output details are unavailable or incomplete." : "No model input or output was observed.";
+        items.push(note(noDetails));
+      } else {
+        if (data.read_issues.length) items.push(node("p", "Some recorded details could not be read.", "history-recording-warning"));
+        if (!entry.recording_complete && entry.status !== "in_progress") items.push(note("History recording incomplete."));
+      }
+      items.push(...historyEventRows(entry, events, draw));
+      drawPage("exchanges", "Exchanges", items, back, focusKey);
+    }
+
+    function executionDetails(data, back, focusKey) {
+      const { entry, execution_events: events } = data;
+      function draw(key) { executionDetails(data, back, key); }
       const items = [eyebrow(entry.activity_label + " · " + entry.agent_label),
-        keyed("References and evidence", () => referencesPage(data, position(draw, "references")), "references"),
         detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
-        detail("History recording", entry.recording_label)];
+        detail("Result", entry.status_label), detail("History recording", entry.recording_label)];
       for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
       readIssues(items, data.read_issues);
       if (!events.length) {
-        const noDetails = entry.sequence === null ? "Legacy communication details are unavailable."
-          : entry.status === "in_progress" ? "Exchange details are not yet available."
-          : (!entry.recording_complete || data.read_issues.length || entry.has_exchange)
-            ? "Recorded exchange details are unavailable." : "No exchange was observed.";
+        const noDetails = entry.sequence === null ? "Legacy execution details are unavailable."
+          : entry.status === "in_progress" ? "Execution details are not yet available."
+          : (!entry.recording_complete || data.read_issues.length)
+            ? "Recorded execution details are unavailable or incomplete." : "No recorded execution events.";
         items.push(note(noDetails));
       }
-      for (const event of events) items.push(historyRow(event.title || event.label, (event.ordinal + 1) + " · " + event.label,
-        () => openEvent(entry.record_id, event.ordinal, position(draw, String(event.ordinal))), String(event.ordinal)));
-      drawPage("exchanges", "Exchanges", items, back, focusKey);
+      items.push(...historyEventRows(entry, events, draw));
+      drawPage("execution-details", "Execution details", items, back, focusKey);
+    }
+
+    function historyEventRows(entry, events, draw) {
+      return events.map(event => {
+        const key = String(event.ordinal);
+        const direction = event.direction === "input" ? "Input" : event.direction === "output" ? "Output" : "";
+        const metadata = [event.ordinal + 1, direction, event.label].filter(Boolean).join(" · ");
+        return historyRow(event.title || event.label, metadata,
+          () => openEvent(entry.record_id, event.ordinal, position(draw, key)), key);
+      });
     }
 
     function referencesPage(data, back, focusKey) {

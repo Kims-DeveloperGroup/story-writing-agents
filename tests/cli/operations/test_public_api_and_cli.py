@@ -3628,6 +3628,7 @@ class CliTests(unittest.TestCase):
                          ("Time unknown", "Legacy details unavailable", False))
         legacy_detail = request("editor-history-read", record_id=legacy["record_id"])
         self.assertFalse(legacy_detail["events"])
+        self.assertEqual((legacy_detail["model_exchanges"], legacy_detail["execution_events"]), ([], []))
         legacy_metadata = {row["label"]: row["value"] for row in legacy_detail["execution_metadata"]}
         for label in ("Requested provider (Story)", "Requested model", "Requested reasoning effort",
                       "Response timeout", "Local elapsed (invocation)", "Last reported thread model"):
@@ -3663,6 +3664,11 @@ class CliTests(unittest.TestCase):
             if turn is not None:
                 turn.on_submit()
             if observer is not None:
+                if arguments.question == "Retry this" and not lost:
+                    observer("instructions", {"text": "Role instructions supplied", "inherited": False})
+                elif arguments.question == "Healthy":
+                    observer("instructions", {"text": "Existing role instructions", "inherited": True})
+                    observer("instructions", {"text": "Unconfirmed instruction provenance"})
                 observer("turn_submit_attempt", {})
                 if arguments.question == "Retry this" and not lost:
                     observer("prompt", {"text": prompt, "schema": schema})
@@ -3699,7 +3705,8 @@ class CliTests(unittest.TestCase):
                 if arguments.question == "Retry this":
                     observer("agent_message_delta", {"item_id": "answer", "text": fragments[0], "partial": True})
                     observer("agent_message_delta", {"item_id": "partial", "text": partial_fragments[0], "partial": True})
-                    observer("tool_call", {"name": "fixture-read", "arguments": '[{"action":"read"}]'})
+                    observer("tool_call", {"name": "fixture-read", "call_id": "fixture-tool", "arguments": '[{"action":"read"}]'})
+                    observer("tool_result", {"call_id": "fixture-tool", "output": '{"result":"Observed"}'})
                     observer("agent_message_delta", {"item_id": "answer", "text": fragments[1], "partial": True})
                     observer("agent_message_delta", {"item_id": "partial", "text": partial_fragments[1], "partial": True})
                     observer("agent_message_delta", {"item_id": "invalid-partial", "text": '[1,2]{"pending":', "partial": True})
@@ -3765,6 +3772,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual(ask("Selected only")["status"], "failed")
             entry, = history(activity="ask", limit=1)["entries"]
             detail = request("editor-history-read", record_id=entry["record_id"])
+            self.assertFalse(detail["model_exchanges"])
+            self.assertEqual(detail["execution_events"], detail["events"])
             self.assertEqual([item["label"] for item in detail["reference_evidence"]], ["Selected reference"])
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Not sent", "Not applicable"))
             missing = {row["label"]: row["value"] for row in detail["execution_metadata"]}
@@ -3808,7 +3817,7 @@ class CliTests(unittest.TestCase):
             raw_event = next(event for event in events if event["kind"] == "raw_response")
             ordinal = raw_event["ordinal"]
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
-            self._assert_history_response_projection(session, request, entry["record_id"], events, prompt, schema,
+            self._assert_history_response_projection(session, request, entry["record_id"], remembered, prompt, schema,
                                                      completed, fragments, partial_fragments)
             self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
             self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
@@ -3831,6 +3840,10 @@ class CliTests(unittest.TestCase):
             durable = session.read_history(healthy_record)
             projected = request("editor-history-read", record_id=healthy_record)
             self.assertEqual({row["ordinal"] for row in projected["events"]}, {event.ordinal for event in durable.events})
+            self.assertEqual([(row["kind"], row["direction"]) for row in projected["model_exchanges"]],
+                             [("prompt", "input"), ("raw_response", "output"), ("raw_response", "output"), ("agent_message", "output")])
+            model_ordinals = {row["ordinal"] for row in projected["model_exchanges"]}
+            self.assertEqual(projected["execution_events"], [row for row in projected["events"] if row["ordinal"] not in model_ordinals])
             for event in durable.events:
                 if event.content.get("item_id") == "crossed":
                     self.assertIsNone(request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)["message"])
@@ -3859,6 +3872,8 @@ class CliTests(unittest.TestCase):
             detail = request("editor-history-read", record_id=failed["record_id"])
             self.assertIn({"label": "Observed outcome", "text": expired["message"]}, detail["transcript"])
             outcome = next(event for event in detail["events"] if event["kind"] == "outcome")
+            self.assertEqual([(event["kind"], event["direction"]) for event in detail["model_exchanges"]], [("prompt", "input")])
+            self.assertIn(outcome, detail["execution_events"])
             self.assertEqual(outcome["label"], "Response timed out")
             result = request("editor-history-event", record_id=failed["record_id"], event_index=outcome["ordinal"])
             self.assertEqual(result["content"]["timeout_seconds"], 300)
@@ -3874,7 +3889,8 @@ class CliTests(unittest.TestCase):
             event_path.write_bytes(b"invalid event")
             partial = request("editor-history-read", record_id=entry["record_id"])
             self.assertTrue(partial["read_issues"])
-            self.assertNotIn(1, {event["ordinal"] for event in partial["events"]})
+            self.assertNotIn(1, {event["ordinal"] for rows in (partial["events"], partial["model_exchanges"], partial["execution_events"])
+                                 for event in rows})
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
             rejected, = exchange(frame("missing-event", "editor-history-event", record_id=entry["record_id"], event_index=1))
             self.assertFalse(rejected["ok"], rejected)
@@ -3924,8 +3940,21 @@ class CliTests(unittest.TestCase):
             scope.chmod(0o700)
         return remembered
 
-    def _assert_history_response_projection(self, session, request, record_id, events, prompt, schema, completed, fragments,
+    def _assert_history_response_projection(self, session, request, record_id, payload, prompt, schema, completed, fragments,
                                             partial_fragments):
+        events = payload["events"]
+        model_exchanges, execution_events = payload["model_exchanges"], payload["execution_events"]
+        self.assertEqual([(row["kind"], row["direction"]) for row in model_exchanges], [
+            ("instructions", "input"), ("prompt", "input"), ("raw_response", "output"),
+            ("agent_message_delta", "output"), ("tool_call", "output"), ("tool_result", "input"),
+            ("agent_message_delta", "output"), ("agent_message_delta", "output"), ("raw_response", "output"),
+            ("agent_message", "output"), ("agent_message", "output"), ("agent_message", "output"),
+            ("agent_message", "output"), ("agent_message", "output"),
+        ])
+        model_ordinals = {row["ordinal"] for row in model_exchanges}
+        self.assertEqual([{key: value for key, value in row.items() if key != "direction"} for row in model_exchanges],
+                         [row for row in events if row["ordinal"] in model_ordinals])
+        self.assertEqual(execution_events, [row for row in events if row["ordinal"] not in model_ordinals])
         stored = session.read_history(record_id).events
         by_ordinal = {event.ordinal: event for event in stored}
         rows_by_ordinal = {row["ordinal"]: row for row in events}

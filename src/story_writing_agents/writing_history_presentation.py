@@ -402,20 +402,39 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
     return _short_title(title) or label
 
 
-def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> list[dict[str, object]]:
+def _exchange_direction(event: HistoryEvent, partial: bool) -> str | None:
+    """Classify recorded model-visible traffic without inferring delivery."""
+    if event.kind in ("prompt", "tool_result") or (event.kind == "instructions" and event.content.get("inherited") is False):
+        return "input"
+    if event.kind in ("raw_response", "agent_message", "tool_call") or partial:
+        return "output"
+    return None
+
+
+def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> tuple[
+    list[dict[str, object]], list[dict[str, object]], list[dict[str, object]],
+]:
     groups = _response_groups(detail)
     hidden = {fragment.ordinal for anchor, fragments in groups.items()
               for fragment in fragments if fragment.ordinal != anchor}
     rows = []
+    model_exchanges = []
+    execution_events = []
     for event in detail.events:
         if event.ordinal in hidden:
             continue
         fragments = groups.get(event.ordinal, ())
         partial = event.kind == "agent_message_delta" and bool(fragments)
         label = "Partial response" if partial else _event_label(event, delivered)
-        rows.append({"ordinal": event.ordinal, "kind": event.kind,
-                     "label": label, "title": _event_title(detail, event, label, fragments)})
-    return rows
+        row = {"ordinal": event.ordinal, "kind": event.kind,
+               "label": label, "title": _event_title(detail, event, label, fragments)}
+        rows.append(row)
+        direction = _exchange_direction(event, partial)
+        if direction is not None:
+            model_exchanges.append({**row, "direction": direction})
+        else:
+            execution_events.append(row)
+    return rows, model_exchanges, execution_events
 
 
 def _message_payload(event: HistoryEvent, text: str, label: str, is_json: bool,
@@ -552,7 +571,7 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
                 reroutes += 1
                 reroute = f"{_literal(previous)} → {_literal(current)} ({source})"
     if reroutes > 1:
-        reroute += f" · {reroutes} recorded changes · see Exchanges"
+        reroute += f" · {reroutes} recorded changes · see Execution details"
     rows.extend((
         ("Last reported thread model provider", reported["model_provider"]),
         ("Last reported thread model", reported["model"]),
@@ -584,11 +603,14 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
             if isinstance(message, str):
                 transcript.append({"label": "Observed outcome", "text": _literal(message)})
     delivered = _deliveries(detail)
+    events, model_exchanges, execution_events = _exchange_rows(detail, delivered)
     return {
         "entry": entry_payload(detail.entry),
         "execution_metadata": _execution_metadata(detail),
         "transcript": transcript,
-        "events": _exchange_rows(detail, delivered),
+        "events": events,
+        "model_exchanges": model_exchanges,
+        "execution_events": execution_events,
         "reference_evidence": _reference_evidence(detail, delivered),
         "related_entries": [entry_payload(entry) for entry in detail.related_entries],
         "disposition": asdict(detail.disposition) if detail.disposition is not None else None,
