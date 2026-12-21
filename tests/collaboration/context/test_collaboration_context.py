@@ -3208,7 +3208,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = helper.view()
         self.assertTrue(view.complete)
         self.assertEqual((view.required_remaining, view.improvement_remaining), (0, 0))
-        self.assertEqual({todo.id for todo in view.todos}, {scope_id, omit_id})
+        self.assertEqual({todo.id for todo in view.todos}, {todo.id for todo in approved.todos})
+        self.assertEqual({todo.id for todo in view.todos if todo.policy_version is not None}, {scope_id, omit_id})
 
         extra = "행동의 상세 순서를 추가한다."
         extended = text.replace(excerpt, excerpt + " " + extra)
