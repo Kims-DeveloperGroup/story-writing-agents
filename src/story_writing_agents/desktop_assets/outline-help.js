@@ -349,11 +349,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function drawTranscript(s) {
     const signature = JSON.stringify(s.turns);
-    if (s.transcriptSignature === signature) return;
-    const top = guideScroll.scrollTop;
-    const bottom = guideScroll.scrollHeight - guideScroll.clientHeight - top < 35;
+    if (s.transcriptSignature === signature && !(s.scrollResult && guideScroll.clientHeight)) return;
+    const top = s.transcriptSignature ? guideScroll.scrollTop : 0;
+    let resultCard;
     transcript.replaceChildren();
-    for (const turn of s.turns) {
+    for (const turn of [...s.turns].reverse()) {
       if (turn.text) {
         const state = turn.accepted ? "✓ Sent" : turn.state === "sending" ? "Sending…" :
           turn.state === "waiting" ? "Transmission unconfirmed" : turn.state === "completed" ? "Completed" : "Not confirmed";
@@ -361,10 +361,22 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         card.dataset.state = turn.state;
         transcript.append(card);
       }
-      if (turn.response) transcript.append(plotCard("Plot", turn.response, "", "agent"));
-      if (turn.error) transcript.append(node("p", turn.error, "error"));
+      if (turn.response) {
+        const card = plotCard("Plot", turn.response, "", "agent");
+        transcript.append(card);
+        if (turn === s.scrollResult) resultCard = card;
+      }
+      if (turn.error) {
+        const card = node("p", turn.error, "error");
+        transcript.append(card);
+        if (turn === s.scrollResult) resultCard = card;
+      }
     }
-    guideScroll.scrollTop = bottom || !s.transcriptSignature ? guideScroll.scrollHeight : top;
+    guideScroll.scrollTop = top;
+    if (resultCard && guideScroll.clientHeight) {
+      guideScroll.scrollTop += resultCard.getBoundingClientRect().top - guideScroll.getBoundingClientRect().top;
+      s.scrollResult = undefined;
+    }
     s.transcriptSignature = signature;
   }
 
@@ -396,7 +408,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.currentTurn = { text, response: null, accepted: false, state: "sending", operation, answerCount: s.view.answers.length };
     s.accepted = false;
     s.turns.push(s.currentTurn);
-    if (text !== null) reply.value = "";
+    if (text !== null) {
+      reply.value = "";
+      guideScroll.scrollTop = 0;
+    }
   }
 
   function finishTurn(s, result) {
@@ -423,6 +438,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       reply.value = turn.text;
     }
     if (turn.state === "completed" && s.requestEdit) s.requestEdit = false;
+    if (turn.response || turn.error) s.scrollResult = turn;
     s.currentTurn = undefined;
     s.initialEvaluationActive = false;
   }
@@ -690,6 +706,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.historyGroup = result.history_group_id;
       s.turns = histories.get(s.historyGroup) || [];
       s.transcriptSignature = undefined;
+      s.scrollResult = undefined;
     }
     finishTurn(s, result);
     if (result.error) s.error = result.error;
@@ -1099,6 +1116,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           const turn = s.currentTurn;
           turn.state = "failed";
           turn.error = error.message;
+          if (turn.error) s.scrollResult = turn;
           if (turn.text && !reply.value) reply.value = turn.text;
           s.currentTurn = undefined;
           s.initialEvaluationActive = false;
