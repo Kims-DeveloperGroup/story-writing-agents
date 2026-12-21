@@ -31,7 +31,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-story_writing_agents = ["desktop_assets/*.html", "desktop_assets/*.css", "desktop_assets/*.js", "desktop_assets/fonts/*.ttf", "desktop_assets/fonts/*.txt"]
+story_writing_agents = ["desktop_assets/*.html", "desktop_assets/*.css", "desktop_assets/*.js", "desktop_assets/fonts/*.ttf", "desktop_assets/fonts/*.txt", "writing_outline/field_specs.json"]
 
 
 [dependency-groups]

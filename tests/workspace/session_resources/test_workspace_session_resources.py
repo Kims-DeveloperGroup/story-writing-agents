@@ -604,6 +604,8 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             OutlineReviewState, OutlineTodo, OutlineTodoDecision, OutlineWorkingContext, decode_saved_review, encode_saved_review,
         )
 
+        from story_writing_agents.writing_outline._catalog import FIELD_SPEC_REVISION
+
         outline_path = AuthoringTarget.GLOBAL_OUTLINE.value
         review_path = "core_documents/global_outline.review.json"
         v2_digest = sha256(v2.encode()).hexdigest()
@@ -744,7 +746,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
         structured = (
             "# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
             "## 주제 및 창작 의도\n\n- 핵심 주제: 주의 깊은 삶\n\n"
-            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침.\n- 주목한 내용: 빵 냄새.\n\n"
+            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침.\n- 주목한 내용: 빵 냄새. 동작의 상세 순서.\n\n"
             "## 사유 및 성찰\n\n- 중심 생각: 평범한 하루.\n- 경험·관찰과의 연결: 지금의 감각을 발견한다.\n"
         )
         structured_digest = sha256(structured.encode()).hexdigest()
@@ -756,22 +758,60 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 ("intent", "주의 깊은 삶"), ("material", None), ("experience", "빵 냄새."),
                 ("emotion", None), ("reflection", "평범한 하루."), ("flow", None), ("essay_ending", None),
             )),
-            "Assess the written fields.",
+            "Assess the written fields.", FIELD_SPEC_REVISION,
         )
         missing = OutlineTodo("structure:" + field, "required_field", field, (field,), "Develop intention.",
                               "required", "The intention remains unwritten.", None)
         completed = OutlineTodo("a" * 32, "theme-review", theme, (theme,), "Review theme.", "improvement",
                                 "The theme is adequate.", (OutlineEvidenceQuote(theme, "주의 깊은 삶"),),
                                 author_decision=OutlineTodoDecision("completed", "Reviewed."))
-        structured_review = OutlineReviewState(structured_evaluation, (missing, completed),
+        detail = "experience/r:observation:산책/f:observation"
+        excerpt = "동작의 상세 순서."
+        identity = sha256("\0".join((FIELD_SPEC_REVISION, detail, excerpt)).encode()).hexdigest()[:32]
+        kept = OutlineTodo(
+            identity, "scope_excess." + identity, detail, (detail,), "Review detail.", "required",
+            "Purpose and range: Observation.\nWhy: Detailed actions.\nLater document: Manuscript.\nCondensed version: Bread scent.",
+            (OutlineEvidenceQuote(detail, excerpt),), resolved=True,
+            author_decision=OutlineTodoDecision("keep_detail", "Keep this exact excerpt."),
+            policy_version=FIELD_SPEC_REVISION,
+        )
+        message = "intent/f:message"
+        omitted = OutlineTodo(
+            "d" * 32, "optional_omission.writer", message, (message,), "Decide whether to write the message.",
+            "improvement", "The message is optional.", None,
+            author_decision=OutlineTodoDecision("omit_optional", None), policy_version=FIELD_SPEC_REVISION,
+        )
+        structured_review = OutlineReviewState(structured_evaluation, (missing, completed, kept, omitted),
                                                current_todo_id=missing.id, recommended_todo_id=missing.id,
                                                current_section="intent")
         structured_frame = OutlineCheckpointFrame("b" * 32, structured.encode(), structured.encode(),
                                                    structured_digest, 0, 0, "active", True, None,
                                                    structured_review, (), "c" * 32, ())
         payload = encode_saved_review(structured_frame, saved_outline_sha256=structured_digest)
+        import json
+
+        for changed in (
+            {"policy_version": "invalid-rule-version"},
+            {"author_decision": {"action": "excluded", "reason": "Bypass."}},
+            {"evidence": [{"section": detail, "quote": "Changed excerpt."}]},
+        ):
+            decoded = json.loads(payload)
+            decoded["review"]["todos"][2].update(changed)
+            with self.assertRaises(ValueError):
+                decode_saved_review(json.dumps(decoded).encode())
         with WritingSession.create(root, "structured-review-author") as author:
             save_outline(author, structured)
+            snapshot = author.read_saved_outline_review()
+            previous_rules = json.loads(payload)
+            previous_rules["review"]["evaluation"].pop("rule_version")
+            previous_rules["review"]["todos"] = previous_rules["review"]["todos"][:2]
+            author.save_outline_review(json.dumps(previous_rules).encode(), expected_outline_sha256=structured_digest,
+                                       expected_review_sha256=snapshot.sha256)
+            old_help = author.open_outline_help(structured)
+            self.assertNotEqual(old_help.view().evaluation_state, "current")
+            self.assertEqual(old_help.view().text, structured)
+            self.assertFalse(old_help.view().complete)
+            old_help.discard(old_help.view().revision)
             snapshot = author.read_saved_outline_review()
             author.save_outline_review(payload, expected_outline_sha256=structured_digest,
                                        expected_review_sha256=snapshot.sha256)
@@ -796,6 +836,8 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertEqual(view.todos, stored_review.todos)
             self.assertEqual(view.required_remaining, 0)
             self.assertFalse(view.complete)
+            self.assertEqual(next(todo for todo in view.todos if todo.id == kept.id), kept)
+            self.assertEqual(next(todo for todo in view.todos if todo.id == omitted.id), omitted)
             self.assertEqual(inherited.list_history().entries, ())
             self.assertEqual(inherited.commit_candidates(), ())
         # The caller's malformed-review recovery cases still use the legacy main snapshot.

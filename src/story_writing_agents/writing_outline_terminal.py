@@ -707,6 +707,12 @@ class OutlineTerminalSession:
                 action = "Resume" if focus in view.structure.deferred else "Defer"
                 label = section_name(focus, view) if view.structure.structured else "section"
                 choices.append(("defer", f"{action} {label}"))
+            selected_optional = self._focus(view, include_deferred=True)
+            optional = view.optional_action(selected_optional) if selected_optional is not None else None
+            if optional == "omit_optional":
+                choices.append(("omit_optional_scope", "Omit optional writing"))
+            elif optional == "reopen":
+                choices.append(("reopen_optional_scope", "Reopen optional writing"))
             if view.preview_open:
                 choices.append(("apply", "Apply to editor"))
             if self.tab == "todo":
@@ -846,6 +852,13 @@ class OutlineTerminalSession:
                 self.help.defer(view.revision, focus, not held, **_expected(view))
                 name = section_name(focus, view) if view.structure.structured else "Section"
                 self.notice = name + (" resumed." if held else " deferred.")
+        elif choice in ("omit_optional_scope", "reopen_optional_scope") and self._mutable(view):
+            focus = self._focus(view, include_deferred=True)
+            action = "omit_optional" if choice == "omit_optional_scope" else "reopen"
+            if focus is not None and view.optional_action(focus) == action:
+                self.help.decide_optional(*_revisions(view), focus, action)
+                self.notice = ("Optional writing omitted." if action == "omit_optional"
+                               else "Optional writing reopened.")
         elif choice.startswith("todo_"):
             self._todo_action(choice, view)
         elif choice == "retry":
@@ -888,7 +901,7 @@ class OutlineTerminalSession:
             self._set_pane("guide")
             self._launch("todo", view, lambda: self.help.start_todo(*_revisions(view), todo.id), focus=todo.scope)
         else:
-            label = "Hold" if action == "defer" else action.title()
+            label = dict(available)[choice]
             self.picker = OutlinePicker("reason", f"{label} TODO", (), view, reason=TextInput(multiline=False),
                                   todo_id=todo.id, decision=action)
 

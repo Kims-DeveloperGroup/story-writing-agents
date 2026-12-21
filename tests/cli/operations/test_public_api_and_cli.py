@@ -4215,6 +4215,9 @@ class CliTests(unittest.TestCase):
         )
         structured_scope = "intent/f:intention"
         structured_value = "산책에서 얻은 통찰을 기록한다."
+        policy_scope = "experience/r:observation:산책/f:observation"
+        policy_excerpt = "동작의 상세 순서를 정리한다."
+        policy_text = structured_text.replace("- 핵심 주제: 주의 깊은 삶", "- 핵심 주제: 주의 깊은 삶\n- 창작 의도: " + structured_value).replace("빵 냄새.", "빵 냄새. " + policy_excerpt)
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
             nonlocal placement_observer
@@ -4308,6 +4311,18 @@ class CliTests(unittest.TestCase):
                         key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Reviewed the draft."}
                         for key in payload["required"]
                     }
+                    if payload["draft"] == policy_text and not (payload["previous_review"] or {}).get("todos"):
+                        reply["new_todos"] = [
+                            {"issue_key": "scope_excess.action_order", "scope": policy_scope,
+                             "related_sections": [policy_scope], "task": "Retain or condense the detail.",
+                             "importance": "required",
+                             "reason": {"purpose_and_range": "Observation summary.", "why": "Action sequence.",
+                                        "later_document": "Manuscript.", "condensed_version": "Bread scent."},
+                             "evidence": [policy_excerpt]},
+                            {"issue_key": "optional_omission.message", "scope": "intent/f:message",
+                             "related_sections": ["intent/f:message"], "task": "Consider a message.",
+                             "importance": "improvement", "reason": "The message is optional.", "evidence": None},
+                        ]
                     if payload["author_input"] == structured_value:
                         self.assertEqual(payload["focus_requested"], structured_scope)
                         reply["focus"] = structured_scope
@@ -4646,6 +4661,38 @@ class CliTests(unittest.TestCase):
             self.assertTrue(restored["complete"])
             self.assertEqual(outline("document", source="draft")["buffer"], preview)
             outline("discard", **revisions(restored))
+
+            active = outline("start", path=path, buffer=policy_text)["outline"]
+            active = outline("preview", **revisions(active), preset=None)["outline"]
+            outline("reevaluate", **revisions(active))
+            active = settled()
+            self.assertEqual(active["required_remaining"], 1)
+            self.assertTrue(active["actual_required_unmet"])
+            scope_task = next(todo for todo in active["todos"] if todo["scope"] == policy_scope)
+            actions = scope_task["actions"]
+            self.assertIn("keep_detail", actions)
+            self.assertNotIn("complete", actions)
+            self.assertNotIn("exclude", actions)
+            active = outline("decide-todo", **revisions(active), todo_id=scope_task["id"],
+                             action="keep_detail", reason="Keep the cited details.")["outline"]
+            self.assertFalse(active["actual_required_unmet"])
+            omitted = next(todo for todo in active["todos"] if todo["scope"] == "intent/f:message")
+            self.assertIn("omit_optional", omitted["actions"])
+            active = outline("decide-todo", **revisions(active), todo_id=omitted["id"],
+                             action="omit_optional", reason="No intended message.")["outline"]
+            self.assertTrue(active["complete"])
+            self.assertEqual(outline("document", source="draft")["buffer"], policy_text)
+            fields = {item["section"]: item for item in active["section_states"]}
+            self.assertEqual(fields["intent/f:reader_experience"]["optional_action"], "omit_optional")
+            active = outline("decide-optional", **revisions(active), section="intent/f:reader_experience",
+                             action="omit_optional")["outline"]
+            fields = {item["section"]: item for item in active["section_states"]}
+            self.assertEqual(fields["intent/f:reader_experience"]["optional_action"], "reopen")
+            active = outline("decide-optional", **revisions(active), section="intent/f:reader_experience",
+                             action="reopen")["outline"]
+            self.assertEqual(next(item for item in active["section_states"]
+                                  if item["section"] == "intent/f:reader_experience")["optional_action"], "omit_optional")
+            outline("discard", **revisions(active))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

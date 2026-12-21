@@ -38,6 +38,7 @@ _OPERATIONS = {
     "reevaluate": {"revision", "state_revision"},
     "start-todo": {"revision", "state_revision", "todo_id"},
     "decide-todo": {"revision", "state_revision", "todo_id", "action", "reason"},
+    "decide-optional": {"revision", "state_revision", "section", "action"},
     "preview-edit": {"revision", "state_revision", "proposal_id"},
     "reject-edit": {"revision", "state_revision", "proposal_id"},
     "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
@@ -195,6 +196,8 @@ class DesktopOutline:
             case "decide-todo":
                 help_session.decide_todo(revision, state_revision, _text(args["todo_id"]),
                                          _text(args["action"]), _optional_text(args["reason"]))
+            case "decide-optional":
+                help_session.decide_optional(revision, state_revision, _text(args["section"]), _text(args["action"]))
             case "preview-edit":
                 proposal_id = _text(args["proposal_id"])
                 buffer = help_session.preview_edit(revision, state_revision, proposal_id)
@@ -315,13 +318,15 @@ class DesktopOutline:
                 "deferred_remaining": view.deferred_remaining,
                 "actual_required_unmet": view.actual_required_unmet,
                 "section_states": [
-                    {**asdict(item), "deferred": view.structure.is_deferred(item.section)}
+                    {**asdict(item), "deferred": view.structure.is_deferred(item.section),
+                     "optional_action": view.optional_action(item.section)}
                     for item in view.section_states
                 ],
                 "scope_labels": _scope_labels(view),
                 "assessment": [asdict(item) for item in view.assessment],
                 "complete": view.complete,
-                "todos": [_todo_payload(todo, todo_statuses[todo.id]) for todo in view.todos],
+                "todos": [_todo_payload(todo, todo_statuses[todo.id], view.actions_for_todo(todo.id))
+                          for todo in view.todos],
                 "current_todo_id": view.current_todo_id,
                 "current_section": view.current_section,
                 "recommended_todo_id": view.recommended_todo_id,
@@ -387,13 +392,7 @@ def _scope_labels(view: OutlineView) -> dict[str, str]:
     return labels
 
 
-def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus) -> dict[str, object]:
-    if status is OutlineTodoStatus.OPEN:
-        actions = ("start", "complete", "defer", "exclude")
-    elif status is OutlineTodoStatus.DEFERRED:
-        actions = ("reopen", "complete", "exclude")
-    else:
-        actions = ("reopen",)
+def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus, actions: tuple[str, ...]) -> dict[str, object]:
     return {**asdict(todo), "status": status, "actions": actions}
 
 

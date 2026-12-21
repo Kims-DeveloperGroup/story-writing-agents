@@ -10,6 +10,8 @@ or subsystem. Register durable documents in this index. The
 - [Design and specification template](template.md)
 - [Requirements discussion history requirements](../requirements/requirements-discussion-history.md)
 - [Requirements Analyst and Project Planning requirements](../requirements/requirements-analyst.md)
+- [Overall outline detailed field requirements](../requirements/overall-outline-fields/README.md)
+- [Overall outline detailed field implementation](overall-outline-fields/README.md)
 - [Overall outline assistance requirements](../requirements/overall-outline-assistance.md)
 - [Agent response waiting requirements](../requirements/agent-response-waiting.md)
 - [Agent response waiting design](agent-response-waiting.md)

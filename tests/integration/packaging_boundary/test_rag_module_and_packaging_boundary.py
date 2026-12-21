@@ -3819,6 +3819,10 @@ class RagPackagingBoundaryTests(unittest.TestCase):
     def test_temporary_base_and_optional_artifacts_exclude_vendored_source(
         self,
     ) -> None:
+        subprocess.run(
+            [sys.executable, "tools/render_outline_fields.py", "--check"],
+            cwd=_REPOSITORY_ROOT, check=True, capture_output=True,
+        )
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             story_project = root / "story-project"
@@ -3943,6 +3947,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             )
             desktop_prefix = "story_writing_agents/desktop_assets/"
             group_package_paths = (
+                "story_writing_agents/writing_outline/field_specs.json",
                 *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js", "editor.css", "editor.js", "editor-flows.js", "advice.js",
                    "outline-help.js", "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
                 *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono", "literata")

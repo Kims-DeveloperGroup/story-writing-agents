@@ -2449,7 +2449,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         structured_outline = (
             "# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
             "## 주제 및 창작 의도\n\n- 핵심 주제: Everyday attention.\n\n"
-            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: Morning walk.\n- 주목한 내용: Bread scent.\n\n"
+            "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: Morning walk.\n- 주목한 내용: Bread scent. Detailed step order.\n\n"
             "## 사유 및 성찰\n\n- 중심 생각: Awareness grew.\n- 경험·관찰과의 연결: Notice familiar details.\n"
         )
 
@@ -2550,6 +2550,12 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
             value = "Reflect on the walk."
             selected = payload["focus_requested"] or previous.get("current_section")
             evidence = {"intent": "Everyday attention.", "experience": "Bread scent.", "reflection": "Awareness grew."}
+            observation = "experience/r:observation:산책/f:observation"
+            excess = {"issue_key": "scope_excess.action_order", "scope": observation,
+                      "related_sections": [observation], "task": "Retain or condense the detail.",
+                      "importance": "required", "evidence": ["Detailed step order."],
+                      "reason": {"purpose_and_range": "Observation summary.", "why": "Detailed action order.",
+                                 "later_document": "Manuscript.", "condensed_version": "Bread scent."}}
             return {
                 "message": "Develop the intention.", "question": None, "focus": selected, "detail": None,
                 "assessment": {key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Verified."}
@@ -2558,7 +2564,12 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
                 "proposal": {"operation": "set_field", "target": field, "value": value, "reason": "Complete the selected field."}
                             if selected == field and value not in payload["draft"] else None,
                 "evaluation": {"coverage": "complete", "reason": "Reviewed the draft.", "overall_observation": "A focused essay."},
-                "todo_dispositions": {}, "new_todos": [], "recommended_todo_id": None,
+                "todo_dispositions": {todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                                      for todo in previous.get("todos", ())
+                                      if todo["id"] in turn.output_schema["properties"]["todo_dispositions"]["properties"]},
+                "new_todos": [excess] if value in payload["draft"] and not any(
+                    todo["issue_key"].startswith("scope_excess.") for todo in previous.get("todos", ())) else [],
+                "recommended_todo_id": None,
                 "context_updates": {"intent": None, "ideas": [], "existing_ideas": {}, "open_questions": [], "next_direction": None},
             }
         review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
@@ -3784,12 +3795,18 @@ raise SystemExit(main())
 
         def evaluation_ready():
             frame = rows()
-            return (frame[1].strip() == "Complete"
-                    and frame[2].strip() == "Required 0  Improve 0  Held 0"
+            return (frame[1].strip() == "In progress"
+                    and frame[2].strip() == "Required 1  Improve 0  Held 0"
                     and "[Apply to editor] <F9> [Close] <Esc>" in frame[-2]
                     and not any("Reevaluating overall outline" in row or "Editing locked" in row for row in frame))
 
-        process.wait_for_text("Required 0  Improve 0  Held 0", after=mark, readiness=evaluation_ready)
+        process.wait_for_text("Required 1  Improve 0  Held 0", after=mark, readiness=evaluation_ready)
+        click("Items and TODOs", "[TODO]")
+        click("Retain or condense")
+        select(b"\r", "TODO actions")
+        click("Keep detail")
+        select(b"Keep the detail.\r", "Complete")
+        self.assertEqual(document.read_text(), original)
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b[20~"), wait, "Modified")
         self.assertEqual(document.read_text(), original)
         select(b"\x13", "Saved")

@@ -62,7 +62,8 @@ def section_summary(state: OutlineSectionState, *, compact: bool = False, held: 
     if state.need is not None:
         need = "Conditionally required" if state.need == "conditional" else state.need.title()
         details = (need, content, "held" if held and content != "held" else "",
-                   "required content unmet" if state.actual_required_unmet else "", suffix)
+                   "required content unmet" if state.actual_required_unmet else "",
+                   "record incomplete" if state.local_incomplete else "", suffix)
         return name + " · " + " · ".join(part for part in details if part)
     if compact:
         return " ".join(part for part in (name, content, suffix) if part)
@@ -77,13 +78,14 @@ def todo_actions(view: OutlineView, identity: str | None, *, mutable: bool, pend
     todo = selected_todo(view, identity)
     if todo is None or not mutable:
         return ()
-    status = dict(view.todo_statuses)[todo.id]
-    if status is OutlineTodoStatus.OPEN:
-        choices = [("todo_complete", "Complete"), ("todo_defer", "Hold"), ("todo_exclude", "Exclude")]
-        if not pending:
-            choices.insert(0, ("todo_start", "Start"))
-        return tuple(choices)
-    return (("todo_reopen", "Reopen"),)
+    labels = {
+        "start": "Start", "complete": "Complete", "defer": "Hold", "exclude": "Exclude",
+        "reopen": "Reopen", "keep_detail": "Keep detail", "omit_optional": "Omit optional",
+    }
+    return tuple(
+        ("todo_" + action, labels[action]) for action in view.actions_for_todo(todo.id)
+        if action != "start" or not pending
+    )
 
 
 def _todo_groups(view: OutlineView) -> dict[str, list[OutlineTodo]]:
@@ -232,6 +234,8 @@ def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focuse
             if view.review.evaluation:
                 lines += wrapped(view.review.evaluation.overall_observation, pane.width)
         if active:
+            if view.optional_action(state.section) == "reopen":
+                lines += wrapped("Intentionally omitted. Reopen optional writing in Actions.", pane.width)
             assessment = assessments.get(state.section)
             if state.rule and (assessment is None or not assessment.reason.startswith(state.rule)):
                 lines += wrapped(f"Rule: {state.rule}", pane.width)
