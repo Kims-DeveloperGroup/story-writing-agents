@@ -55,7 +55,9 @@ This adds no lifecycle authority or extra approval stage.
    a sole child or wrapper. Verify an unblocked executable leaf is `Ready` before first
    implementation; preserve appropriate status for resumed work.
 4. While pending, perform only authorized Issue/Project planning writes. Record a passed gate
-   after readiness is verified, then continue automatically. Routine plan/metadata preparation
+   after verifying actual discovery/accepted requirements under the
+   [discovery verification](../../../GITHUB_WORKFLOW.md#planning-discovery-verification)
+   and other readiness conditions, then continue automatically. Routine plan/metadata preparation
    is not an approval checkpoint. Do not infer a metadata or policy exception: material
    ambiguity, scope expansion, missing exceptional authority, or blocked dependencies stops
    dependent writes and requires the missing decision or prerequisite.

@@ -117,17 +117,44 @@ for a separate plan approval. Neither path may bypass a blocked dependency or mi
 scope decision. The other standalone stages validate their prerequisites and report missing
 owner/actions instead of automatically executing earlier stages.
 
+### Planning discovery verification
+
+Root applies the common [discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff)
+before finalizing the implementation plan. Record in the owning Issue's design
+subsection (or boundaries when that subsection is omitted) the applicable
+`Requirements discovery: delegated|reused|skipped|root_fallback` and
+`Discovery rationale: ...`, `Discovery collaboration: ...`, and
+`Discovery evidence: ...` lines. Use the actual collaboration state or
+`NOT_APPLICABLE` for reuse or skip. For delegated work, identify the actual
+DC-01–07 declaration, root verification, agreed version and RC-01–10 result.
+For reuse, skip or user-approved fallback, identify the applicable accepted
+criteria, no-impact rationale or explicit user decision and actual assessment.
+Capture the current outcome before passing the planning gate, without creating
+an independent approval checkpoint.
+
+Use the [advisory verification specification](docs/project-workflow/discovery-verification.md)
+and run `node .github/scripts/requirements-discovery-check.mjs ISSUE_FILE [SUMMARY_FILE]`
+on the available local Issue draft and completed or suspended summary. Use a local
+summary prepared from conversation evidence, independent of GitHub publication.
+Reconcile reported omissions with the actual conversation. Correct genuinely missing
+discovery, declarations or material decisions before dependent plan finalization;
+report recording, publication or checker failures and continue when actual agreement
+and existing readiness conditions are verified. Do not use a checker result as proof
+of semantic quality or independently fabricate missing evidence. Keep the check
+advisory during preparation and resumption.
+
 ### Requirements discussion history
 
 Root owns the Issue record of delegated requirements discovery. Apply the
-[history requirements](docs/requirements/requirements-discussion-history.md) and use
+[history requirements](docs/project-workflow/requirements-discussion-history.md) and use
 [summary](.github/templates/requirements-discussion-summary.md) and
 [topic](.github/templates/requirements-discussion-topic.md) templates under the
 [authoring guide](.agents/skills/github-task-lifecycle/references/issue-pr-authoring.md#requirements-discussion-records).
 
 During discovery, retain the actual assignment, analyst submissions, root findings,
-replies, user decisions or delegated authority, specification versions, RC-01–10
-assessments, and cumulative review round count in the conversation. Keep actual
+replies, user decisions or delegated authority, both independent lists, unified topic
+dispositions, discovery assessments DC-01–07, specification versions and RC-01–10
+assessments, and separate cumulative topic and specification review counts in the conversation. Keep actual
 messages distinct from summaries and unavailable sources. Exclude internal reasoning
 and sensitive material. Reusing accepted requirements does not require another
 analyst call or a fictional reconstruction of previous exchanges.
@@ -139,10 +166,12 @@ rejections and deferrals. Wording and typo fixes need no independent topic. Reco
 who proposed, what root reviewed or accepted, the available reasons, the outcome and
 its requirement/criterion impact. Never invent objections or acceptance rationales.
 
-Root publishes one summary comment per discovery and one comment per topic. Keep all
+At completion or suspension, root prepares the existing local Markdown summary and
+per-topic records together, then publishes one summary comment per discovery and
+one comment per topic. Keep all
 rounds of a topic in that comment. The summary holds scope, participants, delegation,
-version and review history, the topic index and links, RC results for the assessed
-version, current disposition and final specification link when available. Topic
+version and review history, both initial lists, the integrated topic index and links,
+DC declaration and verification, RC results for the assessed version, current disposition and final specification link when available. Topic
 comments hold the relevant message excerpts and link back to the summary and related
 topics. Put chronological actual work messages in summary details blocks.
 
@@ -176,8 +205,8 @@ comments or files. Preserve balanced Markdown fences and details blocks.
 On partial failure, retain successful writes. Query existing comments by discovery
 key and topic number before retrying uncertain outcomes. Retry only missing writes
 or link updates once, then report unresolved records, the cause, known IDs/URLs and
-root's recovery action. Recover missing records on resumption. History publication
-failure never blocks the planning gate or implementation. The accepted specification
+root's recovery action. Recover missing records on resumption. Local history generation, advisory verification, or publication
+failure alone never blocks the planning gate or implementation. The accepted specification
 baseline, specification publication and all existing readiness, review and integration
 requirements still apply.
 
@@ -188,7 +217,9 @@ root completes the following work after the planning gate passes:
 
 1. Create or verify the owning Issue's Development-linked branch from the accepted
    base and a matching worktree. Check repository, branch, ancestry and porcelain.
-2. Create or update the affected feature file under [docs/requirements/](docs/requirements/).
+2. Create or update Story feature requirements under [docs/requirements/](docs/requirements/).
+   Maintain new or changed Project workflow requirements and technical specifications under
+   [docs/project-workflow/](docs/project-workflow/).
    Maintain one current Markdown specification per feature. Keep existing IDs and
    leave deleted IDs retired. Record the accepted content and compare it to the
    planning snapshot.

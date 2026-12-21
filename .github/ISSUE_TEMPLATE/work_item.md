@@ -60,6 +60,18 @@ Identify reused or changed sections, important decisions, and any material open
 question and its owner. Preserve the accepted text in a linked Issue snapshot when
 planning new or changed documents. Link exact versions, including any Figma reference.}}
 
+<!-- Record discovery under GITHUB_WORKFLOW.md#planning-discovery-verification,
+including a no-impact/accepted-criteria rationale for skip/reuse and actual
+assessment for a user-approved fallback. Put the same lines in Boundaries and
+dependencies when the design subsection is omitted. -->
+Requirements discovery: {{delegated|reused|skipped|root_fallback}}
+
+Discovery rationale: {{Why the selected path applies}}
+
+Discovery collaboration: {{COMPLETED|NEEDS_INPUT|SUSPENDED|NOT_APPLICABLE (reuse or skip)}}
+
+Discovery evidence: {{Actual declaration/verification, accepted criteria, or exception and assessment}}
+
 Specification baseline: {{GitHub permalink to a commit-pinned document or this Issue's accepted snapshot}}
 
 Specification mapping: SPEC-1 AC-1

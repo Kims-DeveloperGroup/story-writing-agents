@@ -104,54 +104,89 @@ role ownership, and lifecycle authority follow their existing rules.
 ## Requirements discovery handoff
 
 At entry to authorized planning, root checks the request, current behavior, existing
-decisions and the applicable specification. Apply this policy in project-plan,
-the coordinator's Planning stage, and direct implementation's planning preparation.
-A valid accepted specification is reusable. Call the analyst for a new feature
-without one. Select the `requirements_analyst` profile explicitly. For major changes to an existing feature or cross-feature policy,
-root judges impact and unresolved product choices. Skip automatic calls for
-clear fixes, internal refactors, routine docs/configuration and tests. Follow
-the user's explicit call or skip preference during planning. Root resolves
-material requirements even when it skips delegation. Finish delegated discovery
-before planning implementation. Later delivery stages reuse the accepted work.
+decisions and applicable specification. Apply this in project-plan, the coordinator's
+Planning stage, and direct implementation's planning preparation. Reevaluate on product
+scope changes or user-reported acceptance failure during delivery. Follow the user's
+explicit call or skip preference. Call `requirements_analyst` for new or changed
+product behavior or acceptance-failure reopening. Reuse an accepted specification
+that covers the current scope with no pending decision or acceptance failure.
+Skip a defect correction only when existing expected behavior and observable criteria
+cover it, and skip automatic calls for work without product behavior impact.
+Record the applicable existing criteria or no-impact rationale for a skip. Delegated
+decision authority leaves the discovery and review obligations in effect.
 
-Use analysis mode and a single role thread per discovery, reusing it as answers
-arrive. Send scope, current behavior, decisions, issue context, applicable
-specification and the project [skill](../requirements-discovery/SKILL.md).
-Root retains actual assignments, submissions, findings, replies and relayed user
-choices in the conversation under the [history policy](../../../GITHUB_WORKFLOW.md#requirements-discussion-history).
-Track independently decidable topics, including major proposals accepted without
-changes, and keep their review rounds and requirement IDs together. This adds no
-provider response fields or analyst GitHub authority.
-The analyst owns discovery and drafting throughout. Root relays the next material
-question, alternatives and their impacts to the user, and relays the decision
-back to the analyst. Use the existing packet; place draft/version and RC results
-in findings, and unresolved items in risks and next_action. Use readable Markdown.
+Use analysis mode and one role thread per discovery. Send scope, current behavior,
+existing decisions, issue context, applicable specifications and the project
+[requirements-discovery skill](../requirements-discovery/SKILL.md).
+Root finishes its own initial discovery list before viewing the analyst's new list.
+Supply the same evidence to the analyst and request its initial list only, withholding
+root's new list until the analyst returns its own. Start a fresh analyst context
+without the root's new list (use a non-forked context where supported); do not
+claim independent lists if they were exposed before being completed. The analyst integrates both lists,
+identifies missing, duplicate or over-grouped decisions, and owns the evolving list,
+topic investigation and drafting. Root verifies the unified scope and disposition of
+each initial entry. Reuse prior agreed decisions with their evidence.
 
-The analyst submits the evaluated version and its RC dispositions. Root checks
-that same version against user decisions, consistency, feasibility of planning
-and observable acceptance criteria. Include the RC ID, affected requirement or
-scenario, and material impact with each finding. Batch first-round findings.
-Round 2 checks fixes and
-consequences. Round 3 checks residual issues. Count each root review and reply;
-the count survives draft revisions and resumption. Exclude discovery dialogue
-and analyst self-assessment. Stop reviewing as soon as both accept the same version.
+Discuss one independently decidable material policy at a time. Group dependent
+criteria with their decision. The analyst proposes a scenario, options where useful,
+impacts and recommendation. Root independently evaluates concrete behavior, exceptions,
+consistency and acceptance, and replies with a reasoned acceptance or material
+finding. Ask a follow-up only if the result, exception, consistency or verification
+requires it. The analyst confirms incorporation before closing the topic. Root uses
+existing decisions or expressly delegated authority; otherwise relay one user
+decision question and the answer with its conditions. Count one root review and
+analyst reply per topic, at most two rounds; stop upon agreement. Outstanding
+disagreement after round 2 goes to the user even under delegation. Confirm the
+ruling's incorporation without a third topic round.
 
-Resolve differences from existing decisions when possible. Leave implementation
-choices to implementation planning and record out-of-scope proposals separately.
-After round 3, root asks the user to decide remaining product disagreements one
-at a time, explaining options, impacts, the disagreement and recommendations.
-The user decision prevails. Both agents check its incorporation in the same
-version, without opening another review round.
+Add an independent derived topic only if it is in scope, necessary to decide behavior
+or acceptance, unresolved by existing decisions, and both agents agree it needs
+exploration. Address prerequisites within the current topic and defer independent
+derived topics until it closes. Disputes over a necessary decision remain open for
+resolution within the applicable topic and user decision procedure. Preserve the
+same topic identity and round count across reclassification, revisions and resumption.
+Defer optional improvements; leave technical implementation choices to planning.
+
+The analyst maintains topic states (UNEXPLORED, IN_DISCUSSION, NEEDS_INPUT, AGREED,
+REUSED, EXCLUDED or DEFERRED). Only the final four permit discovery completion.
+It declares discovery complete with the unified list disposition and DC-01–07
+evidence from the [requirements](../../../docs/project-workflow/requirements-analyst.md#fr-21-탐색-완료-선언과-검증).
+Root verifies this declaration and sends back specific missing work; request a
+missing declaration. Proceed to final specification drafting only after root
+accepts discovery coverage. Use findings for the lists, decisions, draft/version,
+DC and RC results; risks for open topics; next_action for the next question or step.
+No provider response fields are required. Root preserves the actual work messages
+and decisions under [history policy](../../../GITHUB_WORKFLOW.md#requirements-discussion-history).
+
+The analyst submits the evaluated version and RC-01–10 dispositions. Root checks
+that same version against user decisions, consistency, feasibility of planning and
+observable acceptance criteria. Include the RC ID, affected requirement or scenario,
+and material impact with each finding. Batch round 1 findings, review fixes and
+consequences in round 2, and residual issues in round 3. Count each root review and
+reply; preserve the count across draft revisions and resumption. Keep this count
+separate from topic discovery and self-assessment. Handle new in-scope requirements
+and omissions found during specification review within these three rounds. Stop
+reviewing as soon as both accept the same version.
+After round 3, ask the user to resolve remaining product disagreements one at a time,
+with options, impacts and recommendations. Both agents verify incorporation in the
+same version without another review round.
+
+For analyst call failure, retry a transient delivery error once; report persistent
+or nontransient failure and ask the user to select recovery/resumption, root
+substitution using the project requirements-discovery skill, or suspension. Do not
+infer substitution from delegated product decisions. Preserve prior decisions and
+counts, identify actual participants and any approved exception or single-agent
+assessment. Do not invent dialogue or bilateral evidence.
 
 Record COMPLETED after agreement or verified incorporation of all user rulings.
-Record NEEDS_INPUT for a material pending decision and SUSPENDED when the user
-stops or defers the work. Preserve the draft reference and version, decisions,
-questions and round count for resumption. Defer dependent plan finalization while a material question
-remains. These states describe collaboration; Project status follows repository policy.
-Root uses those states to publish the history at agreement or suspension, defers
-publication during NEEDS_INPUT, and preserves the existing comments on resumption.
-Use the canonical policy for templates, missing Issues, truncation and nonblocking
-publication recovery. Discovery and review counting rules above remain applicable.
+Record NEEDS_INPUT for a material pending decision or fallback choice and SUSPENDED
+when the user stops or defers. Preserve scope, list disposition, draft version,
+decisions, questions and round counts for resumption. Defer dependent plan
+finalization while material decisions or required discovery work remain. These states
+describe collaboration; Project status follows repository policy. Apply the
+[Planning discovery verification](../../../GITHUB_WORKFLOW.md#planning-discovery-verification)
+and history policy; local recording, advisory validation or publication failure
+alone adds no gate.
 
 ## Agent response schema review
 
