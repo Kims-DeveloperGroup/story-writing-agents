@@ -3293,6 +3293,110 @@ raise SystemExit(main())
         )
         self.assertFalse(self.provider_log.exists())
 
+    def _exercise_recent_workspace_controls_pty(self) -> None:
+        from contextlib import closing
+        from unittest.mock import patch
+        from story_writing_agents import writing_desktop, writing_advice_catalog
+        from story_writing_agents.writing_recent_workspaces import RecentWorkspaces, recent_workspaces_path
+        from story_writing_agents.workspace.session_resources import provision_session_resources
+
+        first = (self.temporary_root / "v3-writing").resolve()
+        last = (self.temporary_root / "recent-last" / first.name).resolve()
+        next_root = (self.temporary_root / "recent-next" / first.name).resolve()
+        config = self.temporary_root / "recent-pty-config"
+        unopened = self.temporary_root / "recent-pty-unselected"
+        fresh = self.temporary_root / "recent-pty-fresh"
+        unopened.mkdir()
+        fresh.mkdir()
+        history_file = config / "story-writing-agents" / "recent-workspaces.json"
+        environment = {"TERM": "xterm-256color", "XDG_CONFIG_HOME": str(config)}
+        command = (sys.executable, "-m", "story_writing_agents", "--terminal")
+        with workspace_git_identity():
+            initial = self._spawn_command(command, cwd=fresh, environment_overrides=environment, terminal_columns=100)
+        initial.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(initial, columns=100, height=30)
+        wait("Initialize workspace")
+        self.assertIn("Open workspace", "\n".join(rows()))
+        self.assertNotIn("RECENT WORKSPACES", "\n".join(rows()))
+        self.assertFalse(history_file.exists())
+        select(b"2", "Initialize writing workspace")
+        select(b"i", "RECENT WORKSPACES")
+        self.assertIn("Current ·", "\n".join(rows()))
+        self.assertEqual(RecentWorkspaces(history_file).entries, (fresh.resolve(),))
+        click("[Quit Story]", "Save any drafts")
+        select(b"\t", "> [Quit Story]")
+        initial.send_bytes(b"\r")
+        self._assert_v3_pty_restored(initial)
+        missing = tuple((self.temporary_root / f"recent-missing-{index}").resolve() for index in range(7))
+        with workspace_git_identity():
+            for path, name in ((last, "last-session"), (next_root, "next-session")):
+                path.parent.mkdir()
+                initialize_writing_workspace(path)
+                provision_session_resources(path, name)
+        with (
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}),
+            patch.object(writing_advice_catalog, "find_story_codex", return_value=None),
+        ):
+            for path in (last, next_root):
+                with closing(writing_desktop._DesktopLobby(path, None)):
+                    pass
+            history_file = recent_workspaces_path()
+            history = RecentWorkspaces(history_file)
+            for path in missing:
+                history.record(path)
+            with closing(writing_desktop._DesktopLobby(first, None)):
+                pass
+        initial_entries = (first, *reversed(missing), next_root, last)
+        self.assertEqual(RecentWorkspaces(history_file).entries, initial_entries)
+
+        process = self._spawn_command(command, cwd=unopened, environment_overrides=environment, terminal_columns=100)
+        process.resize(38, 12)
+        start_wait, start_select, _, start_rows = self._v3_pty_controls(process, columns=38, height=12)
+        start_wait("RECENT WORKSPACES")
+        self.assertIn("Open folder", "\n".join(start_rows()))
+        self.assertIn("Initialize workspace", "\n".join(start_rows()))
+        start_select(b"\r", "Quit Story")
+        process.resize(100, 30)
+        wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+        wait("RECENT WORKSPACES")
+        before = "\n".join(rows())
+        for label in ("Current ·", "recent-missing-6", "recent-last/v3-writing", "recent-next/v3-writing"):
+            self.assertIn(label, before)
+        click("recent-missing-6", "Recent unavailable. Retry or Open.")
+        self.assertIn("Writing sessions", "\n".join(rows()))
+        self.assertEqual(RecentWorkspaces(history_file).entries, initial_entries)
+        click("recent-last/v3-writing", "last-session")
+        self.assertIn("Writing sessions", "\n".join(rows()))
+        self.assertEqual(RecentWorkspaces(history_file).entries, (last, *initial_entries[:-1]))
+
+        process.resize(38, 12)
+        small_wait, small_select, small_click, small_rows = self._v3_pty_controls(process, columns=38, height=12)
+        small_wait("Workspace lobby")
+        small_click("[Recent]", "Recent workspaces")
+        for _ in range(2):
+            small_select(b"\x1b[6~", "Prev")
+        self.assertIn("recent-next/v3-writing", "\n".join(small_rows()))
+        focused = small_select(b"\x1b[B", "recent-next/v3-writing")
+        self.assertTrue(any(row.startswith(">") and "recent-next/v3-writing" in row for row in small_rows()), focused)
+        small_select(b"\r", "next-session")
+        expected = (next_root, last, first, *reversed(missing))
+        self.assertEqual(RecentWorkspaces(history_file).entries, expected)
+        small_click("[Quit Story]", "Save any drafts")
+        small_select(b"\t", "> [Quit Story]")
+        process.send_bytes(b"\r")
+        self._assert_v3_pty_restored(process)
+
+        with (
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}),
+            patch.object(writing_advice_catalog, "find_story_codex", return_value=None),
+            closing(writing_desktop._DesktopLobby(unopened, None)) as graphical,
+        ):
+            reply = graphical.receive(json.dumps({"id": "state", "action": "state", "data": {}}).encode())
+            self.assertTrue(reply["ok"], reply)
+            self.assertEqual(reply["state"]["workspace"]["recentWorkspaces"], [
+                {"path": str(path), "name": path.name, "current": False} for path in expected
+            ])
+
     def _choose_outline_action_pty(self, label, expected, *, wait, select, rows):
         select(b"\x1b[19~", "Outline actions")
         wait("   " + label)
@@ -4099,6 +4203,7 @@ raise SystemExit(main())
         self._assert_v3_pty_restored(process)
         self.assertNotIn("awaiting_confirmation", process.normalized_text)
         self.assertEqual(workspace_snapshot(archive.root), before)
+        self.assertFalse((self.temporary_root / "story-writing-agents" / "recent-workspaces.json").exists())
         self.assertFalse(self.provider_log.exists())
 
     def test_conversation_management_routes_controls_and_main_interrupt(
@@ -4234,6 +4339,7 @@ print("PROGRESS_FINAL", flush=True)
         self.assertFalse(self.provider_log.exists())
         self.assertFalse(self.workspace.path(f"{_SESSION_DIRECTORY}/alpha.access.json").exists())
         self._exercise_writing_controls_pty()
+        self._exercise_recent_workspace_controls_pty()
         self._exercise_archive_controls_pty()
 
 

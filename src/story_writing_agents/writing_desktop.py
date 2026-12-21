@@ -28,6 +28,7 @@ from .writing_desktop_editor import (
     DesktopAdviceError, DesktopEditor,
 )
 from .writing_desktop_workspace import DesktopLocation, DesktopLocations, desktop_path, session_rows
+from .writing_recent_workspaces import RecentWorkspaces, recent_workspaces_path
 from .writing_request_progress import RequestProgress
 from .writing_session import WritingSession
 
@@ -67,6 +68,7 @@ _ACTION_FIELDS = {
     **_AUTH_ACTION_FIELDS,
     "workspace-probe": {"path"},
     "workspace-open": {"path"},
+    "workspace-open-recent": {"path"},
     "workspace-initialize": {"path"},
     "workspace-inspect": set(),
     "workspace-commit-status": {"session"},
@@ -92,6 +94,7 @@ class _DesktopLobby:
         self._catalog = WritingAdviceCatalog(self.root)
         self._progress = True
         self._appearance = appearance_path()
+        self._recent = RecentWorkspaces(recent_workspaces_path())
         stored = load_appearance(self._appearance)
         self._theme = stored if stored is not None else MenuTheme.LIGHT
         self._appearance_notice = (
@@ -165,8 +168,10 @@ class _DesktopLobby:
         session: WritingSession | None = None
         editor: DesktopEditor | None = None
         archive: DesktopArchive | None = None
+        sessions: list[dict[str, object]] = []
         if location.kind == "writing":
             root = location.writing_root()
+            sessions = session_rows(location)
             settings = self._advice.for_workspace(root, self._catalog.snapshot())
             if location.session is not None:
                 session = self._make_session(location.path, location.session, settings=settings)
@@ -186,13 +191,33 @@ class _DesktopLobby:
         self._locations.activate(location)
         self._advice = settings
         self._bind_auth(location.main_root if location.kind == "writing" else None)
-        self._last_sessions = []
+        self._last_sessions = sessions
         self._startup_notice = None
         try:
             _close_attachment(previous_editor, previous_session)
         finally:
             if previous_archive is not None:
                 previous_archive.cancel()
+        if location.kind == "writing":
+            self._recent.record(root)
+
+    def _open_recent_workspace(self, value: object) -> DesktopLocation:
+        if self._session is not None or self._editor is not None or self._archive is not None:
+            raise ValueError("Return to the workspace lobby before opening a recent workspace.")
+        if not isinstance(value, str) or not any(str(path) == value for path in self._recent.entries):
+            raise ValueError("This recent workspace is no longer listed. Use Open workspace to select it.")
+        path = Path(value)
+        current = self._locations.active
+        if current.kind == "writing" and path == current.main_root:
+            return current
+        try:
+            location = self._locations.probe(value)
+            if location.kind != "writing" or location.path != path or location.main_root != path or location.session is not None:
+                raise ValueError(location.error or "The folder is no longer a v3 main workspace.")
+            self._switch_workspace(location)
+        except (StoryWritingAgentsError, OSError, ValueError) as error:
+            raise ValueError(f"Recent workspace could not be opened. {error} Retry or use Open workspace.") from error
+        return location
 
     def _inspect_workspace(self) -> dict[str, object]:
         location = self._locations.active
@@ -269,6 +294,8 @@ class _DesktopLobby:
         if location.kind != "writing" and action in ("create-session", "open-session", "workspace-commit-status"):
             raise ValueError(location.error or "Open a writing workspace first.")
         match action:
+            case "workspace-open-recent":
+                return self._open_recent_workspace(data["path"]).describe()
             case "workspace-probe":
                 return self._locations.probe(data["path"]).describe()
             case "workspace-open" | "workspace-initialize":
@@ -312,7 +339,7 @@ class _DesktopLobby:
                 self._progress = value
         return None
 
-    def _state(self, error: str | None) -> dict[str, object]:
+    def _state(self, error: str | None, *, admitted_rows: bool = False) -> dict[str, object]:
         sessions, manuscripts = [], []
         model = self._advice.model_override or self._advice.launch_model or "default"
         language = self._advice.language_override or "default"
@@ -321,7 +348,7 @@ class _DesktopLobby:
         if location.kind == "writing":
             sessions = [{**row, "state": "unavailable", "ready": False} for row in self._last_sessions]
             try:
-                sessions = session_rows(location)
+                sessions = self._last_sessions if admitted_rows else session_rows(location)
                 self._last_sessions = sessions
                 if self._session is not None:
                     manuscripts = list(self._session.manuscripts())
@@ -334,8 +361,14 @@ class _DesktopLobby:
                         language = language_line.partition(" · ")[2] or language
             except (StoryWritingAgentsError, OSError, ValueError) as problem:
                 notice = notice or str(problem)
+        workspace = self._locations.state()
+        workspace["recentWorkspaces"] = [
+            {"path": str(path), "name": path.name or str(path),
+             "current": location.kind == "writing" and path == location.main_root}
+            for path in self._recent.entries
+        ]
         return {
-            "workspace": self._locations.state(),
+            "workspace": workspace,
             "sessions": sessions,
             "session": None if self._session is None else self._session.session_id,
             "manuscripts": manuscripts,
@@ -352,6 +385,7 @@ class _DesktopLobby:
     def receive(
         self, raw: bytes, *, on_progress: Callable[[dict[str, object]], None] | None = None,
     ) -> dict[str, object]:
+        previous_location = self._locations.active
         identifier = None
         action = None
         result = None
@@ -383,7 +417,9 @@ class _DesktopLobby:
         response = {"id": identifier, "ok": error is None}
         if (not isinstance(action, str) or action not in (PREVIEW_ACTION, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION)
                 and action not in HISTORY_ACTIONS and action not in BACKGROUND_ADVICE_ACTIONS):
-            response["state"] = self._state(error)
+            # A main-workspace switch already verified its inventory in this request.
+            admitted = error is None and self._locations.active is not previous_location and self._session is None
+            response["state"] = self._state(error, admitted_rows=admitted)
         if result is not None:
             response["result"] = result
         if error is not None:

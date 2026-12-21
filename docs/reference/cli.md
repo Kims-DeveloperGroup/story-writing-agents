@@ -169,6 +169,18 @@ and resets any color it applied. The terminal controls how these requests are
 rendered. During a session or document transition or an Advice request, Story
 keeps the current screen visible and shows the operation in a progress dialog.
 
+**Recent workspaces** is available in the graphical and terminal lobbies,
+including when Story starts outside a writing workspace. It lists up to ten
+previously opened v3 writing workspaces, newest first. Select any other workspace
+to open its session list directly. The current workspace is marked, and another
+successful visit moves that workspace to the top. The list is shared locally
+by both interfaces and survives restarting Story. Use the Recent workspaces
+control on a compact terminal to reach the list.
+
+If a recorded directory has moved or become unavailable, Story stays in the
+current lobby. Restore the directory to retry, or use **Open workspace** to
+choose its new location.
+
 The lobby has direct buttons to open, initialize, or inspect a workspace,
 browse a read-only v2 archive, and check a session's Commit status. Initialization
 asks you to confirm the exact location. New and reopened writing sessions start in
