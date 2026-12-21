@@ -9,6 +9,10 @@
 | 적용 범위 | 요구사항 탐색, 명세 작성·검토, 사용자 결정, 기능별 문서 관리, Planning 완료 및 Implementation 인계 |
 | 적용 진입점 | `$project-plan`, `$project-workflow`의 Planning 단계, `$project-implement`의 계획 준비 단계 |
 
+논의 히스토리의 댓글 구성, 게시 시점, 중단·재개와 실패 복구는
+[요구사항 분석 및 검토 히스토리 명세](requirements-discussion-history.md)와
+[GitHub 게시 정책](../../GITHUB_WORKFLOW.md#requirements-discussion-history)을 함께 적용한다.
+
 ## 1. 개요
 
 ### 1.1. 문제 정의

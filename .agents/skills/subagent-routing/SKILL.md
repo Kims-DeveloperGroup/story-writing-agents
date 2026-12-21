@@ -117,6 +117,11 @@ before planning implementation. Later delivery stages reuse the accepted work.
 Use analysis mode and a single role thread per discovery, reusing it as answers
 arrive. Send scope, current behavior, decisions, issue context, applicable
 specification and the project [skill](../requirements-discovery/SKILL.md).
+Root retains actual assignments, submissions, findings, replies and relayed user
+choices in the conversation under the [history policy](../../../GITHUB_WORKFLOW.md#requirements-discussion-history).
+Track independently decidable topics, including major proposals accepted without
+changes, and keep their review rounds and requirement IDs together. This adds no
+provider response fields or analyst GitHub authority.
 The analyst owns discovery and drafting throughout. Root relays the next material
 question, alternatives and their impacts to the user, and relays the decision
 back to the analyst. Use the existing packet; place draft/version and RC results
@@ -143,6 +148,10 @@ Record NEEDS_INPUT for a material pending decision and SUSPENDED when the user
 stops or defers the work. Preserve the draft reference and version, decisions,
 questions and round count for resumption. Defer dependent plan finalization while a material question
 remains. These states describe collaboration; Project status follows repository policy.
+Root uses those states to publish the history at agreement or suspension, defers
+publication during NEEDS_INPUT, and preserves the existing comments on resumption.
+Use the canonical policy for templates, missing Issues, truncation and nonblocking
+publication recovery. Discovery and review counting rules above remain applicable.
 
 ## Agent response schema review
 
