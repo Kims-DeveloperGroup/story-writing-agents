@@ -118,6 +118,16 @@ Plot 가이드의 작성 제안에서 대상, 이유, 본문을 보고 필요에
 
 UI-01–12 검증은 실제 native WebKit과 Terminal의 현재 빌드에서 독립 designer가 승인 기준과 비교한다. 기존 registered WebKit rail/menu visual 계약 5개와 canonical runtime 및 전체 package CI를 보존해 회귀를 검사한다.
 
+### WebKit의 항목별 상태 영역 (#1388)
+
+[FR-48 및 AC-89–94](../requirements/overall-outline-assistance.md)를 적용한다. #1388의 [합의 명세](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1388#issuecomment-7916169026)와 [v3-r19 기반 WebKit 디자인 시안](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1184-34571)의 UI-01–04를 따른다.
+
+- `outline-help.js`의 현재 Help 인스턴스에서 목록의 표시 상태를 관리한다. 새 진입은 접힘으로 초기화하고 같은 Help의 갱신 및 pane 전환에서 유지한다. 기존 선택 ID, 임시본 revision, 평가·TODO 상태 및 원문은 기존 책임과 생명주기를 따른다.
+- `index.html`의 `outline-section-toggle`에서 펼침 여부를 표현하고 목록·상세 컨테이너를 토글한다. 숨은 컨테이너는 키보드 탐색에도 제외한다. 비어 있는 목록은 토글을 포함한 영역을 사용하지 않는다. 항목 선택과 상세의 근거·관련 TODO·허용 액션은 기존 대상 계약에 연결한다.
+- `editor.css`는 정상 열린 Working outline에서 제목·안내·고정 조작부·바깥 여백·영역 사이 간격을 제외한 가용 높이 중 토글과 목록·상세를 포함한 상태 영역 전체가 최대 1/3, 편집기가 최소 2/3이 되게 제한한다. 목록과 상세의 독립 세로 스크롤로 긴 목록과 평가를 탐색하며 짧은 내용은 필요한 높이만 사용한다. 공간이 매우 작으면 두 영역에 접근할 수 있도록 스크롤을 허용한다.
+- 접기·펼치기 및 단순 탐색은 편집본 내용, 기존 선택 대상, 캐럿 또는 선택 범위를 변경하거나 저장·반영 요청을 발행하지 않는다. 현재 유효한 revision의 편집 가능한 초안에서만 기존 항목 선택에 따른 위치 이동을 실행한다. 원본·맥락·비교·복구 및 평가 보호의 화면과 권한은 기존 코어와 reader 상태가 결정한다.
+- 1360×860 및 650×740 Light/Dark에서 높이, 넘치는 목록과 상세, 키보드·포인터 선택·초점·재진입, 묵시적 쓰기 여부 및 평가 잠금 회귀를 native WKWebView로 검증한다. 기존 Terminal 표시 정책과 도메인 API는 유지한다.
+
 ## 요청 진행 상태 (#1364)
 
 [FR-55 · AC-68](../requirements/overall-outline-assistance.md)의 관찰 상태는 현재 요청의 수명에 귀속한다. Codex App Server에서 상관관계가 확인된 추론 통지는 내용이 없는 활동 신호로만 전달한다. Advice와 Plot의 기존 대기 상태가 경과 시간을 표시하며 신호가 없는 조건에는 일반 대기를 표시한다. 종료 시 현재 요청 표시를 폐기하고 이후 호출은 별도의 관찰 상태로 시작한다. 기존 검증·편집 및 취소 범위는 유지한다. [채택된 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1364#issuecomment-7882068303).
