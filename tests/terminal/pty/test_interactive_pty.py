@@ -3889,11 +3889,13 @@ raise SystemExit(main())
         self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), r"Requested provider.*Response timeout · 173(?:\.0)? s.*Local elapsed \(invocat\s*ion\) · (?:< )?\d+\.\d{3} s")
         select(b"\x1b", "Execution info")
         select(b"\x1b[B" * 6, "Raw response")
-        self.assertNotIn("Response fragment", "\n".join(rows()))
+        self.assertNotIn("Response fragm", "\n".join(rows()))
         click("Raw response", '"wire": "Stored')
         click("Recorded events", "Original event")
-        fragment_labels = [match[0] for row in rows() for match in re.finditer(r"\d+ · Response fragment", row[87:])]
-        self.assertEqual(len(fragment_labels), 2)
+        # The existing narrow Advice rail truncates the row's last characters.
+        fragment_labels = [match[0] for row in rows() for match in re.finditer(r"\d+ · Response fragm", row[87:])]
+        self.assertEqual(len(fragment_labels), 2, rows())
+        self.assertEqual([int(label.split()[0]) for label in fragment_labels], [6, 7])
         click("Original event", '{"wire":"Stored')
         select(b"\x1b", "Recorded events")
         click(fragment_labels[0], '{"wire":')

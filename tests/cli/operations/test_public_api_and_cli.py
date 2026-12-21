@@ -3662,7 +3662,10 @@ class CliTests(unittest.TestCase):
                 turn.on_submit()
             if observer is not None:
                 observer("turn_submit_attempt", {})
-                observer("prompt", {"text": arguments.question})
+                if arguments.question == "Retry this" and not lost:
+                    observer("prompt", {"text": prompt, "schema": schema})
+                else:
+                    observer("prompt", {"text": arguments.question})
             if arguments.question == "Retry this" and lost:
                 lost = False
                 retired_observer = reasoning_activity_observer()
@@ -3690,7 +3693,6 @@ class CliTests(unittest.TestCase):
                 observer("source_delivery", selected)
                 observer("raw_response", {"text": raw})
                 if arguments.question == "Retry this":
-                    observer("prompt", {"text": prompt, "schema": schema})
                     observer("agent_message_delta", {"item_id": "answer", "text": fragments[0], "partial": True})
                     observer("agent_message_delta", {"item_id": "partial", "text": '[1,2]', "partial": True})
                     observer("tool_call", {"tool": "fixture"})
