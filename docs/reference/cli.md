@@ -78,6 +78,10 @@ request, tool and response details, and **References and evidence** shows the
 recorded scope of selected or delivered materials. The status labels distinguish
 transmission, provider acceptance, result and recording completeness. Older
 conversation records may have unknown dates or unavailable exchange details.
+JSON request and response details are indented for reading. An observed complete
+message appears as one response entry. If only message fragments were received,
+History shows the available text as a partial response. Open the response detail
+to inspect its original recorded event and individual observed fragments.
 History details include the requested and observed execution settings, response
 limit in seconds and elapsed time when available. Provider observations and
 unknown or unavailable fields are identified separately.

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict
 from datetime import datetime
+from io import StringIO
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from .writing_history import HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning
@@ -108,6 +110,147 @@ def _literal(value: object) -> str:
 
 def _record_text(values: dict[str, object]) -> str:
     return "\n\n".join(f"{name.replace('_', ' ').capitalize()}\n{_literal(value)}" for name, value in values.items())
+
+
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^"{}\[\],: \t\r\n]+')
+_HISTORY_ITEM_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
+_JSON_DOCUMENT_FIELDS = {
+    "prompt": ("text", "schema"), "raw_response": ("text",), "agent_message": ("text",),
+    "tool_call": ("arguments", "input"), "tool_result": ("output",),
+}
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    values: dict[str, object] = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError("Duplicate JSON field")
+        values[key] = value
+    return values
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _json_document_text(value: str) -> str:
+    if not value.lstrip().startswith(("{", "[")):
+        return _literal(value)
+    try:
+        json.loads(value, object_pairs_hook=_unique_object, parse_constant=_reject_constant,
+                   parse_int=str, parse_float=str)
+    except (ValueError, RecursionError):
+        return _literal(value)
+
+    # Change whitespace only. In particular, retain exact numeric spellings and
+    # escaped strings without a float conversion or a second serialization.
+    # Limit expansion of hostile or unusually deep JSON. The literal remains
+    # available at full length when its indentation would be excessive.
+    maximum = max(len(value), min(8 * 1024 * 1024, max(64 * 1024, len(value) * 8)))
+    output = StringIO()
+    depth = 0
+    previous = ""
+    for match in _JSON_TOKEN.finditer(value):
+        token = match.group()
+        prefix = ""
+        if token in ("}", "]"):
+            depth -= 1
+            if previous not in ("{", "["):
+                prefix = "\n" + "  " * depth
+        elif previous in ("{", "[", ","):
+            prefix = "\n" + "  " * depth
+        if token in ("{", "["):
+            depth += 1
+        part = ": " if token == ":" else token
+        if output.tell() + len(prefix) + len(part) > maximum:
+            return _literal(value)
+        output.write(prefix)
+        output.write(part)
+        previous = token
+    return _literal(output.getvalue())
+
+
+def _exchange_text(kind: str, content: dict[str, object]) -> str:
+    if kind == "agent_message_delta":
+        return _record_text(content)
+    documents = _JSON_DOCUMENT_FIELDS.get(kind, ())
+    rows = []
+    for name, value in content.items():
+        if isinstance(value, str) and name in documents:
+            text = _json_document_text(value)
+        elif isinstance(value, (dict, list)):
+            text = _json_document_text(_literal(value))
+        else:
+            text = _literal(value)
+        rows.append(f"{name.replace('_', ' ').capitalize()}\n{text}")
+    return "\n\n".join(rows)
+
+
+def _response_groups(detail: HistoryDetail) -> dict[int, tuple[HistoryEvent, ...]]:
+    """Map one message anchor to its verified fragment ordinals within this record."""
+    # Recorded message events have an item ID but no turn ID. Multiple observed
+    # turn starts in one record make the association ambiguous.
+    turns = [event.ordinal for event in detail.events if event.kind == "turn_started"]
+    if len(turns) > 1 or (turns and (type(turns[0]) is not int or turns[0] < 0)):
+        return {}
+    items: dict[str, list[HistoryEvent]] = {}
+    for event in detail.events:
+        if event.kind not in ("agent_message_delta", "agent_message", "raw_response"):
+            continue
+        item_id = event.content.get("item_id")
+        if type(item_id) is str and _HISTORY_ITEM_ID.fullmatch(item_id):
+            items.setdefault(item_id, []).append(event)
+
+    groups = {}
+    for events in items.values():
+        fragments = tuple(event for event in events if event.kind == "agent_message_delta")
+        if not fragments:
+            continue
+        if any(type(event.ordinal) is not int or event.ordinal < 0
+               or type(event.content.get("text")) is not str for event in events):
+            continue
+        if turns and any(event.ordinal <= turns[0] for event in events):
+            continue
+        if any(left.ordinal >= right.ordinal for left, right in zip(events, events[1:])):
+            continue
+        if any(fragment.content.get("partial") is not True for fragment in fragments):
+            continue
+        if len(events) == len(fragments):
+            anchor = fragments[0]
+        elif (len(events) == len(fragments) + 1 and events[-1].kind != "agent_message_delta"
+              and events[-1].content.get("partial") is not True):
+            anchor = events[-1]
+        else:
+            continue
+        groups[anchor.ordinal] = fragments
+    return groups
+
+
+def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> list[dict[str, object]]:
+    groups = _response_groups(detail)
+    hidden = {fragment.ordinal for anchor, fragments in groups.items()
+              for fragment in fragments if fragment.ordinal != anchor}
+    rows = []
+    for event in detail.events:
+        if event.ordinal in hidden:
+            continue
+        partial = event.kind == "agent_message_delta" and event.ordinal in groups
+        rows.append({"ordinal": event.ordinal, "kind": event.kind,
+                     "label": "Partial response" if partial else _event_label(event, delivered)})
+    return rows
+
+
+def _message_payload(detail: HistoryDetail, event: HistoryEvent, text: str, label: str) -> dict[str, object] | None:
+    fragments = _response_groups(detail).get(event.ordinal)
+    if not fragments:
+        return None
+    if event.kind == "agent_message_delta":
+        label = "Partial response"
+        combined = "".join(fragment.content["text"] for fragment in fragments)
+        text = _record_text({"text": combined, "item_id": event.content["item_id"], "partial": True})
+    return {"label": label, "text": text, "fragments": [
+        {"ordinal": fragment.ordinal, "label": EVENT_LABELS[fragment.kind]} for fragment in fragments
+    ]}
 
 
 def _delivery_key(event: HistoryEvent) -> tuple[object, ...] | None:
@@ -263,8 +406,7 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
         "entry": entry_payload(detail.entry),
         "execution_metadata": _execution_metadata(detail),
         "transcript": transcript,
-        "events": [{"ordinal": event.ordinal, "kind": event.kind, "label": _event_label(event, delivered)}
-                   for event in detail.events],
+        "events": _exchange_rows(detail, delivered),
         "reference_evidence": _reference_evidence(detail, delivered),
         "related_entries": [entry_payload(entry) for entry in detail.related_entries],
         "disposition": asdict(detail.disposition) if detail.disposition is not None else None,
@@ -280,9 +422,14 @@ def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
     event = next((item for item in detail.events if item.ordinal == ordinal), None)
     if event is None:
         raise ValueError("The selected exchange is unavailable.")
+    label = _event_label(event, _deliveries(detail))
+    original_text = _record_text(event.content)
+    text = _exchange_text(event.kind, event.content)
     return {
-        "ordinal": event.ordinal, "kind": event.kind, "label": _event_label(event, _deliveries(detail)),
-        "text": _record_text(event.content), "content": event.content,
+        "ordinal": event.ordinal, "kind": event.kind, "label": label,
+        "text": text, "content": event.content,
+        "original_text": original_text if original_text != text else None,
+        "message": _message_payload(detail, event, text, label),
     }
 
 
