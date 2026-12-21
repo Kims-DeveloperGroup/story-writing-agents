@@ -11,7 +11,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const presetFields = element("outline-preset-fields");
   const answers = element("outline-answers");
   const todoList = element("outline-todo-list");
+  const workingArea = element("outline-working-area");
+  const sectionReview = element("outline-section-review");
+  const sectionToggle = element("outline-section-toggle");
+  const sectionContent = element("outline-section-content");
   const sectionList = element("outline-section-states");
+  const sectionDetail = element("outline-assessment-detail");
   const decisionReason = element("outline-todo-decision-reason");
   const controls = Object.fromEntries(
     [...dialog.querySelectorAll("[data-outline-action]")].map(control => [control.dataset.outlineAction, control])
@@ -200,6 +205,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
+  function sectionRow(key) {
+    return [...sectionList.children].find(row => row.dataset.outlineSection === key);
+  }
+
+  function sectionTabStop(row) {
+    const previous = sectionList.querySelector('[tabindex="0"]');
+    if (previous && previous !== row) previous.tabIndex = -1;
+    row.tabIndex = 0;
+  }
+
   function focusSection(s, key) {
     s.selectedSection = key;
     s.requestedSection = key;
@@ -208,10 +223,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.reader = "draft";
     s.pane = "draft";
     render(s);
+    const row = sectionRow(key);
+    if (row) sectionTabStop(row);
     const section = s.view?.sections?.find(item => item.key === key);
-    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || draft.hidden || protectedDraft(s)) {
-      [...sectionList.querySelectorAll("[data-outline-section]")]
-        .find(row => row.dataset.outlineSection === key)?.focus();
+    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || s.edit ||
+        draft.hidden || draft.readOnly || protectedDraft(s)) {
+      row?.focus();
       return;
     }
     const caret = normalizeLineEndings([...s.raw].slice(0, section.start).join("")).length;
@@ -224,13 +241,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (key !== s.sectionListKey) {
       s.sectionListKey = key;
       const active = document.activeElement?.dataset.outlineSection;
-      sectionList.replaceChildren(...(s.view?.section_states || []).map(item => {
+      const previousTabStop = sectionList.querySelector('[tabindex="0"]')?.dataset.outlineSection;
+      const items = s.view?.section_states || [];
+      const focusKey = [active, s.selectedSection, previousTabStop, items[0]?.section]
+        .find(candidate => items.some(item => item.section === candidate));
+      const scrollTop = sectionList.scrollTop;
+      sectionList.replaceChildren(...items.map(item => {
         const row = button("", () => focusSection(s, item.section), "quiet outline-section-row");
         row.dataset.outlineSection = item.section;
         row.dataset.state = currentEvaluation ? item.status : "evaluation_needed";
         const unwritten = item.content_status !== "present";
         row.toggleAttribute("data-unwritten", unwritten);
         row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
+        row.tabIndex = item.section === focusKey ? 0 : -1;
         const label = unwritten ? "Unwritten" : currentEvaluation ? writingLabels[item.status] : "Evaluation needed";
         const state = s.view.structured ? [
           needLabels[item.need], label, item.deferred && item.status !== "required_deferred" ? "Held" : "",
@@ -244,18 +267,25 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         row.append(node("span", sectionName(s, item.section)), node("span", state + (counts ? " · " + counts : "") + links));
         return row;
       }));
-      if (active) [...sectionList.querySelectorAll("[data-outline-section]")]
-        .find(row => row.dataset.outlineSection === active)?.focus();
+      sectionList.scrollTop = scrollTop;
+      if (active && sectionContent.getClientRects().length && !sectionContent.closest("[inert]")) {
+        (sectionRow(active) || sectionRow(focusKey) || sectionToggle).focus();
+      }
     }
     const selected = sectionState(s, s.selectedSection);
     const assessment = s.view?.assessment?.find(item => item.section === s.selectedSection);
-    const detail = element("outline-assessment-detail");
+    const detail = sectionDetail;
     const relatedIds = selected?.related_todo_ids || [];
     const related = (s.view?.todos || []).filter(todo => remaining(todo) &&
       (relatedIds.includes(todo.id) || (s.view.structured && todo.scope === s.selectedSection)));
     const assessmentKey = JSON.stringify([selected, assessment, currentEvaluation, s.view?.evaluation?.overall_observation, related]);
     if (assessmentKey !== s.assessmentKey) {
       s.assessmentKey = assessmentKey;
+      const sameSection = s.assessmentSection === s.selectedSection;
+      const scrollTop = sameSection ? detail.scrollTop : 0;
+      if (!sameSection) s.assessmentScroll = 0;
+      const hadFocus = detail.contains(document.activeElement);
+      s.assessmentSection = s.selectedSection;
       const children = [];
       if (s.view?.structured && selected?.rule) {
         children.push(node("strong", sectionName(s, selected.section) + " · " + needLabels[selected.need]));
@@ -288,6 +318,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         children.push(node("p", s.view.evaluation.overall_observation));
       }
       detail.replaceChildren(...children);
+      detail.hidden = !s.selectedSection || !detail.childElementCount;
+      detail.scrollTop = scrollTop;
+      if (hadFocus && sectionContent.getClientRects().length && !sectionContent.closest("[inert]")) {
+        const destination = detail.hidden ? sectionList.querySelector('[tabindex="0"]') || sectionToggle : detail;
+        destination.focus();
+      }
     }
     detail.querySelectorAll("[data-outline-optional-action]").forEach(control => {
       control.disabled = busy(s) || conflict(s);
@@ -483,7 +519,15 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       isOriginal ? "Read only" :
       (view?.restored_work ? "Restored temporary draft" : "Temporary draft") +
         (storageWarning ? " · Storage needs attention" : s.dirty || s.edit ? " · Keeping local changes…" : " · kept automatically") + " · Save in editor");
-    element("outline-section-review").hidden = !draftReader || recovering || !view?.section_states?.length;
+    const reviewFocused = sectionReview.contains(document.activeElement);
+    workingArea.hidden = !draftReader || recovering;
+    const sectionCount = view?.section_states?.length || 0;
+    const hasSections = draftReader && !recovering && sectionCount > 0;
+    sectionReview.hidden = !hasSections;
+    sectionContent.hidden = !s.sectionsExpanded;
+    const sectionLabel = (s.sectionsExpanded ? "Hide" : "Show") + " section states (" + sectionCount + ")";
+    if (sectionToggle.textContent !== sectionLabel) sectionToggle.textContent = sectionLabel;
+    sectionToggle.setAttribute("aria-expanded", String(s.sectionsExpanded));
     draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened;
     draft.readOnly = !opened || !loaded || protectedTarget || s.loadingDraft || recovering ||
       ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery", "interrupt"].includes(s.action);
@@ -492,6 +536,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.preview.textContent = opened ? "Reload draft" : "Open draft";
     controls.preview.hidden = !view || (opened ? loaded : !view.can_preview) || recovering;
     controls.preview.disabled = locked || s.dirty;
+    if (reviewFocused && !hasSections && draftReader && !recovering && !protectedTarget && !draft.hidden) {
+      draft.focus();
+    }
     original.hidden = !(isOriginal || isComparison || recovering);
     originalSource.hidden = !isOriginal || !view?.has_conversion_original || recovering;
     element("outline-reader-controls").hidden = recovering || (!isOriginal && !isComparison);
@@ -1215,7 +1262,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     const s = current = {
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
-      todosOpen: true, raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: []
+      todosOpen: true, sectionsExpanded: false, raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: []
     };
     reply.value = draft.value = original.value = decisionReason.value = "";
     originalSource.value = "original";
@@ -1263,6 +1310,44 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (!current) return;
     current.todosOpen = !current.todosOpen;
     render(current);
+  });
+  sectionToggle.addEventListener("click", () => {
+    const s = current;
+    if (!s || sectionReview.hidden || protectedDraft(s)) return;
+    if (s.sectionsExpanded) {
+      s.sectionScroll = sectionList.scrollTop;
+      s.assessmentScroll = sectionDetail.scrollTop;
+      if (sectionContent.contains(document.activeElement)) sectionToggle.focus();
+    }
+    s.sectionsExpanded = !s.sectionsExpanded;
+    render(s);
+    if (s.sectionsExpanded) {
+      sectionList.scrollTop = s.sectionScroll || 0;
+      sectionDetail.scrollTop = s.assessmentScroll || 0;
+    }
+  });
+  workingArea.addEventListener("focusin", () => {
+    const s = current;
+    // In a wide window the draft can be focused while Plot is the last
+    // active pane. Keep the focused editor visible if the window narrows.
+    if (s && s.reader === "draft" && s.pane !== "draft" && !compact.matches) {
+      s.pane = "draft";
+      render(s);
+    }
+  });
+  sectionList.addEventListener("focusin", event => {
+    if (event.target.matches("[data-outline-section]")) sectionTabStop(event.target);
+  });
+  sectionList.addEventListener("keydown", event => {
+    if (!event.target.matches("[data-outline-section]") || event.altKey || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.isComposing || event.defaultPrevented) return;
+    const rows = [...sectionList.children];
+    const index = rows.indexOf(event.target);
+    const next = { ArrowUp: Math.max(0, index - 1), ArrowDown: Math.min(rows.length - 1, index + 1),
+      Home: 0, End: rows.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    rows[next]?.focus();
   });
   controls["show-resolved"].addEventListener("click", () => {
     const s = current;
