@@ -936,7 +936,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
-        from story_writing_agents.writing_request_progress import RequestProgress, reasoning_activity_observer
+        from story_writing_agents.writing_request_progress import RequestProgress, reasoning_activity_observer, request_progress_observer
         from story_writing_agents.writing_session import resolve_writing_advice_profiles
 
         status = commands.CommandStatus
@@ -1152,6 +1152,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
                 cancel_started = asyncio.Event()
                 cancelled_observer = None
+                cancelled_progress = None
                 transmission_cases = {
                     "Failed before send": ("before", "not_sent", "not_applicable"),
                     "Unknown write": ("attempt", "unknown", "unknown"),
@@ -1162,7 +1163,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 ordinary_timeouts = []
 
                 async def one_shot(invocation, *, user_request, timeout_seconds, observer=None, **_):
-                    nonlocal cancelled_observer
+                    nonlocal cancelled_observer, cancelled_progress
                     request = json.loads(user_request)
                     ordinary_timeouts.append(timeout_seconds)
                     if request.get("question") in transmission_cases:
@@ -1180,10 +1181,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         cancelled_observer = reasoning_activity_observer()
                         self.assertIsNotNone(cancelled_observer)
                         cancelled_observer()
+                        cancelled_progress = request_progress_observer()
+                        cancelled_progress.append_reasoning_summary("Public cancelled start")
+                        cancelled_progress.append_reasoning_summary("x" * 2048 + "\x00\u202ePublic cancelled end", new_section=True)
                         cancel_started.set()
                         await asyncio.Event().wait()
                     if request.get("question") == "Healthy history":
                         cancelled_observer()
+                        self.assertFalse(cancelled_progress.append_reasoning_summary("Late stale cancelled summary"))
                     receipts = tuple(NativeReadReceipt(
                         invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
                         proof.source_sha256, proof.source_sha256, 1, "native-history-test",
@@ -1274,11 +1279,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                             self.assertTrue(in_progress.has_exchange)
                             self.assertEqual(notifications, ["reasoning_activity"])
                             self.assertTrue(progress.snapshot()["reasoning_observed"])
+                            summary = progress.snapshot()["reasoning_summary"]
+                            self.assertEqual(len(summary), 2048)
+                            self.assertTrue(summary.startswith("…"))
+                            self.assertTrue(summary.endswith("Public cancelled end"))
+                            self.assertNotIn("\x00", summary)
+                            self.assertNotIn("\u202e", summary)
                         finally:
                             active.cancel()
                             with self.assertRaises(asyncio.CancelledError):
                                 await active
                     self.assertIsNone(reasoning_activity_observer())
+                    self.assertEqual((progress.snapshot()["activity"], progress.snapshot()["reasoning_summary"]), (None, ""))
 
                     before_failure = first.list_history().entries
                     with patch("story_writing_agents.writing_history._next_sequence", side_effect=OSError("Fixture disk full")):
@@ -1321,6 +1333,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 payload = (cancelled.request, cancelled.response, [event.content for event in cancelled.events])
                 self.assertNotIn("reasoning_activity", repr((cancelled, payload)))
                 self.assertNotIn("reasoning_observed", repr((cancelled, payload)))
+                self.assertNotIn("Public cancelled", repr((cancelled, payload)))
+                self.assertNotIn("reasoning_summary", repr((cancelled, payload)))
                 outcome, = (event.content for event in cancelled.events if event.kind == "outcome")
                 self.assertEqual(outcome["elapsed_seconds"], cancelled_entry.elapsed_seconds)
                 nonterminal = [event.content for event in cancelled.events if event.kind != "outcome"]
@@ -1646,7 +1660,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult, NativeReadReceipt
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, PLOT_ARCHITECT
         from story_writing_agents.errors import AdvisoryResponseTimeout
-        from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer
+        from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer, request_progress_observer
 
         entered, accept, finish = Event(), Event(), Event()
         named_entered, named_finish = Event(), Event()
@@ -1671,13 +1685,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 observer("turn_started", {"thread_id": "lane-fixture", "turn_id": invocation.call_id})
             specialist = request["purpose"] != "workflow_advice"
             mark_request_accepted()
+            if not specialist:
+                self.assertIsNone(request_progress_observer())
+                self.assertIsNone(reasoning_activity_observer())
             if question == "First independent question":
                 reasoning_activity_observer()()
+                request_progress_observer().append_reasoning_summary("First lane summary")
+                request_progress_observer().mark_activity("Source delivered")
                 await wait_gate(finish)
             elif question == "Named independent question":
                 named_entered.set()
                 await wait_gate(named_finish)
             elif question == "Response timed out":
+                request_progress_observer().append_reasoning_summary("Timed out summary")
                 raise AdvisoryResponseTimeout(timeout_seconds)
             receipts = tuple(NativeReadReceipt(
                 invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
@@ -1719,9 +1739,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                  (outline_path, PLOT_ARCHITECT, None))
                 self.assertEqual(sending.arguments.question, "First independent question")
                 self.assertFalse(sending.accepted)
+                self.assertEqual((sending.activity, sending.reasoning_summary), (None, ""))
                 accept.set()
-                waiting = await observe(first, "waiting", predicate=lambda snapshot: snapshot.reasoning_observed)
+                waiting = await observe(first, "waiting", predicate=lambda snapshot: snapshot.activity == "Source delivered")
                 self.assertTrue(waiting.accepted)
+                self.assertTrue(waiting.reasoning_observed)
+                self.assertEqual(waiting.reasoning_summary, "First lane summary")
                 self.assertGreaterEqual(waiting.elapsed_seconds, sending.elapsed_seconds)
                 with self.assertRaises(ValueError):
                     start("Duplicate ordinary request")
@@ -1731,6 +1754,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 named_wait = await observe(named_request, "waiting", predicate=lambda _: named_entered.is_set())
                 self.assertTrue(named_wait.accepted)
                 self.assertFalse(named_wait.reasoning_observed)
+                self.assertEqual((named_wait.activity, named_wait.reasoning_summary), (None, ""))
                 with self.assertRaises(ValueError):
                     start("Duplicate named request", path=part_path, conversation_id=named.conversation_id)
                 for independent in (second, other_agent):
@@ -1754,10 +1778,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(received.outcome.advice.response_text, first.arguments.question)
             self.assertTrue(received.accepted)
             self.assertTrue(received.reasoning_observed)
+            self.assertEqual((received.activity, received.reasoning_summary), (None, ""))
             failed = await observe(start("Failure before delivery"), "failed")
             self.assertFalse(failed.accepted)
             timed_out = await observe(start("Response timed out"), "failed")
             self.assertTrue(timed_out.accepted)
+            self.assertEqual((timed_out.activity, timed_out.reasoning_summary), (None, ""))
             self.assertIn("timed out", timed_out.outcome.result.message)
             self.assertEqual((await observe(start("Next turn"), "completed")).outcome.advice.response_text, "Next turn")
 
@@ -1769,6 +1795,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 guarded = start("Warning accepted", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)
                 warning = await observe(guarded, "awaiting_decision")
                 self.assertFalse(warning.accepted)
+                self.assertEqual((warning.activity, warning.reasoning_summary), (None, ""))
                 pending_id = warning.outcome.result.pending_id
                 self.assertIsNotNone(pending_id)
                 with self.assertRaises(ValueError):

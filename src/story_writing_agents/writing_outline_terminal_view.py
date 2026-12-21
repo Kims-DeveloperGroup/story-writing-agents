@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from terminal_text_input import TextInput
 
 from .interactive_terminal import MenuTheme
-from .writing_editor_advice_panel import history_warning_lines, split_cells
+from .writing_editor_advice_panel import history_warning_lines, reasoning_summary_lines, split_cells
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineEdit, OutlineView
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
@@ -55,6 +55,8 @@ class OutlinePresentation:
     accepted: bool = False
     reasoning_observed: bool = False
     interrupting: bool = False
+    activity: str | None = None
+    reasoning_summary: str = ""
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -240,19 +242,24 @@ class OutlinePresentation:
                 rows = 4 if height >= 8 else 3 if height >= 6 else 2
             else:
                 rows = 3 if height >= 7 else 2
-            body_bottom = max(pane.top + 1, pane.bottom - rows)
+            summary = reasoning_summary_lines(
+                self.reasoning_summary, pane.width, max(0, min(3, height - rows - 2)),
+            )
+            body_bottom = max(pane.top + 1, pane.bottom - rows - len(summary))
             frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
                               lines, self.scroll)
             for row in range(body_bottom, pane.bottom):
                 frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
             if hidden_evaluation:
-                self._paint_hidden_evaluation(frame, pane, body_bottom)
+                self._paint_hidden_evaluation(frame, pane, body_bottom, rows, summary)
                 return
             indicator = "" if evaluating_in_view else waiting_spinner(self.motion_step) + " "
             frame.canvas.put(body_bottom, pane.left, indicator + self.pending_label,
                              pane.width, ink="accent", bold=True)
             if rows == 3:
                 frame.canvas.put(body_bottom + 1, pane.left, "Input locked until reply", pane.width, ink="muted")
+            for row, line in enumerate(summary, body_bottom + rows - 1):
+                frame.canvas.put(row, pane.left, line, pane.width, ink="muted")
             frame.control(pane.bottom - 1, pane.left, "[Send] Locked", "send", enabled=False, right=pane.right)
             return
         if field_row - pane.top >= 5:
@@ -267,7 +274,9 @@ class OutlinePresentation:
         frame.control(field_row + 1, pane.left, "[Send]", "send", right=pane.right,
                       enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
 
-    def _paint_hidden_evaluation(self, frame: OutlineFrame, pane: OutlinePane, top: int) -> None:
+    def _paint_hidden_evaluation(
+        self, frame: OutlineFrame, pane: OutlinePane, top: int, rows: int, summary: list[str],
+    ) -> None:
         minutes, seconds = divmod(self.elapsed, 60)
         prefix = f"{waiting_spinner(self.motion_step)} {minutes}:{seconds:02d} · "
         title = self.operation_label
@@ -279,12 +288,16 @@ class OutlinePresentation:
             status = "Interrupting Plot request…"
         elif self.submitted is not None and not self.accepted:
             status = "Sending to Plot"
+        elif self.activity:
+            status = self.activity
         elif self.reasoning_observed:
             status = "Reasoning observed"
-        if top + 1 < pane.bottom - 1:
+        if rows >= 3:
             frame.canvas.put(top + 1, pane.left, status, pane.width, ink="muted")
-        if top + 2 < pane.bottom - 1 and status != "Input locked until reply":
+        if rows >= 4 and status != "Input locked until reply":
             frame.canvas.put(top + 2, pane.left, "Input locked until reply", pane.width, ink="muted")
+        for row, line in enumerate(summary, top + rows - 1):
+            frame.canvas.put(row, pane.left, line, pane.width, ink="muted")
         frame.control(pane.bottom - 1, pane.left, "[Send] Locked · Editing locked", "send",
                       enabled=False, right=pane.right)
 
@@ -342,7 +355,8 @@ class OutlinePresentation:
                                   editable=editable, focused=self.tab == pane.name)
         if pane.name == "draft" and self.locked:
             paint_outline_wait(frame.canvas, pane.left, pane.top, pane.width, pane.bottom - pane.top,
-                               self.operation_label, self.elapsed, self.motion_step)
+                               self.operation_label, self.elapsed, self.motion_step,
+                               activity=self.activity, summary=self.reasoning_summary)
 
     def _paint_recovery(self, frame: OutlineFrame, top: int, footer: int, wide: bool) -> None:
         name = "original" if self.tab == "original" else "recovered"
@@ -363,6 +377,7 @@ def waiting_spinner(step: int | None) -> str:
 def paint_outline_wait(
     canvas: EditorCanvas, left: int, top: int, width: int, height: int,
     title: str, elapsed: int, motion_step: int | None,
+    *, activity: str | None = None, summary: str = "",
 ) -> None:
     """Paint a centered progress card within only the locked draft area."""
     if width <= 0 or height <= 0:
@@ -377,12 +392,15 @@ def paint_outline_wait(
             canvas.hits[row + 1] = [hit for hit in hits if hit[1] <= left + 1 or hit[0] >= left + width + 1]
     wide = canvas.width >= 97 and canvas.height >= 20
     columns = min(44 if wide and width >= 44 else 37 if wide else 33, width)
-    rows = min(7 if wide else 5, height)
+    base_rows = 7 if wide else 5
+    extra = reasoning_summary_lines(summary, max(1, columns - 4), max(0, min(3, height - base_rows)))
+    rows = min(base_rows + len(extra), height)
     x = left + max(0, (width - columns) // 2)
     y = top + max(0, (height - rows) // 2)
     canvas.fill(x, y, columns, rows, "paper")
     minutes, seconds = divmod(elapsed, 60)
-    content = (f"{waiting_spinner(motion_step)} {title}", f"Editing locked · {minutes}:{seconds:02d}")
+    content = (f"{waiting_spinner(motion_step)} {title}", f"Editing locked · {minutes}:{seconds:02d}",
+               *((activity,) if activity else ()), *extra)
     border = rows >= 4 and columns >= 6
     if border:
         canvas.put(y, x, "┌" + "─" * (columns - 2) + "┐", columns, ink="edge")

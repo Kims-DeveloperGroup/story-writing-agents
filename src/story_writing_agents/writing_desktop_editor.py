@@ -318,6 +318,7 @@ class DesktopEditor:
             "review": review, "review_target": target,
             "state": snapshot.state, "elapsed_seconds": snapshot.elapsed_seconds,
             "reasoning_observed": snapshot.reasoning_observed, "accepted": snapshot.accepted,
+            "activity": snapshot.activity, "reasoning_summary": snapshot.reasoning_summary,
             "outcome": None if snapshot.outcome is None else self._project(snapshot.outcome, arguments),
             "error": snapshot.error,
         }

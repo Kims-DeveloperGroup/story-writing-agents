@@ -522,6 +522,7 @@ class _AppServer:
             "threadId": thread_id,
             "input": [{"type": "text", "text": prompt}],
             "outputSchema": dict(schema),
+            "summary": "auto",
         }
         if effort is not None:
             params["effort"] = effort
@@ -562,6 +563,9 @@ class _AppServer:
             observe_exchange(observer, "turn_started", {"thread_id": thread_id, "turn_id": turn_id})
             witness = CodexTurnWitness(thread_id, turn_id, invocation, executor, observer=observer)
             stage = "receive"
+            for event in pending:
+                witness.observe_reasoning(event)
+            pending.clear()
             while not witness.done:
                 event = await self._receive(observer=observer, thread_id=thread_id, turn_id=turn_id)
                 self._observe_execution_notification(event, thread_id, observer, turn_id=turn_id)
@@ -603,8 +607,15 @@ class _AppServer:
         while True:
             event = await self._receive()
             if "id" not in event:
-                if on_notification is not None and event.get("method") in ("thread/settings/updated", "model/rerouted"):
-                    on_notification(event)
+                if on_notification is not None:
+                    notification = event.get("method")
+                    if notification in ("thread/settings/updated", "model/rerouted") or (
+                        method == "turn/start" and notification in (
+                            "item/started", "item/completed",
+                            "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded",
+                        )
+                    ):
+                        on_notification(event)
                 continue
             if event.get("id") != sequence or type(event.get("result")) is not dict:
                 error = event.get("error")

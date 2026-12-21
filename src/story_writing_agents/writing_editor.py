@@ -330,7 +330,7 @@ class WritingEditor:
         if screen is not None:
             screen.close()
 
-    def _outline_status(self) -> tuple[str, int, bool] | None:
+    def _outline_status(self) -> tuple[str, int, bool, str | None, str] | None:
         screen = self._outline_screen
         if screen is None or self._state.document.path != AuthoringTarget.GLOBAL_OUTLINE:
             return None

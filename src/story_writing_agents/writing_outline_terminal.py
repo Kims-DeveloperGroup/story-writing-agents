@@ -176,7 +176,7 @@ class OutlineTerminalSession:
         self.worker.close()
         self.help.close()
 
-    def status(self) -> tuple[str, int, bool] | None:
+    def status(self) -> tuple[str, int, bool, str | None, str] | None:
         """Describe an active mutation lock without borrowing a Terminal."""
         self._settle()
         if self.help.closed:
@@ -185,8 +185,10 @@ class OutlineTerminalSession:
         if not self._locked(view):
             return None
         job = self.job
-        elapsed = job.progress.snapshot()["elapsed_seconds"] if job is not None else 0
-        return (self._operation_label(view), elapsed, self._evaluating(view))
+        progress = job.progress.snapshot() if job is not None else None
+        return (self._operation_label(view), progress["elapsed_seconds"] if progress else 0,
+                self._evaluating(view), progress["activity"] if progress else None,
+                progress["reasoning_summary"] if progress else "")
 
     def _operation_label(self, view: OutlineView) -> str:
         action = self.job.action if self.job is not None else ""
@@ -207,6 +209,8 @@ class OutlineTerminalSession:
             label = "Interrupting Plot request…"
         elif job.sent is not None and not job.progress.accepted:
             label = "Sending to Plot"
+        elif progress["activity"]:
+            label = progress["activity"]
         elif progress["reasoning_observed"]:
             label = "Reasoning observed"
         elif self._evaluating(view):
@@ -247,6 +251,8 @@ class OutlineTerminalSession:
                     submitted=self.job.sent if self.job else None,
                     accepted=self.job.progress.accepted if self.job else False,
                     reasoning_observed=progress["reasoning_observed"] if progress else False,
+                    activity=progress["activity"] if progress else None,
+                    reasoning_summary=progress["reasoning_summary"] if progress else "",
                     interrupting=self.interrupting,
                 )
                 frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())

@@ -600,7 +600,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
     controls["retry-checkpoint"].disabled = locked || recovering;
 
-    const observation = s.progress?.reasoning_observed ? " Reasoning observed." : "";
+    const observedActivity = s.progress?.activity || (s.progress?.reasoning_observed ? "Reasoning observed" : "");
+    const observation = observedActivity ? " " + observedActivity + "." : "";
+    element("editor-outline-pending-time").textContent = protectedTarget ? progressTime(s) : "";
+    element("editor-outline-pending-reason").textContent = "Editing resumes when the request finishes." +
+      (protectedTarget ? observation : "");
+    renderWaitingSummary(element("editor-outline-pending-summary"), protectedTarget && waiting ? s.progress?.reasoning_summary : "");
     const showOverlay = protectedTarget && draftReader && !recovering;
     if (showOverlay && !documentPanel.hasAttribute("data-protected")) {
       s.documentTop = documentPanel.scrollTop;
@@ -617,6 +622,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         "Editing resumes when the outline update finishes.") + observation;
       if (documentPanel.contains(document.activeElement) && document.activeElement !== overlay) controls.close.focus();
     }
+    renderWaitingSummary(element("outline-evaluation-summary"), showOverlay && waiting ? s.progress?.reasoning_summary : "");
     composerPending.hidden = !waiting;
     if (waiting) {
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
@@ -632,6 +638,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       controls.guide.textContent = "Ask Plot";
       controls.propose.textContent = "Request edit";
     }
+    renderWaitingSummary(element("outline-composer-summary"), waiting ? s.progress?.reasoning_summary : "");
     let info = s.error || (waiting ? "" : view?.notice);
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !protectedTarget));
@@ -1190,6 +1197,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function close(s, restore) {
     current = undefined;
+    renderWaitingSummary(element("editor-outline-pending-summary"), "");
+    renderWaitingSummary(element("outline-evaluation-summary"), "");
+    renderWaitingSummary(element("outline-composer-summary"), "");
     clearTimeout(s.editTimer);
     clearTimeout(s.poll);
     if (dialog.open) dialog.close();

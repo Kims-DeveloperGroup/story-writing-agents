@@ -989,7 +989,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             yield from events[:acknowledged]
             if progress is not None:
                 self.assertTrue(progress.accepted)
-                item = {"type": "reasoning", "id": "reasoning-item", "summary": ["private-summary"],
+                previous_summary = "" if reused_thread else "Public pre-ack summary"
+                observed_before = not reused_thread
+                self.assertEqual(progress.snapshot()["reasoning_summary"], previous_summary)
+                item = {"type": "reasoning", "id": "reasoning-item", "summary": [],
                         "content": ["private-reasoning"], "encryptedContent": "private-encrypted"}
                 for params in (
                     {**correlation, "threadId": "foreign-thread", "item": item},
@@ -999,16 +1002,65 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     {**correlation, "item": {**item, "type": "agentMessage"}},
                 ):
                     yield {"method": "item/started", "params": params}
-                    self.assertFalse(progress.snapshot()["reasoning_observed"])
+                    self.assertEqual(progress.snapshot()["reasoning_observed"], observed_before)
                 yield {"method": "item/reasoning/textDelta", "params": {
                     **correlation, "itemId": item["id"], "delta": "private-delta",
                 }}
-                self.assertFalse(progress.snapshot()["reasoning_observed"])
+                self.assertEqual(progress.snapshot()["reasoning_observed"], observed_before)
+
+                def delta(value, index=0, **overrides):
+                    return {"method": "item/reasoning/summaryTextDelta", "params": {
+                        **correlation, "itemId": item["id"], "summaryIndex": index,
+                        "delta": value, **overrides,
+                    }}
+
+                # A delta requires an observed reasoning item from this turn.
+                yield delta("foreign-before-start")
+                self.assertEqual(progress.snapshot()["reasoning_summary"], previous_summary)
                 if not reused_thread:
                     yield {"method": "item/started", "params": {**correlation, "item": item}}
                     self.assertTrue(progress.snapshot()["reasoning_observed"])
+                    self.assertEqual(progress.snapshot()["activity"], "Reasoning observed")
                     yield {"method": "item/started", "params": {**correlation, "item": item}}
-            yield from events[acknowledged:]
+                    for update in (
+                        delta("foreign-thread", threadId="foreign-thread"),
+                        delta("foreign-turn", turnId="foreign-turn"),
+                        delta("foreign-item", itemId="other-reasoning"),
+                        delta("invalid-index", index=-1),
+                        delta("skipped-index", index=3),
+                        delta({"invalid": True}),
+                    ):
+                        yield update
+                        self.assertEqual(progress.snapshot()["reasoning_summary"], previous_summary)
+                    yield delta("Public summary")
+                    yield delta("", index=1)
+                    yield delta(" fragment")
+                    yield delta("")
+                    prefix = previous_summary + "\n\nPublic summary fragment"
+                    self.assertEqual(progress.snapshot()["reasoning_summary"], prefix)
+                    yield {"method": "item/reasoning/summaryPartAdded", "params": {
+                        **correlation, "itemId": item["id"], "summaryIndex": 1,
+                    }}
+                    yield delta("Second paragraph", index=1)
+                    self.assertEqual(progress.snapshot()["reasoning_summary"], prefix + "\n\nSecond paragraph")
+                    yield {"method": "item/completed", "params": {**correlation, "item": {
+                        **item, "summary": ["Public summary fragment", "Second paragraph corrected"],
+                    }}}
+                    self.assertEqual(progress.snapshot()["reasoning_summary"], prefix + "\n\nSecond paragraph corrected")
+                    yield {"method": "item/started", "params": {**correlation, "item": item}}
+                    yield delta("late-fragment", index=1)
+                    self.assertEqual(progress.snapshot()["reasoning_summary"], prefix + "\n\nSecond paragraph corrected")
+            for event in events[acknowledged:]:
+                yield event
+                if progress is not None:
+                    method = event["method"]
+                    item_type = event["params"].get("item", {}).get("type")
+                    if method == "item/completed" and item_type == "commandExecution":
+                        self.assertEqual(progress.snapshot()["activity"], "Source read")
+                    elif method == "rawResponse/completed":
+                        self.assertEqual(progress.snapshot()["activity"], "Source delivered")
+                    elif method == "item/completed" and item_type == "agentMessage":
+                        self.assertEqual(progress.snapshot()["activity"], "Response received")
 
         process.stdout.readline = mock.AsyncMock(
             side_effect=(json.dumps(event).encode("utf-8") + b"\n"
@@ -1029,6 +1081,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         self.assertEqual(result, answer)
         sent = json.loads(process.stdin.write.call_args.args[0])
         self.assertEqual((sent["method"], sent["params"]["outputSchema"]), ("turn/start", schema))
+        self.assertEqual(sent["params"]["summary"], "auto")
         if effort is None:
             self.assertNotIn("effort", sent["params"])
         else:
@@ -1256,13 +1309,30 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
                             process=process, connection=connection, sequence=turn_sequence, effort="high", observer=observe,
                             reused_thread=sequence == 2, progress=progress,
-                            before_ack=(reroute,) if sequence == 1 else (),
+                            before_ack=(reroute, {
+                                "method": "item/started", "params": {**correlation, "item": {
+                                    "type": "reasoning", "id": "preack-reasoning", "summary": [], "content": [],
+                                }},
+                            }, {
+                                "method": "item/reasoning/summaryTextDelta", "params": {
+                                    **correlation, "itemId": "preack-reasoning", "summaryIndex": 0,
+                                    "delta": "Public pre-ack summary",
+                                },
+                            }, {
+                                "method": "item/completed", "params": {**correlation, "item": {
+                                    "type": "reasoning", "id": "preack-reasoning", "summary": ["Public pre-ack summary"],
+                                }},
+                            }) if sequence == 1 else (),
                             after_ack=(*foreign_reroutes, setting, foreign_setting) if sequence == 1 else foreign_reroutes,
                         )
                     self.assertEqual(activity, ["reasoning_activity"] if sequence == 1 else [])
                     self.assertTrue(progress.accepted)
                     self.assertEqual(progress.snapshot()["reasoning_observed"], sequence == 1)
+                    self.assertEqual((progress.snapshot()["activity"], progress.snapshot()["reasoning_summary"]), (None, ""))
                     self.assertNotIn("private-", json.dumps(history, ensure_ascii=False))
+                    self.assertNotIn("Public summary", json.dumps(history, ensure_ascii=False))
+                    self.assertNotIn("Public pre-ack summary", json.dumps(history, ensure_ascii=False))
+                    self.assertNotIn("Second paragraph", json.dumps(history, ensure_ascii=False))
                     initial = {"source": "thread/start", "thread_id": _CODEX_THREAD, "model_provider": "reported-provider"}
                     update = {"source": "thread/settings/updated", "thread_id": _CODEX_THREAD,
                               "model": "reported-update", "effort": "medium"}
