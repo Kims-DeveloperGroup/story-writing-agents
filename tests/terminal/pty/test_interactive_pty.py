@@ -3477,7 +3477,7 @@ raise SystemExit(main())
                     return bool(re.search(clock, frame) and re.search(sent, frame)
                                 and "Input locked until reply" in frame and "[Send] Locked" in frame
                                 and ("Reasoning observed" in frame) == observed
-                                and ("Plot summary" in frame) == observed)
+                                and ("Summary: Plot summary" in frame) == observed)
 
                 process.wait_for_text("You · Sent", after=mark, readiness=pending_turn)
                 if "Working outline" not in outline_text():
@@ -3500,7 +3500,7 @@ raise SystemExit(main())
             settled()
             wait(expected)
             process.wait_for_text("", readiness=lambda: "Reasoning observed" not in pane_text()
-                                  and "Plot summary" not in pane_text())
+                                  and "Summary: Plot summary" not in plot_text())
 
         def decide(label, reason, expected):
             select(b"\r", "TODO actions")
@@ -3850,7 +3850,7 @@ raise SystemExit(main())
             accepted.touch()
             pending()
             process.wait_for_text("", readiness=lambda: "Reasoning observed" in "\n".join(rows())
-                                  and "Advice summary" in "\n".join(rows()))
+                                  and "Summary: Advice summary" in " ".join(line[87:].strip(" │┃") for line in rows()))
             self.assertIn("Archive probe", "\n".join(rows()))
             def composer_spinner():
                 match = re.search(r"([|/\\-]) \d+:\d{2} · Question", "\n".join(rows()))
@@ -3894,7 +3894,7 @@ raise SystemExit(main())
             accepted.unlink(missing_ok=True)
         wait("Advice response", after=mark)
         self.assertNotIn("Reasoning observed", "\n".join(rows()))
-        self.assertNotIn("Advice summary", "\n".join(rows()))
+        self.assertNotIn("Summary: Advice summary", " ".join(line[87:].strip(" │┃") for line in rows()))
         check_response()
         select(b"\x1b", "Choose references")
         select(b"\x0f", "Sign-in status")
