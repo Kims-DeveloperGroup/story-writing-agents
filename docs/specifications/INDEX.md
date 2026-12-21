@@ -8,6 +8,7 @@ or subsystem. Register durable documents in this index. The
 [documentation index](../INDEX.md) also lists existing design and reference documents.
 
 - [Design and specification template](template.md)
+- [Requirements discussion history requirements](../requirements/requirements-discussion-history.md)
 - [Requirements Analyst and Project Planning requirements](../requirements/requirements-analyst.md)
 - [Overall outline assistance requirements](../requirements/overall-outline-assistance.md)
 - [Agent response waiting requirements](../requirements/agent-response-waiting.md)

@@ -339,6 +339,33 @@ requests, or provenance-bound machine records. Their exact text and history rema
 by GITHUB_WORKFLOW.md. An editorial change or applicability note alone does not start a new
 verification run, review request, review round, or reopening of a closed review.
 
+## Requirements discussion records
+
+Use the [canonical publication policy](../../../../GITHUB_WORKFLOW.md#requirements-discussion-history)
+with the raw [summary](../../../../.github/templates/requirements-discussion-summary.md)
+and [topic](../../../../.github/templates/requirements-discussion-topic.md) templates.
+Keep their visible headings. These records explain decisions and do not replace the
+accepted specification snapshot, detailed Issue plan, or native planning metadata.
+
+Lead with the current conclusion and any unresolved product choice. Give each independent
+decision one topic, including major policies accepted without disagreement. The summary
+links every topic and the final specification when available. Each topic links back and
+shows proposal, review, reply, user intervention, outcome and requirement/criterion impact.
+Keep successive rounds chronological within the same topic comment. Record no review
+rounds or analyst assessments when they did not occur.
+
+Use actual work messages in summary details blocks and relevant exact excerpts in topics.
+Identify the speaker, order, assessed version and known source. Mark unavailable original
+messages as unavailable. Distinguish reconstruction and paraphrase from quotations, and do
+not fabricate timestamps, reasons or links. Apply the canonical omission order when space
+is limited. Remove template placeholders, escape marker-breaking text and retain balanced
+fences and details after abbreviation. Never truncate a topic's conclusion.
+
+When updating a suspended record, preserve the prior discussion and disposition as history,
+then append resumed exchanges and the new outcome. Keep comment IDs, discovery key and
+topic numbers stable. Use the canonical partial-write recovery procedure for missing links
+as well as missing comments. A reporting failure adds no implementation gate.
+
 ## Reusable authoring prompts
 
 Use these prompts with the real inspected inputs and requested language. They produce

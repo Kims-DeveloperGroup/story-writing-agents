@@ -117,6 +117,70 @@ for a separate plan approval. Neither path may bypass a blocked dependency or mi
 scope decision. The other standalone stages validate their prerequisites and report missing
 owner/actions instead of automatically executing earlier stages.
 
+### Requirements discussion history
+
+Root owns the Issue record of delegated requirements discovery. Apply the
+[history requirements](docs/requirements/requirements-discussion-history.md) and use
+[summary](.github/templates/requirements-discussion-summary.md) and
+[topic](.github/templates/requirements-discussion-topic.md) templates under the
+[authoring guide](.agents/skills/github-task-lifecycle/references/issue-pr-authoring.md#requirements-discussion-records).
+
+During discovery, retain the actual assignment, analyst submissions, root findings,
+replies, user decisions or delegated authority, specification versions, RC-01–10
+assessments, and cumulative review round count in the conversation. Keep actual
+messages distinct from summaries and unavailable sources. Exclude internal reasoning
+and sensitive material. Reusing accepted requirements does not require another
+analyst call or a fictional reconstruction of previous exchanges.
+
+Treat one independently decidable policy as one topic. Group dependent requirements
+and criteria with it, and cross-link independently decidable derived topics. Include
+major proposals accepted without disagreement, delegated policy decisions, alternatives,
+rejections and deferrals. Wording and typo fixes need no independent topic. Record
+who proposed, what root reviewed or accepted, the available reasons, the outcome and
+its requirement/criterion impact. Never invent objections or acceptance rationales.
+
+Root publishes one summary comment per discovery and one comment per topic. Keep all
+rounds of a topic in that comment. The summary holds scope, participants, delegation,
+version and review history, the topic index and links, RC results for the assessed
+version, current disposition and final specification link when available. Topic
+comments hold the relevant message excerpts and link back to the summary and related
+topics. Put chronological actual work messages in summary details blocks.
+
+| Collaboration state | Publication |
+| --- | --- |
+| Discovery or review in progress | Collect in the conversation without publishing history comments. |
+| `NEEDS_INPUT` | Defer publication until the user decision permits continuation or the user suspends work. |
+| `COMPLETED` | Publish the summary and all topics together after agreement. |
+| `SUSPENDED` | Publish the discussion so far, unresolved topics and resumption context. |
+| Resumed discovery | Preserve earlier exchanges, decisions and rounds. Update the existing comments at final agreement and add only newly decided topics. A further suspension uses the same records. |
+
+If no Issue exists at suspension, preserve the history in the conversation. Do not
+create an Issue solely for the record. Carry it into the owning Issue when one is
+created under existing authority. History publication always uses the root's existing
+GitHub authority. It grants no additional write permission or Project transition.
+
+At publication, assign a stable discovery key and topic numbers. Use
+`<!-- requirements-discussion:KEY:summary -->` and
+`<!-- requirements-discussion:KEY:topic:NUMBER -->` to identify records, and retain
+successful comment IDs and URLs in the conversation. Publish the summary, publish
+topic comments with its link, then fill the summary index with returned URLs. This
+is one end-of-discovery batch of API writes. Resume an interrupted batch from the
+verified records rather than starting a new discovery key.
+
+If a comment exceeds the service limit, keep every major topic and conclusion,
+summarize proposals, findings, reasons and affected IDs, then omit the middle of
+actual messages while keeping their beginning and end. Mark the omission explicitly,
+for example `[… middle omitted to fit the comment limit …]`. Do not create overflow
+comments or files. Preserve balanced Markdown fences and details blocks.
+
+On partial failure, retain successful writes. Query existing comments by discovery
+key and topic number before retrying uncertain outcomes. Retry only missing writes
+or link updates once, then report unresolved records, the cause, known IDs/URLs and
+root's recovery action. Recover missing records on resumption. History publication
+failure never blocks the planning gate or implementation. The accepted specification
+baseline, specification publication and all existing readiness, review and integration
+requirements still apply.
+
 ### Planning specification publication
 
 When an accepted feature requirement changes or requires a new durable specification,
