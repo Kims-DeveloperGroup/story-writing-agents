@@ -1,4 +1,4 @@
-# WebKit 클라이언트 테스터 요구사항 1.1
+# WebKit 클라이언트 테스터 요구사항 1.1.1
 
 개발자가 변경된 Story 창의 조작 경로를 격리된 macOS 환경에서 확인하고, 같은 후보의 증거를 PR에서 재사용할 수 있어야 한다.
 
@@ -14,4 +14,4 @@ SC-01 (SPEC-1~4). 테스트 원고를 열고 본문 끝에 A를 입력한다. �
 
 SC-02 (SPEC-3, SPEC-5). 후보 worktree를 구성한 뒤 실행 파일, Python 및 설치 소스가 해당 후보를 가리키는지 확인한다. 완료·정리 후 보존한 PNG, 로컬 main과 운영 설치의 출처를 다시 확인한다.
 
-SC-03 (SPEC-1~4, 기본 DOM 시범). Ready 상태의 합성 세션을 연다. Documents 메뉴에서 저장된 일반 원고 pilot.md를 선택한다. 실제 편집기에 해당 문서명과 원문 Pilot이 표시되는지 확인하고 WKWebView의 결과 PNG를 촬영한다. 파일의 동일한 바이트를 독립 확인한다. SC-01은 실제 입력이 필요한 별도 선택 사례다.
+SC-03 (SPEC-1~4, 기본 DOM 시범). Ready 상태의 합성 세션을 연다. Documents 메뉴에서 저장된 일반 원고 pilot.md를 선택한다. 개요가 비어 있는 합성 fixture에서는 Open manuscript 경고와 Cancel/Ignore once가 표시되는 것을 확인한 후 Ignore once를 선택한다. 실제 편집기에 해당 문서명과 원문 Pilot이 표시되는지 확인하고 WKWebView의 결과 PNG를 촬영한다. 파일의 동일한 바이트를 독립 확인한다. SC-01은 실제 입력이 필요한 별도 선택 사례다.
