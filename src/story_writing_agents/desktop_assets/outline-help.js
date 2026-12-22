@@ -28,17 +28,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const compact = window.matchMedia("(max-width: 900px)");
   const presetLabels = { novel: "Novel", essay: "Essay", commentary: "Commentary" };
   const sectionLabels = {
-    overall: "Overall outline", intent: "Intent", characters: "Characters", plot: "Plot development",
-    ending: "Ending", world: "World overview", experience: "Experience / observation",
-    reflection: "Reflection", issue: "Issue", claim: "Claim", evidence: "Evidence",
-    background: "Background", analysis: "Analysis", implications: "Implications"
+    overall: "전체 개요", intent: "주제 및 기획 의도", characters: "주요 인물", plot: "줄거리 전개",
+    ending: "결말", world: "세계관 개요", experience: "경험 또는 관찰",
+    reflection: "성찰", issue: "쟁점", claim: "주장", evidence: "근거",
+    background: "배경", analysis: "분석", implications: "시사점"
   };
   const writingLabels = {
-    evaluation_needed: "Evaluation needed", in_progress: "In progress",
-    required_deferred: "Required work held", required_met: "Requirements met · Improvements possible",
-    complete: "Complete"
+    unwritten: "미작성", evaluation_needed: "평가 필요", in_progress: "작성 중",
+    required_deferred: "필수 작업 보류 중", required_met: "필수 충족 · 개선 가능",
+    complete: "완료"
   };
-  const needLabels = { required: "Required", conditional: "Conditionally required", optional: "Optional" };
+  const compactWritingLabels = { required_deferred: "필수 보류", required_met: "개선 가능" };
+  const needLabels = { required: "필수", conditional: "조건부 필수", optional: "선택" };
+  const compactNeedLabels = { conditional: "조건부" };
   const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded", withdrawn: "Withdrawn" };
   const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen",
     keep_detail: "Keep detail", omit_optional: "Omit optional" };
@@ -94,10 +96,33 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       proposal.basis_revision === s.view.revision && proposal.basis_sha256 === s.view.draft_sha256);
   }
 
-  function countsText(counts, small = false) {
-    const labels = small ? ["R", "I", "Held"] : ["Required", "Improvements", "Held"];
-    const values = [counts.required_remaining, counts.improvement_remaining, counts.deferred_remaining];
-    return values.map((count, i) => count ? labels[i] + " " + count : "").filter(Boolean).join(" · ");
+  function countsText(counts, { compact = false, includeZero = false, related } = {}) {
+    const values = [["필수", counts.required_remaining], ["개선", counts.improvement_remaining],
+      ["보류", counts.deferred_remaining]];
+    if (related !== undefined) values.push(["관련", related]);
+    return values.filter(([, count]) => includeZero || count)
+      .map(([label, count]) => label + " " + count + (compact ? "" : "건")).join(" · ");
+  }
+
+  function sectionStatus(s, item, currentEvaluation) {
+    const state = item.content_status !== "present" ? "unwritten" :
+      currentEvaluation ? item.status : "evaluation_needed";
+    const legacyNeed = item.required === true ? "required" : item.required === false ? "optional" : undefined;
+    const need = item.need || legacyNeed;
+    const fullState = writingLabels[state] || writingLabels.evaluation_needed;
+    const parts = [
+      needLabels[need] && [compactNeedLabels[need] || needLabels[need], needLabels[need]],
+      [compactWritingLabels[state] || fullState, fullState],
+      item.deferred && state !== "required_deferred" && ["보류", "작성 보류"],
+      item.actual_required_unmet && ["필수 미충족", "필수 내용 미충족"],
+      item.local_incomplete && ["기록 미완", "선택 기록 세부 내용 미완료"],
+      item.optional_action === "reopen" && ["의도적 생략", "의도적 작성 생략"]
+    ].filter(Boolean);
+    const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo)).length;
+    return {
+      compact: [...parts.map(([label]) => label), countsText(item.counts, { compact: true, related })].filter(Boolean).join(" · "),
+      full: [...parts.map(([, label]) => label), countsText(item.counts, { related })].filter(Boolean).join(" · ")
+    };
   }
 
   function visibleTodos(s) {
@@ -205,8 +230,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
+  const sectionControlSelector = "[data-outline-section], [data-outline-group-toggle]";
+  const sectionControls = () => [...sectionList.querySelectorAll(sectionControlSelector)];
+
+  function sectionControlId(control) {
+    if (!control) return undefined;
+    return control.dataset.outlineGroupToggle !== undefined
+      ? "group:" + control.dataset.outlineGroupToggle : "section:" + control.dataset.outlineSection;
+  }
+
   function sectionRow(key) {
-    return [...sectionList.children].find(row => row.dataset.outlineSection === key);
+    return sectionControls().find(row => row.dataset.outlineSection === key);
   }
 
   function sectionTabStop(row) {
@@ -217,7 +251,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function focusedSectionRow() {
     const row = document.activeElement;
-    return row?.parentElement === sectionList ? row : null;
+    return sectionList.contains(row) && row?.matches(sectionControlSelector) ? row : null;
   }
 
   function sectionRowVisible(row) {
@@ -255,6 +289,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function focusSection(s, key) {
+    if (!live(s) || sectionReview.hidden || sectionContent.hidden || protectedDraft(s)) return;
     s.selectedSection = key;
     s.requestedSection = key;
     s.caretRequested = false;
@@ -275,48 +310,137 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     draft.setSelectionRange(caret, caret);
   }
 
-  function renderSections(s, currentEvaluation) {
-    const key = JSON.stringify([s.sectionSignature, s.todoSignature, s.selectedSection, currentEvaluation]);
-    if (key !== s.sectionListKey) {
-      s.sectionListKey = key;
-      const activeRow = focusedSectionRow();
-      const active = activeRow?.dataset.outlineSection;
-      const revealActive = sectionRowVisible(activeRow) || (sectionViewportChanged() &&
-        sectionViewport?.row === activeRow && sectionViewport.visible);
-      const previousTabStop = sectionList.querySelector('[tabindex="0"]')?.dataset.outlineSection;
-      const items = s.view?.section_states || [];
-      const focusKey = [active, s.selectedSection, previousTabStop, items[0]?.section]
-        .find(candidate => items.some(item => item.section === candidate));
-      const scrollTop = sectionList.scrollTop;
-      sectionList.replaceChildren(...items.map(item => {
-        const row = button("", () => focusSection(s, item.section), "quiet outline-section-row");
-        row.dataset.outlineSection = item.section;
-        row.dataset.state = currentEvaluation ? item.status : "evaluation_needed";
-        const unwritten = item.content_status !== "present";
-        row.toggleAttribute("data-unwritten", unwritten);
-        row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
-        row.tabIndex = item.section === focusKey ? 0 : -1;
-        const label = unwritten ? "Unwritten" : currentEvaluation ? writingLabels[item.status] : "Evaluation needed";
-        const state = s.view.structured ? [
-          needLabels[item.need], label, item.deferred && item.status !== "required_deferred" ? "Held" : "",
-          item.actual_required_unmet ? "Required content unmet" : "",
-          item.local_incomplete ? "Record incomplete" : "",
-          item.optional_action === "reopen" ? "Intentionally omitted" : ""
-        ].filter(Boolean).join(" · ") : label;
-        const counts = countsText(item.counts, true);
-        const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo));
-        const links = related.length ? " · Related " + related.length : "";
-        row.append(node("span", sectionName(s, item.section)), node("span", state + (counts ? " · " + counts : "") + links));
-        return row;
-      }));
-      sectionList.scrollTop = scrollTop;
-      if (active && sectionContent.getClientRects().length && !sectionContent.closest("[inert]")) {
-        const row = sectionRow(active) || sectionRow(focusKey);
-        (row || sectionToggle).focus({ preventScroll: true });
-        if (row && (revealActive || row.dataset.outlineSection !== active)) revealSectionRow(row);
-        rememberSectionViewport();
+  function sectionHierarchy(items, structured) {
+    const memberships = new Map();
+    const groups = new Map();
+    if (!structured) return { memberships, groups };
+    const byKey = new Map(items.map(item => [item.section, item]));
+    for (const item of items) {
+      if (item.parent == null || item.section === "overall") continue;
+      let ancestor = item;
+      let depth = 0;
+      const seen = new Set();
+      // Only a complete, acyclic parent chain to a non-overall root
+      // establishes membership. Unresolved items remain selectable on their own.
+      while (ancestor?.parent != null && ancestor.section !== "overall" && !seen.has(ancestor.section)) {
+        seen.add(ancestor.section);
+        ancestor = byKey.get(ancestor.parent);
+        depth++;
+      }
+      if (!ancestor || ancestor.parent != null || ancestor.section === "overall") continue;
+      const root = ancestor.section;
+      memberships.set(item.section, { root, depth });
+      if (!groups.has(root)) groups.set(root, []);
+      groups.get(root).push(item);
+    }
+    return { memberships, groups };
+  }
+
+  function ownSectionName(s, item, grouped) {
+    const full = sectionName(s, item.section);
+    if (!grouped) return full;
+    // A record's full bridge label may omit the record-group name. The
+    // stable record identity contains its exact title (JSON Pointer escaping).
+    const record = /^[^/]+\/r:[^/:]+:([^/]+)$/.exec(item.section);
+    if (record) return record[1].replaceAll("~1", "/").replaceAll("~0", "~");
+    const prefix = sectionName(s, item.parent) + " › ";
+    return full.startsWith(prefix) ? full.slice(prefix.length) : full;
+  }
+
+  function createSectionRow(s, item, currentEvaluation, membership) {
+    const row = button("", () => focusSection(s, item.section), "quiet outline-section-row");
+    row.dataset.outlineSection = item.section;
+    row.dataset.outlineDepth = String(membership?.depth || 0);
+    row.style.setProperty("--outline-section-depth", row.dataset.outlineDepth);
+    if (membership) row.dataset.outlineGroup = membership.root;
+    row.dataset.state = currentEvaluation ? item.status : "evaluation_needed";
+    const unwritten = item.content_status !== "present";
+    row.toggleAttribute("data-unwritten", unwritten);
+    row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
+    row.tabIndex = -1;
+    const labels = sectionStatus(s, item, currentEvaluation);
+    row.setAttribute("aria-label", sectionName(s, item.section) + " · " + labels.full);
+    row.append(node("span", ownSectionName(s, item, Boolean(membership)), "outline-section-name"),
+      node("span", labels.compact, "outline-section-state"));
+    return row;
+  }
+
+  function createSectionGroupToggle(s, item, count) {
+    const open = s.expandedSectionGroups.has(item.section);
+    const control = button("", () => {
+      if (!live(s) || sectionReview.hidden || sectionContent.hidden || protectedDraft(s)) return;
+      if (s.expandedSectionGroups.has(item.section)) s.expandedSectionGroups.delete(item.section);
+      else s.expandedSectionGroups.add(item.section);
+      render(s);
+    }, "quiet outline-section-group-toggle");
+    control.dataset.outlineGroupToggle = item.section;
+    control.tabIndex = -1;
+    control.setAttribute("aria-expanded", String(open));
+    control.setAttribute("aria-label", sectionName(s, item.section) + (open ? " 접기" : " 펼치기 (하위 항목 " + count + "개)"));
+    const chevron = node("span", open ? "▾" : "▸");
+    chevron.setAttribute("aria-hidden", "true");
+    control.append(chevron);
+    if (!open) control.append(node("span", count + "개"));
+    return control;
+  }
+
+  function groupFocusIds(control) {
+    const root = control?.dataset.outlineGroup || control?.dataset.outlineGroupToggle;
+    return root === undefined ? [] : ["group:" + root, "section:" + root];
+  }
+
+  function renderSectionList(s, currentEvaluation) {
+    const listKey = () => JSON.stringify([s.sectionSignature, s.todoSignature, s.selectedSection,
+      currentEvaluation, [...s.expandedSectionGroups]]);
+    if (listKey() === s.sectionListKey) return;
+    const items = s.view?.section_states || [];
+    const { memberships, groups } = sectionHierarchy(items, s.view?.structured);
+    for (const root of s.expandedSectionGroups) {
+      if (!groups.has(root)) s.expandedSectionGroups.delete(root);
+    }
+    s.sectionListKey = listKey();
+
+    const activeRow = focusedSectionRow();
+    const active = sectionControlId(activeRow);
+    const revealActive = sectionRowVisible(activeRow) || (sectionViewportChanged() &&
+      sectionViewport?.row === activeRow && sectionViewport.visible);
+    const previousTabStop = sectionList.querySelector('[tabindex="0"]');
+    const selectedGroup = memberships.get(s.selectedSection)?.root;
+    const focusIds = [active, ...groupFocusIds(activeRow), "section:" + s.selectedSection,
+      "group:" + selectedGroup, sectionControlId(previousTabStop), ...groupFocusIds(previousTabStop)];
+    const scrollTop = sectionList.scrollTop;
+    const visible = [];
+    for (const item of items) {
+      if (memberships.has(item.section)) continue;
+      const row = createSectionRow(s, item, currentEvaluation);
+      const descendants = groups.get(item.section);
+      if (!descendants) {
+        visible.push(row);
+        continue;
+      }
+      const group = node("div", undefined, "outline-section-group");
+      group.append(row, createSectionGroupToggle(s, item, descendants.length));
+      visible.push(group);
+      if (s.expandedSectionGroups.has(item.section)) {
+        for (const child of descendants) {
+          visible.push(createSectionRow(s, child, currentEvaluation, memberships.get(child.section)));
+        }
       }
     }
+    sectionList.replaceChildren(...visible);
+    const controls = sectionControls();
+    const row = focusIds.map(id => controls.find(control => sectionControlId(control) === id)).find(Boolean) || controls[0];
+    if (row) sectionTabStop(row);
+    sectionList.scrollTop = scrollTop;
+    if (active && sectionContent.getClientRects().length && !sectionContent.closest("[inert]")) {
+      (row || sectionToggle).focus({ preventScroll: true });
+      if (row && (revealActive || sectionControlId(row) !== active)) revealSectionRow(row);
+      rememberSectionViewport();
+    }
+  }
+
+  function renderSections(s, currentEvaluation) {
+    renderSectionList(s, currentEvaluation);
     const selected = sectionState(s, s.selectedSection);
     const assessment = s.view?.assessment?.find(item => item.section === s.selectedSection);
     const detail = sectionDetail;
@@ -332,26 +456,31 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const hadFocus = detail.contains(document.activeElement);
       s.assessmentSection = s.selectedSection;
       const children = [];
+      if (selected) {
+        children.push(node("strong", sectionName(s, selected.section)),
+          node("p", sectionStatus(s, selected, currentEvaluation).full, "outline-section-detail-status"));
+      }
       if (s.view?.structured && selected?.rule) {
-        children.push(node("strong", sectionName(s, selected.section) + " · " + needLabels[selected.need]));
         if (!assessment?.reason?.startsWith(selected.rule)) children.push(node("p", selected.rule));
-        if (selected.actual_required_unmet) children.push(node("p", "Required content is still unmet."));
-        if (selected.local_incomplete) children.push(node("p", "The optional record still has incomplete internal information."));
+        if (selected.actual_required_unmet) children.push(node("p", "필수 내용이 아직 충족되지 않았습니다."));
+        if (selected.local_incomplete) children.push(node("p", "선택 기록의 세부 내용이 아직 완성되지 않았습니다."));
         if (selected.optional_action) {
           const omitted = selected.optional_action === "reopen";
-          const control = button(omitted ? "Reopen optional writing" : "Omit optional writing", () =>
+          const control = button(omitted ? "선택 항목 작성 다시 시작" : "선택 항목 작성 생략", () =>
             perform("decide-optional", { section: selected.section, action: selected.optional_action }), "quiet");
           control.dataset.outlineOptionalAction = selected.optional_action;
           children.push(control);
         }
       }
       if (assessment) {
-        children.push(node("strong", sectionName(s, assessment.section) + (currentEvaluation ? " · Assessment" : " · Previous assessment")));
+        const heading = currentEvaluation ? "평가" : "이전 평가";
+        children.push(node("strong", selected ? heading : sectionName(s, assessment.section) + " · " + heading));
         children.push(node("p", assessment.reason));
-        if (assessment.evidence) children.push(node("p", "Evidence: " + assessment.evidence));
+        if (assessment.evidence) children.push(node("p", "근거: " + assessment.evidence));
       }
       for (const todo of related) {
-        const link = button((todo.scope === "overall" ? "Overall TODO" : sectionName(s, todo.scope)) + " · " + todo.task, () => {
+        const scope = sectionName(s, todo.scope) + (todo.scope === "overall" ? " TODO" : "");
+        const link = button(scope + " · " + todo.task, () => {
           s.todosOpen = true;
           s.pane = "todo";
           selectTodo(s, todo.id, true);
@@ -359,7 +488,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         children.push(link);
       }
       if (s.view?.evaluation?.overall_observation) {
-        children.push(node("strong", currentEvaluation ? "Overall review" : "Previous overall review"));
+        children.push(node("strong", currentEvaluation ? "전체 개요 검토" : "이전 전체 개요 검토"));
         children.push(node("p", s.view.evaluation.overall_observation));
       }
       detail.replaceChildren(...children);
@@ -551,14 +680,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     dialog.dataset.todos = s.todosOpen ? "open" : "closed";
     dialog.dataset.recovery = view?.recovery || "ready";
     dialog.toggleAttribute("data-intro", intro);
-    put("outline-writing-status", recovering ? "Recovery needed" :
-      view?.structured && view.evaluation_state === "insufficient" ? "Evaluation incomplete · Evaluation needed" :
-      writingLabels[currentStatus] || "Evaluation needed");
+    put("outline-writing-status", recovering ? "복구 필요" :
+      view?.structured && view.evaluation_state === "insufficient" ? "평가 미완료 · 평가 필요" :
+      writingLabels[currentStatus] || writingLabels.evaluation_needed);
     if (view) {
-      const count = "Required " + view.required_remaining + " · Improvements " +
-        view.improvement_remaining + " · Held " + view.deferred_remaining +
-        (view.structured && view.actual_required_unmet ? " · Required content unmet" : "");
-      put("outline-counts", count + (!fresh && view.evaluation ? " · Previous review" : ""));
+      const count = countsText(view, { includeZero: true }) +
+        (view.structured && view.actual_required_unmet ? " · 필수 내용 미충족" : "");
+      put("outline-counts", count + (!fresh && view.evaluation ? " · 이전 검토" : ""));
     } else put("outline-counts", "");
     controls["toggle-todo"].textContent = s.todosOpen ? "Hide TODO" : "Show TODO";
     controls["toggle-todo"].setAttribute("aria-expanded", String(s.todosOpen));
@@ -1335,7 +1463,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     const s = current = {
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
-      todosOpen: true, sectionsExpanded: false, raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: []
+      todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
+      raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: []
     };
     reply.value = draft.value = original.value = decisionReason.value = "";
     originalSource.value = "original";
@@ -1409,7 +1538,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   });
   sectionList.addEventListener("focusin", event => {
-    if (event.target.matches("[data-outline-section]")) {
+    if (event.target.matches(sectionControlSelector)) {
       sectionTabStop(event.target);
       rememberSectionViewport();
     }
@@ -1427,9 +1556,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     rememberSectionViewport();
   }).observe(sectionList);
   sectionList.addEventListener("keydown", event => {
-    if (!event.target.matches("[data-outline-section]") || event.altKey || event.metaKey || event.ctrlKey ||
+    if (!event.target.matches(sectionControlSelector) || event.altKey || event.metaKey || event.ctrlKey ||
         event.shiftKey || event.isComposing || event.defaultPrevented) return;
-    const rows = [...sectionList.children];
+    const rows = sectionControls();
     const index = rows.indexOf(event.target);
     const next = { ArrowUp: Math.max(0, index - 1), ArrowDown: Math.min(rows.length - 1, index + 1),
       Home: 0, End: rows.length - 1 }[event.key];
