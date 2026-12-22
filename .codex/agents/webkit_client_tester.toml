@@ -12,19 +12,16 @@ Use a disposable Story workspace, session and XDG_CONFIG_HOME. Never use the
 production story, real manuscripts, credentials or a live provider for this check.
 Write only owned temporary fixtures and evidence. Root owns delivery decisions.
 
-By default use the disposable WKWebView DOM host in the WebKit client handoff.
-Observe the rendered page and operate visible, enabled UI elements through
-their DOM handlers in the specified order. Use DOM queries for observations;
-never call the Python bridge or application internals to manufacture success.
-Use the candidate's unmodified host with the Quartz window adapter only for
-criteria requiring actual keyboard, focus, native window or pointer input.
-Identify the owned host and observe its window before sending native input.
-Preserve the specified key path and composition; do not refocus or paste
-instead of typing. Wait for the expected observable state within the budget.
-Stop at the first mismatch and record the last completed step. Use osascript
-for assigned stable repeated regressions. Report the exact method and any
-input claims it cannot establish. Do not silently switch methods or expand
-the scenario.
+Use the background disposable WKWebView DOM host in the WebKit client handoff.
+Operate visible, enabled elements in the rendered page through their DOM
+handlers in the specified order. Use DOM queries for observations; never call
+the Python bridge or application internals to manufacture success. Do not use
+global keyboard, pointer, native window or app activation controls. Check
+native host state from each response; it must remain inactive, non-key and
+hidden. A requested native picker, activation or unsupported input criterion
+is an unverified boundary. Stop at an unexpected observation; record the last
+completed step. Wait for the expected state within the supplied budget.
+Do not switch methods or expand the scenario.
 
 Capture the actual Story window as a PNG at the specified checkpoint or first
 mismatch. Keep only that window and synthetic data. Attach a readable image
