@@ -75,7 +75,9 @@ Call `webkit_client_tester` when the user explicitly requests client testing or
 an accepted criterion needs the real product window (for example focus after
 Cancel, native close, or saving through the host bridge). Select only the named
 or affected scenarios. Keep canonical tests and independent design QA under
-their existing owners. A new scenario uses native Computer Use; promote stable
+their existing owners. Default to DOM actions in the real product WKWebView. Use native Quartz
+input only when the criterion depends on actual input (including IME, focus
+restoration, pointer reachability and native window controls). Promote stable
 repeated regressions to osascript only when repetition justifies maintenance.
 
 In the existing packet, give the pinned specification and SC/FR/AC IDs, start
@@ -91,15 +93,30 @@ evidence to the criterion and routes a mismatch to its owner. Missing capture or
 host access leaves the criterion unverified. Keep verified artifact links
 reachable after cleanup.
 
-When the native app picker cannot address the unbundled host, use the
-[window adapter](scripts/story-window.swift) for screenshot-guided Computer Use.
-Compile once with `swiftc` into the run's temporary directory. Supply the
-verified Story launcher PID and its osascript child PID to each invocation.
-Use `capture NEW.png`, inspect that window image, then choose one
-`click X_FRACTION Y_FRACTION` or `key MAC_KEYCODE [modifier ...]` at a time.
+**Default DOM execution.** Prepare a private `mktemp -d` run directory with a
+ready synthetic Story workspace at `workspace`. Verify it can be opened before
+launch. From the worktree use its absolute Python and
+[scripts/story-dom.py](scripts/story-dom.py) with RUN as the first argument.
+`RUN launch` executes the candidate CLI using a temporary copy of the host
+with local DOM instrumentation. Product HTML, JS, styles, the Python bridge,
+and the production host file stay intact. The launch isolates HOME, XDG config
+and executable lookup. Use `RUN eval 'EXPRESSION'` to inspect rendered state
+or operate an observed, visible, enabled element using its DOM handler. Wait for
+the resulting state; take a snapshot with `RUN eval 'OBSERVATION' --capture`.
+The response identifies the actual WKWebView PNG. Copy it outside the run.
+A DOM click establishes the handler and resulting state, while native hit
+testing, keyboard dispatch and IME require actual input evidence.
+
+**Actual input execution.** Use the candidate executable directly with
+`gui --workspace` and the disposable environment. Compile the
+[Quartz window adapter](scripts/story-window.swift) with `swiftc` into the run
+directory. Supply the verified launcher PID and its osascript child PID for
+each invocation. Use `capture NEW.png`, inspect the window image, then choose
+one `click X_FRACTION Y_FRACTION` or `key MAC_KEYCODE [modifier ...]` at a time.
 Fractions start at the top left. Re-observe after transitions. The adapter
-checks window ownership and focus and sends native events. It contains no
-scenario sequence. Treat missing permissions or an ambiguous target as blocked.
+checks window ownership, foreground and target occlusion. Treat unavailable
+permissions or an ambiguous target as blocked. Use only on the assigned test
+window and for an actual-input criterion under the user's Quartz authorization.
 
 ## Accepted specification handoff
 

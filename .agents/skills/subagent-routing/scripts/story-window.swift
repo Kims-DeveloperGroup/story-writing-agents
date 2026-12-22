@@ -64,9 +64,16 @@ if args[2] == "click", args.count == 5, let x = Double(args[3]), let y = Double(
     guard visible.first(where: { bounds($0)?.contains(point) == true })?[kCGWindowNumber as String] as? UInt32 == id else {
         stop("Another window covers the requested point")
     }
-    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { stop("Mouse event unavailable") }
-        event.postToPid(host)
+    // Deliver through the normal window server hit-testing path. Process-targeted
+    // mouse events did not reach the WKWebView controls in the local pilot.
+    let source = CGEventSource(stateID: .hidSystemState)
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { stop("Mouse event unavailable") }
+        if type != .mouseMoved {
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+        }
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.05)
     }
 } else if args[2] == "key", args.count >= 4, let key = UInt16(args[3]), key < 128 {
     let modifiers: [String: CGEventFlags] = ["shift": .maskShift, "command": .maskCommand, "option": .maskAlternate, "control": .maskControl]

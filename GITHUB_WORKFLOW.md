@@ -637,8 +637,9 @@ editable, and verifies its import location and CLI. A failed setup is a local
 environment failure. Preserve the worktree for repair. Keep the production
 Story installation separate throughout development and verification.
 
-For client checks launch the absolute worktree `.venv/bin/story` with a fresh
-synthetic workspace and XDG_CONFIG_HOME. Save window evidence outside the
+For client checks use the worktree Python and disposable DOM host or the
+absolute worktree `.venv/bin/story` for actual input, with a fresh synthetic
+workspace and isolated settings. Save window evidence outside the
 worktree. At authorized cleanup, verify evidence is accessible, remove the
 owned environment with its worktree, and confirm both paths are absent.
 When a production update is requested, first verify integration, fast-forward

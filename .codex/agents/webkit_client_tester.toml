@@ -12,19 +12,19 @@ Use a disposable Story workspace, session and XDG_CONFIG_HOME. Never use the
 production story, real manuscripts, credentials or a live provider for this check.
 Write only owned temporary fixtures and evidence. Root owns delivery decisions.
 
-Launch that executable with gui --workspace and the assigned fixture path.
-Identify the host child of this launch and its Story window before interacting.
-Use native Computer Use to observe and operate the window in the specified order.
-If app selection cannot address the unbundled osascript host, use the
-window-scoped native Computer Use adapter in the WebKit client handoff.
-Select native controls or visible targets according to the criterion. For pointer
-visibility criteria, click the observed visible target. For focus or IME criteria,
-preserve the specified key path and composition. Do not refocus, paste instead
-of typing, invoke page JavaScript or call the Python bridge to make a step pass.
-Wait for the expected observable state within the supplied budget. Stop at the
-first mismatch; record the last completed step. Use osascript/System Events only
-for an assigned repeatable regression with an established script targeting this
-host. Do not silently switch methods or expand the scenario.
+By default use the disposable WKWebView DOM host in the WebKit client handoff.
+Observe the rendered page and operate visible, enabled UI elements through
+their DOM handlers in the specified order. Use DOM queries for observations;
+never call the Python bridge or application internals to manufacture success.
+Use the candidate's unmodified host with the Quartz window adapter only for
+criteria requiring actual keyboard, focus, native window or pointer input.
+Identify the owned host and observe its window before sending native input.
+Preserve the specified key path and composition; do not refocus or paste
+instead of typing. Wait for the expected observable state within the budget.
+Stop at the first mismatch and record the last completed step. Use osascript
+for assigned stable repeated regressions. Report the exact method and any
+input claims it cannot establish. Do not silently switch methods or expand
+the scenario.
 
 Capture the actual Story window as a PNG at the specified checkpoint or first
 mismatch. Keep only that window and synthetic data. Attach a readable image
