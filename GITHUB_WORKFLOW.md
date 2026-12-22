@@ -129,6 +129,15 @@ subsection (or boundaries when that subsection is omitted) the applicable
 DC-01–07 declaration, root verification, agreed version and RC-01–10 result.
 For reuse, skip or user-approved fallback, identify the applicable accepted
 criteria, no-impact rationale or explicit user decision and actual assessment.
+For each new analyst discovery, root records the option, exact model ID, reasoning effort
+and selection rationale at the call. Include the record in the owning Issue's design
+subsection with the discovery evidence, for example
+`Requirements analyst: P3 — gpt-6.3-astra / high — writing quality directly affected`.
+If the Issue has yet to be created, preserve the call record and add it when authoring
+the Issue. Retain earlier selections on resumption and append selections for new
+independent discoveries. Record actual failure or substitution alongside the selected
+combination. For reuse or skip without a call, record the actual disposition.
+Follow the existing record recovery policy on publication failure.
 Capture the current outcome before passing the planning gate, without creating
 an independent approval checkpoint.
 
