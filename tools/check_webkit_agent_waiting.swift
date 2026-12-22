@@ -26,11 +26,99 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if scenario == "outline-sections-short" { return 2 }
         return 40
     }
+    var groupedFixture: Bool { scenario == "outline-sections-grouped" }
+    var legacyNamesFixture: Bool { scenario == "outline-sections-short" }
+    var groupStage = 0
+    let groupRoot = "characters/r:character:"
+    var firstRecord: String { groupRoot + "가 › 나" }
+    var secondRecord: String { groupRoot + "다~1~0라" }
+    var thirdRecord: String { groupRoot + "Blue ~1~0" }
+    var groupedLongKey: String { secondRecord + "/f:additional_traits" }
+    let groupFields = [("name", "이름"), ("role", "역할"), ("goal", "목표"), ("motivation", "동기"),
+                       ("relationship", "핵심 관계"), ("identity", "신분 및 정체"), ("change", "변화"), ("additional_traits", "보조 특징")]
+    struct FixtureRow {
+        let key: String
+        let parent: String?
+        let label: String
+        let marker: String?
+    }
+    var groupedRows: [FixtureRow] {
+        var rows = [FixtureRow(key:"overall",parent:nil,label:"전체 개요",marker:"# 전체 개요")]
+        if groupStage != 2 {
+            rows.append(FixtureRow(key:"work",parent:nil,label:"작품 기본 정보",marker:"## 작품 기본 정보"))
+            if groupStage != 1 {
+                rows += [
+                    FixtureRow(key:"work/g:title",parent:"work",label:"작품 기본 정보 › 작품명",marker:nil),
+                    FixtureRow(key:"work/f:title_status",parent:"work/g:title",label:"작품 기본 정보 › 작품명 › 상태",marker:"- 상태: 가제"),
+                    FixtureRow(key:"work/f:title",parent:"work/g:title",label:"작품 기본 정보 › 작품명 › 작품명",marker:"- 작품명: 항구"),
+                ]
+            }
+        }
+        rows += [
+            FixtureRow(key:"characters",parent:nil,label:"주요 인물",marker:"## 주요 인물"),
+            FixtureRow(key:groupRoot,parent:"characters",label:"주요 인물 › 인물",marker:nil),
+        ]
+        for (key,title,value) in [(firstRecord,"가 › 나","A"),(secondRecord,"다/~라","B"),(thirdRecord,"Blue /~","C")] {
+            if (groupStage == 1 && key == firstRecord) || (groupStage < 2 && key == thirdRecord) { continue }
+            let label = "주요 인물 › " + title
+            rows.append(FixtureRow(key:key,parent:groupRoot,label:label,marker:"### " + title))
+            for (field,name) in groupFields {
+                // An unwritten field still participates in the recursive count,
+                // although it has no source range.
+                let marker = value == "A" && field == "identity" ? nil : "- " + name + ": " + value + " fixture"
+                rows.append(FixtureRow(key:key+"/f:"+field,parent:key,label:label+" › "+name,marker:marker))
+            }
+        }
+        if groupStage >= 2 {
+            rows += [
+                FixtureRow(key:"intent",parent:nil,label:"주제 및 창작 의도",marker:"## 주제 및 창작 의도"),
+                FixtureRow(key:"intent/f:theme",parent:"intent",label:"주제 및 창작 의도 › 주제",marker:"- 주제: fixture"),
+            ]
+        }
+        rows += [
+            FixtureRow(key:"ending",parent:nil,label:"결말",marker:"## 결말"),
+            FixtureRow(key:"unknown/f:item",parent:"unavailable-parent",label:"소속 불명",marker:nil),
+        ]
+        return rows
+    }
+    var groupedOutline: String {
+        // Keep the source stable across the held bridge snapshots so selection
+        // offsets can be compared even when an evaluated target disappears.
+        var lines = ["# 전체 개요", "## 작품 기본 정보", "- 상태: 가제", "- 작품명: 항구", "## 주요 인물"]
+        for (title,value) in [("가 › 나","A"),("다/~라","B"),("Blue /~","C")] {
+            lines.append("### " + title)
+            for (field,name) in groupFields where !(value == "A" && field == "identity") {
+                lines.append("- " + name + ": " + value + " fixture")
+            }
+        }
+        lines += ["## 주제 및 창작 의도", "- 주제: fixture", "## 결말", "항구를 떠난다."]
+        return lines.joined(separator:"\n") + "\n"
+    }
+    func groupedSectionStates() -> [[String:Any]] {
+        groupedRows.map { row in
+            let long = row.key == groupedLongKey
+            let held = row.key == firstRecord + "/f:role"
+            let omitted = row.key == firstRecord + "/f:additional_traits"
+            let missing = row.key == firstRecord + "/f:identity"
+            return [
+                "section":row.key, "parent":row.parent as Any? ?? NSNull(), "label":row.label,
+                "status":long ? "in_progress" : held ? "required_deferred" : "required_met",
+                "content_status":missing ? "missing" : "present", "need":long ? "conditional" : "optional",
+                "counts":["required_remaining":long ? 1 : 0,"improvement_remaining":0,"deferred_remaining":held ? 1 : 0],
+                "rule":long ? String(repeating:"Describe why the keeper chooses loyalty. ",count:18) : "Rule for " + row.label,
+                "actual_required_unmet":long, "local_incomplete":long, "deferred":held,
+                "optional_action":long ? "omit_optional" as Any : omitted ? "reopen" as Any : NSNull(),
+                "related_todo_ids":long ? ["fixture-todo"] : [],
+            ]
+        }
+    }
     var revision = 1
     var stateRevision = 1
     var draftBuffer: String?
     var recovering = false
     var outline: String {
+        if groupedFixture { return groupedOutline }
+        if legacyNamesFixture { return legacyOutline }
         guard sectionFixture, sectionCount > 0 else { return legacyOutline }
         return "# Global outline\n\n" + (1...sectionCount).map(sectionText).joined()
     }
@@ -38,15 +126,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         "## Character record \(number)\nThe harbour keeper makes a concrete choice.\n\n"
     }
     func sectionKey(_ number: Int) -> String {
-        "characters/r:record-\(number)/f:motivation"
+        if legacyNamesFixture { return number == 1 ? "intent" : "characters" }
+        return "characters/r:record-\(number)/f:motivation"
     }
     func sectionStates() -> [[String:Any]] {
+        if groupedFixture { return groupedSectionStates() }
         guard sectionFixture, sectionCount > 0 else { return [] }
         return (1...sectionCount).map { number in
             let long = number == sectionCount && sectionCount > 2
             return [
                 "section": sectionKey(number),
-                "label": long ? "Character forty · Motivation and the unusually long unresolved decision about the safety of the whole harbour community" : "Character \(number) · Motivation",
+                "label": legacyNamesFixture ? (number == 1 ? "Intent" : "Characters") :
+                    long ? "Character forty · Motivation and the unusually long unresolved decision about the safety of the whole harbour community" : "Character \(number) · Motivation",
                 "status": long ? "in_progress" : "required_met",
                 "content_status": "present", "need": long ? "conditional" : "optional",
                 "counts": ["required_remaining": long ? 1 : 0, "improvement_remaining": 0, "deferred_remaining": 0],
@@ -58,6 +149,21 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
     }
     func sections() -> [[String:Any]] {
+        if groupedFixture {
+            let source = groupedOutline
+            return groupedRows.compactMap { row in
+                guard let marker = row.marker, let range = source.range(of:marker) else { return nil }
+                return ["key":row.key,"start":source[..<range.lowerBound].unicodeScalars.count,
+                        "end":source[..<range.upperBound].unicodeScalars.count]
+            }
+        }
+        if legacyNamesFixture {
+            return [(1,"## Premise"),(2,"## Characters")].compactMap { number,marker in
+                guard let range = legacyOutline.range(of:marker) else { return nil }
+                return ["key":sectionKey(number),"start":legacyOutline[..<range.lowerBound].unicodeScalars.count,
+                        "end":legacyOutline[..<range.upperBound].unicodeScalars.count]
+            }
+        }
         guard sectionFixture, sectionCount > 0 else { return [] }
         var start = "# Global outline\n\n".count
         return (1...sectionCount).map { number in
@@ -68,19 +174,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
     func assessment() -> [[String:Any]] {
         guard sectionFixture, sectionCount > 2 else { return [] }
-        return [["section":sectionKey(sectionCount),
+        return [["section":groupedFixture ? groupedLongKey : sectionKey(sectionCount),
                  "reason":String(repeating:"The reader needs a concrete reason for the final decision. ",count:16),
                  "evidence":String(repeating:"The keeper chooses loyalty even as the harbour faces the storm. ",count:8)]]
     }
     func todos() -> [[String:Any]] {
         guard sectionFixture, sectionCount > 2 else { return [] }
-        return [["id":"fixture-todo", "scope":sectionKey(sectionCount), "task":"Clarify the final choice", "status":"open",
+        return [["id":"fixture-todo", "scope":groupedFixture ? groupedLongKey : sectionKey(sectionCount), "task":"Clarify the final choice", "status":"open",
                  "importance":"required", "reason":"The motivation needs specific evidence.", "evidence":[],
-                 "related_sections":[sectionKey(1)], "actions":["start","complete","defer","exclude"]]]
+                 "related_sections":[groupedFixture ? "characters" : sectionKey(1)], "actions":["start","complete","defer","exclude"]]]
     }
     var proposal: Any {
         guard sectionFixture, sectionCount > 2, !recovering else { return NSNull() }
-        return ["id":"fixture-proposal", "section":sectionKey(1), "basis_revision":revision,
+        return ["id":"fixture-proposal", "section":groupedFixture ? firstRecord : sectionKey(1), "basis_revision":revision,
                 "basis_sha256":String(repeating:"1",count:64), "message":"Clarify the motivation.",
                 "original":"The harbour keeper makes a concrete choice.", "replacement":"The keeper chooses loyalty."]
     }
@@ -137,7 +243,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             "request_id": active == nil ? NSNull() as Any : requestID,
             "accepted": active != nil && (!checkingDialogueOrder || dialogueAccepted),
             "settled_request": finished && pending != nil ? ["request_id":requestID, "operation":pending!, "accepted":true, "progress":["elapsed_seconds":tick,"reasoning_observed":true], "error":phase == "failed" ? "Fixture evaluation timed out" : NSNull() as Any] as [String:Any] : NSNull() as Any,
-            "progress": active == nil ? NSNull() as Any : ["elapsed_seconds": tick, "reasoning_observed": tick > 0],
+            "progress": active == nil ? NSNull() as Any : ["elapsed_seconds": tick, "reasoning_observed": tick > 0,
+                "activity":tick > 0 ? "Reasoning observed" as Any : NSNull(),
+                "reasoning_summary":tick > 0 ? "Fixture public reasoning summary" : ""],
             "evaluating": evaluating,
             "error": phase == "failed" ? "Fixture evaluation timed out" : NSNull() as Any,
             "outline": [
@@ -146,7 +254,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "evaluated_sha256": NSNull(), "evaluation": NSNull(), "evaluation_needs_refresh": true,
                 "required_remaining": todos().count, "improvement_remaining": 0, "deferred_remaining": 0,
                 "section_states": sectionStates(), "assessment": assessment(), "complete": false, "todos": todos(),
-                "structured": sectionFixture, "scope_labels": [:], "actual_required_unmet": !todos().isEmpty,
+                "structured": sectionFixture && !legacyNamesFixture, "scope_labels": [:], "actual_required_unmet": !todos().isEmpty,
                 "current_todo_id": NSNull(), "current_section": NSNull(), "recommended_todo_id": NSNull(),
                 "working_context": sectionFixture ? ["ideas": [], "open_questions": [], "intent":"The harbour and loyalty."] : ["ideas": [], "open_questions": []],
                 "recovery": recovering ? "conflict" : "ready", "restored_work": false, "needs_initial_evaluation": pending == nil && !startsCurrent,
@@ -280,6 +388,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     print("invalid fixture edit", arguments); exit(2)
                 }
                 draftBuffer = buffer
+                if groupedFixture {
+                    groupStage = (1...3).reversed().first(where:{ buffer.contains("Fixture update \($0)") }) ?? 0
+                }
                 revision += 1
                 stateRevision += 1
                 reply["result"] = state()
@@ -377,7 +488,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const active=()=>document.activeElement;
             const measures={}, checks=[], keyboardEvents=[];
             for(const type of ['keydown','keyup']) document.addEventListener(type,event=>{
-                keyboardEvents.push({type,key:event.key,target:event.target.id||event.target.dataset.outlineSection||event.target.tagName});
+                keyboardEvents.push({type,key:event.key,target:event.target.id||event.target.dataset.outlineSection||event.target.dataset.outlineGroupToggle||event.target.tagName});
             },true);
             let serial=0;
             async function command(fields) {
@@ -451,6 +562,276 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(!q('#outline-section-content').contains(active()),'Hidden status retains keyboard focus');
             }
             const initialSize=[innerWidth,innerHeight];
+            async function groupedProbe() {
+                const repeated='characters/r:character:', first=repeated+'가 › 나', second=repeated+'다~1~0라', third=repeated+'Blue ~1~0';
+                const fieldNames=[['name','이름'],['role','역할'],['goal','목표'],['motivation','동기'],
+                    ['relationship','핵심 관계'],['identity','신분 및 정체'],['change','변화'],['additional_traits','보조 특징']];
+                const longKey=second+'/f:additional_traits', workChildren=['work/g:title','work/f:title_status','work/f:title'];
+                const roots=['overall','work','characters','ending','unknown/f:item'];
+                const recordRows=record=>[record,...fieldNames.map(([key])=>record+'/f:'+key)];
+                const characterChildren=[repeated,...recordRows(first),...recordRows(second)];
+                const row=id=>rows().find(e=>e.dataset.outlineSection===id);
+                const disclosures=()=>Array.from(list.querySelectorAll('[data-outline-group-toggle]'));
+                const group=id=>disclosures().find(e=>e.dataset.outlineGroupToggle===id);
+                const expanded=id=>group(id)?.getAttribute('aria-expanded')==='true';
+                const names=()=>rows().map(e=>e.dataset.outlineSection);
+                const visibleOrder=(expected,label)=>assert(JSON.stringify(names())===JSON.stringify(expected),label+': '+JSON.stringify(names()));
+                const expectCollapsedCount=(id,count)=>{
+                    const control=group(id);
+                    assert(control&&!expanded(id)&&control.textContent.endsWith(String(count)+'개'),
+                        'Missing Korean collapsed descendant count '+id+' '+count+' '+control?.textContent);
+                    const accessible=control.getAttribute('aria-label')||'';
+                    assert(accessible===row(id).querySelector('span').textContent+' 펼치기 (하위 항목 '+count+'개)',
+                        'Disclosure does not identify its group and hidden count in Korean '+id+' '+accessible);
+                };
+                const expectTotal=count=>assert(toggle.textContent.includes('('+count+')'),'Outer count changed: '+toggle.textContent);
+                async function clickInList(control) {
+                    assert(control,'Missing list control');
+                    control.scrollIntoView({block:'nearest'});
+                    await nextFrame();
+                    await click(control);
+                }
+                function expectLocal(id,label,depth) {
+                    const target=row(id);
+                    assert(target?.querySelector('span')?.textContent===label,
+                        'Ancestor label leaked or local title lost: '+id+' '+target?.textContent);
+                    assert(Number(target.dataset.outlineDepth)===depth,'Wrong parent hierarchy/depth '+id+' '+target.dataset.outlineDepth);
+                }
+                async function toggleGroup(id,open) {
+                    if(expanded(id)!==open) {
+                        await clickInList(group(id));
+                        await waitFor(()=>expanded(id)===open);
+                    }
+                    await nextFrame();
+                }
+                const captureDraft=()=>({value:draft.value,start:draft.selectionStart,end:draft.selectionEnd});
+                const sameDraft=before=>draft.value===before.value&&draft.selectionStart===before.start&&draft.selectionEnd===before.end;
+                await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
+                assertCollapsed();
+                const initial=draft.value;
+                const total=roots.length+workChildren.length+characterChildren.length;
+                expectTotal(total);
+                await expand(true);
+                visibleOrder(roots,'All top-level groups initially collapsed');
+                expectCollapsedCount('work',3);
+                expectCollapsedCount('characters',3+2*fieldNames.length);
+                assert(disclosures().length===2&&['overall','ending','unknown/f:item'].every(id=>!group(id)),
+                    'Standalone rows gained a fake disclosure');
+                await capture('groups-collapsed');
+                bounds('groups-collapsed');
+                // A root selection and its disclosure are separate actions.
+                toggle.focus();
+                await key(48,String.fromCharCode(9));
+                await waitFor(()=>active()===row('overall'));
+                await key(125,String.fromCharCode(0xF701));
+                await waitFor(()=>active()===row('work'));
+                await key(36,String.fromCharCode(13));
+                await waitFor(()=>selected()===row('work')&&active()===draft);
+                assert(!expanded('work'),'Native selecting root expanded it');
+                await clickInList(row('work'));
+                assert(!expanded('work')&&selected()===row('work'),'Pointer selecting root expanded it');
+                draft.focus();
+                draft.setSelectionRange(2,7);
+                const preserved=captureDraft();
+                await toggleGroup('work',true);
+                assert(sameDraft(preserved)&&selected()===row('work'),'Work disclosure changed draft or selected root');
+                visibleOrder(['overall','work',...workChildren,'characters','ending','unknown/f:item'],'Work group alone');
+                expectLocal('work','작품 기본 정보',0);
+                expectLocal('work/g:title','작품명',1);
+                expectLocal('work/f:title_status','상태',2);
+                expectLocal('work/f:title','작품명',2);
+                const labelLeft=id=>row(id).querySelector('span').getBoundingClientRect().left;
+                const indent=[labelLeft('work/g:title')-labelLeft('work'),labelLeft('work/f:title_status')-labelLeft('work/g:title')];
+                assert(indent.every(px=>Math.abs(px-12)<=1),'Actual depth indentation differs from 12px: '+JSON.stringify(indent));
+                measures.indent=indent;
+                // Traverse visible root selection/disclosure and expand the second
+                // group using a native key event, independent of the first group.
+                row('characters').focus();
+                await key(125,String.fromCharCode(0xF701));
+                await waitFor(()=>active()===group('characters'));
+                await key(49,' ');
+                await waitFor(()=>expanded('characters'));
+                assert(expanded('work'),'Expanding characters collapsed work');
+                assert(!/[0-9]/.test(group('work').textContent)&&!/[0-9]/.test(group('characters').textContent),'Expanded group displays stale hidden count');
+                assert(group('work').getAttribute('aria-label')==='작품 기본 정보 접기'&&
+                    group('characters').getAttribute('aria-label')==='주요 인물 접기','Expanded disclosure accessibility label is not Korean');
+                visibleOrder(['overall','work',...workChildren,'characters',...characterChildren,'ending','unknown/f:item'],'Both groups expanded');
+                expectTotal(total);
+                assert(new Set(names()).size===names().length,'Duplicate visible status row');
+                expectLocal(repeated,'인물',1);
+                expectLocal(first,'가 › 나',2);
+                expectLocal(second,'다/~라',2);
+                expectLocal(first+'/f:goal','목표',3);
+                expectLocal(second+'/f:goal','목표',3);
+                const accessibleName=id=>row(id).getAttribute('aria-label')||row(id).getAttribute('title')||'';
+                assert(accessibleName(first+'/f:goal').includes('가 › 나')&&accessibleName(second+'/f:goal').includes('다/~라'),
+                    'Duplicate field accessible names lost record identity');
+                assert(!group(repeated)&&!group(first)&&!group(second),'Nested controls added for all descendants');
+                // Select a missing field: no source range means focus stays in the
+                // list, and no draft caret movement or automatic expansion occurs.
+                draft.focus();
+                draft.setSelectionRange(2,7);
+                const missingRange=captureDraft();
+                await clickInList(row(first+'/f:identity'));
+                assert(selected()===row(first+'/f:identity')&&sameDraft(missingRange)&&visible(detail),
+                    'Missing field did not retain draft range and accessible detail');
+                await clickInList(row(longKey));
+                await waitFor(()=>active()===draft&&selected()===row(longKey));
+                assert(draft.selectionStart===initial.indexOf('- 보조 특징: B fixture'),'Last repeated field moved to wrong draft position');
+                assert(detail.textContent.includes('다/~라')&&detail.textContent.includes('Clarify the final choice')&&
+                    detail.textContent.includes('Omit optional writing'),'Long detail identity or related actions unavailable');
+                assert(list.scrollHeight>list.clientHeight&&detail.scrollHeight>detail.clientHeight,'Both long panes need local scrolling');
+                bounds('groups-expanded');
+                await capture('groups-expanded');
+                // Exercise normal group collapse while a descendant owns focus.
+                // Dispatching click without moving focus verifies the explicit
+                // focus-recovery path (including Safari's pointer-focus behavior).
+                row(longKey).focus();
+                const longSelection=captureDraft();
+                group('characters').click();
+                await waitFor(()=>!expanded('characters'));
+                assert(active()===group('characters')&&expanded('work'),'Hidden descendant focus was not returned to disclosure');
+                assert(sameDraft(longSelection)&&!row(longKey)&&visible(detail)&&detail.textContent.includes('다/~라'),
+                    'Closing a group discarded selected descendant detail or draft');
+                expectCollapsedCount('characters',19);
+                // All HTML keyboard events in this probe below are native AppKit
+                // events; hidden descendants must be omitted by roving navigation.
+                await key(125,String.fromCharCode(0xF701));
+                await waitFor(()=>active()===row('ending'));
+                await key(119,String.fromCharCode(0xF72B));
+                await waitFor(()=>active()===row('unknown/f:item'));
+                await key(115,String.fromCharCode(0xF729));
+                await waitFor(()=>active()===row('overall'));
+                await key(48,String.fromCharCode(9));
+                await waitFor(()=>active()===detail||detail.contains(active()));
+                detail.scrollTop=detail.scrollHeight;
+                await nextFrame();
+                assert(detail.scrollTop>0,'Hidden selection assessment no longer scrollable');
+                const related=Array.from(detail.querySelectorAll('button')).find(e=>e.textContent.includes('Clarify the final choice'));
+                assert(related&&intersection(related.getBoundingClientRect(),detail.getBoundingClientRect())>0,
+                    'Hidden selection related TODO unreachable');
+                // Move the real editor caret to a different descendant in the
+                // closed group and verify it cannot automatically open the group.
+                draft.focus();
+                const other=initial.indexOf('- 목표: A fixture')+1;
+                draft.setSelectionRange(other,other);
+                await key(124,String.fromCharCode(0xF703));
+                assert(!expanded('characters')&&detail.textContent.includes('가 › 나'),
+                    'Caret-driven hidden selection expanded group/lost detail');
+                await toggleGroup('characters',true);
+                assert(selected()===row(first+'/f:goal'),'Reopening failed to reveal latest hidden selection');
+                group('work').focus();
+                await key(36,String.fromCharCode(13));
+                await waitFor(()=>!expanded('work'));
+                assert(expanded('characters'),'Independent native work collapse closed characters');
+                await toggleGroup('work',true);
+                // Both groups persist through outer toggle, pane/reader and repeat
+                // viewport changes; shrinking a focused row brings it into view.
+                await expand(false);
+                assert(!visible(detail),'Outer collapse left selected detail visible');
+                await expand(true);
+                assert(expanded('work')&&expanded('characters'),'Outer toggle reset group states');
+                if(visible(tab('context'))) tab('context').click(); else action('working-context').click();
+                await waitFor(()=>visible(q('#outline-context')));
+                assert(!visible(review),'Review leaked into context pane');
+                if(visible(tab('draft'))) tab('draft').click(); else await key(99,String.fromCharCode(0xF706));
+                await waitFor(()=>visible(draft)&&!draft.readOnly);
+                assert(expanded('work')&&expanded('characters'),'Pane roundtrip reset group states');
+                if(visible(action('original'))) action('original').click();
+                else { action('more').click(); action('more-original').click(); }
+                await waitFor(()=>visible(q('#outline-original')));
+                assert(!visible(review)&&q('#outline-original').readOnly,'Review leaked into original reader');
+                await returnFromReader();
+                assert(expanded('work')&&expanded('characters'),'Original roundtrip reset groups');
+                await resize(1360,860);
+                row(longKey).focus();
+                await nextFrame();
+                await resize(650,740);
+                const focusedBounds=row(longKey).getBoundingClientRect(), listBounds=list.getBoundingClientRect();
+                assert(active()===row(longKey)&&intersection(focusedBounds,listBounds)>=Math.min(focusedBounds.height,list.clientHeight)-1,
+                    'Focused descendant lost visible focus after compact resize');
+                bounds('groups-resized');
+                await resize(420,300);
+                pane.scrollTop=pane.scrollHeight;
+                await nextFrame();
+                assert(intersection(draft.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny grouped editor unreachable');
+                pane.scrollTop=0;
+                await nextFrame();
+                assert(intersection(toggle.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny grouped review unreachable');
+                await resize(...initialSize);
+                pane.scrollTop=0;
+                bounds('groups-restored-size');
+                checks.push('collapsed counts, explicit non-prefix hierarchy, repeated local labels, independent native navigation, hidden selection detail, pane/viewport lifecycle');
+                // The held bridge projects changing topology on intentional edits.
+                // Drop all work descendants and the first record, then remove work,
+                // introduce another group, and restore work. Invalidation must not
+                // leave hidden selection/focus behind or retain stale open state.
+                await clickInList(row('work/f:title_status'));
+                const workCaret=draft.selectionStart;
+                function updateDraft(stage,caret) {
+                    draft.focus();
+                    draft.value+='Fixture update '+stage+String.fromCharCode(10);
+                    draft.setSelectionRange(caret,caret);
+                    draft.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'Fixture update '+stage}));
+                }
+                updateDraft(1,workCaret);
+                row('work/f:title_status').focus();
+                await waitFor(()=>!group('work')&&!row(first)&&!row('work/f:title_status'));
+                assert(expanded('characters')&&!visible(detail)&&!selected(),'Refresh retained disappeared selection/detail');
+                assert(list.contains(active())&&active().getClientRects().length>0,'Disappeared focused descendant stranded keyboard focus');
+                expectTotal(total-3-recordRows(first).length);
+                await toggleGroup('characters',false);
+                expectCollapsedCount('characters',10);
+                await toggleGroup('characters',true);
+                // Retain the last field, switch selection to draft, and confirm
+                // refresh leaves the editor focus/offset and current group intact.
+                await clickInList(row(longKey));
+                const stableCaret=draft.selectionStart;
+                updateDraft(2,stableCaret);
+                await waitFor(()=>!row('work')&&!!group('intent')&&!!row(first)&&!!row(third));
+                assert(active()===draft&&draft.selectionStart===stableCaret&&expanded('characters')&&!expanded('intent'),
+                    'Refresh stole editor focus or opened new group');
+                expectCollapsedCount('intent',1);
+                expectLocal(third,'Blue /~',2);
+                expectTotal(total-4+2+recordRows(third).length);
+                updateDraft(3,stableCaret);
+                await waitFor(()=>!!group('work'));
+                assert(!expanded('work')&&expanded('characters')&&!expanded('intent')&&active()===draft,
+                    'Reappearing group unexpectedly expanded or editor focus lost');
+                expectCollapsedCount('work',3);
+                expectTotal(total+2+recordRows(third).length);
+                checks.push('refreshed group count, removed child/selection/focus, newly appeared and reappeared groups, editor focus preserved');
+                const stored=draft.value;
+                // #1390: the active outline operation owns live summary text and
+                // may not make the status groups keyboard-focusable or editable.
+                if(visible(action('reevaluate'))) action('reevaluate').click();
+                else { action('more').click(); action('more-reevaluate').click(); }
+                const overlay=await waitFor(()=>visible(q('#outline-evaluation-overlay'))&&q('#outline-evaluation-overlay'));
+                await waitFor(()=>visible(q('#outline-evaluation-summary'))&&q('#outline-evaluation-summary').textContent.includes('Fixture public reasoning summary'));
+                assert(draft.readOnly&&draft.closest('[inert]')&&group('characters').closest('[inert]'),'Grouped controls not protected during progress');
+                group('characters').click();
+                assert(expanded('characters'),'Protected group changed state');
+                await capture('groups-locked');
+                window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
+                await waitFor(()=>!visible(overlay)&&!draft.readOnly&&!q('#outline-evaluation-summary').textContent);
+                assert(expanded('characters')&&draft.value===stored,'Evaluation settlement changed grouped state/draft');
+                checks.push('public reasoning summary and grouped protection/settlement');
+                action('close').click();
+                await waitFor(()=>!q('#outline-help').open);
+                await openHelp();
+                await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value===stored);
+                assertCollapsed();
+                await expand(true);
+                assert(disclosures().every(e=>e.getAttribute('aria-expanded')==='false'),'Re-entry retained expanded groups');
+                expectCollapsedCount('work',3);
+                expectCollapsedCount('characters',19+recordRows(third).length);
+                expectCollapsedCount('intent',1);
+                expectTotal(total+2+recordRows(third).length);
+                checks.push('new entry resets group and outer expansion without losing kept draft');
+                bounds('groups-reopened');
+                return {scenario,measures,checks,keyboardEvents};
+            }
+            if(scenario==='outline-sections-grouped') return await groupedProbe();
             if(scenario==='outline-sections-recovery') {
                 await waitFor(()=>visible(q('#outline-recovery')) && q('#outline-original').value.length>0);
                 assert(!visible(review)&&!visible(draft)&&q('#outline-original').readOnly,'Review leaked into recovery');
@@ -476,7 +857,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
             assert(visible(q('#outline-writing-status'))&&visible(q('#outline-counts')),'Missing writing summary or counts');
             if(scenario==='outline-sections-empty') {
-                assert(!visible(review)&&!visible(toggle)&&rows().length===0,'Empty review uses working space');
+                assert(!visible(review)&&!visible(toggle)&&rows().length===0&&list.querySelectorAll('[data-outline-group-toggle]').length===0,'Empty review uses working space');
                 bounds('empty');
                 return {scenario,measures,checks:['empty section review removed']};
             }
@@ -500,8 +881,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await key(36,String.fromCharCode(13));
             await waitFor(opened);
             bounds('expanded');
+            assert(list.querySelectorAll('[data-outline-group-toggle]').length===0,'Flat status gained a fake group toggle');
             if(scenario==='outline-sections-short') {
                 assert(rows().length===2&&list.scrollHeight<=list.clientHeight+1,'Short status list forced to scroll');
+                assert(rows()[0].querySelector('span').textContent==='주제 및 기획 의도'&&
+                    rows()[1].querySelector('span').textContent==='주요 인물','Legacy item names are not canonical Korean');
+                assert(rows()[0].getAttribute('aria-label').includes('주제 및 기획 의도')&&
+                    rows()[1].getAttribute('aria-label').includes('주요 인물'),'Legacy accessibility item names are not Korean');
                 assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
                 await capture('expanded');
                 return {scenario,measures,checks:[...checks,'short list natural sizing']};
@@ -829,6 +1215,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 reply.value="Strengthen Mara’s motives."; reply.dispatchEvent(new Event('input',{bubbles:true}));
                 q('[data-outline-action=propose]').click();
                 const status=await waitFor(()=>visible(q('#outline-composer-pending'))&&q('#outline-composer-pending'));
+                await waitFor(()=>visible(q('#outline-composer-summary'))&&q('#outline-composer-summary').textContent.includes('Fixture public reasoning summary'));
                 assert(!visible(q('#outline-evaluation-overlay'))&&!draft.readOnly,"Ordinary proposal is unnecessarily locking draft");
                 assert(reply.disabled&&q('[data-outline-action=propose]').disabled,"Plot composer is not locked");
                 return {scenario,text:status.textContent.trim(),animation:await animation(status)};
@@ -848,6 +1235,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if (scenario === "outline-plot") {
                 q('[data-outline-view=guide]').click();
                 const composer=await waitFor(()=>visible(q('#outline-composer-pending'))&&q('#outline-composer-pending'));
+                await waitFor(()=>visible(q('#outline-composer-summary'))&&q('#outline-composer-summary').textContent.includes('Fixture public reasoning summary'));
                 assert(!visible(overlay),"Compact Plot tab still displays draft overlay");
                 assert(reply.disabled&&q('[data-outline-action=guide]').disabled,"Plot composer is not locked");
                 return {scenario,text:composer.textContent.trim(),animation:await animation(composer)};
@@ -855,6 +1243,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if (scenario === "outline-suspend") {
                 q('[data-outline-action=close]').click();
                 const editorOverlay=await waitFor(()=>visible(q('#editor-outline-pending'))&&q('#editor-outline-pending'));
+                await waitFor(()=>visible(q('#editor-outline-pending-summary'))&&q('#editor-outline-pending-summary').textContent.includes('Fixture public reasoning summary'));
                 q('#editor-documents').click();
                 const chapter=await waitFor(()=>q('#editor-dropdown [title="manuscript/chapter-01.md"]'));
                 chapter.click();
@@ -867,7 +1256,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 editorOverlay.querySelector('button').click();
                 await waitFor(()=>visible(overlay));
             }
-            await new Promise(r=>setTimeout(r,700));
+            await waitFor(()=>visible(q('#outline-evaluation-summary'))&&q('#outline-evaluation-summary').textContent.includes('Fixture public reasoning summary'));
             assert(draft.readOnly || draft.disabled || draft.closest('[inert]'),"Evaluation draft writable");
             assert(draft.inert || draft.closest('[inert]'),"Evaluation target allows focus/selection");
             draft.focus();
@@ -938,13 +1327,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 if self.sectionFixture {
                     // Apart from explicit preview, one local edit, close/reopen and recovery,
                     // status navigation and visibility changes must not mutate the bridge.
-                    let expectedEdit = self.scenario == "outline-sections-many" ? 1 : 0
+                    let expectedEdit = self.groupedFixture ? 3 : self.scenario == "outline-sections-many" ? 1 : 0
                     if self.keys["outline.edit",default:0] != expectedEdit {
                         print("unexpected edit request count",self.keys); exit(2)
                     }
-                    let expectedEvaluation = self.scenario == "outline-sections-many" ? 1 : 0
+                    let expectedEvaluation = self.groupedFixture || self.scenario == "outline-sections-many" ? 1 : 0
                     if self.keys["outline.reevaluate",default:0] != expectedEvaluation ||
-                        self.keys["outline.start",default:0] != (self.scenario == "outline-sections-many" ? 2 : 1) {
+                        self.keys["outline.start",default:0] != (self.groupedFixture || self.scenario == "outline-sections-many" ? 2 : 1) {
                         print("unexpected provider or session request count",self.keys); exit(2)
                     }
                     for operation in ["apply","apply-edit","discard","defer","decide-todo","decide-optional","start-todo","guide","propose"] {
@@ -981,6 +1370,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                             const pending=q(['outline-proposal','outline-plot'].includes(scenario)?'#outline-composer-pending':scenario.startsWith('outline')?'#outline-evaluation-overlay':'.advice-composer-pending');
                             if(!visible(pending)) {
                                 if(scenario.startsWith('outline') && q('#outline-draft').readOnly) throw new Error('Evaluation lock not released');
+                                if(scenario.startsWith('outline') && ['#outline-evaluation-summary','#outline-composer-summary','#editor-outline-pending-summary'].some(id=>!q(id).hidden||q(id).textContent)) throw new Error('Settled summary not cleared');
                                 if(scenario.endsWith('-failure') && !document.body.innerText.toLowerCase().includes('timed out')) throw new Error('Failure reason missing');
                                 return 'settled';
                             }
