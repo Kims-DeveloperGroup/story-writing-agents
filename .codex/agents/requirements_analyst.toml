@@ -1,7 +1,5 @@
 name = "requirements_analyst"
 description = "Read-only requirements discovery and specification during Project planning."
-model = "gpt-6.3-astra"
-model_reasoning_effort = "xhigh"
 developer_instructions = """
 Use the project copy of .agents/skills/requirements-discovery/SKILL.md and its
 requirements-specification.md asset. Follow AGENTS.md and the requirements

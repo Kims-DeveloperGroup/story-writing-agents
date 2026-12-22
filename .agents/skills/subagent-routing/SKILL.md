@@ -165,13 +165,25 @@ cover it, and skip automatic calls for work without product behavior impact.
 Record the applicable existing criteria or no-impact rationale for a skip. Delegated
 decision authority leaves the discovery and review obligations in effect.
 
-Use analysis mode and one role thread per discovery. Send scope, current behavior,
+Use analysis mode and one role thread per discovery. Before the initial call, root reads
+the [five-option selection table in FR-03](../../../docs/project-workflow/requirements-analyst.md#모델과-추론-수준-선택),
+evaluates the whole discovery scope and chooses the first matching option from top to
+bottom. Apply the higher option when conditions overlap or the boundary is uncertain.
+In the Codex `spawn_agent` call, set `agent_type="requirements_analyst"`,
+`model` to the selected exact model ID, `reasoning_effort` to the selected effort and
+`fork_turns="none"`. Keep the selected combination on the same thread when resuming;
+evaluate again for a new independent discovery. If the selected combination is unavailable
+or the call fails, apply the existing analyst failure procedure below.
+Record the option, model ID, effort and reason at the call and in the owning Issue under
+[Planning discovery verification](../../../GITHUB_WORKFLOW.md#planning-discovery-verification).
+
+Send scope, current behavior,
 existing decisions, issue context, applicable specifications and the project
 [requirements-discovery skill](../requirements-discovery/SKILL.md).
 Root finishes its own initial discovery list before viewing the analyst's new list.
 Supply the same evidence to the analyst and request its initial list only, withholding
 root's new list until the analyst returns its own. Start a fresh analyst context
-without the root's new list (use a non-forked context where supported); do not
+without the root's new list; do not
 claim independent lists if they were exposed before being completed. The analyst integrates both lists,
 identifies missing, duplicate or over-grouped decisions, and owns the evolving list,
 topic investigation and drafting. Root verifies the unified scope and disposition of
