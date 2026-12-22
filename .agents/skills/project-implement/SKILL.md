@@ -70,12 +70,14 @@ This adds no lifecycle authority or extra approval stage.
 1. Reuse the verified Issue-linked branch and worktree from planning or an earlier
    implementation attempt. If missing, create `issue-<number>-<slug>` through the Issue
    Development link from the accepted base and add one sibling worktree.
+   Prepare or verify the [worktree environment](../../../GITHUB_WORKFLOW.md#delivery-worktree-environment).
 2. Verify path, repository, native Development link, branch, base/HEAD ancestry, and porcelain
    before editing. Preserve unrelated changes and other worktrees. Move the item to
    `In progress`; this is the implementation phase, after planning readiness.
 3. Record necessary long-lived design or specification updates against the accepted baseline
    before implementing the corresponding changes. Implement only accepted scope. Use `runtime_implementer`, `test_engineer`, or the
    selectively assigned `designer` only under AGENTS routing; those agents never receive this skill's GitHub or lifecycle authority.
+   Apply the [WebKit client handoff](../subagent-routing/SKILL.md#webkit-client-handoff) for an explicit request or a criterion needing the actual window.
 4. Runtime code and runtime agent definition (`config/agents/`) changes require affected
    runtime tests through the canonical runner, with exact selectors and JSON evidence.
    Runtime and test changes require full CI under

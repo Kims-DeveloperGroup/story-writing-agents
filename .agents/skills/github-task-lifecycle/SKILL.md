@@ -46,7 +46,7 @@ improvements do not create a new lifecycle approval gate.
 4. Before first implementation, move an unblocked executable leaf to `Ready`; implementation
    moves it to `In progress`. Preserve the appropriate current status when resuming.
 5. Create `issue-<number>-<slug>` from the accepted base through the Issue Development link,
-   then add one sibling worktree. Verify repository, branch, HEAD, ancestry, and porcelain.
+   then add one sibling worktree and prepare its [Python environment](../../../GITHUB_WORKFLOW.md#delivery-worktree-environment). Verify repository, branch, HEAD, ancestry, and porcelain.
 
 Use native sub-Issue and dependency relations. Preserve successful IDs after a partial
 failure; repair missing state without duplication. New scope repeats the planning gate.

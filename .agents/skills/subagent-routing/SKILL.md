@@ -17,6 +17,7 @@ reviewer role, or split one file across owners.
 | `runtime_implementer` | Production/configuration implementation; modularity decisions and review; module-index updates. | Tests or root-only GitHub operations. |
 | `test_engineer` | Runtime-test design/edit/run/coverage; regression reproduction and diagnosis. | Production edits or documentation ownership. |
 | `designer` | Assigned Figma/UI/design-system work and design documents; read-only design analysis/review. | Production/configuration/test edits, workflow/general docs, GitHub lifecycle operations. |
+| `webkit_client_tester` | Selected real Story window scenarios on macOS; screenshots and behavioral observations. | Product edits, suite ownership, GitHub operations or production installation. |
 | `response_schema_reviewer` | Required read-only review of structured agent responses and related discussions. | Implementation, test ownership, or GitHub lifecycle operations. |
 
 Use `designer` only after Root identifies design work under the
@@ -68,6 +69,55 @@ Root validates the packet and diff before integration. Retry only a transient de
 once; never retry a policy, capability, identity, schema, or scope conflict. Preserve possible
 writes and resume the same thread after a safe interruption.
 
+## WebKit client handoff
+
+Call `webkit_client_tester` when the user explicitly requests client testing or
+an accepted criterion needs the real product window (for example focus after
+Cancel, native close, or saving through the host bridge). Select only the named
+or affected scenarios. Keep canonical tests and independent design QA under
+their existing owners. Default to DOM actions in the real product WKWebView. Use native Quartz
+input only when the criterion depends on actual input (including IME, focus
+restoration, pointer reachability and native window controls). Promote stable
+repeated regressions to osascript only when repetition justifies maintenance.
+
+In the existing packet, give the pinned specification and SC/FR/AC IDs, start
+state, exact user actions and input method, expected observations, PNG checkpoint,
+candidate identity, absolute executable, disposable workspace/config paths,
+evidence destination and time budget. Where an older specification lacks an SC
+entry, map its accepted actions and outcomes to the same fields. Root prepares
+the [worktree environment](../../../GITHUB_WORKFLOW.md#delivery-worktree-environment).
+Run each assigned scenario once per candidate; reuse applicable evidence and
+repeat only when an affected input changes or the user explicitly requests it.
+Root checks the PNG and any independent file or Git observation, attaches the
+evidence to the criterion and routes a mismatch to its owner. Missing capture or
+host access leaves the criterion unverified. Keep verified artifact links
+reachable after cleanup.
+
+**Default DOM execution.** Prepare a private `mktemp -d` run directory with a
+ready synthetic Story workspace at `workspace`. Verify it can be opened before
+launch. From the worktree use its absolute Python and
+[scripts/story-dom.py](scripts/story-dom.py) with RUN as the first argument.
+`RUN launch` executes the candidate CLI using a temporary copy of the host
+with local DOM instrumentation. Product HTML, JS, styles, the Python bridge,
+and the production host file stay intact. The launch isolates HOME, XDG config
+and executable lookup. Use `RUN eval 'EXPRESSION'` to inspect rendered state
+or operate an observed, visible, enabled element using its DOM handler. Wait for
+the resulting state; take a snapshot with `RUN eval 'OBSERVATION' --capture`.
+The response identifies the actual WKWebView PNG. Copy it outside the run.
+A DOM click establishes the handler and resulting state, while native hit
+testing, keyboard dispatch and IME require actual input evidence.
+
+**Actual input execution.** Use the candidate executable directly with
+`gui --workspace` and the disposable environment. Compile the
+[Quartz window adapter](scripts/story-window.swift) with `swiftc` into the run
+directory. Supply the verified launcher PID and its osascript child PID for
+each invocation. Use `capture NEW.png`, inspect the window image, then choose
+one `click X_FRACTION Y_FRACTION` or `key MAC_KEYCODE [modifier ...]` at a time.
+Fractions start at the top left. Re-observe after transitions. The adapter
+checks window ownership, foreground and target occlusion. Treat unavailable
+permissions or an ambiguous target as blocked. Use only on the assigned test
+window and for an actual-input criterion under the user's Quartz authorization.
+
 ## Accepted specification handoff
 
 Root reads the owning Issue's accepted baseline and the applicable requirements
@@ -78,7 +128,7 @@ criteria. The specification revision is separate from the source revision in
 `identity`. Preserve the scope of the owning Issue when a specification covers
 other work.
 
-For an assigned `runtime_implementer`, `test_engineer`, or `designer`, include
+For an assigned `runtime_implementer`, `test_engineer`, `webkit_client_tester`, or `designer`, include
 the pinned reference and applicable requirements in `upstream_decisions` and
 their mapped criteria in `acceptance`. Use `design_context` for the existing
 Figma references and visual criteria when applicable. The assigned specialist

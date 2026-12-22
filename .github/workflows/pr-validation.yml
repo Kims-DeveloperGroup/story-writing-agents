@@ -646,6 +646,7 @@ jobs:
               "designer.toml",
               "response_schema_reviewer.toml",
               "requirements_analyst.toml",
+              "webkit_client_tester.toml",
           }:
               raise SystemExit(f"unexpected development agents: {sorted(agents)!r}")
           required = [
