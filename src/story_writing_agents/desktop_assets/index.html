@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="ko" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,140 +23,140 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Story</h1><span class="view-name" id="view-name">Workspace lobby</span>
+    <h1>Story</h1><span class="view-name" id="view-name">워크스페이스 로비</span>
     <nav aria-label="Story">
-      <button class="quiet" id="help" aria-keyshortcuts="F1">Help</button>
-      <button class="quiet" id="settings-toggle">Settings</button>
-      <button id="quit-story">Quit Story</button>
+      <button class="quiet" id="help" aria-keyshortcuts="F1">도움말</button>
+      <button class="quiet" id="settings-toggle">설정</button>
+      <button id="quit-story">Story 종료</button>
     </nav>
   </header>
   <main id="workspace-lobby">
     <aside aria-labelledby="workspace-name">
-      <div class="eyebrow workspace-label">Local workspace</div>
+      <div class="eyebrow workspace-label">로컬 워크스페이스</div>
       <h2 id="workspace-name"></h2>
       <div class="workspace-details">
         <div class="path" id="workspace-path"></div>
-        <p id="workspace-format">Story v3 workspace</p>
+        <p id="workspace-format">Story v3 워크스페이스</p>
         <div class="workspace-actions">
-          <button id="open-workspace">Open workspace</button>
-          <button id="initialize-workspace">Initialize workspace</button>
-          <button id="inspect">Inspect workspace</button>
-          <button id="lobby-commit-status">Commit status</button>
+          <button id="open-workspace">워크스페이스 열기</button>
+          <button id="initialize-workspace">워크스페이스 초기화</button>
+          <button id="inspect">워크스페이스 검사</button>
+          <button id="lobby-commit-status">커밋 상태</button>
         </div>
         <section id="recent-workspaces" aria-labelledby="recent-workspaces-title" hidden>
-          <h3 class="eyebrow" id="recent-workspaces-title">Recent workspaces</h3>
+          <h3 class="eyebrow" id="recent-workspaces-title">최근 워크스페이스</h3>
           <div id="recent-workspaces-list"></div>
         </section>
       </div>
     </aside>
     <section class="sessions" aria-labelledby="screen-title">
       <div class="session-intro">
-        <h2 id="screen-title">Writing sessions</h2>
-        <button class="primary" id="new-session">+ New session</button>
-        <p id="screen-description">Open a local session to continue writing.</p>
+        <h2 id="screen-title">집필 세션</h2>
+        <button class="primary" id="new-session">+ 새 세션</button>
+        <p id="screen-description">로컬 세션을 열어 집필을 계속하세요.</p>
       </div>
       <div class="session-list" id="session-list"></div>
       <div class="archive-link" id="archive-link">
-        <button id="archive">Browse v2 archive</button>
+        <button id="archive">v2 보관함 보기</button>
       </div>
     </section>
   </main>
-  <footer id="lobby-footer"><span>Local workspaces and sessions</span><span>Codex is optional for writing</span></footer>
+  <footer id="lobby-footer"><span>로컬 워크스페이스 및 세션</span><span>Codex 없이도 집필할 수 있습니다.</span></footer>
   <main id="archive-view" hidden></main>
   <main id="writing-editor" hidden>
-    <nav class="editor-toolbar" aria-label="Writing tools">
-      <div class="editor-menubar" role="menubar" aria-label="Editor commands">
-        <button class="quiet" id="editor-file" role="menuitem" aria-keyshortcuts="Control+X F10" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="File (Ctrl+X or F10)">File</button>
-        <button class="quiet" id="editor-documents" role="menuitem" aria-keyshortcuts="Control+G F2" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="Documents (Ctrl+G or F2)">Documents</button>
-        <button class="quiet" id="editor-tools" role="menuitem" aria-keyshortcuts="Control+R F8" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="Tools (Ctrl+R or F8)">Tools</button>
+    <nav class="editor-toolbar" aria-label="집필 도구">
+      <div class="editor-menubar" role="menubar" aria-label="편집기 명령">
+        <button class="quiet" id="editor-file" role="menuitem" aria-keyshortcuts="Control+X F10" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="파일 (Ctrl+X 또는 F10)">파일</button>
+        <button class="quiet" id="editor-documents" role="menuitem" aria-keyshortcuts="Control+G F2" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="문서 (Ctrl+G 또는 F2)">문서</button>
+        <button class="quiet" id="editor-tools" role="menuitem" aria-keyshortcuts="Control+R F8" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="도구 (Ctrl+R 또는 F8)">도구</button>
       </div>
       <div id="editor-dropdown" role="menu" hidden></div>
       <div class="editor-file-actions">
-        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>Show advice</button>
-        <button id="editor-save" aria-keyshortcuts="Control+S F9">Save</button>
+        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>에이전트 표시</button>
+        <button id="editor-save" aria-keyshortcuts="Control+S F9">저장</button>
       </div>
     </nav>
-    <aside class="document-rail" aria-label="Documents">
+    <aside class="document-rail" aria-label="문서">
       <div class="document-nav">
-        <h2 class="eyebrow">Writing session</h2>
+        <h2 class="eyebrow">집필 세션</h2>
         <p id="writing-session"></p>
-        <h2 class="eyebrow">Core documents</h2>
+        <h2 class="eyebrow">핵심 문서</h2>
         <div class="document-choices" id="core-choices"></div>
         <div class="manuscript-heading">
-          <h2 class="eyebrow">Manuscript</h2>
+          <h2 class="eyebrow">원고</h2>
         </div>
         <div class="document-choices" id="manuscript-choices"></div>
       </div>
     </aside>
-    <section class="writing-panel" aria-label="Manuscript editor">
+    <section class="writing-panel" aria-label="원고 편집기">
       <div class="writing-scroll">
         <div id="editor-outline-pending" class="outline-evaluation-overlay" hidden>
           <div class="outline-wait-card" role="status">
             <div class="advice-composer-head">
-              <strong>Plot is working on the overall outline</strong>
+              <strong>플롯 및 구성 설계 전문가가 전체 개요를 작업 중입니다</strong>
               <span class="advice-pending-time" id="editor-outline-pending-time"></span>
             </div>
-            <div class="waiting-track" role="progressbar" aria-label="Outline progress"></div>
-            <p id="editor-outline-pending-reason">Editing resumes when the request finishes.</p>
+            <div class="waiting-track" role="progressbar" aria-label="개요 작업 진행 상황"></div>
+            <p id="editor-outline-pending-reason">요청이 끝나면 편집을 재개합니다.</p>
             <div class="waiting-summary" id="editor-outline-pending-summary" hidden></div>
-            <button type="button" id="editor-resume-outline">Return to Outline Help</button>
+            <button type="button" id="editor-resume-outline">개요 작성 지원으로 돌아가기</button>
           </div>
         </div>
         <div class="writing-paper" id="writing-paper" hidden>
           <p class="path" id="current-document-path"></p>
           <p class="writing-status" id="writing-status" role="status"></p>
           <p id="editor-history-warning" class="history-recording-warning" role="alert" hidden></p>
-          <input class="manuscript-title" id="manuscript-title" aria-label="Manuscript title" autocomplete="off" spellcheck="true" hidden>
-          <div class="manuscript-body" id="manuscript-body" contenteditable="plaintext-only" role="textbox" aria-label="Manuscript body" aria-multiline="true" spellcheck="true"></div>
-          <textarea class="manuscript-body" id="manuscript-plain-body" aria-label="Manuscript body" spellcheck="true" rows="12" hidden></textarea>
+          <input class="manuscript-title" id="manuscript-title" aria-label="원고 제목" autocomplete="off" spellcheck="true" hidden>
+          <div class="manuscript-body" id="manuscript-body" contenteditable="plaintext-only" role="textbox" aria-label="원고 본문" aria-multiline="true" spellcheck="true"></div>
+          <textarea class="manuscript-body" id="manuscript-plain-body" aria-label="원고 본문" spellcheck="true" rows="12" hidden></textarea>
           <div class="editor-source-panel" id="editor-source-panel" hidden>
             <div class="editor-source-scroll">
               <pre class="editor-source-lines" id="editor-source-lines" aria-hidden="true"></pre>
-              <textarea id="editor-source-text" aria-label="Markdown source" spellcheck="false" readonly></textarea>
+              <textarea id="editor-source-text" aria-label="Markdown 원문" spellcheck="false" readonly></textarea>
             </div>
           </div>
-          <p class="eyebrow preview-heading" id="editor-preview-label" hidden>Markdown preview</p>
-          <article class="manuscript-preview" id="manuscript-preview" aria-label="Markdown preview" hidden></article>
+          <p class="eyebrow preview-heading" id="editor-preview-label" hidden>Markdown 미리보기</p>
+          <article class="manuscript-preview" id="manuscript-preview" aria-label="Markdown 미리보기" hidden></article>
         </div>
         <div class="writer-empty" id="writer-empty">
-          <h2>Open a document</h2>
-          <p>Select what you want to work on.</p>
+          <h2>문서 열기</h2>
+          <p>작업할 문서를 선택하세요.</p>
         </div>
       </div>
     </section>
     <div class="editor-advice-dock">
-      <div class="advice-resize" role="separator" tabindex="0" aria-label="Resize Advice width" aria-controls="editor-advice" aria-orientation="vertical"></div>
-      <aside class="advice-rail" id="editor-advice" aria-label="Advice">
+      <div class="advice-resize" role="separator" tabindex="0" aria-label="에이전트 영역 너비 조절" aria-controls="editor-advice" aria-orientation="vertical"></div>
+      <aside class="advice-rail" id="editor-advice" aria-label="에이전트">
         <div class="advice-heading">
-          <h2>Advice</h2>
+          <h2>에이전트</h2>
           <div class="advice-heading-actions">
-            <button id="editor-advice-position" aria-label="Advice position" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-advice-position-menu" title="Advice position">
+            <button id="editor-advice-position" aria-label="에이전트 위치" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-advice-position-menu" title="에이전트 위치">
               <span class="advice-position-icon" aria-hidden="true"></span><span aria-hidden="true">⌄</span>
             </button>
-            <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>Hide advice</button>
+            <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>에이전트 숨기기</button>
           </div>
         </div>
-        <h3 class="eyebrow advice-specialist-label">Specialist</h3>
+        <h3 class="eyebrow advice-specialist-label">전문가</h3>
         <button class="selector" id="editor-specialist-picker" aria-controls="advice-panel" aria-keyshortcuts="F3">
-          <span id="editor-specialist">Execution Specialist</span><span class="chevron" aria-hidden="true">⌄</span>
+          <span id="editor-specialist">문체 및 표현 전문가</span><span class="chevron" aria-hidden="true">⌄</span>
         </button>
         <div class="advice-actions">
-          <button id="editor-ask" aria-controls="advice-panel" aria-keyshortcuts="F4">Ask</button>
-          <button class="primary" id="editor-review" aria-controls="advice-panel" aria-keyshortcuts="F5" disabled>Review saved</button>
+          <button id="editor-ask" aria-controls="advice-panel" aria-keyshortcuts="F4">질문</button>
+          <button class="primary" id="editor-review" aria-controls="advice-panel" aria-keyshortcuts="F5" disabled>저장본 검토</button>
         </div>
-        <button id="editor-reference-picker" aria-describedby="editor-references" aria-controls="advice-panel" aria-keyshortcuts="F6">Choose references</button>
-        <p id="editor-references">No references selected</p>
-        <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">More</button>
+        <button id="editor-reference-picker" aria-describedby="editor-references" aria-controls="advice-panel" aria-keyshortcuts="F6">참고 자료 선택</button>
+        <p id="editor-references">선택한 참고 자료 없음</p>
+        <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">더 보기</button>
         <p id="advice-ready-history-warning" class="history-recording-warning" role="alert" hidden></p>
         <div class="advice-history">
-          <h3 class="eyebrow">Current advice</h3>
+          <h3 class="eyebrow">최근 응답</h3>
           <div id="advice-history-results" aria-live="polite">
-            <p>No advice in this editor yet.</p>
-            <p>Questions use saved references. Reviews use the selected saved document or line range.</p>
+            <p>아직 에이전트 응답이 없습니다.</p>
+            <p>질문은 저장된 참고 자료를 사용합니다. 검토는 선택한 저장 문서 또는 줄 범위를 사용합니다.</p>
           </div>
         </div>
         <div class="advice-provider">
-          <div><small>Provider</small><strong>Codex</strong></div>
+          <div><small>제공자</small><strong>Codex</strong></div>
         </div>
         <section id="advice-panel" aria-labelledby="advice-panel-title" hidden>
           <div class="advice-panel-scroll">
@@ -175,17 +175,17 @@
   <main id="commit-workspace" hidden>
     <div class="commit-intro">
       <h2 id="commit-title"></h2>
-      <span class="commit-branch-status">Local session branch</span>
+      <span class="commit-branch-status">로컬 세션 브랜치</span>
       <p id="commit-description"></p>
     </div>
     <div class="commit-panels">
-      <section class="commit-card" id="commit-files" aria-label="Saved files"></section>
-      <section class="commit-card" id="commit-details" aria-label="Selected changes"></section>
+      <section class="commit-card" id="commit-files" aria-label="저장된 파일"></section>
+      <section class="commit-card" id="commit-details" aria-label="선택한 변경 사항"></section>
     </div>
     <p class="error" id="commit-error" role="alert" hidden></p>
     <div class="commit-actions" id="commit-actions"></div>
   </main>
-  <footer id="commit-footer" hidden><span>Saved revisions only</span><span>Unsaved drafts stay in the editor</span></footer>
+  <footer id="commit-footer" hidden><span>저장된 버전만 포함</span><span>저장하지 않은 초안은 편집기에 남습니다</span></footer>
   <footer id="editor-footer" hidden><span id="editor-location"></span><span id="editor-summary"></span></footer>
   <dialog id="editor-dialog" aria-labelledby="editor-dialog-title">
     <h2 id="editor-dialog-title"></h2>
@@ -197,51 +197,51 @@
   </dialog>
   <dialog id="outline-help" aria-labelledby="outline-title">
     <header class="outline-header">
-      <h2 id="outline-title">Outline help</h2>
+      <h2 id="outline-title">개요 작성 지원</h2>
       <div class="outline-summary" aria-live="polite">
         <strong id="outline-writing-status">평가 필요</strong>
         <p id="outline-counts"></p>
       </div>
       <button type="button" id="outline-toggle-todo" data-outline-action="toggle-todo"
-              aria-controls="outline-todo-panel" aria-expanded="true" aria-keyshortcuts="F6">Hide TODO</button>
-      <nav class="outline-pane-tabs" aria-label="Outline help views">
-        <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">Outline</button>
-        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">Plot</button>
-        <button type="button" class="quiet" data-outline-view="todo" aria-keyshortcuts="F6">TODO</button>
-        <button type="button" class="quiet" data-outline-view="context">Context</button>
+              aria-controls="outline-todo-panel" aria-expanded="true" aria-keyshortcuts="F6">할 일 숨기기</button>
+      <nav class="outline-pane-tabs" aria-label="개요 작성 지원 보기">
+        <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">개요</button>
+        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">플롯 및 구성 설계</button>
+        <button type="button" class="quiet" data-outline-view="todo" aria-keyshortcuts="F6">할 일</button>
+        <button type="button" class="quiet" data-outline-view="context">맥락</button>
       </nav>
     </header>
     <div class="outline-warnings">
       <p id="outline-status" role="status" hidden></p>
       <p id="outline-review-warning" class="outline-warning" role="alert" hidden></p>
       <p id="outline-recovery-warning" class="outline-warning" role="alert" hidden></p>
-      <button type="button" data-outline-action="retry-checkpoint" hidden>Retry checkpoint</button>
+      <button type="button" data-outline-action="retry-checkpoint" hidden>임시 작업 다시 저장</button>
       <p id="outline-history-warning" class="history-recording-warning" role="alert" hidden></p>
     </div>
     <div class="outline-layout">
       <aside id="outline-todo-panel" class="outline-todo" aria-labelledby="outline-todo-heading">
-        <h3 id="outline-todo-heading">Items and TODOs</h3>
+        <h3 id="outline-todo-heading">항목 및 할 일</h3>
         <div id="outline-todo-list"></div>
-        <section id="outline-todo-details" aria-label="Selected task" hidden>
-          <h4>Selected task</h4>
+        <section id="outline-todo-details" aria-label="선택한 작업" hidden>
+          <h4>선택한 작업</h4>
           <p id="outline-todo-reason"></p>
           <p id="outline-todo-evidence" hidden></p>
           <p id="outline-todo-related" hidden></p>
           <p id="outline-todo-reconsideration" class="outline-warning" hidden></p>
           <button type="button" id="outline-todo-decision" class="quiet" data-outline-action="todo-reason"
-                  aria-controls="outline-todo-decision-reason" aria-expanded="false">Writer decision: none</button>
-          <input id="outline-todo-decision-reason" aria-label="Decision reason (optional)" placeholder="Reason (optional)" hidden>
+                  aria-controls="outline-todo-decision-reason" aria-expanded="false">작가 결정: 없음</button>
+          <input id="outline-todo-decision-reason" aria-label="결정 이유 (선택)" placeholder="이유 (선택)" hidden>
           <div id="outline-todo-actions" class="outline-todo-actions"></div>
         </section>
-        <button type="button" id="outline-show-resolved" class="quiet" data-outline-action="show-resolved" aria-pressed="false">Show resolved</button>
+        <button type="button" id="outline-show-resolved" class="quiet" data-outline-action="show-resolved" aria-pressed="false">해결된 항목 표시</button>
       </aside>
       <section id="outline-document-panel" class="outline-document" aria-labelledby="outline-document-title">
-        <h3 id="outline-document-title">Working outline</h3>
-        <p id="outline-draft-status">Temporary draft · kept automatically · Save in editor</p>
+        <h3 id="outline-document-title">작업 중인 개요</h3>
+        <p id="outline-draft-status">임시 초안 · 자동 보존 · 편집기에서 저장</p>
         <div id="outline-working-area">
           <div id="outline-section-review" hidden>
             <button type="button" id="outline-section-toggle" aria-controls="outline-section-content"
-                    aria-expanded="false">Show section states</button>
+                    aria-expanded="false">항목 상태 표시</button>
             <div id="outline-section-content" hidden>
               <div id="outline-section-states" role="group" aria-label="항목별 작성 상태"
                    aria-description="위·아래 방향키, Home, End로 이동합니다. Enter 또는 Space로 항목을 선택하거나 그룹을 여닫습니다. Tab으로 선택한 항목의 상세 평가에 이동할 수 있습니다."></div>
@@ -249,94 +249,94 @@
             </div>
           </div>
           <div id="outline-draft-prompt" hidden>
-            <p>Open the draft to edit the whole outline.</p>
-            <button type="button" data-outline-action="preview" hidden>Open draft</button>
+            <p>전체 개요를 편집하려면 초안을 여세요.</p>
+            <button type="button" data-outline-action="preview" hidden>초안 열기</button>
           </div>
-          <textarea id="outline-draft" aria-label="Working outline" spellcheck="false" hidden></textarea>
+          <textarea id="outline-draft" aria-label="작업 중인 개요" spellcheck="false" hidden></textarea>
         </div>
         <div id="outline-reader-controls" class="outline-reader-controls" hidden>
-          <select id="outline-original-source" aria-label="Original version" hidden>
-            <option value="original">When help opened</option>
-            <option value="conversion">Before conversion</option>
+          <select id="outline-original-source" aria-label="원본 버전" hidden>
+            <option value="original">작성 지원을 열었을 때</option>
+            <option value="conversion">변환 전</option>
           </select>
           <div id="outline-comparison-controls" class="outline-actions" hidden>
-            <button type="button" data-outline-compare="before" aria-pressed="true">Before</button>
-            <button type="button" data-outline-compare="after" aria-pressed="false">After</button>
+            <button type="button" data-outline-compare="before" aria-pressed="true">이전</button>
+            <button type="button" data-outline-compare="after" aria-pressed="false">이후</button>
           </div>
-          <button type="button" data-outline-action="return-draft">Working outline</button>
+          <button type="button" data-outline-action="return-draft">작업 중인 개요</button>
         </div>
-        <section id="outline-recovery" class="outline-recovery" aria-label="Recover outline work" hidden>
-          <p>The original changed since this work was kept. Compare both versions and choose where to continue.</p>
+        <section id="outline-recovery" class="outline-recovery" aria-label="개요 작업 복구" hidden>
+          <p>작업을 보존한 이후 원본이 변경되었습니다. 두 버전을 비교하고 계속 작업할 버전을 선택하세요.</p>
           <div class="outline-actions">
-            <button type="button" data-outline-recovery-source="recovered" aria-pressed="true">Previous draft</button>
-            <button type="button" data-outline-recovery-source="current" aria-pressed="false">Current original</button>
+            <button type="button" data-outline-recovery-source="recovered" aria-pressed="true">이전 초안</button>
+            <button type="button" data-outline-recovery-source="current" aria-pressed="false">현재 원본</button>
           </div>
         </section>
-        <textarea id="outline-original" aria-label="Outline comparison" readonly hidden></textarea>
+        <textarea id="outline-original" aria-label="개요 비교" readonly hidden></textarea>
         <div id="outline-recovery-actions" class="outline-actions" hidden>
-          <button type="button" class="primary" data-outline-recovery-choice="resume">Resume previous draft</button>
-          <button type="button" data-outline-recovery-choice="current">Start from latest</button>
-          <button type="button" class="quiet" data-outline-recovery-choice="cancel">Cancel</button>
+          <button type="button" class="primary" data-outline-recovery-choice="resume">이전 초안 재개</button>
+          <button type="button" data-outline-recovery-choice="current">최신 버전부터 시작</button>
+          <button type="button" class="quiet" data-outline-recovery-choice="cancel">취소</button>
         </div>
-        <section id="outline-context" class="outline-context" aria-label="Working context" hidden>
+        <section id="outline-context" class="outline-context" aria-label="작업 맥락" hidden>
           <div id="outline-context-content"></div>
-          <button type="button" data-outline-action="correct-context">Discuss a correction</button>
+          <button type="button" data-outline-action="correct-context">수정 사항 논의</button>
         </section>
         <div id="outline-evaluation-overlay" class="outline-evaluation-overlay" hidden>
           <div class="outline-wait-card" role="status">
             <div class="advice-composer-head">
-              <strong id="outline-evaluation-label">Evaluating overall outline</strong>
+              <strong id="outline-evaluation-label">전체 개요 평가 중</strong>
               <span class="advice-pending-time" id="outline-evaluation-time"></span>
             </div>
-            <div class="waiting-track" role="progressbar" aria-label="Outline evaluation progress"></div>
-            <p id="outline-evaluation-reason">Editing resumes when evaluation finishes.</p>
+            <div class="waiting-track" role="progressbar" aria-label="개요 평가 진행 상황"></div>
+            <p id="outline-evaluation-reason">평가가 끝나면 편집을 재개합니다.</p>
             <div class="waiting-summary" id="outline-evaluation-summary" hidden></div>
           </div>
         </div>
       </section>
       <section id="outline-plot-panel" class="outline-guide" aria-labelledby="outline-guide">
         <div id="outline-guide-scroll">
-        <h3 id="outline-guide">Plot</h3>
-        <div id="outline-transcript" class="advice-transcript" aria-label="Plot conversation messages"></div>
+        <h3 id="outline-guide">플롯 및 구성 설계</h3>
+        <div id="outline-transcript" class="advice-transcript" aria-label="플롯 설계 대화 메시지"></div>
         <p class="eyebrow" id="outline-focus" hidden></p>
         <p id="outline-message" hidden></p>
         <p id="outline-question" hidden></p>
-        <section id="outline-edit-review" aria-label="Suggested edit" hidden>
-          <p class="eyebrow" id="outline-edit-label">Suggested edit</p>
+        <section id="outline-edit-review" aria-label="수정 제안" hidden>
+          <p class="eyebrow" id="outline-edit-label">수정 제안</p>
           <p class="outline-proposal-target" id="outline-edit-target" hidden></p>
           <p id="outline-edit-reason" hidden></p>
           <div id="outline-edit-before" hidden></div>
           <p id="outline-edit-after"></p>
           <div class="outline-actions">
-            <button type="button" class="primary" data-outline-action="apply-edit" hidden>Apply suggestion</button>
-            <button type="button" data-outline-action="preview-edit" hidden>Preview</button>
-            <button type="button" data-outline-action="discuss-edit" hidden>Discuss further</button>
-            <button type="button" class="quiet" data-outline-action="reject-edit" hidden>Reject</button>
+            <button type="button" class="primary" data-outline-action="apply-edit" hidden>제안 적용</button>
+            <button type="button" data-outline-action="preview-edit" hidden>미리보기</button>
+            <button type="button" data-outline-action="discuss-edit" hidden>추가 논의</button>
+            <button type="button" class="quiet" data-outline-action="reject-edit" hidden>거절</button>
           </div>
         </section>
         <div id="outline-conversion" hidden>
           <div id="outline-preset-fields">
             <label class="editor-field">
-              <span class="eyebrow">Outline preset</span>
+              <span class="eyebrow">개요 유형</span>
               <select id="outline-preset">
-                <option value="novel">Novel</option>
-                <option value="essay">Essay</option>
-                <option value="commentary">Commentary</option>
+                <option value="novel">소설</option>
+                <option value="essay">에세이</option>
+                <option value="commentary">논평</option>
               </select>
             </label>
             <p id="outline-preset-reason" hidden></p>
           </div>
-          <button type="button" data-outline-action="transform" hidden>Convert outline</button>
+          <button type="button" data-outline-action="transform" hidden>개요 변환</button>
         </div>
         <p id="outline-switch-reason" hidden></p>
         <div class="outline-actions">
-          <button type="button" data-outline-action="switch" hidden>Change preset</button>
-          <button type="button" data-outline-action="keep" hidden>Keep current preset</button>
+          <button type="button" data-outline-action="switch" hidden>유형 변경</button>
+          <button type="button" data-outline-action="keep" hidden>현재 유형 유지</button>
         </div>
         <fieldset id="outline-answer-picker" hidden>
-          <legend class="eyebrow">Your answers</legend>
+          <legend class="eyebrow">내 답변</legend>
           <div id="outline-answers"></div>
-          <button type="button" data-outline-action="add">Add selected answers</button>
+          <button type="button" data-outline-action="add">선택한 답변 추가</button>
         </fieldset>
         </div>
         <div class="outline-composer">
@@ -345,50 +345,50 @@
               <strong id="outline-composer-label" role="status"></strong>
               <span class="advice-pending-time" id="outline-composer-time"></span>
             </div>
-            <div class="waiting-track" role="progressbar" aria-label="Plot request progress"></div>
+            <div class="waiting-track" role="progressbar" aria-label="플롯 설계 요청 진행 상황"></div>
             <p id="outline-composer-reason" class="advice-note"></p>
             <div class="waiting-summary" id="outline-composer-summary" hidden></div>
           </div>
         <label class="editor-field outline-reply-field">
-          <span class="eyebrow" id="outline-reply-label">Your reply</span>
+          <span class="eyebrow" id="outline-reply-label">내 답변</span>
           <textarea id="outline-reply" rows="2" maxlength="32768"></textarea>
         </label>
         <div class="outline-actions">
-          <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">Ask Plot</button>
-          <button type="button" data-outline-action="propose" hidden>Request edit</button>
-          <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>Add answers</button>
+          <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">플롯 설계에 질문</button>
+          <button type="button" data-outline-action="propose" hidden>수정 요청</button>
+          <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>답변 추가</button>
         </div>
         </div>
       </section>
     </div>
     <footer class="outline-footer">
       <div class="outline-footer-tools">
-        <button type="button" class="outline-wide-action" data-outline-action="working-context">Working context</button>
-        <button type="button" class="outline-wide-action" data-outline-action="original" aria-keyshortcuts="F4">Original</button>
-        <button type="button" class="outline-wide-action" data-outline-action="reevaluate">Reassess</button>
+        <button type="button" class="outline-wide-action" data-outline-action="working-context">작업 맥락</button>
+        <button type="button" class="outline-wide-action" data-outline-action="original" aria-keyshortcuts="F4">원본</button>
+        <button type="button" class="outline-wide-action" data-outline-action="reevaluate">재평가</button>
         <div class="outline-more-wrap">
           <button type="button" class="quiet" data-outline-action="more" aria-expanded="false"
-                  aria-controls="outline-more-menu" aria-keyshortcuts="F8">More</button>
-          <div id="outline-more-menu" class="outline-more-menu" aria-label="Outline actions" hidden>
-            <button type="button" class="quiet outline-compact-action" data-outline-action="more-original">Original</button>
-            <button type="button" class="quiet outline-compact-action" data-outline-action="more-reevaluate">Reassess</button>
-            <button type="button" class="quiet" data-outline-action="choose-preset">Choose preset / Convert</button>
-            <button type="button" class="quiet" data-outline-action="request-edit">Request edit</button>
-            <button type="button" class="quiet" data-outline-action="interrupt" hidden>Interrupt Plot request</button>
-            <button type="button" class="quiet" data-outline-action="defer" hidden>Defer this section</button>
+                  aria-controls="outline-more-menu" aria-keyshortcuts="F8">더 보기</button>
+          <div id="outline-more-menu" class="outline-more-menu" aria-label="개요 작업" hidden>
+            <button type="button" class="quiet outline-compact-action" data-outline-action="more-original">원본</button>
+            <button type="button" class="quiet outline-compact-action" data-outline-action="more-reevaluate">재평가</button>
+            <button type="button" class="quiet" data-outline-action="choose-preset">유형 선택 / 변환</button>
+            <button type="button" class="quiet" data-outline-action="request-edit">수정 요청</button>
+            <button type="button" class="quiet" data-outline-action="interrupt" hidden>플롯 설계 요청 중단</button>
+            <button type="button" class="quiet" data-outline-action="defer" hidden>이 항목 보류</button>
             <div id="outline-deferred"></div>
-            <button type="button" class="quiet outline-discard" data-outline-action="discard">Discard temporary work</button>
+            <button type="button" class="quiet outline-discard" data-outline-action="discard">임시 작업 버리기</button>
           </div>
         </div>
       </div>
       <div class="outline-discard-confirmation" id="outline-discard-confirmation" hidden>
-        <p>Discard this temporary draft and its unsaved review?</p>
-        <button type="button" data-outline-action="confirm-discard">Discard work</button>
-        <button type="button" class="quiet" data-outline-action="cancel-discard">Keep working</button>
+        <p>이 임시 초안과 저장하지 않은 검토를 버리시겠습니까?</p>
+        <button type="button" data-outline-action="confirm-discard">작업 버리기</button>
+        <button type="button" class="quiet" data-outline-action="cancel-discard">계속 작업</button>
       </div>
       <div class="outline-footer-end">
-        <button type="button" data-outline-action="close" aria-keyshortcuts="Escape">Close</button>
-        <button type="button" class="primary" data-outline-action="apply" aria-keyshortcuts="F9">Apply to editor</button>
+        <button type="button" data-outline-action="close" aria-keyshortcuts="Escape">닫기</button>
+        <button type="button" class="primary" data-outline-action="apply" aria-keyshortcuts="F9">편집기에 적용</button>
       </div>
     </footer>
   </dialog>
@@ -410,53 +410,53 @@
     <div class="workspace-dialog-actions" id="workspace-dialog-actions"></div>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
-    <h2 id="settings-title">Settings</h2>
-    <p class="settings-intro">Advice overrides apply until Story closes.</p>
+    <h2 id="settings-title">설정</h2>
+    <p class="settings-intro">에이전트 설정은 Story를 종료할 때까지 적용됩니다.</p>
     <div class="agent-settings">
       <div class="setting">
-        <label for="settings-agent" class="eyebrow">Agent</label>
-        <select id="settings-agent" disabled><option value="">Choose an agent</option></select>
+        <label for="settings-agent" class="eyebrow">에이전트</label>
+        <select id="settings-agent" disabled><option value="">에이전트 선택</option></select>
       </div>
       <div class="setting">
-        <label for="settings-provider" class="eyebrow">Provider</label>
-        <select id="settings-provider" disabled><option value="">Configured default</option></select>
+        <label for="settings-provider" class="eyebrow">제공자</label>
+        <select id="settings-provider" disabled><option value="">기본값</option></select>
       </div>
       <div class="setting">
-        <label for="settings-model" class="eyebrow">Model</label>
-        <select id="settings-model" aria-describedby="agent-settings-status" disabled><option value="">Configured default</option></select>
+        <label for="settings-model" class="eyebrow">모델</label>
+        <select id="settings-model" aria-describedby="agent-settings-status" disabled><option value="">기본값</option></select>
       </div>
       <div class="setting">
-        <label for="settings-effort" class="eyebrow">Reasoning level</label>
-        <select id="settings-effort" aria-describedby="agent-settings-status" disabled><option value="">Configured default</option></select>
+        <label for="settings-effort" class="eyebrow">추론 수준</label>
+        <select id="settings-effort" aria-describedby="agent-settings-status" disabled><option value="">기본값</option></select>
       </div>
     </div>
     <p id="agent-settings-status" role="status" hidden></p>
     <div class="setting setting-language">
-      <label id="language-label" class="eyebrow">Reply language</label>
-      <button class="selector" id="language" aria-labelledby="language-label language-value" aria-haspopup="dialog"><span id="language-value">Default</span><span class="chevron" aria-hidden="true">⌄</span></button>
+      <label id="language-label" class="eyebrow">답변 언어</label>
+      <button class="selector" id="language" aria-labelledby="language-label language-value" aria-haspopup="dialog"><span id="language-value">기본값</span><span class="chevron" aria-hidden="true">⌄</span></button>
     </div>
     <div class="setting setting-timeout">
-      <label for="settings-timeout" class="eyebrow">Response timeout (seconds)</label>
+      <label for="settings-timeout" class="eyebrow">응답 제한 시간 (초)</label>
       <input id="settings-timeout" type="number" inputmode="numeric" min="1" max="9007199254740991" step="1"
              value="60" aria-describedby="timeout-status">
       <p id="timeout-status" role="alert" hidden></p>
     </div>
     <div class="settings-progress">
       <button class="progress-switch quiet" id="progress" role="switch" aria-checked="true">
-        <span>Keep shell advice progress</span><span class="switch" aria-hidden="true"></span>
+        <span>터미널 요청 진행 상황 표시</span><span class="switch" aria-hidden="true"></span>
       </button>
-      <p>The editor always shows progress while it waits for advice.</p>
+      <p>편집기는 응답을 기다리는 동안 항상 진행 상황을 표시합니다.</p>
     </div>
     <div class="settings-theme">
-      <span id="appearance-label">Appearance</span>
+      <span id="appearance-label">화면 모드</span>
       <div role="group" aria-labelledby="appearance-label">
-        <button data-theme-value="light" aria-pressed="true">Light</button>
-        <button data-theme-value="dark" aria-pressed="false">Dark</button>
+        <button data-theme-value="light" aria-pressed="true">밝게</button>
+        <button data-theme-value="dark" aria-pressed="false">어둡게</button>
       </div>
     </div>
     <div class="settings-actions">
-      <button id="auth">Codex sign-in status</button>
-      <button class="primary" data-close="settings" aria-keyshortcuts="Escape">Done</button>
+      <button id="auth">Codex 로그인 상태</button>
+      <button class="primary" data-close="settings" aria-keyshortcuts="Escape">완료</button>
     </div>
   </dialog>
 
@@ -476,8 +476,8 @@
       <label id="prompt-field" hidden><span id="prompt-label"></span><input id="prompt-input" autocomplete="off" maxlength="256"></label>
       <p id="prompt-error" class="error" role="alert" hidden></p>
       <div class="dialog-actions">
-        <button data-close="prompt" aria-keyshortcuts="Escape">Cancel</button>
-        <button class="primary" id="prompt-submit" aria-keyshortcuts="F9">Continue</button>
+        <button data-close="prompt" aria-keyshortcuts="Escape">취소</button>
+        <button class="primary" id="prompt-submit" aria-keyshortcuts="F9">계속</button>
       </div>
     </div>
   </dialog>

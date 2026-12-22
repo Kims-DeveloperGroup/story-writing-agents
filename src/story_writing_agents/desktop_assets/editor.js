@@ -1,10 +1,10 @@
 "use strict";
 
 const coreDocuments = [
-  ["Global outline", "core_documents/global_outline.md"],
-  ["Part outlines", "core_documents/part_outlines.md"],
-  ["Character sheets", "core_documents/character_sheets.md"],
-  ["Narrative rules", "core_documents/narrative_rules.md"]
+  ["전체 개요", "core_documents/global_outline.md"],
+  ["부별 개요", "core_documents/part_outlines.md"],
+  ["인물 설정", "core_documents/character_sheets.md"],
+  ["서사 규칙", "core_documents/narrative_rules.md"]
 ];
 
 function normalizeLineEndings(text) {
@@ -655,7 +655,7 @@ function createAdviceDock(root, toolbar, compact) {
     position = next;
     root.dataset.advicePosition = next.toLowerCase();
     grip.setAttribute("aria-orientation", next === "Bottom" ? "horizontal" : "vertical");
-    grip.setAttribute("aria-label", next === "Bottom" ? "Resize Advice height" : "Resize Advice width");
+    grip.setAttribute("aria-label", next === "Bottom" ? "에이전트 영역 높이 조절" : "에이전트 영역 너비 조절");
     sync();
   }
 
@@ -704,7 +704,7 @@ function createAdviceDock(root, toolbar, compact) {
     },
     reset() { sideWidth = bottomHeight = undefined; select("Right"); },
     options() {
-      return ["Advice position", ...positions.map(next => [next, () => select(next), null, false, null, next === position])];
+      return ["에이전트 위치", ...positions.map(next => [{ Right: "오른쪽", Left: "왼쪽", Bottom: "아래쪽" }[next], () => select(next), null, false, null, next === position])];
     }
   };
 }
@@ -730,9 +730,9 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   revisionBanner.className = "editor-revision-conflict writing-revision-conflict";
   revisionBanner.setAttribute("role", "status");
   const revisionTitle = document.createElement("strong");
-  revisionTitle.textContent = "Save blocked · revision changed";
+  revisionTitle.textContent = "저장 차단 · 버전 변경됨";
   const revisionGuidance = document.createElement("p");
-  revisionGuidance.textContent = "Your draft is retained. Compare the latest saved version before retrying.";
+  revisionGuidance.textContent = "초안을 보존했습니다. 다시 시도하기 전에 최신 저장 버전을 비교하세요.";
   revisionBanner.append(revisionTitle, revisionGuidance);
   revisionBanner.hidden = true;
   const revisionSlot = document.createElement("div");
@@ -831,6 +831,12 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     return piece.split(/[-_]+/).map(word => word[0]?.toUpperCase() + word.slice(1)).join(" ");
   }
 
+  function formatPartName(part) {
+    const match = /^part-(\d+)$/.exec(part);
+    if (match) return "제" + match[1].replace(/^0+(?=\d)/, "") + "부";
+    return formatDocumentName(part);
+  }
+
   function visibleManuscripts() {
     const paths = new Set(state.manuscripts);
     for (const [path, draft] of drafts) if (draft.document.mode === "manuscript") paths.add(path);
@@ -865,7 +871,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       if (part) {
         const heading = document.createElement("p");
         heading.className = "part-heading";
-        heading.textContent = formatDocumentName(part);
+        heading.textContent = formatPartName(part.split("/").at(-1));
         rows.push(heading);
       }
       rows.push(...paths.map(path => row(formatDocumentName(path), path)));
@@ -878,7 +884,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     const badge = element("writing-status");
     const shownRevision = comparison?.document.sha256 || active?.sha256;
     badge.dataset.state = dirty && !comparison ? "dirty" : "saved";
-    badge.textContent = dirty && !comparison ? "Unsaved edits" : shownRevision ? "Saved · rev " + shownRevision.slice(0, 7) : "";
+    badge.textContent = dirty && !comparison ? "저장하지 않은 편집 내용" : shownRevision ? "저장됨 · 버전 " + shownRevision.slice(0, 7) : "";
     const unavailable = composing || pending;
     const blocked = unavailable || advice.deciding();
     const protectedOutline = outline.protects(active?.path);
@@ -897,7 +903,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     }
     showAdvice.disabled = hideAdvice.disabled = unavailable;
     reviewSaved.disabled = blocked || !active;
-    reviewSaved.title = active?.sha256 ? "" : "Save this document before requesting a review.";
+    reviewSaved.title = active?.sha256 ? "" : "검토를 요청하기 전에 이 문서를 저장하세요.";
     const path = active?.path || "";
     revisionBanner.hidden = view !== "write" || !blockedRevisions.has(path);
     if (countedSource !== source) {
@@ -907,10 +913,10 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       words = 0;
       while (token.exec(text)) words++;
     }
-    element("editor-location").textContent = root.dataset.layout === "focus" ? "Focus mode · " + (path.startsWith("manuscript/") ? "Manuscript" : "Core documents") : path.startsWith("manuscript/") ?
-      ["Manuscript", ...path.split("/").slice(1, -1).map(formatDocumentName)].join("  /  ") :
-      path ? "Core documents" : "Writing session";
-    element("editor-summary").textContent = active ? words + " words  ·  UTF-8  ·  Markdown" : "";
+    element("editor-location").textContent = root.dataset.layout === "focus" ? "집중 모드 · " + (path.startsWith("manuscript/") ? "원고" : "핵심 문서") : path.startsWith("manuscript/") ?
+      ["원고", ...path.split("/").slice(1, -1).map(formatPartName)].join("  /  ") :
+      path ? "핵심 문서" : "집필 세션";
+    element("editor-summary").textContent = active ? words + "단어  ·  UTF-8  ·  Markdown" : "";
   }
 
   function displayWriterBuffer(reset = false) {
@@ -972,7 +978,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     if (next === "preview") flows.preview(preview, source).catch(error => report(error.message));
     if (next === "source") {
       sourceText.readOnly = true;
-      sourceText.setAttribute("aria-label", comparison ? "Saved Markdown source, read only" : "Markdown source");
+      sourceText.setAttribute("aria-label", comparison ? "저장된 Markdown 원문 (읽기 전용)" : "Markdown 원문");
       if (comparison) {
         sourceText.hidden = false;
         sourceText.value = comparison.document.text;
@@ -997,7 +1003,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     });
 
     function compare(saved) {
-      if (!saved?.sha256 || saved.path !== document.path) throw new Error("There is no saved version to compare. Your draft is retained.");
+      if (!saved?.sha256 || saved.path !== document.path) throw new Error("비교할 저장 버전이 없습니다. 초안을 보존했습니다.");
       if (state.session !== session || composing) return;
       rememberDraft();
       if (active?.path !== saved.path) applyDocument(document);
@@ -1025,7 +1031,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     }
     const run = () => flows.perform("editor-open", { mode, path }, result => {
       if (!result.document || result.document.path !== path || result.document.mode !== mode) {
-        throw new Error("Story could not open the requested document.");
+        throw new Error("Story에서 요청한 문서를 열 수 없습니다.");
       }
       const buffered = drafts.get(result.document.path);
       if (buffered && buffered.document.sha256 !== result.document.sha256) {
@@ -1035,7 +1041,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       if (!initial) flows.close();
       const focus = !initial || (!document.querySelector("dialog:modal") && !advice.active());
       applyDocument(result.document, focus);
-      if (citedRevision && result.document.sha256 !== citedRevision) report("The current document differs from the cited saved revision.");
+      if (citedRevision && result.document.sha256 !== citedRevision) report("현재 문서가 인용된 저장 버전과 다릅니다.");
       onOpened?.(result.document);
       return true;
     }, undefined, undefined, { action: "editor-open", isCurrent });
@@ -1272,12 +1278,12 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     function choice(label, mode, path) {
       return [label, () => openDocument(mode, path), null, false, path, active?.path === path];
     }
-    const options = ["Core documents", ...coreDocuments.map(([label, path]) => choice(label, path, path))];
+    const options = ["핵심 문서", ...coreDocuments.map(([label, path]) => choice(label, path, path))];
     for (const [part, paths] of manuscriptGroups()) {
-      const group = part ? "Manuscript · " + part.split("/").map(formatDocumentName).join(" / ") : "Manuscript";
+      const group = part ? "원고 · " + part.split("/").map(formatPartName).join(" / ") : "원고";
       options.push(null, group, ...paths.map(path => choice(formatDocumentName(path), "manuscript", path)));
     }
-    options.push(null, ["Switch session…", flows.sessions]);
+    options.push(null, ["세션 전환…", flows.sessions]);
     return options;
   }
 
@@ -1296,7 +1302,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
 
   function replaceEditorBuffer(entry, replacement) {
     if (active?.path !== entry.path || state.session !== entry.session || source !== entry.buffer) {
-      report("The editor changed. Open outline help from the current outline.");
+      report("편집기가 변경되었습니다. 현재 개요에서 작성 지원을 여세요.");
       return;
     }
     if (replacement === source) {
@@ -1313,9 +1319,9 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
 
   function toolOptions() {
     const options = [
-      [view === "source" ? "Close source" : "Source", () => changeView(view === "source" ? "write" : "source"), null, !active],
-      [view === "preview" ? "Close preview" : "Preview", () => changeView(view === "preview" ? "write" : "preview"), null, !active],
-      [root.dataset.layout === "focus" ? "Exit focus mode" : "Focus", () => {
+      [view === "source" ? "원문 닫기" : "원문", () => changeView(view === "source" ? "write" : "source"), null, !active],
+      [view === "preview" ? "미리보기 닫기" : "미리보기", () => changeView(view === "preview" ? "write" : "preview"), null, !active],
+      [root.dataset.layout === "focus" ? "집중 모드 종료" : "집중 모드", () => {
         if (root.dataset.layout === "focus") {
           setLayout(root.dataset.advice === "closed" ? "wide" : "");
           if (adviceVisible()) advice.resume();
@@ -1324,13 +1330,13 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
           advice.suspend();
         }
       }],
-      null, ["Edit…", beginEdit, null, !active],
-      ["Advice", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
-      ...(active?.path === coreDocuments[0][1] ? [["Get outline help", openOutlineHelp]] : []),
-      null, ["Settings…", showSettings], ["Help…", () => flows.help(), "F1"]
+      null, ["편집…", beginEdit, null, !active],
+      ["에이전트", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
+      ...(active?.path === coreDocuments[0][1] ? [["전체 개요 작성", openOutlineHelp]] : []),
+      null, ["설정…", showSettings], ["도움말…", () => flows.help(), "F1"]
     ];
     if (view === "source") {
-      const label = comparison ? "Reload saved revision" : sourceText.readOnly ? "Edit source" : "Done editing";
+      const label = comparison ? "저장 버전 다시 불러오기" : sourceText.readOnly ? "원문 편집" : "편집 완료";
       options.push([label, editSource]);
     }
     return options;
@@ -1396,7 +1402,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   };
   function guardNavigation(run, dismiss) {
     if (composing || pending || outline.showing() || flows.showingDecision() || advice.deciding()) {
-      report("Finish the current edit or decision before leaving.");
+      report("현재 편집 또는 결정을 마친 후 나가세요.");
       return;
     }
     rememberDraft();

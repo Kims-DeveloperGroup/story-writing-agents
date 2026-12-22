@@ -3263,7 +3263,7 @@ class PackageBoundaryFoundationTests(unittest.TestCase):
         self.assertIs(render_startup_welcome_frame, render_owned)
         expected_dependencies = {
             '__init__.py': {'._advisory_progress', '._choice_menu', '._core', '._markdown'},
-            '_advisory_progress.py': {'..agent_context.actions', '..agent_context.progress', '..agent_context.contracts.events', '._progress_process'},
+            '_advisory_progress.py': {'..agent_context.actions', '..agent_context.progress', '..agent_context.contracts.events', '..writing_ui_text', '._progress_process'},
             '_choice_menu.py': {'._controls', '._core', '._external_view', '._model', '.action_shortcuts'},
             '_collaboration_view.py': {"..document_plan", '..conversations.event_contracts.synchronization',
                                        '._metadata_text', '..agents', '..conversations', '..core_document_readiness', '..editorial_state', '..lead_premise_decisions', '..lead_task_transitions', '..reply_trace', '..specialist_routing', '..writing_artifacts', '._model', '._response_usage', '..review_contracts'},

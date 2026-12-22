@@ -40,11 +40,11 @@ class SelectedCommitView:
                 bindings = ActionShortcuts[str]()
                 continue_key = bindings.bind("key\tenter") if show_shortcuts and selected else None
                 actions = (
-                    ("Previous", "key\tup"),
-                    ("Unmark" if focus in selected else "Mark", "text\t "),
-                    ("Next", "key\tdown"),
-                    ("Continue", "key\tenter" if selected else None),
-                    ("Cancel", "key\tescape"),
+                    ("이전", "key\tup"),
+                    ("선택 해제" if focus in selected else "선택", "text\t "),
+                    ("다음", "key\tdown"),
+                    ("계속", "key\tenter" if selected else None),
+                    ("취소", "key\tescape"),
                 )
                 shortcuts = None
                 if show_shortcuts:
@@ -53,9 +53,9 @@ class SelectedCommitView:
                         shortcuts["key\tenter"] = continue_key
                 buttons, hits = _buttons(actions, width - 1, shortcuts=shortcuts)
                 wide = width >= 80 and rows >= 24
-                title = ("Select saved files", "", "─" * (width - 1),
-                         "Commit message · entered after file selection", "",
-                         _state_column("  SAVED CHANGES", "STATE")) if wide else ("Select saved files",)
+                title = ("저장된 파일 선택", "", "─" * (width - 1),
+                         "커밋 메시지 · 파일 선택 후 입력", "",
+                         _state_column("  저장된 변경", "상태")) if wide else ("저장된 파일 선택",)
                 available = 12 if wide else rows - len(title) - 2 - len(buttons)
                 visible, path_hits = _file_rows(
                     groups, states, selected, focus, width, available, wide=wide,
@@ -63,12 +63,12 @@ class SelectedCommitView:
                 )
                 readable = bool(visible) and width >= _MIN_COLUMNS and rows >= _MIN_ROWS
                 if not groups:
-                    frame = ("Select saved files", "No saved changes.", "Esc return")
+                    frame = ("저장된 파일 선택", "저장된 변경 없음.", "Esc 뒤로")
                 elif not readable:
-                    frame = ("Select saved files", "Resize to read the exact paths.", "Esc cancel")
+                    frame = ("저장된 파일 선택", "정확한 경로를 보려면 창을 넓혀 주세요.", "Esc 취소")
                 else:
-                    count = f"{len(selected)} {'group' if len(selected) == 1 else 'groups'} marked"
-                    shortcuts = "↑↓ move · Space mark · Enter continue · Esc cancel"
+                    count = f"{len(selected)}개 그룹 선택됨"
+                    shortcuts = "↑↓ 이동 · Space 선택 · Enter 계속 · Esc 취소"
                     if wide:
                         frame = (*title, *visible, *([""] * (available - len(visible))), count,
                                  *buttons, "", "", "─" * (width - 1), shortcuts)
@@ -128,10 +128,10 @@ class SelectedCommitView:
 
     def confirm(
         self, title: str, text: str, choice: str, shortcut: str, *, diff: str | None = None,
-        show_shortcuts: bool = False, back_label: str = "Cancel",
+        show_shortcuts: bool = False, back_label: str = "취소",
     ) -> bool:
         accepted = False
-        controls = (("Previous", "key\tpage_up"), ("Next", "key\tpage_down"), (back_label, "key\tescape"))
+        controls = (("이전", "key\tpage_up"), ("다음", "key\tpage_down"), (back_label, "key\tescape"))
         key = "key\tf9" if shortcut == "F9" else f"text\t{shortcut}"
         confirm_action = choice, key
         shortcuts = {"key\tpage_up": "PgUp", "key\tpage_down": "PgDn", "key\tescape": "Esc", key: shortcut.upper()}
@@ -169,11 +169,11 @@ class SelectedCommitView:
                 frame = (
                     title,
                     *content[offset:end],
-                    f"Lines {offset + 1}–{end} / {len(content)}",
+                    f"줄 {offset + 1}–{end} / {len(content)}",
                     *buttons,
-                    "Tab focus · Enter activate",
-                    f"{shortcut.upper()} {choice} · Esc cancel" if complete else "PgDn next · Esc cancel",
-                ) if supported else (title, "Resize to read the full text.", "Esc cancel")
+                    "Tab 초점 · Enter 실행",
+                    f"{shortcut.upper()} {choice} · Esc 취소" if complete else "PgDn 다음 · Esc 취소",
+                ) if supported else (title, "전체 내용을 읽으려면 창을 넓혀 주세요.", "Esc 취소")
                 button_start = 2 + end - offset
                 self._present(
                     view, frame, geometry, button_start if supported else len(frame),
@@ -235,9 +235,12 @@ class SelectedCommitView:
         view.present("\n".join(lines))
 
 
+def _cell_width(text: str) -> int:
+    return sum(display_character_width(character) for character in text)
+
+
 def _state_column(label: str, state: str) -> str:
-    cells = sum(display_character_width(char) for char in label)
-    return f"{label}{' ' * (65 - cells)}{state}"
+    return f"{label}{' ' * (65 - _cell_width(label))}{state}"
 
 
 def _file_rows(
@@ -254,10 +257,10 @@ def _file_rows(
         lines = []
         for path_number, path in enumerate(group):
             prefix = f" {marker} {checked} " + (f"<{badge}> " if badge and path_number == 0 else "")
-            first, *rest = _lines(path, (65 if wide else width - 1) - len(prefix))
+            first, *rest = _lines(path, (65 if wide else width - 1) - _cell_width(prefix))
             label = prefix + first
             lines.append(_state_column(label, states.get(path, "")) if wide else label)
-            lines.extend(f"{' ' * len(prefix)}{line}" for line in rest)
+            lines.extend(f"{' ' * _cell_width(prefix)}{line}" for line in rest)
         rendered.append(lines)
     remaining = available - len(rendered[focus])
     if remaining < 0:
@@ -279,7 +282,7 @@ def _file_rows(
             if key and number == 0:
                 line = line.replace(f"<{badge}>", f"<{key}>", 1)
             visible.append(line)
-            cells = sum(display_character_width(char) for char in line.rstrip())
+            cells = _cell_width(line.rstrip())
             hits.append((len(visible), 2, cells, target))
     return tuple(visible), tuple(hits)
 
@@ -310,15 +313,18 @@ def _buttons(
         marker = "" if focus is None else ">" if focus == event else " "
         key = shortcuts.get(event) if shortcuts is not None and event is not None else None
         button = marker + ActionShortcuts.caption(label, key)
-        if len(button) > width:
+        button_width = _cell_width(button)
+        if button_width > width:
             continue
-        if lines[-1] and len(lines[-1]) + len(button) + 1 > width:
+        line_width = _cell_width(lines[-1])
+        if lines[-1] and line_width + button_width + 1 > width:
             lines.append("")
-        column = len(lines[-1]) + (2 if lines[-1] else 1)
+            line_width = 0
+        column = line_width + (2 if lines[-1] else 1)
         separator = " " if lines[-1] else ""
         lines[-1] += separator + button
         if event is not None:
-            hits.append((len(lines), column, column + len(button) - 1, event))
+            hits.append((len(lines), column, column + button_width - 1, event))
     return tuple(lines), tuple(hits)
 
 
@@ -341,7 +347,9 @@ def _button_event(
 
 
 def _safe_frame(lines: tuple[str, ...], width: int, rows: int) -> tuple[str, ...]:
-    return tuple(_lines(line, max(1, width))[0] for line in lines[:max(1, rows)])
+    width = max(0, width)
+    visible = (_lines(line, max(1, width))[0] for line in lines[:max(1, rows)])
+    return tuple(line if _cell_width(line) <= width else "" for line in visible)
 
 
 def _lines(text: str, width: int) -> tuple[str, ...]:

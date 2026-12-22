@@ -78,7 +78,7 @@ class InlineAdvice:
             for row, line in enumerate(lines, top):
                 panel.line(row, line, col=col, role="muted" if working else "ink")
             if working:
-                panel.line(top + len(lines), "Working…", col=col, role="accent-strong")
+                panel.line(top + len(lines), "작업 중…", col=col, role="accent-strong")
             if self._host.present_advice(panel, bounds):
                 return
 
@@ -168,7 +168,7 @@ class InlineAdvice:
         secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
         history_warning: str = "",
     ) -> str | None:
-        if title == "More Advice":
+        if title == "에이전트 메뉴":
             order = {"history": 0, "conversations": 1, "auth": 2}
             choices = tuple(sorted(choices, key=lambda entry: order.get(entry[0], len(order))))
         keys = keys or {}
@@ -178,7 +178,7 @@ class InlineAdvice:
         self, choices: tuple[tuple[str, str], ...], selected: frozenset[str], limit: int,
     ) -> frozenset[str] | None:
         marked = set(selected)
-        result = self._choices("Choose references", choices, None, frozenset(), {}, marked, limit, "")
+        result = self._choices("참고 자료 선택", choices, None, frozenset(), {}, marked, limit, "")
         return frozenset(marked) if result == "use" else None
 
     def _choices(
@@ -198,25 +198,25 @@ class InlineAdvice:
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             h, w = bounds.height, bounds.width
             compact, tall = bounds.short, not bounds.short and h >= 24
-            start = panel.heading("More" if title == "More Advice" else title)
+            start = panel.heading("더 보기" if title == "에이전트 메뉴" else title)
             footer_h, submit_y, back_y = _footer(bounds)
-            if tall and (title == "Specialist" or marked is not None):
+            if tall and (title == "전문가" or marked is not None):
                 button_h, stride = 4, 5
             elif tall:
                 button_h, stride = 3, 4
             elif not compact:
                 button_h, stride = 2, 3
             else:
-                button_h, stride = 1, 2 if compact and title == "Specialist" else 1
-            top = start + int(tall or compact or title == "Specialist" or marked is not None)
-            if title == "Specialist" and not compact:
-                panel.line(start, "Select a specialist", col=1, role="muted")
+                button_h, stride = 1, 2 if compact and title == "전문가" else 1
+            top = start + int(tall or compact or title == "전문가" or marked is not None)
+            if title == "전문가" and not compact:
+                panel.line(start, "전문가를 선택하세요", col=1, role="muted")
             if marked is not None and not compact:
-                panel.line(start, "Select saved files", col=1, role="muted")
-            if compact and title == "More Advice" and h >= 10:
-                status, latest = self._more_context() if self._more_context else ("Not checked", "")
-                panel.line(2, "Provider · Codex · " + status, role="muted")
-                panel.line(4, "Current advice · " + (latest or "No advice yet"), role="muted")
+                panel.line(start, "저장된 파일 선택", col=1, role="muted")
+            if compact and title == "에이전트 메뉴" and h >= 10:
+                status, latest = self._more_context() if self._more_context else ("미확인", "")
+                panel.line(2, "제공자 · Codex · " + status, role="muted")
+                panel.line(4, "최근 응답 · " + (latest or "응답 없음"), role="muted")
                 top = 5
             bottom = submit_y - 1 if marked is not None else back_y
             if history_warning:
@@ -254,22 +254,35 @@ class InlineAdvice:
                              selected=selected, checked=checked, height=button_h, label_row=0 if multi else None,
                              key_row=0 if multi else 2 if button_h == 4 else 1 if button_h == 2 else None)
                 if multi:
-                    for offset, line in enumerate(subtitle.splitlines()[:button_h - 1], 1):
-                        panel.line(row + offset, line, col=int(not bounds.compact) + 2,
-                                   width=max(1, w - int(not bounds.compact) - 4), role="selected" if selected else "paper")
+                    lines = subtitle.splitlines()
+                    narrow_side = not bounds.short and w < 26
+                    if narrow_side and len(lines) == 1 and cell_width(lines[0]) > w and button_h > 2:
+                        original = lines[0]
+                        lines = split_cells(original, w - 2, wrap_words=True)
+                        if len(lines) > button_h - 1:
+                            lines = split_cells(original, w, wrap_words=True)
+                    for offset, line in enumerate(lines[:button_h - 1], 1):
+                        col = int(not bounds.compact) + 2
+                        width = max(1, w - int(not bounds.compact) - 4)
+                        if narrow_side and cell_width(line) > width:
+                            # Reclaim only the padding needed to keep the history category readable.
+                            col = min(1, max(0, w - cell_width(line)))
+                            width = max(w - 2, min(cell_width(line), w - col))
+                        panel.line(row + offset, line, col=col, width=width,
+                                   role="selected" if selected else "paper")
             if marked is not None:
                 preferred_y = 16 if tall else 4 if compact else submit_y - 1
                 count_y = min(submit_y - 1, max(preferred_y, top + (min(count, len(choices)) - 1) * stride + button_h))
                 if paged:
                     count_y = submit_y - 1
-                panel.line(count_y, f"{len(marked)} selected", col=int(not compact), role="muted")
-                panel.button(submit_y, "Use references", "use", "F9", height=footer_h, primary=True)
+                panel.line(count_y, f"{len(marked)} 선택됨", col=int(not compact), role="muted")
+                panel.button(submit_y, "참고 자료 사용", "use", "F9", height=footer_h, primary=True)
             can_next_note = bool(note_count and note_first + note_count < len(note_lines))
             can_next = can_next_note or first + count < len(choices)
             can_prev = bool(note_first or first)
             if paged:
                 _page_buttons(panel, bottom - 1, can_prev, can_next)
-            panel.button(back_y, "Back", "back", "Esc", height=footer_h)
+            panel.button(back_y, "뒤로", "back", "Esc", height=footer_h)
             event, target = self._event(panel)
             if event == "key\tenter" or marked is not None and event == "text\t ":
                 target = focus
@@ -315,7 +328,7 @@ class InlineAdvice:
     def prompt(
         self, title: str, *, default: str | None, field: str | None, submit: str, references: bool,
     ) -> str | None:
-        action = _PromptAction("Choose references", "F6", self._summary, self._references) if references else None
+        action = _PromptAction("참고 자료 선택", "F6", self._summary, self._references) if references else None
         return self._form(title, default=default, field=field, submit=submit, action=action)
 
     def new_conversation(
@@ -326,12 +339,12 @@ class InlineAdvice:
 
         def choose_specialist() -> None:
             nonlocal specialist
-            replacement = self.choose("Specialist", specialists, initial=specialist)
+            replacement = self.choose("전문가", specialists, initial=specialist)
             if replacement is not None:
                 specialist = replacement
 
-        action = _PromptAction("Specialist", "F3", lambda: labels.get(specialist, "Choose a specialist"), choose_specialist)
-        title = self._form("New conversation", default=None, field="Title", submit="Create", action=action,
+        action = _PromptAction("전문가", "F3", lambda: labels.get(specialist, "전문가 선택"), choose_specialist)
+        title = self._form("새 대화", default=None, field="제목", submit="생성", action=action,
                            ready=lambda: specialist is not None)
         return (title, specialist) if title is not None and specialist is not None else None
 
@@ -352,7 +365,7 @@ class InlineAdvice:
                 panel.line(details, self._specialist(), col=1, role="accent")
             field_y = 3 if bounds.bottom else 2 if compact else details + (3 if tall else 2)
             field_h = 3 if tall else 1
-            panel.line(field_y - 1, (field or "Input") if compact else (field or "Input").upper(),
+            panel.line(field_y - 1, (field or "입력") if compact else (field or "입력").upper(),
                        col=int(not compact), role="muted" if compact else "caption")
             left, inset = (0, 0) if compact else (1, 1)
             width = max(1, bounds.width - left - inset * 2)
@@ -383,7 +396,7 @@ class InlineAdvice:
                 panel.line(action_y + action_h, action.detail(), col=int(not compact), role="muted")
             may_submit = ready() and bool(value.text.strip())
             panel.button(submit_y, submit, "submit", "F9", enabled=may_submit, height=footer_h, primary=True)
-            panel.button(back_y, "Back", "back", "Esc", height=footer_h)
+            panel.button(back_y, "뒤로", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
             if event == "key\tenter":
                 target = "submit" if focus == "field" else focus
@@ -403,9 +416,9 @@ class InlineAdvice:
 
     def review_scope(
         self, path: str, revision: str, *, references: bool, validate_range: Callable[[int, int], bool],
-        line_count: int | None = None,
+        line_count: int | None = None, source_label: str | None = None,
     ) -> tuple[int | None, int | None] | None:
-        limits = "" if line_count is None else f"1–{line_count}" if line_count else "No saved lines"
+        limits = "" if line_count is None else f"1–{line_count}" if line_count else "저장된 줄 없음"
         ranged = False
         value = TextInput(multiline=False)
         focus = "whole"
@@ -414,35 +427,35 @@ class InlineAdvice:
             bounds = self._host.advice_bounds()
             compact, tall = bounds.short, not bounds.short and bounds.height >= 24
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
-            top = panel.heading("Review saved")
+            top = panel.heading("저장본 검토")
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not compact)
             filename = path.rsplit("/", 1)[-1]
             source = filename.removesuffix(".md").replace("_", " ").replace("-", " ")
-            source = source[:1].upper() + source[1:]
+            source = source_label or source[:1].upper() + source[1:]
             expanded = bounds.bottom or compact and bounds.height >= 10
             if expanded:
-                panel.line(2, "Saved source · " + source, role="muted")
-                panel.line(4, "Selected line range" if ranged else "Entire saved file", role="ink")
+                panel.line(2, "저장된 원본 · " + source, role="muted")
+                panel.line(4, "선택한 줄 범위" if ranged else "전체 저장본", role="ink")
             else:
-                panel.line(top, "Saved " + source, col=col, role="muted")
+                panel.line(top, "저장됨 " + source, col=col, role="muted")
             if compact:
                 whole_y, range_y, refs_y = (5, 5, submit_y - 1) if expanded else (2, 3, submit_y - 1)
             elif tall:
                 whole_y, range_y, refs_y = (8, 10, 16) if ranged else (10, 13, 16)
                 if not ranged:
-                    panel.line(9, "REVIEW SCOPE", col=col, role="caption")
+                    panel.line(9, "검토 범위", col=col, role="caption")
             else:
                 whole_y, range_y, refs_y = top + 1, top + 3, submit_y - 2
             slot = 1 if compact else 2
             if expanded:
                 half = (bounds.width - 1) // 2
-                panel.button(whole_y, "Entire", "whole", "1", width=half, selected=not ranged)
-                panel.button(range_y, "Lines", "range", "2", column=half + 1, selected=ranged)
+                panel.button(whole_y, "전체", "whole", "1", width=half, selected=not ranged)
+                panel.button(range_y, "줄", "range", "2", column=half + 1, selected=ranged)
             else:
-                panel.button(whole_y, "Entire saved file", "whole", "1", selected=not ranged,
+                panel.button(whole_y, "전체 저장본", "whole", "1", selected=not ranged,
                              height=slot, label_row=0, key_row=slot - 1)
-                panel.button(range_y, "Selected line range", "range", "2", selected=ranged,
+                panel.button(range_y, "선택한 줄 범위", "range", "2", selected=ranged,
                              height=slot, label_row=0, key_row=slot - 1)
             match = _RANGE.fullmatch(value.text.strip())
             start = int(match[1]) if match else None
@@ -450,8 +463,8 @@ class InlineAdvice:
             valid = start is not None and end is not None and start <= end and validate_range(start, end)
             if ranged:
                 field_y = 3 if expanded else range_y + slot
-                caption = "Lines: "
-                x = col + len(caption)
+                caption = "줄: "
+                x = col + cell_width(caption)
                 width = max(1, bounds.width - x)
                 rendered = value.render(width, 1, native_caret=True)
                 panel.line(field_y, caption + rendered.rows[0], col=col, role="paper")
@@ -459,22 +472,22 @@ class InlineAdvice:
                 if focus == "field" and rendered.cursor is not None and field_y < bounds.height:
                     panel.cursor = field_y, min(bounds.width - 1, x + rendered.cursor[1])
                 if expanded and value.text and not valid:
-                    panel.line(4, f"Valid range · {limits}" if limits else "Enter a valid line range", role="warning")
+                    panel.line(4, f"유효 범위 · {limits}" if limits else "유효한 줄 범위를 입력하세요", role="warning")
                 elif value.text and not valid:
-                    message = ("Valid range · " + limits) if compact else "Select a valid, bounded range of saved lines."
+                    message = ("유효 범위 · " + limits) if compact else "저장된 줄에서 유효한 범위를 선택하세요."
                     for i, line in enumerate(split_cells(message, bounds.width - col)[:max(0, refs_y - field_y - 1)]):
                         panel.line(field_y + 1 + i, line, col=col, role="disabled")
                 elif limits and not expanded:
-                    panel.line(field_y + 1, "Saved lines " + limits, col=col, role="muted")
+                    panel.line(field_y + 1, "저장된 줄 " + limits, col=col, role="muted")
             if references:
                 if not tall and not compact and bounds.width < 29:
-                    panel.button(refs_y, "Choose references", "refs", "F6", height=2, label_row=0, key_row=1)
+                    panel.button(refs_y, "참고 자료 선택", "refs", "F6", height=2, label_row=0, key_row=1)
                 else:
-                    panel.button(refs_y, "Choose references", "refs", "F6", height=slot, label_row=0, key_row=slot - 1)
+                    panel.button(refs_y, "참고 자료 선택", "refs", "F6", height=slot, label_row=0, key_row=slot - 1)
             confirm = self._confirm_scope and not bounds.compact
-            panel.button(submit_y, "Continue" if confirm else "Review saved", "review", "F9",
+            panel.button(submit_y, "계속" if confirm else "저장본 검토", "review", "F9",
                          enabled=not ranged or valid, height=footer_h, primary=True)
-            panel.button(back_y, "Cancel" if compact else "Back", "back", "Esc", height=footer_h)
+            panel.button(back_y, "취소" if compact else "뒤로", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
             if event in _CANCEL or target == "back":
                 return None
@@ -486,7 +499,7 @@ class InlineAdvice:
             if target == "review" and (not ranged or valid):
                 result = (start, end) if ranged else (None, None)
                 if confirm:
-                    scope = f"Saved lines {start}–{end}" if ranged else "Entire file"
+                    scope = f"저장된 줄 {start}–{end}" if ranged else "전체 파일"
                     if not self._confirm_saved(source, revision, scope):
                         return None
                 return result
@@ -508,17 +521,17 @@ class InlineAdvice:
         while True:
             bounds = self._host.advice_bounds()
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
-            top = panel.heading("Review saved")
+            top = panel.heading("저장본 검토")
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not bounds.compact)
             start = top if bounds.short else top + 1
             step = 1 if bounds.short else 2
-            panel.line(start, "Saved revision", col=col, role="accent" if bounds.compact else "heading")
+            panel.line(start, "저장본", col=col, role="accent" if bounds.compact else "heading")
             panel.line(start + step, scope, col=col, role="ink" if bounds.compact else "muted")
             panel.line(start + step * 2, source, col=col)
             panel.line(start + step * 2 + 1, revision[:12], col=col, role="muted")
-            panel.button(submit_y, "Review saved", "confirm", "F9", height=footer_h, primary=True)
-            panel.button(back_y, "Cancel", "back", "Esc", height=footer_h)
+            panel.button(submit_y, "저장본 검토", "confirm", "F9", height=footer_h, primary=True)
+            panel.button(back_y, "취소", "back", "Esc", height=footer_h)
             event, target = self._event(panel)
             if event == "key\tenter":
                 target = focus
@@ -531,7 +544,7 @@ class InlineAdvice:
                 implicit_focus = False
 
     def review_comparison(self, path: str, prior: str | None, current: str, confirm: str) -> bool:
-        title = "Review saved comparison" if prior is not None else "Review saved revision"
+        title = "저장본 비교 검토" if prior is not None else "저장된 버전 검토"
         snapshots = (path, prior, current) if prior is not None else (path, current)
         return self.page(title, "\n".join(snapshots), confirm, references=True)
 
@@ -568,7 +581,7 @@ class InlineAdvice:
             end = submit_y
             if references:
                 end -= refs_height
-                panel.button(end, "Choose references", "refs", "F6",
+                panel.button(end, "참고 자료 선택", "refs", "F6",
                              height=refs_height, label_row=0, key_row=refs_height - 1)
             paged = len(lines) > end - top
             span = max(1, end - top - int(paged))
@@ -580,7 +593,7 @@ class InlineAdvice:
                 _page_buttons(panel, end - 1, first > 0, more)
             if confirm:
                 panel.button(submit_y, confirm, "confirm", "F9", height=footer_h, primary=True, enabled=not more)
-            panel.button(back_y, "Cancel" if confirm else "Back", "back", "Esc", height=footer_h)
+            panel.button(back_y, "취소" if confirm else "뒤로", "back", "Esc", height=footer_h)
             event, target = self._event(panel)
             if event == "key\tenter":
                 target = focus
@@ -622,12 +635,12 @@ def _page_buttons(panel: AdvicePanel, row: int, prev: bool, next_page: bool) -> 
     width = panel.bounds.width - left
     if prev and next_page:
         first = (width - 1) // 2
-        panel.button(row, "Prev" if width >= 29 else "↑", "prev", "PgUp", column=left, width=first)
-        panel.button(row, "Next" if width >= 29 else "↓", "next", "PgDn", column=left + first + 1)
+        panel.button(row, "이전" if width >= 29 else "↑", "prev", "PgUp", column=left, width=first)
+        panel.button(row, "다음" if width >= 29 else "↓", "next", "PgDn", column=left + first + 1)
     elif prev:
-        panel.button(row, "Previous", "prev", "PgUp")
+        panel.button(row, "이전", "prev", "PgUp")
     elif next_page:
-        panel.button(row, "Next", "next", "PgDn")
+        panel.button(row, "다음", "next", "PgDn")
 
 
 def _edit(value: TextInput, event: str) -> None:

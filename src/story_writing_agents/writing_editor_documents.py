@@ -30,6 +30,13 @@ def _label(name: str) -> str:
     return " ".join(word[:1].upper() + word[1:] for word in words)
 
 
+def _part_label(name: str) -> str:
+    prefix, separator, number = name.partition("-")
+    if prefix == "part" and separator and number.isascii() and number.isdigit():
+        return "제" + (number.lstrip("0") or "0") + "부"
+    return _label(name)
+
+
 def _paint_row_label(plane: EditorCanvas, y: int, x: int, text: str, width: int, ink: str, bold: bool) -> None:
     if not bold or text.isascii():
         plane.put(y, x, text, width, ink=ink, bold=bold)
@@ -52,7 +59,7 @@ class DocumentRail:
         manuscripts = []
         for i, path in enumerate(paths):
             p = PurePosixPath(path)
-            group = _label(p.parent.name) if p.parent.name not in ("manuscript", "manuscripts") else ""
+            group = _part_label(p.parent.name) if p.parent.name not in ("manuscript", "manuscripts") else ""
             manuscripts.append(RailDocument("manuscript", path, _label(p.stem), keys[i % len(keys)], group))
         self.manuscripts = tuple(manuscripts)
         self.documents = (*self.core, *self.manuscripts)
@@ -177,16 +184,16 @@ class DocumentRail:
             plane.fill(1, 2, plane.width - 2, max(0, height - 2), "side")
             if framed:
                 plane.put(2, left, "─" * width, ink="edge")
-            plane.put(2, left, "Documents", max(1, width - 15), bold=True)
-            plane.button(left + max(0, width - 14), 2, min(14, width), 1, "Back", "Esc", "documents-back", bounds=True)
+            plane.put(2, left, "문서", max(1, width - 15), bold=True)
+            plane.button(left + max(0, width - 14), 2, min(14, width), 1, "뒤로", "Esc", "documents-back", bounds=True)
             core_heading = (3 if height >= 5 + len(self.core) else 2) if self.compact_first else None
             group_row = 4 + len(self.core) if self.compact_first else 3
             first = group_row + 1
             limit = first_slots if self.compact_first else min(5, max(1, bottom - first - 1))
         else:
             tall = height >= 28
-            plane.put(4, 2, "WRITING SESSION", width - 1, ink="muted", bold=True)
-            plane.put(5, 2, clean(session) or "Writing session", width - 1, bold=True)
+            plane.put(4, 2, "집필 세션", width - 1, ink="muted", bold=True)
+            plane.put(5, 2, clean(session) or "집필 세션", width - 1, bold=True)
             if tall:
                 plane.put(6, 2, "─" * (width - 2), ink="line")
             core_heading = 7 if tall else 6
@@ -196,7 +203,7 @@ class DocumentRail:
             plane.put(group_row - (2 if tall else 1), 2, "─" * (width - 2), ink="line")
         if core_heading is not None:
             if not compact or core_heading >= 3:
-                plane.put(core_heading, 2, "CORE DOCUMENTS", width - 1, ink="muted", bold=True)
+                plane.put(core_heading, 2, "핵심 문서", width - 1, ink="muted", bold=True)
             for i, doc in enumerate(self.core):
                 self._row(plane, doc, core_heading + i + 1, left, width, active=active, dirty=dirty,
                           navigating=navigating, hover=hover, pressed=pressed)
@@ -210,13 +217,13 @@ class DocumentRail:
             limit = min(limit, self._middle_size)
         group = self.manuscripts[self.start].group if self.manuscripts else ""
         if compact:
-            title = "MANUSCRIPT" + (" / " + group if group else "")
+            title = "원고" + (" · " + group if group else "")
             if framed:
                 plane.put(group_row, 0, "├" + "─" * (plane.width - 2) + "┤", ink="line")
                 title += " "
             plane.put(group_row, left, title, width, ink="muted", bold=True)
         else:
-            plane.put(group_row, 2, "MANUSCRIPT", width - 1, ink="muted", bold=True)
+            plane.put(group_row, 2, "원고", width - 1, ink="muted", bold=True)
             plane.put(group_row + 1, 2, group, width - 1, ink="muted")
         self.scroll_area = (left, group_row, left + width - 1, first + limit)
         end = self.start
@@ -236,7 +243,7 @@ class DocumentRail:
             end += 1
         self.end = end
         if not self.manuscripts:
-            plane.put(first, 2, "No manuscripts", width - 1, ink="muted")
+            plane.put(first, 2, "원고 없음", width - 1, ink="muted")
         prev = self.start > 0 or compact and not self.compact_first
         more = end < len(self.manuscripts)
         row = bottom if compact else first + limit + 1
@@ -244,23 +251,23 @@ class DocumentRail:
             if width >= 32:
                 previous_width = min(19, (width + 2) // 2)
                 next_x = left + previous_width + 2
-                plane.button(left, row - 1, previous_width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
-                plane.button(next_x, row - 1, left + width - next_x, 1, "Next", "PgDn", "documents-next", bounds=True)
+                plane.button(left, row - 1, previous_width, 1, "이전", "PgUp", "documents-prev", bounds=True)
+                plane.button(next_x, row - 1, left + width - next_x, 1, "다음", "PgDn", "documents-next", bounds=True)
             else:
-                plane.button(left, row - 2, width, 1, "Previous", "PgUp", "documents-prev", bounds=True)
-                plane.button(left, row - 1, width, 1, "Next", "PgDn", "documents-next", bounds=True)
-            plane.button(left, row, width, 1, "Back", "Esc", "documents-back", bounds=True)
+                plane.button(left, row - 2, width, 1, "이전", "PgUp", "documents-prev", bounds=True)
+                plane.button(left, row - 1, width, 1, "다음", "PgDn", "documents-next", bounds=True)
+            plane.button(left, row, width, 1, "뒤로", "Esc", "documents-back", bounds=True)
         elif prev and more:
-            plane.button(left, row, width, 1, "Previous page", "PgUp", "documents-prev", pad=1)
-            plane.button(1, row + 1, width, 1, "Next page", "PgDn", "documents-next")
+            plane.button(left, row, width, 1, "이전 페이지", "PgUp", "documents-prev", pad=1)
+            plane.button(1, row + 1, width, 1, "다음 페이지", "PgDn", "documents-next")
         elif prev or more:
-            name, key, target = ("Previous page", "PgUp", "documents-prev") if prev else ("Next page", "PgDn", "documents-next")
+            name, key, target = ("이전 페이지", "PgUp", "documents-prev") if prev else ("다음 페이지", "PgDn", "documents-next")
             plane.button(left, row, width, 1 if compact else 2, name, key, target, bounds=compact)
         if not compact:
             if self.manuscripts:
-                plane.put(row + 2, 2, f"{self.start + 1}–{end} of {len(self.manuscripts)} manuscripts", width - 1, ink="muted")
+                plane.put(row + 2, 2, f"{self.start + 1}–{end} / 원고 {len(self.manuscripts)}개", width - 1, ink="muted")
             if navigating:
                 plane.button(1, height - (5 if height >= 28 else 4), width, 3 if height >= 28 else 2,
-                             "Back", "Esc", "documents-back")
+                             "뒤로", "Esc", "documents-back")
             elif dirty:
-                plane.put(height - 4, 2, "~ Modified draft", width - 1, ink="warning")
+                plane.put(height - 4, 2, "~ 수정된 초안", width - 1, ink="warning")

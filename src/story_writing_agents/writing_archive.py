@@ -80,7 +80,7 @@ def archive_record(record: CollaborationReadableRecord) -> dict[str, object]:
 def search_archive(root: Path, query: str, *, limit: int = 50) -> tuple[dict[str, object], ...]:
     """Search historical readable fields without rebuilding a source index."""
     if not query.strip() or not 1 <= limit <= 200:
-        raise ValueError("Enter search text and a result limit between 1 and 200.")
+        raise ValueError("검색할 내용과 1~200 사이의 결과 수를 입력하세요.")
     archive = read_v2_archive(root)
     needle = query.casefold()
     matches = []
@@ -98,13 +98,13 @@ def export_archive(root: Path, destination: Path) -> dict[str, object]:
     """Publish an exact archive at a new file outside its source workspace."""
     source = require_lexical_root(root.absolute()).resolve(strict=True)
     if not destination.name or destination.name in {".", ".."}:
-        raise ValueError("Choose a destination file outside the archived workspace.")
+        raise ValueError("보관된 워크스페이스 밖의 대상 파일을 선택하세요.")
     output_parent = destination.absolute().parent.resolve(strict=True)
     if output_parent.is_relative_to(source):
-        raise ValueError("Choose a destination file outside the archived workspace.")
+        raise ValueError("보관된 워크스페이스 밖의 대상 파일을 선택하세요.")
     identity = meaningful_directory_identity(os.stat(output_parent, follow_symlinks=False))
     if identity is None:
-        raise ValueError("Use an existing physical destination directory.")
+        raise ValueError("실제로 존재하는 대상 폴더를 사용하세요.")
     payload = export_v2_archive_bytes(source)
     directory = open_existing_root(output_parent, identity)
     try:
@@ -114,7 +114,7 @@ def export_archive(root: Path, destination: Path) -> dict[str, object]:
         except FileNotFoundError:
             write_create_only(directory, destination.name, payload)
         else:
-            raise FileExistsError("The archive destination already exists.")
+            raise FileExistsError("보관함 내보내기 대상이 이미 존재합니다.")
         verify_named_identity(output_parent, directory, identity)
     finally:
         os.close(directory)
@@ -148,7 +148,7 @@ def archive_markdown_paths(root: Path) -> tuple[str, ...]:
                 for name in entries:
                     visited += 1
                     if visited > _MAX_MARKDOWN_INVENTORY_ENTRIES:
-                        raise ValueError("The archived manuscript list exceeds its browsing limit.")
+                        raise ValueError("보관된 원고 목록이 탐색 한도를 초과했습니다.")
                     child = directory / name
                     text = child.as_posix()
                     try:
@@ -166,21 +166,21 @@ def archive_markdown_paths(root: Path) -> tuple[str, ...]:
 def read_archive_markdown(root: Path, path: str) -> str:
     """Read one user-selected canonical Markdown path with its exact line endings."""
     if canonical_artifact_kind(path) is None:
-        raise ValueError("Choose a canonical core document or manuscript path.")
+        raise ValueError("정해진 핵심 문서 또는 원고 경로를 선택하세요.")
     with open_v2_source(root) as source:
         decode_workspace_marker(source.read(Path(WORKSPACE_MARKER_PATH), limit=64 * 1024))
         payload = source.read(Path(path), limit=MAX_RELATIONSHIP_ARTIFACT_UTF8_BYTES)
     try:
         text = payload.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise ValueError("The selected Markdown is not valid UTF-8.") from error
+        raise ValueError("선택한 Markdown이 올바른 UTF-8 형식이 아닙니다.") from error
     if "\x00" in text:
-        raise ValueError("The selected Markdown contains a null character.")
+        raise ValueError("선택한 Markdown에 널 문자가 포함되어 있습니다.")
     return text
 
 
 def prepare_archive_copy(current: DocumentRevision, content: str) -> SaveDocument:
     """Bind the copy to an absent manuscript or empty core revision."""
     if current.text is not None and (current.text or current.path not in CORE_ARTIFACT_PATHS):
-        raise ValueError("Choose a new manuscript or an empty core document in the v3 session.")
+        raise ValueError("v3 세션에서 새 원고나 비어 있는 핵심 문서를 선택하세요.")
     return SaveDocument(current.path, current.sha256, content)

@@ -147,11 +147,11 @@ class OutlineFrame:
     def paint_picker(self, picker: OutlinePicker, top: int, footer: int) -> None:
         self.canvas.put(top, 1, picker.title, self.width, ink="accent", bold=True)
         if picker.reason is not None:
-            self.canvas.put(top + 1, 1, "Reason (optional)", self.width, ink="muted")
+            self.canvas.put(top + 1, 1, "사유(선택)", self.width, ink="muted")
             self.paint_field(OutlinePane("reason", 1, top + 2, self.width, top + 3), picker.reason,
                               editable=True, focused=True, surface=True)
-            left = self.control(footer, 1, "Confirm", "submit_reason", "F9")
-            self.control(footer, left, "Back", "close", "Esc")
+            left = self.control(footer, 1, "확인", "submit_reason", "F9")
+            self.control(footer, left, "뒤로", "close", "Esc")
         else:
             height = max(1, footer - top - 1)
             first = min(max(0, picker.focus - height + 1), max(0, len(picker.choices) - height))
@@ -165,10 +165,10 @@ class OutlineFrame:
                 self.canvas.hit(row, 1, self.width, f"choice:{index}")
             left = 1
             if picker.kind == "answers":
-                left = self.control(footer, left, "Add", "submit_answers", "F9", enabled=bool(picker.marked))
+                left = self.control(footer, left, "추가", "submit_answers", "F9", enabled=bool(picker.marked))
             if picker.choices:
-                left = self.control(footer, left, "Select", "choose", "Enter")
-            self.control(footer, left, "Back", "close", "Esc")
+                left = self.control(footer, left, "선택", "choose", "Enter")
+            self.control(footer, left, "뒤로", "close", "Esc")
         self.keys["key\tescape"] = "close"
 
     def move_caret(self, pane: str, column: int, row: int) -> None:

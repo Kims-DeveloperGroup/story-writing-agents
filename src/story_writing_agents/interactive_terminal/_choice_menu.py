@@ -103,10 +103,10 @@ def _menu_page(
     previous = next((choice for choice in reversed(choices[:start]) if choice.enabled), None)
     following = next((choice for choice in choices[stop:] if choice.enabled), None)
     if previous is not None:
-        label = ActionShortcuts.caption("Prev", "PgUp") if show_shortcuts else "[Prev page]"
+        label = ActionShortcuts.caption("이전", "PgUp") if show_shortcuts else "[Prev page]"
         links.append((label, "PgUp", previous))
     if following is not None:
-        label = ActionShortcuts.caption("Next", "PgDn") if show_shortcuts else "[Next page]"
+        label = ActionShortcuts.caption("다음", "PgDn") if show_shortcuts else "[Next page]"
         links.append((label, "PgDn", following))
     return choices[start:stop], tuple(links)
 
@@ -119,7 +119,7 @@ def _visible_choice(identity: str | None, hit_rows: _MenuHits) -> bool:
 
 
 def _choice_label(label: str, prefix: str, suffix: str, width: int) -> str | None:
-    available = width - len(prefix) - len(suffix)
+    available = width - sum(display_character_width(character) for character in prefix + suffix)
     if available < 1:
         return None
     clipped, _, complete = _visible_text(label, available)
@@ -153,7 +153,7 @@ def _render_menu(
     add(picker.prompt.name)
     if height < 3:
         if height == 2:
-            add("Resize terminal or Esc")
+            add("터미널 크기 조절 또는 Esc" if show_shortcuts else "Resize terminal or Esc")
         return "\n".join(painted), hit_rows, bindings
     for row, choice in enumerate(choices, 2):
         focus = picker.highlighted_id == choice.identity
@@ -161,7 +161,7 @@ def _render_menu(
         if picker.selected_id is not None:
             selection = "[x] " if picker.selected_id == choice.identity else "[ ] "
         prefix = ("> " if focus else "  ") + selection
-        unavailable = "" if choice.enabled else " (unavailable)"
+        unavailable = "" if choice.enabled else (" (사용 불가)" if show_shortcuts else " (unavailable)")
         key = shortcuts.get(choice.identity)
         label = f"{prefix}{choice.label}{unavailable}"
         if show_shortcuts:
@@ -169,7 +169,7 @@ def _render_menu(
                 badge = bindings.label(key)
                 label = _choice_label(choice.label, prefix + "[", f"] <{badge}>", width)
             else:
-                label = _choice_label(choice.label, prefix, unavailable, width) or "Unavailable"
+                label = _choice_label(choice.label, prefix, unavailable, width) or "사용 불가"
         cells, complete = add(label or f"{prefix}{choice.label}", focus=focus)
         if choice.enabled and complete and label is not None:
             target = choice, False
@@ -182,7 +182,7 @@ def _render_menu(
         column = 1
         visible = []
         for label, key, choice in page_links:
-            end = column + len(label)
+            end = column + sum(display_character_width(character) for character in label)
             if end <= width + 1:
                 target = choice, True
                 hit_rows.setdefault(row, []).append((column, end, target))
@@ -193,9 +193,9 @@ def _render_menu(
         add("  ".join(visible) if show_shortcuts else "  ".join(label for label, _, _ in page_links))
     highlighted = picker.highlighted_id
     if highlighted is not None and not _visible_choice(highlighted, hit_rows):
-        add("Widen terminal to select, or Esc")
+        add("창을 넓혀 선택하거나 Esc" if show_shortcuts else "Widen terminal to select, or Esc")
     else:
-        hint = "Tab/Arrows · Enter · Esc" if show_shortcuts else "Click or arrows/Tab, Enter, Esc"
+        hint = "Tab/방향키 · Enter · Esc" if show_shortcuts else "Click or arrows/Tab, Enter, Esc"
         add(hint)
     return "\n".join(painted), hit_rows, bindings
 

@@ -21,6 +21,7 @@ or subsystem. Register durable documents in this index. The
 - [Overall outline assistance core design](overall-outline-assistance.md)
 - [세션 대화 및 에이전트 통신 이력 요구사항](../requirements/session-agent-history.md)
 - [세션 대화 및 에이전트 통신 이력 설계](session-agent-history.md)
+- [Story Korean interface requirements](../requirements/korean-ui-localization.md)
 - [Recent workspace lobby requirements](../requirements/recent-workspaces.md)
 - [Story v3 interaction design](../design/interactive-cli-v3.md)
 - [Active Story CLI reference](../reference/cli.md)

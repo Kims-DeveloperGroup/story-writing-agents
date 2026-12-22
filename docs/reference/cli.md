@@ -39,18 +39,18 @@ worktree and resource identities before admission.
 From a terminal in a v3 workspace on macOS, run `story` to open the graphical
 lobby. `story gui` opens the same window and accepts a workspace path. If the
 window cannot start during a default launch, Story opens the terminal interface.
-Open or create a writing session to edit its Global outline immediately. Use **Documents** to switch to a manuscript or another core document.
+Open or create a writing session to edit its Global outline immediately. Use **문서** to switch to a manuscript or another core document.
 Story shows which session or document it is opening while the next view loads.
-Open **Tools** for **Source**, **Preview**, **Focus**, and **Edit**. **Save** writes the
+Open **도구** for **원문**, **미리보기**, **집중**, and **편집**. **저장** writes the
 current buffer against the opened revision. A draft stays in memory when you return to the attached session. Closing the
-window lets you keep working, save the draft, or discard it. Open **Help** in
+window lets you keep working, save the draft, or discard it. Open **도움말** in
 the editor to see the corresponding keyboard shortcuts.
 
-The **Advice** pane contains the specialist selector, **Choose references**,
-**Ask**, and **Review saved**, with the shortcut beside each control. Use
-**Show advice** or F7 to reopen it. **Ask** uses your question and selected
-references. **Review saved** uses a saved revision and
-can restrict the review to an inclusive line range. **Review saved changes**
+The **에이전트** pane contains the specialist selector, **참고 자료 선택**,
+**질문**, and **저장본 검토**, with the shortcut beside each control. Use
+**에이전트 표시** or F7 to reopen it. **질문** uses your question and selected
+references. **저장본 검토** uses a saved revision and
+can restrict the review to an inclusive line range. **변경 사항 검토**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
 The Advice pane keeps submitted messages and specialist responses in chronological order.
@@ -59,29 +59,29 @@ elapsed time. The submitted content remains readable, and its status distinguish
 from confirmed provider acceptance. You can continue editing manuscripts, select a different
 document or specialist, or open another conversation. The active conversation accepts its
 next message when the current request finishes. A workflow warning requires an exact
-**Ignore once** or **Cancel** decision in the affected conversation.
+**한 번 무시** or **취소** decision in the affected conversation.
 
-Open **More** (Ctrl+O) in Advice and choose **Conversations** to start or reopen a
+Open **더 보기** (Ctrl+O) in Advice and choose **대화** to start or reopen a
 specialist conversation in the current writing session. You can read saved
 history with Codex offline. A follow-up uses the conversation's specialist
 and your current references. Re-review shows the earlier revision and the
-current saved revision before sending the request. **Retry** lets you review
+current saved revision before sending the request. **다시 시도** lets you review
 an interrupted request and submit it again. While Advice or Plot is waiting,
 Story shows elapsed request time and the latest observed work status. Codex
 reasoning summaries appear during a request when the provider supplies them.
 When a summary or work observation is unavailable, the ordinary waiting status
 remains active. The temporary summary is discarded when the request settles.
 
-In either writing editor, open **More → History** to find earlier activities
+In either writing editor, open **더 보기 → 이력** to find earlier activities
 in the current writing session, including questions, reviews, conversation turns,
 Lead warnings and Outline help. Filter by conversation, agent or activity, and
-select a record by its request title to open its **Transcript**. **Exchanges** lists
+select a record by its request title to open its **대화 기록**. **교환 기록** lists
 only observed model input and output: newly transmitted role instructions,
 submitted prompts, observed messages and provider tool calls or results. Each
 entry has a concise title, direction, and original event ordinal. Open
-**Execution details** from Transcript to inspect settings, transport and outcomes,
+**실행 상세** from Transcript to inspect settings, transport and outcomes,
 recording issues, host operations, and individually recorded uncertain fragments.
-**References and evidence** shows the recorded scope of selected or delivered materials. The status labels distinguish
+**참고 자료 및 근거** shows the recorded scope of selected or delivered materials. The status labels distinguish
 transmission, provider acceptance, result and recording completeness. Older
 conversation records may have unknown dates or unavailable exchange details.
 JSON request, schema and response details use an indented reading view, including
@@ -94,7 +94,7 @@ response as one document. Each captured event remains available in the history s
 History details include the requested and observed execution settings, response
 limit in seconds and elapsed time when available. Provider observations and
 unknown or unavailable fields are identified separately.
-The browser works offline. Use **Back** or Esc to return to the previous list,
+The browser works offline. Use **뒤로** or Esc to return to the previous list,
 filter or editing state. In Terminal, use PgUp/PgDn to read long details.
 
 A response timeout identifies the request limit in seconds. Advice and Plot
@@ -102,11 +102,11 @@ retain the current work and allow the existing retry actions. Cancellation and
 other failures have their own outcomes.
 
 When an operation's History record cannot be saved completely, a separate
-recording warning appears with the result. **Current advice** still lets you
+recording warning appears with the result. **최근 응답** still lets you
 read the retained response in that editor when it is available.
 
 
-**Settings** changes the theme and advice preferences and checks Codex sign-in.
+**설정** changes the theme and advice preferences and checks Codex sign-in.
 Light and Dark share the terminal preference file. Use `story --terminal` to
 open the terminal interface, including the v2 archive.
 
@@ -116,8 +116,8 @@ Open the terminal interface with `story --terminal`. The lobby shows the current
 workspace, local sessions, readiness, and controls for writing, Settings, Workspace,
 and the v2 archive. The [terminal design](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
 shows the 100×30 and 38×12 layouts used for iTerm2 and macOS Terminal.
-**New session** opens the name field over the lobby. Enter the name, then
-click **Create** or use its shortcut. **Cancel** returns to the lobby.
+**새 세션** opens the name field over the lobby. Enter the name, then
+click **생성** or use its shortcut. **취소** returns to the lobby.
 
 Use Tab or the arrow keys to move focus. Enter activates the focused control, and
 the single key shown beside a button activates it directly. In the manuscript
@@ -143,14 +143,14 @@ macOS Terminal uses **View → Allow Mouse Reporting**. The iTerm2 profile's
 the keyboard when mouse reporting is off. [Terminal on Mac](https://support.apple.com/guide/terminal/trmlc69728a5/mac)
 · [iTerm2 Terminal preferences](https://iterm2.com/documentation-preferences-profiles-terminal.html)
 
-Open **Settings** to select **Light** or **Dark**, choose the reply language,
+Open **설정** to select **밝게** or **어둡게**, choose the reply language,
 toggle shell advice progress, or check Codex sign-in. In the graphical Settings,
 choose an agent to see its provider, model, and reasoning level. In Terminal, open
-**Agent settings** and navigate the selection lists with the arrow keys, Enter,
+**에이전트 설정** and navigate the selection lists with the arrow keys, Enter,
 and Esc. Codex model and reasoning choices use the catalog loaded at startup.
 Choose a model to see its supported reasoning levels. Use the default entry to
 clear an override. Antigravity appears as unsupported. Enter a positive whole
-number in **Response timeout (seconds)** to set the request limit for all agents.
+number in **응답 제한 시간 (초)** to set the request limit for all agents.
 The default is 60 seconds. In Terminal, select the response timeout row and enter
 the number directly. Invalid input and cancelling preserve the existing value.
 The limit applies to subsequent Advice and overall-outline assistance requests,
@@ -158,7 +158,7 @@ including continuations and sessions reopened after Story restarts. Story rememb
 per-agent provider, model and reasoning level, plus the response timeout, in the
 current workspace. A separate workspace has independent choices. The default
 entry clears an override, and a save failure preserves the previous settings.
-**Done** returns to the current view.
+**완료** returns to the current view.
 
 Story remembers the appearance in its local preferences and uses
 Light when the saved value is missing or invalid. With `NO_COLOR`, focus and
@@ -171,7 +171,7 @@ and resets any color it applied. The terminal controls how these requests are
 rendered. During a session or document transition or an Advice request, Story
 keeps the current screen visible and shows the operation in a progress dialog.
 
-**Recent workspaces** is available in the graphical and terminal lobbies,
+**최근 워크스페이스** is available in the graphical and terminal lobbies,
 including when Story starts outside a writing workspace. It lists up to ten
 previously opened v3 writing workspaces, newest first. Select any other workspace
 to open its session list directly. The current workspace is marked, and another
@@ -180,16 +180,16 @@ by both interfaces and survives restarting Story. Use the Recent workspaces
 control on a compact terminal to reach the list.
 
 If a recorded directory has moved or become unavailable, Story stays in the
-current lobby. Restore the directory to retry, or use **Open workspace** to
+current lobby. Restore the directory to retry, or use **워크스페이스 열기** to
 choose its new location.
 
 The lobby has direct buttons to open, initialize, or inspect a workspace,
 browse a read-only v2 archive, and check a session's Commit status. Initialization
 asks you to confirm the exact location. New and reopened writing sessions start in
-**Global outline** (`core_documents/global_outline.md`). Open **Documents** to edit a
+**전체 개요** (`core_documents/global_outline.md`). Open **문서** to edit a
 different file.
 
-In Global outline, open **Tools → Get outline help** to bring the current editor
+In Global outline, open **도구 → 전체 개요 작성** to bring the current editor
 buffer into a temporary working copy. Give Plot a line about your idea, or ask
 about an outline you already have. Plot can propose a small draft or a revision
 to one section, explain the reason, and identify the next required or optional
@@ -214,18 +214,18 @@ documents and conversations remain available, and the existing exclusive write r
 during automatic draft changes. After editing, request an evaluation directly or continue
 with the next guide turn to refresh the review.
 
-**Apply to editor** replaces the current editor buffer in one undoable edit (F9
+**편집기에 적용** replaces the current editor buffer in one undoable edit (F9
 while help is open). In the graphical window it returns to editable Markdown
 Source so the entire replacement, including the title, shares one Undo entry.
-Use **Save** to persist the Markdown and **Commit** to select saved work for Git.
+Use **저장** to persist the Markdown and **커밋** to select saved work for Git.
 Normal Close or Esc preserves recoverable guide work for the same session. Use
 its explicit discard action to retire the temporary work. When the original has
 changed, compare the previous working draft and current original and choose how
 to proceed. The guide shows storage or evaluation warnings and available retry
 actions.
 
-Choose **Quit Story** from the lobby or the editor's **File** menu to confirm
-quitting. In the terminal lobby, Esc opens the same confirmation. **Close editor**
+Choose **Story 종료** from the lobby or the editor's **파일** menu to confirm
+quitting. In the terminal lobby, Esc opens the same confirmation. **편집기 닫기**
 returns to the lobby.
 
 The same editor shortcuts work in the graphical window and the terminal while the
@@ -246,23 +246,23 @@ The Advice area holds these selectors, questions, reviews, conversations, Histor
 Use F6 from a question to select references, F9 to apply them, or Esc to return with
 the previous selection. In Advice forms, F9 activates the labeled action. Follow-ups and
 retries show the question before you confirm sending. Collapsing and reopening Advice
-restores the form; Esc goes back one step. **File**, **Documents**, and **Tools**
+restores the form; Esc goes back one step. **파일**, **문서**, and **도구**
 share a compact menu group above the draft. In Terminal, a border separates the
 open dropdown from the workspace. Click a menu name or press its shortcut to open
 it. Use Left and Right to switch menus, Up and Down to highlight a command, and
 Enter to select it. Press Esc or click outside the menu to return to the draft.
 In a narrow terminal, Page Down and Page Up move through a long menu.
 
-In a wide terminal, click the **Advice position** symbol in the panel header or press
+In a wide terminal, click the **에이전트 위치** symbol in the panel header or press
 Ctrl+P while Advice is visible. Choose Right, Left, or Bottom. Drag the divider or
-choose **Resize Advice** in **Tools** and use the arrow keys.
+choose **에이전트 크기 조절** in **도구** and use the arrow keys.
 Press Enter to keep the keyboard adjustment or Esc to cancel it. A narrow terminal
 opens Advice in its compact panel and restores the chosen layout when it widens.
 
 Review can target an inclusive range of saved lines. Advice separates cited evidence
-from all sources read. **Source** opens the raw Markdown. **Edit source** opens the
-same draft with line numbers and Markdown syntax visible. **Source** returns to
-the writing view. **Preview** shows the rendered draft.
+from all sources read. **원문** opens the raw Markdown. **원문 편집** opens the
+same draft with line numbers and Markdown syntax visible. **원문** returns to
+the writing view. **미리보기** shows the rendered draft.
 Focus opens a writing view with fewer controls. A new manuscript remains a draft
 until you save it. Commit shows the exact saved paths, diff, and message. Page to the
 end of the preview before confirming. A workflow warning requires a separate **Ignore
@@ -274,15 +274,15 @@ display cells for the syllable. Save preserves the original Unicode and line end
 
 ## Read-only archive navigation
 
-Select a saved session and conversation to open its transcript. **Include archived**
+Select a saved session and conversation to open its transcript. **보관된 대화 포함**
 includes archived conversations in the current session. Search finds original records,
-and **Read transcript** takes Count and From separately. Count alone reads the most
+and **대화 기록 열기** takes Count and From separately. Count alone reads the most
 recent events. From starts at the specified sequence and applies Count forward.
 
-**Export** asks you to confirm the exact new destination file. **Copy Markdown**
+**내보내기** asks you to confirm the exact new destination file. **Markdown 복사**
 selects a saved v2 file, a ready v3 session, and an absent manuscript or empty core
 document. Review the full physical destination and session before selecting
-**Confirm copy to v3** or pressing F9. A Save warning has its own **Ignore once**
+**v3로 복사 확인** or pressing F9. A Save warning has its own **한 번 무시**
 decision. The command table above lists the noninteractive archive operations.
 
 ## History and errors

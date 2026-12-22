@@ -98,7 +98,7 @@ class _DesktopLobby:
         stored = load_appearance(self._appearance)
         self._theme = stored if stored is not None else MenuTheme.LIGHT
         self._appearance_notice = (
-            "The saved appearance could not be read. Using Light." if stored is None else None
+            "저장된 화면 모드를 읽을 수 없습니다. 밝은 모드를 사용합니다." if stored is None else None
         )
         location = self._locations.active
         if location.kind in ("writing", "archive"):
@@ -136,7 +136,7 @@ class _DesktopLobby:
         name = validate_workspace_identifier(name)
         root = self._locations.active.writing_root()
         if create and any(item.identity.session_id == name for item in WritingSession.list(root).sessions):
-            raise ValueError(f"Writing session {name} already exists. Open it from the lobby.")
+            raise ValueError(f"집필 세션 {name}이(가) 이미 있습니다. 로비에서 여세요.")
         replacement = self._make_session(root, name, create=create)
         new_editor = _prepare_editor(replacement)
         previous_session, self._session = self._session, replacement
@@ -182,7 +182,7 @@ class _DesktopLobby:
             )
             archive = DesktopArchive(location, self._make_session)
         else:
-            raise ValueError(location.error or "Choose an initialized writing workspace or v2 archive.")
+            raise ValueError(location.error or "초기화된 집필 워크스페이스 또는 v2 보관함을 선택하세요.")
 
         # Publish only after the complete new attachment is available.
         previous_editor, self._editor = self._editor, editor
@@ -203,9 +203,9 @@ class _DesktopLobby:
 
     def _open_recent_workspace(self, value: object) -> DesktopLocation:
         if self._session is not None or self._editor is not None or self._archive is not None:
-            raise ValueError("Return to the workspace lobby before opening a recent workspace.")
+            raise ValueError("최근 워크스페이스를 열기 전에 워크스페이스 로비로 돌아가세요.")
         if not isinstance(value, str) or not any(str(path) == value for path in self._recent.entries):
-            raise ValueError("This recent workspace is no longer listed. Use Open workspace to select it.")
+            raise ValueError("이 최근 워크스페이스는 더 이상 목록에 없습니다. 워크스페이스 열기로 선택하세요.")
         path = Path(value)
         current = self._locations.active
         if current.kind == "writing" and path == current.main_root:
@@ -213,10 +213,10 @@ class _DesktopLobby:
         try:
             location = self._locations.probe(value)
             if location.kind != "writing" or location.path != path or location.main_root != path or location.session is not None:
-                raise ValueError(location.error or "The folder is no longer a v3 main workspace.")
+                raise ValueError(location.error or "이 폴더는 더 이상 v3 기본 워크스페이스가 아닙니다.")
             self._switch_workspace(location)
         except (StoryWritingAgentsError, OSError, ValueError) as error:
-            raise ValueError(f"Recent workspace could not be opened. {error} Retry or use Open workspace.") from error
+            raise ValueError(f"최근 워크스페이스를 열 수 없습니다. {error} 다시 시도하거나 워크스페이스 열기를 사용하세요.") from error
         return location
 
     def _inspect_workspace(self) -> dict[str, object]:
@@ -284,15 +284,15 @@ class _DesktopLobby:
             return self._auth.dispatch(action, data.get("token"))
         if action in ARCHIVE_ACTION_FIELDS:
             if self._archive is None:
-                raise ValueError("Open a read-only v2 archive first.")
+                raise ValueError("먼저 읽기 전용 v2 보관함을 여세요.")
             return self._archive.dispatch(action, data)
         if action in EDITOR_ACTION_FIELDS:
             if self._editor is None:
-                raise ValueError("Open a writing session before using the editor.")
+                raise ValueError("편집기를 사용하기 전에 집필 세션을 여세요.")
             return self._editor.dispatch(action, data)
         location = self._locations.active
         if location.kind != "writing" and action in ("create-session", "open-session", "workspace-commit-status"):
-            raise ValueError(location.error or "Open a writing workspace first.")
+            raise ValueError(location.error or "먼저 집필 워크스페이스를 여세요.")
         match action:
             case "workspace-open-recent":
                 return self._open_recent_workspace(data["path"]).describe()
@@ -301,7 +301,7 @@ class _DesktopLobby:
             case "workspace-open" | "workspace-initialize":
                 if (action == "workspace-initialize" and self._archive is not None
                         and desktop_path(data["path"]).is_relative_to(self.root)):
-                    raise ValueError("Choose a new workspace outside the read-only archive.")
+                    raise ValueError("읽기 전용 보관함 외부에서 새 워크스페이스를 선택하세요.")
                 location = (self._locations.probe(data["path"]) if action == "workspace-open"
                             else self._locations.initialize(data["path"]))
                 self._switch_workspace(location)
@@ -335,7 +335,7 @@ class _DesktopLobby:
             case "progress":
                 value = data["value"]
                 if type(value) is not bool:
-                    raise ValueError("Progress requires a boolean value.")
+                    raise ValueError("진행 설정에는 불리언 값이 필요합니다.")
                 self._progress = value
         return None
 
@@ -394,7 +394,7 @@ class _DesktopLobby:
         try:
             message = json.loads(raw)
             if not isinstance(message, dict):
-                raise ValueError("Invalid desktop request.")
+                raise ValueError("잘못된 데스크톱 요청입니다.")
             identifier = _request_id(message.get("id"))
             action, data = message.get("action"), message.get("data")
             if (message.keys() != {"id", "action", "data"} or not isinstance(action, str)
@@ -402,7 +402,7 @@ class _DesktopLobby:
                     or (data.keys() != _ACTION_FIELDS[action] and not (
                         action in RETRY_ACTIONS and data.keys() == _ACTION_FIELDS[action] - {"retry_of_request_id"}
                     ))):
-                raise ValueError("Unknown desktop action or invalid fields.")
+                raise ValueError("알 수 없는 데스크톱 작업이거나 필드가 잘못되었습니다.")
             if on_progress is not None and action in _ADVICE_PROGRESS_ACTIONS:
                 progress = RequestProgress(on_update=lambda snapshot: on_progress({
                     "id": identifier, "progress": "request_progress", "snapshot": snapshot,
@@ -454,13 +454,13 @@ def _request_id(value: object) -> str | int:
         return value
     if type(value) is int and 0 <= value <= ((1 << 53) - 1):
         return value
-    raise ValueError("Invalid desktop request ID.")
+    raise ValueError("잘못된 데스크톱 요청 ID입니다.")
 
 
 def _short_text(value: object) -> str:
     if isinstance(value, str) and 0 < len(value) <= 256:
         return value
-    raise ValueError("This desktop action requires a short text value.")
+    raise ValueError("이 데스크톱 작업에는 짧은 텍스트 값이 필요합니다.")
 
 
 def _oversized_id(prefix: bytes) -> str | int | None:
@@ -487,13 +487,13 @@ def _serve(lobby: _DesktopLobby, requests: BinaryIO, responses: BinaryIO) -> Non
             identifier = _oversized_id(line)
             while line and not line.endswith(b"\n"):
                 line = requests.readline(_DRAIN_CHUNK)
-            reply = {"id": identifier, "ok": False, "error": "The desktop request exceeds the message limit."}
+            reply = {"id": identifier, "ok": False, "error": "데스크톱 요청이 메시지 크기 제한을 초과했습니다."}
         else:
             reply = lobby.receive(line, on_progress=send_progress)
         response = _encode_reply(reply)
         if len(response) > _RESPONSE_LIMIT:
             response = _encode_reply({
-                "id": reply["id"], "ok": False, "error": "The desktop response exceeds the message limit.",
+                "id": reply["id"], "ok": False, "error": "데스크톱 응답이 메시지 크기 제한을 초과했습니다.",
             })
         responses.write(response)
         responses.flush()
@@ -514,11 +514,11 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
 def run_writing_desktop(root: Path, *, codex_model: str | None = None) -> int:
     """Run the locally packaged graphical lobby without a listening service."""
     if sys.platform != "darwin":
-        raise DesktopUnavailableError("The graphical Story window is available on macOS.")
+        raise DesktopUnavailableError("Story 그래픽 창은 macOS에서 사용할 수 있습니다.")
     entry = _ASSETS / "index.html"
     host = _ASSETS / "host.js"
     if not entry.is_file() or not host.is_file():
-        raise DesktopUnavailableError("The packaged Story window is incomplete.")
+        raise DesktopUnavailableError("패키지에 포함된 Story 창이 불완전합니다.")
     with TemporaryDirectory(prefix="story-window-") as rules:
         try:
             process = subprocess.Popen(
@@ -526,13 +526,13 @@ def run_writing_desktop(root: Path, *, codex_model: str | None = None) -> int:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             )
         except OSError as error:
-            raise DesktopUnavailableError("The macOS Story window could not start.") from error
+            raise DesktopUnavailableError("macOS Story 창을 시작할 수 없습니다.") from error
         assert process.stdin is not None and process.stdout is not None
         try:
             if not select.select([process.stdout], [], [], _STARTUP_SECONDS)[0]:
-                raise DesktopUnavailableError("The macOS Story window did not become ready.")
+                raise DesktopUnavailableError("macOS Story 창이 준비되지 않았습니다.")
             if process.stdout.readline(len(_READY) + 1) != _READY:
-                raise DesktopUnavailableError("The macOS Story window could not load its local page.")
+                raise DesktopUnavailableError("macOS Story 창에서 로컬 페이지를 불러올 수 없습니다.")
             lobby = _DesktopLobby(root, codex_model)
             try:
                 _serve(lobby, process.stdout, process.stdin)

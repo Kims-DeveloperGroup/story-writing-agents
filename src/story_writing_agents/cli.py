@@ -11,25 +11,77 @@ from pathlib import Path
 from .errors import StoryWritingAgentsError
 
 
+class _KoreanArgumentParser(argparse.ArgumentParser):
+    """Translate argparse's own interface without changing argument identities."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._positionals.title = "위치 인수"
+        self._optionals.title = "옵션"
+        for action in self._actions:
+            if action.option_strings == ["-h", "--help"]:
+                action.help = "이 도움말을 표시하고 종료합니다."
+
+    def format_usage(self) -> str:
+        return self._korean_usage(super().format_usage())
+
+    def format_help(self) -> str:
+        return self._korean_usage(super().format_help())
+
+    @staticmethod
+    def _korean_usage(text: str) -> str:
+        if text.startswith("usage:"):
+            return "사용법:" + text[len("usage:"):]
+        return text
+
+    def error(self, message: str) -> None:
+        # Translate the fixed diagnostic prefix, leaving actual tokens in the tail intact.
+        argument = ""
+        if message.startswith("argument "):
+            name, separator, remainder = message.partition(": ")
+            if separator:
+                argument, message = "인수 " + name[len("argument "):] + ": ", remainder
+        for english, korean in (
+            ("the following arguments are required:", "필수 인수가 없습니다:"),
+            ("unrecognized arguments:", "알 수 없는 인수:"),
+            ("invalid choice:", "잘못된 선택:"),
+            ("expected one argument", "인수 하나가 필요합니다"),
+            ("expected at least one argument", "인수가 하나 이상 필요합니다"),
+            ("invalid int value:", "잘못된 정수 값:"),
+            ("not allowed with argument", "다음 인수와 함께 사용할 수 없습니다:"),
+        ):
+            if message.startswith(english):
+                tail = message[len(english):]
+                if english == "invalid choice:":
+                    value, separator, choices = tail.rpartition(" (choose from ")
+                    if separator:
+                        tail = value + " (선택 가능: " + choices
+                message = korean + tail
+                break
+        message = argument + message
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: 오류: {message}\n")
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _KoreanArgumentParser(
         prog="story",
-        description="Edit and commit your writing. On macOS, Story opens a graphical workspace by default.",
+        description="글을 편집하고 커밋합니다. macOS에서는 기본적으로 Story 그래픽 워크스페이스가 열립니다.",
     )
-    parser.add_argument("--terminal", action="store_true", help="open the interactive terminal")
+    parser.add_argument("--terminal", action="store_true", help="대화형 터미널 열기")
     commands = parser.add_subparsers(dest="command")
-    chat = commands.add_parser("chat", help="open the writing workspace in the terminal")
+    chat = commands.add_parser("chat", help="터미널에서 집필 워크스페이스 열기")
     chat.add_argument("session", nargs="?")
     chat.add_argument("--workspace", type=Path)
     chat.add_argument("--codex-model")
-    desktop = commands.add_parser("gui", help="open the graphical workspace on macOS")
+    desktop = commands.add_parser("gui", help="macOS 그래픽 워크스페이스 열기")
     desktop.add_argument("--workspace", type=Path)
     desktop.add_argument("--codex-model")
-    initialize = commands.add_parser("init", help="initialize a new v3 writing workspace")
+    initialize = commands.add_parser("init", help="새 v3 집필 워크스페이스 초기화")
     initialize.add_argument("workspace", nargs="?", type=Path, default=Path("."))
-    inspect = commands.add_parser("inspect", help="inspect a writing workspace without modifying it")
+    inspect = commands.add_parser("inspect", help="집필 워크스페이스를 변경 없이 검사")
     inspect.add_argument("--workspace", type=Path)
-    session = commands.add_parser("session", help="list or create a local writing session")
+    session = commands.add_parser("session", help="로컬 집필 세션 목록 또는 생성")
     session_actions = session.add_subparsers(dest="action", required=True)
     listing = session_actions.add_parser("list")
     listing.add_argument("--workspace", type=Path)
@@ -37,7 +89,7 @@ def _parser() -> argparse.ArgumentParser:
         operation = session_actions.add_parser(name)
         operation.add_argument("session")
         operation.add_argument("--workspace", type=Path)
-    archive = commands.add_parser("archive", help="read or export an existing v2 workspace")
+    archive = commands.add_parser("archive", help="기존 v2 워크스페이스 읽기 또는 내보내기")
     archive_actions = archive.add_subparsers(dest="action", required=True)
     for name in ("list", "read", "search", "export", "copy"):
         operation = archive_actions.add_parser(name)
@@ -113,7 +165,7 @@ def _copy(root: Path, args: argparse.Namespace) -> int:
         else:
             outcome = runner.run(session.submit(command))
         if outcome.result.status is not CommandStatus.COMPLETED:
-            raise ValueError(outcome.result.message or "Run archive copy in a terminal to review the warning.")
+            raise ValueError(outcome.result.message or "경고를 검토하려면 터미널에서 archive copy를 실행하세요.")
     return _emit({"session": args.session, "path": destination, "bytes": len(content.encode("utf-8"))})
 
 
@@ -139,7 +191,7 @@ def _run(args: argparse.Namespace) -> int:
     elif args.command == "inspect":
         version = workspace_format(root)
         if version is None:
-            raise ValueError("No initialized Story workspace was found.")
+            raise ValueError("초기화된 Story 워크스페이스를 찾을 수 없습니다.")
         return _emit({"schema_version": version, "workspace": str(root), "read_only": version == 2})
     elif args.command == "session":
         from .writing_session import WritingSession
@@ -170,14 +222,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.terminal and args.command not in (None, "chat"):
-        parser.error("--terminal is only available for interactive writing")
+        parser.error("--terminal은 대화형 집필에만 사용할 수 있습니다.")
     if args.command in (None, "chat") and not _interactive():
-        print("Story requires an interactive terminal. Run story --help for other commands.", file=sys.stderr)
+        print("Story에는 대화형 터미널이 필요합니다. 다른 명령은 story --help로 확인하세요.", file=sys.stderr)
         return 2
     try:
         return _run(args)
     except (StoryWritingAgentsError, OSError, ValueError) as error:
-        print(f"story: {error}", file=sys.stderr)
+        print(f"story: 작업을 완료하지 못했습니다. 세부 정보: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

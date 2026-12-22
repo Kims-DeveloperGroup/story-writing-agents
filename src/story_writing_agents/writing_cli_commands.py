@@ -26,34 +26,34 @@ class _Command:
 
 
 _COMMON = (
-    _Command("/help", "[COMMAND]", "Show available commands", ("/?",)),
-    _Command("/quit", "", "Exit Story", ("/exit",)),
+    _Command("/help", "[COMMAND]", "사용 가능한 명령 표시", ("/?",)),
+    _Command("/quit", "", "Story 종료", ("/exit",)),
 )
 _WORKSPACE = (
-    _Command("/session", "[list | create NAME | resume [NAME]]", "Manage writing sessions"),
-    _Command("/auth", "", "Check Codex sign-in"),
-    _Command("/settings", "[model [MODEL|default] | language [LANG|default]]", "Show or change advice settings"),
-    _Command("/progress", "[on | off | toggle]", "Set advice progress display", ("/toggle",)),
+    _Command("/session", "[list | create NAME | resume [NAME]]", "집필 세션 관리"),
+    _Command("/auth", "", "Codex 로그인 확인"),
+    _Command("/settings", "[model [MODEL|default] | language [LANG|default]]", "에이전트 설정 표시 또는 변경"),
+    _Command("/progress", "[on | off | toggle]", "요청 진행 상황 표시 설정", ("/toggle",)),
 )
-_NEW_SESSION = _Command("/new", "SESSION", "Create and open a writing session", bare_action=True)
+_NEW_SESSION = _Command("/new", "SESSION", "집필 세션 생성 및 열기", bare_action=True)
 _EDIT_MODES = tuple(mode.name.lower() for mode in AuthoringTarget)
 _WRITING = (
     _Command(
-        "/edit", "MODE [PATH]", f"Open a document in the editor. Modes: {', '.join(_EDIT_MODES)}",
+        "/edit", "MODE [PATH]", f"편집기에서 문서 열기. 모드: {', '.join(_EDIT_MODES)}",
         bare_action=True,
     ),
-    _Command("/new", "PATH", "Open a new manuscript draft", bare_action=True),
-    _Command("/rename", "PATH NEW_PATH", "Rename an existing manuscript", bare_action=True),
-    _Command("/delete", "PATH", "Delete a manuscript after confirmation", bare_action=True),
-    _Command("/commit", "", "Preview and commit selected saved files", bare_action=True),
+    _Command("/new", "PATH", "새 원고 초안 열기", bare_action=True),
+    _Command("/rename", "PATH NEW_PATH", "기존 원고 이름 변경", bare_action=True),
+    _Command("/delete", "PATH", "확인 후 원고 삭제", bare_action=True),
+    _Command("/commit", "", "선택한 저장 파일 미리보기 및 커밋", bare_action=True),
 )
 _ARCHIVE = (
-    _Command("/list", "", "List archived sessions and conversations", bare_action=True),
-    _Command("/read", "SESSION CONVERSATION", "Read all records from one archived conversation", bare_action=True),
-    _Command("/export", "FILE", "Export the archive to a new file outside the workspace", bare_action=True),
-    _Command("/conversation", "[list [--all] [QUERY] | resume [ID]]", "Find or select an archived conversation"),
-    _Command("/search", "QUERY", "Search archived conversation records"),
-    _Command("/transcript", "[ID [COUNT] [--from SEQUENCE]]", "Read archived conversation records"),
+    _Command("/list", "", "보관된 세션과 대화 목록", bare_action=True),
+    _Command("/read", "SESSION CONVERSATION", "한 보관 대화의 모든 기록 읽기", bare_action=True),
+    _Command("/export", "FILE", "워크스페이스 외부의 새 파일로 보관함 내보내기", bare_action=True),
+    _Command("/conversation", "[list [--all] [QUERY] | resume [ID]]", "보관된 대화 찾기 또는 선택"),
+    _Command("/search", "QUERY", "보관된 대화 기록 검색"),
+    _Command("/transcript", "[ID [COUNT] [--from SEQUENCE]]", "보관된 대화 기록 읽기"),
 )
 
 
@@ -94,18 +94,18 @@ def parse_command(scope: CommandScope, line: str) -> tuple[str, list[str]]:
         if action in (command.name, *command.aliases):
             name = command.name.removeprefix("/") if command.bare_action else command.name
             return name, args
-    raise ValueError("Unknown command. Enter /help for available commands.")
+    raise ValueError("알 수 없는 명령입니다. 사용 가능한 명령을 보려면 /help를 입력하세요.")
 
 
 def help_lines(scope: CommandScope, args: list[str]) -> tuple[str, ...]:
     commands = _commands(scope)
     if args:
         if len(args) != 1:
-            raise ValueError("Usage: /help [COMMAND]")
+            raise ValueError("사용법: /help [COMMAND]")
         name = "/" + args[0].removeprefix("/")
         commands = tuple(command for command in commands if name in (command.name, *command.aliases))
         if not commands:
-            raise ValueError("Unknown command. Enter /help for available commands.")
+            raise ValueError("알 수 없는 명령입니다. 사용 가능한 명령을 보려면 /help를 입력하세요.")
     return tuple(
         f"{' '.join(filter(None, (command.name, command.syntax)))}  ·  {command.description}"
         + (f" ({', '.join(command.aliases)})" if command.aliases else "")

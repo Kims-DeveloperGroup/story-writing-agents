@@ -37,6 +37,7 @@ from .writing_advice_catalog import WritingAdviceCatalog
 from .writing_archive import archive_markdown_paths, prepare_archive_copy, read_archive_markdown
 from .writing_archive_terminal import run_archive_terminal
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
+from .writing_ui_text import command_message, role_label, status_label, warning_heading, warning_label
 from .writing_cli_settings import AdviceSettings
 from .writing_commands import (
     CommandDecision,
@@ -60,10 +61,10 @@ if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
 
 _EDITOR_HELP = (
-    "F2 Documents · F3 Specialist · F4 Ask",
-    "F5 Review saved · F6 References · F7 Advice",
-    "Ctrl+O More advice · F9 Save · F10 File menu",
-    "Tab or arrow keys select an action. Enter or click activates it.",
+    "F2 문서 · F3 전문가 · F4 질문",
+    "F5 저장본 검토 · F6 참고 자료 · F7 에이전트",
+    "Ctrl+O 에이전트 메뉴 · F9 저장 · F10 파일 메뉴",
+    "Tab 또는 방향키로 동작을 선택하고 Enter 또는 클릭으로 실행하세요.",
 )
 
 
@@ -95,7 +96,7 @@ class _Terminal:
         return outcome.text
 
     def confirm(
-        self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme, back_label: str = "Cancel",
+        self, title: str, text: str, choice: str, shortcut: str, *, theme: MenuTheme, back_label: str = "취소",
     ) -> bool:
         try:
             return SelectedCommitView(self.terminal, theme=theme).confirm(
@@ -111,7 +112,7 @@ class _Terminal:
         self._output.write_component(Notice(message))
 
     async def run_advice(self, operation: Awaitable[AdviceMessage], agent: str) -> AdviceMessage:
-        self._progress.begin((AdvisoryProgressRequest(agent, "writing-advice", "Review writing conditions"),))
+        self._progress.begin((AdvisoryProgressRequest(agent, "writing-advice", "집필 조건 검토"),))
         return cast(AdviceMessage, await self._progress.run(operation))
 
 
@@ -126,14 +127,14 @@ def _submit(
     lines = []
     for warning in outcome.result.warnings:
         location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
-        reason = warning.code.value.replace("_", " ")
-        lines.append(" · ".join(filter(None, (reason, location, warning.related_path, warning.heading))))
+        reason = warning_label(warning.code.value)
+        lines.append(" · ".join(filter(None, (reason, location, warning.related_path, warning_heading(warning.heading)))))
     if outcome.advice:
-        lines.append(f"Lead · {outcome.advice.response_text}")
+        lines.append(f"총괄 · {outcome.advice.response_text}")
     for line in lines:
         ui.show(line)
     try:
-        ignore = ui.confirm("Warning decision", "\n".join(lines), "Ignore once", "i", theme=theme)
+        ignore = ui.confirm("경고 확인", "\n".join(lines), "한 번 무시", "i", theme=theme)
     except KeyboardInterrupt:
         runner.run(session.decide(CommandDecision(pending, DecisionChoice.CANCEL)))
         raise
@@ -149,13 +150,13 @@ def _prompt_path(ui: _Terminal, label: str) -> Path | None:
     try:
         return Path(value).expanduser().absolute()
     except RuntimeError as error:
-        raise ValueError("Choose an accessible workspace path.") from error
+        raise ValueError("접근 가능한 워크스페이스 경로를 선택하세요.") from error
 
 
 def _confirm_initialize(root: Path, ui: _Terminal, theme: MenuTheme) -> bool:
     if not ui.confirm(
-        "Initialize writing workspace", f"Workspace location · {root}",
-        "Initialize workspace", "i", theme=theme,
+        "집필 워크스페이스 초기화", f"워크스페이스 위치 · {root}",
+        "워크스페이스 초기화", "i", theme=theme,
     ):
         return False
     initialize_writing_workspace(root)
@@ -163,7 +164,7 @@ def _confirm_initialize(root: Path, ui: _Terminal, theme: MenuTheme) -> bool:
 
 
 def _choose_workspace(ui: _Terminal) -> Path | None:
-    path = _prompt_path(ui, "Workspace folder")
+    path = _prompt_path(ui, "워크스페이스 폴더")
     if path is not None and workspace_format(path) == 3:
         require_writing_workspace(path)
     return path
@@ -172,13 +173,13 @@ def _choose_workspace(ui: _Terminal) -> Path | None:
 def _require_recent_workspace(path: Path) -> Path:
     workspace = require_writing_workspace(path)
     if workspace.root != path or workspace.main_root != path or workspace.session_id is not None:
-        raise ValueError("The folder is no longer a v3 main workspace.")
+        raise ValueError("이 폴더는 더 이상 v3 기본 워크스페이스가 아닙니다.")
     return workspace.main_root
 
 
 def _recent_choices(entries: tuple[Path, ...], current: Path | None = None) -> tuple[Choice, ...]:
     return tuple(
-        Choice(f"recent:{index}", f"{'Current · ' if path == current else ''}{path}",
+        Choice(f"recent:{index}", f"{'현재 · ' if path == current else ''}{path}",
                enabled=path != current)
         for index, path in enumerate(entries)
     )
@@ -189,18 +190,18 @@ def _copy_from_archive(
 ) -> None:
     paths = archive_markdown_paths(root)
     if not paths:
-        ui.show("No saved Markdown documents are available.")
+        ui.show("저장된 Markdown 문서 없음.")
         return
-    source = ui.choose("Select saved v2 Markdown", tuple(Choice(path, path) for path in paths), theme=theme)
+    source = ui.choose("저장된 v2 Markdown 선택", tuple(Choice(path, path) for path in paths), theme=theme)
     if source is None:
         return
-    options = (Choice("other", "Choose another workspace folder"), Choice("cancel", "Back"))
+    options = (Choice("other", "다른 워크스페이스 폴더 선택"), Choice("cancel", "뒤로"))
     if preferred is not None:
         options = (Choice("known", preferred.name), *options)
-    selected = ui.choose("Select a v3 workspace", options, theme=theme)
+    selected = ui.choose("v3 워크스페이스 선택", options, theme=theme)
     if selected in (None, "cancel"):
         return
-    target = preferred if selected == "known" else _prompt_path(ui, "Destination v3 workspace folder")
+    target = preferred if selected == "known" else _prompt_path(ui, "대상 v3 워크스페이스 폴더")
     if target is None:
         return
     workspace = require_writing_workspace(target)
@@ -210,17 +211,17 @@ def _copy_from_archive(
         and (workspace.session_id is None or item.identity.session_id == workspace.session_id)
     )
     if not sessions:
-        ui.show("No ready writing sessions in the destination workspace.")
+        ui.show("대상 워크스페이스에 준비된 집필 세션 없음.")
         return
-    name = ui.choose("Select a v3 writing session", tuple(Choice(item, item) for item in sessions), theme=theme)
+    name = ui.choose("v3 집필 세션 선택", tuple(Choice(item, item) for item in sessions), theme=theme)
     if name is None:
         return
     choice = ui.choose(
-        "Copy destination",
+        "복사 대상",
         (
-            Choice("same", "Use the same relative path"),
-            Choice("manuscript", "New manuscript path"),
-            Choice("core", "Choose an empty core document"),
+            Choice("same", "같은 상대 경로 사용"),
+            Choice("manuscript", "새 원고 경로"),
+            Choice("core", "빈 핵심 문서 선택"),
         ),
         theme=theme,
     )
@@ -229,43 +230,43 @@ def _copy_from_archive(
     with WritingSession(workspace.main_root, name) as session, Runner() as runner:
         destination = source
         if choice == "manuscript":
-            destination = ui.ask("New manuscript path")
+            destination = ui.ask("새 원고 경로")
             if destination:
                 destination = CreateManuscript(destination).path
         elif choice == "core":
             empty = tuple(
-                Choice(mode.value, mode.name.replace("_", " ").capitalize())
+                Choice(mode.value, {"GLOBAL_OUTLINE": "전체 개요", "PART_OUTLINES": "부별 개요", "CHARACTER_SHEETS": "인물 설정", "NARRATIVE_RULES": "서사 규칙"}[mode.name])
                 for mode in AuthoringTarget if mode is not AuthoringTarget.MANUSCRIPT
                 and session.load_document(mode.value).text in (None, "")
             )
             if not empty:
-                ui.show("No empty core documents in this session.")
+                ui.show("이 세션에 빈 핵심 문서 없음.")
                 return
-            destination = ui.choose("Empty core document", empty, theme=theme)
+            destination = ui.choose("빈 핵심 문서", empty, theme=theme)
         if not destination:
             return
         content = read_archive_markdown(root, source)
         command = prepare_archive_copy(session.load_document(destination), content)
         worktree = require_ready_session_resources(workspace.main_root, name).identity.worktree_root
-        detail = "\n".join((f"V2 · {source}", f"V3 · {worktree / destination}", f"Destination session · {name}"))
+        detail = "\n".join((f"V2 · {source}", f"V3 · {worktree / destination}", f"대상 세션 · {name}"))
         if not ui.confirm(
-            "Confirm Markdown copy", detail, "Confirm copy to v3", "F9", theme=theme, back_label="Back",
+            "Markdown 복사 확인", detail, "v3 복사 확인", "F9", theme=theme, back_label="뒤로",
         ):
             return
         outcome = _submit(ui, session, runner, command, theme=theme)
         if outcome.result.status is CommandStatus.COMPLETED:
-            ui.show(f"Saved archive copy · {destination}")
+            ui.show(f"보관함 복사본 저장됨 · {destination}")
             ui.choose(
-                "Markdown copied to v3",
+                "Markdown을 v3에 복사했습니다.",
                 (
-                    Choice("session", f"Destination session · {name}", enabled=False),
+                    Choice("session", f"대상 세션 · {name}", enabled=False),
                     Choice("destination", destination, enabled=False),
-                    Choice("done", "Done"),
+                    Choice("done", "완료"),
                 ),
                 theme=theme, selected_id="done",
             )
         else:
-            ui.show(outcome.result.message or outcome.result.status.value.capitalize())
+            ui.show(command_message(outcome.result.message, outcome.result.status) or status_label(outcome.result.status))
 
 
 class _WritingMenu:
@@ -293,9 +294,9 @@ class _WritingMenu:
 
     def _session_lines(self) -> tuple[str, ...]:
         return tuple(
-            f"{item.identity.session_id}  ·  {item.state.value}"
+            f"{item.identity.session_id}  ·  {status_label(item.state.value)}"
             for item in WritingSession.list(self.root).sessions
-        ) or ("No writing sessions. Choose New session to create one.",)
+        ) or ("집필 세션 없음. 새 세션을 선택하여 생성하세요.",)
 
     def _replace_session(self, replacement: WritingSession | None) -> None:
         previous, self.session = self.session, replacement
@@ -306,7 +307,7 @@ class _WritingMenu:
 
     def _attach(self, name: str, *, create: bool = False) -> WritingSession:
         validate_workspace_identifier(name)
-        title = "Creating session…" if create else "Opening session…"
+        title = "세션 생성 중…" if create else "세션 여는 중…"
         return run_writing_wait(
             self.ui.terminal, self._theme, title, name, lambda: self._attach_session(name, create=create),
             retained=self._retained,
@@ -315,13 +316,13 @@ class _WritingMenu:
     def _attach_session(self, name: str, *, create: bool) -> WritingSession:
         states = {item.identity.session_id: item.state for item in WritingSession.list(self.root).sessions}
         if create and name in states:
-            raise ValueError(f"Writing session {name} already exists. Open it from the lobby.")
+            raise ValueError(f"집필 세션 {name}은 이미 있습니다. 로비에서 열어 주세요.")
         if not create:
             state = states.get(name)
             if state is None:
-                raise ValueError(f"No writing session named {name}. Choose an available session or create one.")
+                raise ValueError(f"해당 이름의 집필 세션이 없습니다: {name}. 사용 가능한 세션을 선택하거나 생성하세요.")
             if state is not GitSessionResourceState.READY:
-                raise ValueError(f"Writing session {name} is {state.value}. Inspect the workspace for readiness.")
+                raise ValueError(f"집필 세션 {name} 상태: {status_label(state.value)}. 워크스페이스에서 준비 상태를 확인하세요.")
             if self.session is not None and self.session.session_id == name:
                 return self.session
         discovery = self.catalog.snapshot()
@@ -362,31 +363,31 @@ class _WritingMenu:
         try:
             save_appearance(self._appearance_path, theme)
         except OSError:
-            return "Appearance unchanged: the local preference could not be saved."
+            return "로컬 환경 설정을 저장할 수 없어 화면 테마가 변경되지 않았습니다."
         self._theme = theme
-        return f"Appearance · {theme.value.title()}"
+        return f"화면 테마 · {status_label(theme.value)}"
 
     def _show_reply_language(self) -> None:
         action = self.ui.choose(
-            "Reply language",
-            (Choice("default", "Use configured default"), Choice("ko", "Korean (ko)"),
-             Choice("override", "Custom locale"), Choice("cancel", "Cancel")),
+            "응답 언어",
+            (Choice("default", "기본값 사용"), Choice("ko", "한국어 (ko)"),
+             Choice("override", "사용자 지정 언어"), Choice("cancel", "취소")),
             theme=self._theme,
         )
         if action in ("default", "ko"):
             self._apply_settings(["language", action])
         elif action == "override":
-            value = self.ui.ask("Custom locale")
+            value = self.ui.ask("사용자 지정 언어")
             if value:
                 self._apply_settings(["language", value])
 
     def _show_agent_settings(self) -> None:
-        agents = {profile["agent"]: profile["label"] for profile in self.settings.agent_choices(self.root)}
+        agents = {profile["agent"]: role_label(profile["label"]) for profile in self.settings.agent_choices(self.root)}
         selected = None
         while True:
             agent = self.ui.choose(
-                "Agent settings",
-                (*tuple(Choice(identity, label) for identity, label in agents.items()), Choice("back", "Back")),
+                "에이전트 설정",
+                (*tuple(Choice(identity, label) for identity, label in agents.items()), Choice("back", "뒤로")),
                 theme=self._theme, highlighted_id=selected,
             )
             if agent in (None, "back"):
@@ -403,10 +404,10 @@ class _WritingMenu:
             field = self.ui.choose(
                 label,
                 (
-                    Choice("provider", "Provider · " + ("Codex" if codex else "AGY · Unsupported")),
-                    Choice("model", "Model · " + (profile["model"] or "Configured default"), enabled=codex),
-                    Choice("effort", "Reasoning level · " + (profile["effort"] or "Configured default"), enabled=codex),
-                    Choice("back", "Back"),
+                    Choice("provider", "제공자 · " + ("Codex" if codex else "AGY · 지원하지 않음")),
+                    Choice("model", "모델 · " + (profile["model"] or "기본값"), enabled=codex),
+                    Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값"), enabled=codex),
+                    Choice("back", "뒤로"),
                 ),
                 theme=self._theme, highlighted_id=selected,
             )
@@ -423,32 +424,32 @@ class _WritingMenu:
         empty = None
         match field:
             case "provider":
-                title = "Provider"
-                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY · Unsupported", enabled=False))
+                title = "제공자"
+                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY · 지원하지 않음", enabled=False))
             case "model":
-                title = "Model"
+                title = "모델"
                 options = tuple(Choice(f"value:{model.identity}", model.label) for model in catalog.models) if catalog else ()
             case "effort":
-                title = "Reasoning level"
+                title = "추론 수준"
                 model = catalog.model_for(profile["model"]) if catalog is not None else None
                 options = tuple(Choice(f"value:{effort.identity}", effort.label) for effort in model.efforts) if model else ()
                 if not options and catalog is not None:
-                    empty = "No levels for this model" if model else "Choose a listed model"
+                    empty = "이 모델의 추론 수준 없음" if model else "목록에서 모델 선택"
             case _:
-                raise ValueError("Choose an advice setting.")
+                raise ValueError("에이전트 설정을 선택하세요.")
         if not options:
-            empty = empty or ("Loading Codex models…" if discovery is None else "Codex model list unavailable")
-        choices = (Choice("default", "Configured default"), *options)
+            empty = empty or ("Codex 모델 불러오는 중…" if discovery is None else "Codex 모델 목록 사용 불가")
+        choices = (Choice("default", "기본값"), *options)
         if empty:
             choices += (Choice("unavailable", empty, enabled=False),)
         current = profile[f"{field}Override"]
         selected = "default" if current is None else f"value:{current}"
         if current is not None and not any(item.identity == selected for item in choices):
-            choices += (Choice(selected, f"{current} · Unavailable", enabled=False),)
+            choices += (Choice(selected, f"{current} · 사용 불가", enabled=False),)
         if not any(item.enabled and item.identity == selected for item in choices):
             selected = None
         action = self.ui.choose(
-            title, (*choices, Choice("back", "Back")), theme=self._theme, selected_id=selected,
+            title, (*choices, Choice("back", "뒤로")), theme=self._theme, selected_id=selected,
         )
         if action not in (None, "back"):
             value = None if action == "default" else action.removeprefix("value:")
@@ -461,11 +462,11 @@ class _WritingMenu:
     ) -> None:
         notice = focus = None
         while True:
-            language = self.settings.language_override or "Default"
+            language = self.settings.language_override or "기본값"
             action = run_lobby_settings(
                 self.ui.terminal, root=self.root, sessions=sessions, theme=self._theme,
                 settings=LobbySettings(
-                    "Korean (ko)" if language.lower() == "ko" else language,
+                    "한국어 (ko)" if language.lower() == "ko" else language,
                     not self.ui.terminal.progress_frame_collapsed,
                     self.settings.timeout_seconds,
                 ),
@@ -485,32 +486,32 @@ class _WritingMenu:
                         if allow_agents:
                             self._show_agent_settings()
                         else:
-                            notice = "Open a v3 writing workspace for agent settings."
+                            notice = "에이전트 설정을 사용하려면 v3 집필 워크스페이스를 여세요."
                     case "language":
                         self._show_reply_language()
                     case "timeout":
-                        value = self.ui.ask("Response timeout (seconds)")
+                        value = self.ui.ask("응답 제한 시간(초)")
                         if value is not None:
                             self._replace_advice_settings(self.settings.update_timeout(value), persist=True)
                     case "auth":
                         if allow_auth:
                             self._show_auth()
                         else:
-                            notice = "Open a v3 writing workspace to check Codex sign-in."
+                            notice = "Codex 로그인 확인을 위해 v3 집필 워크스페이스를 여세요."
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
 
     def _choose_lobby_action(self) -> LobbySelection | None:
         entries = self._recent.entries if self._recent is not None else ()
         action = self.ui.choose(
-            "Workspace lobby",
+            "워크스페이스 로비",
             (
-                Choice("open-workspace", "Open workspace"), Choice("inspect", "Inspect workspace"),
-                Choice("initialize", "Initialize workspace"), Choice("archive", "Open v2 archive"),
-                Choice("auth", "Codex sign-in status"),
-                Choice("commit-status", "Inspect Commit status"),
+                Choice("open-workspace", "워크스페이스 열기"), Choice("inspect", "워크스페이스 검사"),
+                Choice("initialize", "워크스페이스 초기화"), Choice("archive", "v2 보관함 열기"),
+                Choice("auth", "Codex 로그인 상태"),
+                Choice("commit-status", "커밋 상태 검사"),
                 *_recent_choices(entries, self.root),
-                Choice("quit", "Quit Story"),
+                Choice("quit", "Story 종료"),
             ),
             theme=self._theme,
         )
@@ -525,7 +526,7 @@ class _WritingMenu:
             return confirm_story_quit(self.ui.terminal, theme=self._theme)
         except ExternalViewUnavailableError:
             return self.ui.choose(
-                "Quit Story?", (Choice("cancel", "Cancel"), Choice("quit", "Quit Story")), theme=self._theme,
+                "Story를 종료할까요?", (Choice("cancel", "취소"), Choice("quit", "Story 종료")), theme=self._theme,
             ) == "quit"
 
     def _workspace_action(self, action: str) -> Path | None:
@@ -533,17 +534,17 @@ class _WritingMenu:
             case "open-workspace":
                 return _choose_workspace(self.ui)
             case "archive":
-                archive = _prompt_path(self.ui, "V2 archive folder")
+                archive = _prompt_path(self.ui, "v2 보관함 폴더")
                 if archive is not None and workspace_format(archive) != 2:
-                    raise ValueError("Choose an existing v2 archive workspace.")
+                    raise ValueError("기존 v2 보관함 워크스페이스를 선택하세요.")
                 return archive
             case "inspect":
                 self._show_lobby_summary(
-                    "Inspect workspace",
-                    (f"Writing workspace · {self.root}", "Schema · Story v3", *self._session_lines()),
+                    "워크스페이스 검사",
+                    (f"집필 워크스페이스 · {self.root}", "스키마 · Story v3", *self._session_lines()),
                 )
             case "initialize":
-                root = _prompt_path(self.ui, "New workspace folder")
+                root = _prompt_path(self.ui, "새 워크스페이스 폴더")
                 if root is not None and _confirm_initialize(root, self.ui, self._theme):
                     return root
             case "auth":
@@ -553,7 +554,7 @@ class _WritingMenu:
                 self._choose_commit_status_session()
         return None
 
-    def _show_lobby_summary(self, title: str, lines: tuple[str, ...], *, back_label: str = "Back to lobby") -> None:
+    def _show_lobby_summary(self, title: str, lines: tuple[str, ...], *, back_label: str = "로비로 돌아가기") -> None:
         choices = (Choice("back", back_label),) + tuple(
             Choice(str(index), line, enabled=False)
             for index, line in enumerate(lines)
@@ -577,17 +578,17 @@ class _WritingMenu:
         def status(action: str, token: object = None) -> dict[str, object]:
             result = auth.dispatch(action, token)
             if view is not None and result["status"] == "checking":
-                view.progress("Codex sign-in status", "Checking status…")
+                view.progress("Codex 로그인 상태", "상태 확인 중…")
             while result["status"] == "checking":
                 sleep(.05)
                 result = auth.dispatch("auth")
             if view is not None:
                 label = {
-                    "authenticated": "Signed in",
-                    "unauthenticated": "Signed out",
-                    "signing_in": "Signing in",
-                    "unavailable": "Unavailable",
-                }.get(str(result["status"]), "Unknown")
+                    "authenticated": "로그인됨",
+                    "unauthenticated": "로그아웃됨",
+                    "signing_in": "로그인 중",
+                    "unavailable": "사용할 수 없음",
+                }.get(str(result["status"]), "알 수 없음")
                 view.set_provider_status(label)
             return result
 
@@ -597,21 +598,21 @@ class _WritingMenu:
             while True:
                 match result["status"]:
                     case "authenticated":
-                        options = (Choice("ready", "Signed in · Codex is available for advice", enabled=False),)
+                        options = (Choice("ready", "로그인됨 · Codex 사용 가능", enabled=False),)
                         if view is None:
-                            options += (Choice("settings", "Settings"), Choice("back", "Back to writing"))
+                            options += (Choice("settings", "설정"), Choice("back", "집필로 돌아가기"))
                         else:
-                            options += (Choice("refresh", "Refresh"),)
-                        action = choose("Codex connected", options, selected="back")
+                            options += (Choice("refresh", "새로 고침"),)
+                        action = choose("Codex 연결됨", options, selected="back")
                         if action == "refresh":
                             result = status("auth-refresh")
                             continue
                         return action == "settings"
                     case "signing_in":
                         action = choose(
-                            "Continue in Codex",
-                            (Choice("wait", "Return to Story and refresh after sign-in.", enabled=False),
-                             Choice("cancel", "Cancel"), Choice("refresh", "Refresh status")),
+                            "Codex에서 계속",
+                            (Choice("wait", "로그인 후 Story로 돌아와 새로 고침하세요.", enabled=False),
+                             Choice("cancel", "취소"), Choice("refresh", "상태 새로 고침")),
                             selected="cancel",
                         )
                         if action != "refresh":
@@ -625,22 +626,22 @@ class _WritingMenu:
                 missing = result["status"] == "unavailable"
                 if missing and not show_unavailable:
                     action = choose(
-                        "Codex is unavailable",
-                        (Choice("details", "Install Codex CLI to use Ask or Review", enabled=False),
-                         Choice("back", "Back"), Choice("close", "Continue writing")),
+                        "Codex 사용 불가",
+                        (Choice("details", "질문 또는 검토를 위해 Codex CLI를 설치하세요.", enabled=False),
+                         Choice("back", "뒤로"), Choice("close", "집필 계속")),
                         selected="back",
                     )
                     if action != "back":
                         return False
                     show_unavailable = True
                 signed_out = result["status"] == "unauthenticated"
-                label = "Sign-in required" if signed_out else "Status could not be checked"
+                label = "로그인 필요" if signed_out else "상태를 확인하지 못했습니다."
                 choices = (Choice("status", label, enabled=False),)
                 if signed_out:
-                    choices += (Choice("login", "Sign in to Codex"),)
+                    choices += (Choice("login", "Codex 로그인"),)
                 action = choose(
-                    "Codex sign-in status",
-                    (*choices, Choice("refresh", "Refresh status"), Choice("close", "Close")),
+                    "Codex 로그인 상태",
+                    (*choices, Choice("refresh", "상태 새로 고침"), Choice("close", "닫기")),
                     selected="close",
                 )
                 if action not in ("refresh", "login"):
@@ -653,18 +654,18 @@ class _WritingMenu:
     def _show_help(self, sessions: tuple[LobbySession, ...], first: int = 0) -> bool | Path:
         while True:
             selected = self.ui.choose(
-                "Help and actions",
+                "도움말 및 동작",
                 (
-                    Choice("editor", "Writing and editor"),
-                    Choice("settings", "Settings and Codex"),
-                    Choice("archive", "Read-only v2 archive"),
-                    Choice("back", "Back"),
+                    Choice("editor", "집필 및 편집기"),
+                    Choice("settings", "설정 및 Codex"),
+                    Choice("archive", "읽기 전용 v2 보관함"),
+                    Choice("back", "뒤로"),
                 ),
                 theme=self._theme,
             )
             match selected:
                 case "editor":
-                    self._show_lobby_summary("Writing and editor help", _EDITOR_HELP, back_label="Back to help")
+                    self._show_lobby_summary("집필 및 편집기 도움말", _EDITOR_HELP, back_label="도움말로 돌아가기")
                 case "settings":
                     self._show_live_settings(sessions, first)
                 case "archive":
@@ -675,23 +676,23 @@ class _WritingMenu:
     def _lobby_sessions(self, root: Path | None = None) -> tuple[LobbySession, ...]:
         target = self.root if root is None else root
         inventory = run_writing_wait(
-            self.ui.terminal, self._theme, "Loading sessions…", target.name, lambda: WritingSession.list(target),
+            self.ui.terminal, self._theme, "세션 불러오는 중…", target.name, lambda: WritingSession.list(target),
             fallback_notice=False, retained=self._retained,
         )
         return tuple(
             LobbySession(
                 item.identity.session_id,
-                item.state.value.replace("_", " ").capitalize(),
+                status_label(item.state.value),
                 item.state is GitSessionResourceState.READY,
-                "Last opened in this run" if target == self.root and item.identity.session_id == self.last_session_id
-                else "Local writing session",
+                "이번 실행에서 마지막으로 연 세션" if target == self.root and item.identity.session_id == self.last_session_id
+                else "로컬 집필 세션",
             )
             for item in inventory.sessions
         )
 
     def _open_recent_workspace(self, path: Path | None) -> tuple[LobbySession, ...] | None:
         if self._recent is None or path not in self._recent.entries:
-            raise ValueError("This recent workspace is no longer listed. Use Open workspace to select it.")
+            raise ValueError("이 워크스페이스는 최근 목록에 없습니다. 워크스페이스 열기로 선택하세요.")
         if path == self.root:
             return None
         assert path is not None
@@ -700,7 +701,7 @@ class _WritingMenu:
             settings = self.settings.for_workspace(target, self.catalog.snapshot())
             sessions = self._lobby_sessions(target)
         except (StoryWritingAgentsError, OSError, ValueError) as error:
-            raise ValueError(f"Recent unavailable. Retry or Open. {error}") from error
+            raise ValueError(f"최근 워크스페이스 사용 불가. 재시도하거나 열어 주세요. {error}") from error
         self.root, self.settings = target, settings
         self.last_session_id = None
         self._retained = WritingWaitScreen(target.name)
@@ -776,14 +777,14 @@ class _WritingMenu:
                     if self._show_auth():
                         self._show_live_settings(self._lobby_sessions(), 0)
                 case "help":
-                    self._show_lobby_summary("Writing and editor help", _EDITOR_HELP, back_label="Back to writing")
+                    self._show_lobby_summary("집필 및 편집기 도움말", _EDITOR_HELP, back_label="집필로 돌아가기")
                 case "quit":
                     if self._confirm_quit():
                         transition = True
                         return True
                 case "sessions":
                     selected = self.ui.choose(
-                        "Writing sessions",
+                        "집필 세션",
                         tuple(
                             Choice(item.identity, item.identity, enabled=item.ready)
                             for item in self._lobby_sessions()
@@ -814,10 +815,10 @@ class _WritingMenu:
     def _choose_commit_status_session(self) -> None:
         sessions = WritingSession.list(self.root).sessions
         if not sessions:
-            self._show_lobby_summary("Commit status", ("No writing sessions to inspect.",))
+            self._show_lobby_summary("커밋 상태", ("검사할 집필 세션 없음.",))
             return
         selected = self.ui.choose(
-            "Commit status session",
+            "커밋 상태를 확인할 세션",
             tuple(Choice(item.identity.session_id, item.identity.session_id) for item in sessions),
             theme=self._theme,
         )
@@ -827,15 +828,15 @@ class _WritingMenu:
     def _show_commit_status(self, session_id: str) -> None:
         result = WritingSession.inspect_commit(self.root, session_id)
         if result is None:
-            self._show_lobby_summary("Commit status", ("No pending Commit.",))
+            self._show_lobby_summary("커밋 상태", ("대기 중인 커밋 없음.",))
             return
-        state = result.state.value.replace("_", " ").capitalize()
-        lines = [f"Commit status · {state}", f"Preview · {result.preview_id}"]
+        state = status_label(result.state.value)
+        lines = [f"커밋 상태 · {state}", f"미리보기 · {result.preview_id}"]
         if result.commit_id is not None:
-            lines.append(f"Commit · {result.commit_id}")
+            lines.append(f"커밋 · {result.commit_id}")
         if result.settlement_required:
-            lines.append("This Commit still requires recovery.")
-        self._show_lobby_summary("Commit status", tuple(lines))
+            lines.append("이 커밋은 아직 복구가 필요합니다.")
+        self._show_lobby_summary("커밋 상태", tuple(lines))
 
     def run(
         self, selected: str | None, *, prepared: tuple[LobbySession, ...] | None = None,
@@ -864,7 +865,7 @@ class _WritingMenu:
 def _read_menu_appearance(path: Path, ui: _Terminal) -> MenuTheme:
     theme = load_appearance(path)
     if theme is None:
-        ui.show("The saved appearance setting is invalid or unreadable. Using Light.")
+        ui.show("저장된 화면 테마를 읽을 수 없어 밝은 테마를 사용합니다.")
         return MenuTheme.LIGHT
     return theme
 
@@ -902,7 +903,7 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                 )
             else:
                 if version is None:
-                    ui.show("Story v3 writing workspace")
+                    ui.show("Story v3 집필 워크스페이스")
                     entries = recent.entries
                     selection = None
                     if entries:
@@ -917,9 +918,9 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                     startup_notice = None
                     if selection is None:
                         choice = ui.choose(
-                            f"Workspace · {root}",
-                            (Choice("open", "Open workspace"), Choice("init", "Initialize workspace"),
-                             *_recent_choices(entries), Choice("quit", "Quit")),
+                            f"워크스페이스 · {root}",
+                            (Choice("open", "워크스페이스 열기"), Choice("init", "워크스페이스 초기화"),
+                             *_recent_choices(entries), Choice("quit", "종료")),
                             theme=theme,
                         )
                         if choice is not None and choice.startswith("recent:"):
@@ -930,14 +931,14 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                         try:
                             path = selection.workspace_path
                             if path not in entries or path is None:
-                                raise ValueError("This recent workspace is no longer listed.")
+                                raise ValueError("이 워크스페이스는 더 이상 최근 목록에 없습니다.")
                             target = _require_recent_workspace(path)
                             restored = settings.for_workspace(target, catalog.snapshot())
                             menu = _WritingMenu(target, ui, restored, preference=preference, theme=theme,
                                                 catalog=catalog, recent=recent)
                             sessions = menu._lobby_sessions()
                         except (StoryWritingAgentsError, OSError, ValueError) as error:
-                            startup_notice = f"Recent unavailable. Retry or Open. {error}"
+                            startup_notice = f"최근 워크스페이스 사용 불가. 재시도하거나 열어 주세요. {error}"
                             continue
                         result = menu.run(None, prepared=sessions)
                         settings, previous_workspace = menu.settings, menu.root
@@ -955,7 +956,7 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                 workspace = require_writing_workspace(root)
                 previous_workspace = workspace.main_root
                 if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
-                    raise WorkspaceFormatError("The workspace belongs to a different writing session.")
+                    raise WorkspaceFormatError("이 워크스페이스는 다른 집필 세션에 속합니다.")
                 menu = _WritingMenu(
                     workspace.main_root, ui, settings.for_workspace(workspace.main_root, catalog.snapshot()),
                     preference=preference, theme=theme, catalog=catalog, recent=recent,

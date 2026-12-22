@@ -9,55 +9,55 @@ from datetime import datetime
 from io import StringIO
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+from .writing_ui_text import role_label
 from .writing_history import HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning
 
 
-AGENT_LABELS = {
-    LEAD_ORCHESTRATOR: "Lead Orchestrator", PLOT_ARCHITECT: "Plot Architect",
-    CHARACTER_CUSTODIAN: "Character Custodian", EXECUTION_SPECIALIST: "Execution Specialist",
-}
+AGENT_LABELS = {agent: role_label(agent) for agent in (
+    LEAD_ORCHESTRATOR, PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST,
+)}
 ACTIVITY_LABELS = {
-    "ask": "Ask", "review": "Review", "workflow_advice": "Lead warning",
-    "outline_guide": "Outline guide", "outline_placement": "Outline placement",
-    "outline_edit": "Outline edit", "outline_transform": "Outline transform",
+    "ask": "질문", "review": "검토", "workflow_advice": "총괄 경고",
+    "outline_guide": "개요 안내", "outline_placement": "개요 배치",
+    "outline_edit": "개요 편집", "outline_transform": "개요 변환",
 }
 STATUS_LABELS = {
-    "completed": "Completed", "failed": "Failed", "cancelled": "Cancelled",
-    "interrupted": "Interrupted", "in_progress": "In progress", "reserved": "Pending preparation",
-    "submitted": "Submitted · result pending", "unsent": "Unsent",
+    "completed": "완료", "failed": "실패", "cancelled": "취소됨",
+    "interrupted": "중단됨", "in_progress": "진행 중", "reserved": "준비 대기 중",
+    "submitted": "제출됨 · 결과 대기 중", "unsent": "미전송",
 }
 TRANSMISSION_LABELS = {
-    "not_sent": "Not sent", "unknown": "Transmission unconfirmed", "handed_off": "Handed to transport",
+    "not_sent": "미전송", "unknown": "전송 미확인", "handed_off": "전송 계층에 전달됨",
 }
 ACCEPTANCE_LABELS = {
-    "not_applicable": "Not applicable", "unknown": "Acceptance unconfirmed", "accepted": "Accepted by provider",
+    "not_applicable": "해당 없음", "unknown": "접수 미확인", "accepted": "제공자가 접수함",
 }
 EVENT_LABELS = {
-    "instructions": "Role instructions", "prompt": "Submitted prompt", "tool_call": "Tool call",
-    "tool_result": "Model tool result observed", "source_read": "Matched source frame",
-    "raw_response": "Raw response", "outcome": "Observed outcome", "turn_started": "Provider accepted turn",
-    "agent_message": "Agent message", "agent_message_delta": "Response fragment",
-    "recording_error": "Recording error", "turn_submit_attempt": "Transmission attempted",
-    "host_snapshot": "Host read snapshot", "tool_return": "Tool return observed",
-    "source_delivery": "Source delivery confirmed",
-    "thread_configuration": "Reported thread configuration",
-    "model_rerouted": "Reported model reroute",
+    "instructions": "역할 지침", "prompt": "제출된 프롬프트", "tool_call": "도구 호출",
+    "tool_result": "모델 도구 결과 확인", "source_read": "일치한 자료 프레임",
+    "raw_response": "응답 원문", "outcome": "기록된 결과", "turn_started": "제공자가 대화를 접수함",
+    "agent_message": "에이전트 메시지", "agent_message_delta": "응답 조각",
+    "recording_error": "기록 오류", "turn_submit_attempt": "전송 시도됨",
+    "host_snapshot": "호스트 읽기 스냅샷", "tool_return": "도구 반환 확인",
+    "source_delivery": "자료 전달 확인",
+    "thread_configuration": "보고된 스레드 설정",
+    "model_rerouted": "보고된 모델 전환",
 }
 _READ_ISSUE_LABELS = {
-    "unreadable_record": "Record unavailable", "unreadable_section": "Section unavailable",
-    "unconfirmed_publication": "Publication unconfirmed",
+    "unreadable_record": "기록 사용 불가", "unreadable_section": "항목 사용 불가",
+    "unconfirmed_publication": "게시 미확인",
 }
-_WARNING_LABELS = {
-    "unavailable": "History recording unavailable.",
-    "incomplete": "History recording incomplete.",
+WARNING_LABELS = {
+    "unavailable": "이력 기록을 사용할 수 없습니다.",
+    "incomplete": "이력 기록이 불완전합니다.",
 }
 _TITLE_LENGTH = 80
 _TITLE_DOCUMENT_CHARS = 256 * 1024
 _RESPONSE_TITLE_FIELDS = ("message", "answer", "summary", "text")
 _OUTCOME_STAGES = {
-    "provider_turn": "Provider turn", "turn": "Native turn", "submit": "Request submission",
-    "receive": "Response receipt", "response_validation": "Response validation",
-    "provider_rpc": "Provider RPC", "provider_notification": "Provider notification",
+    "provider_turn": "제공자 대화", "turn": "네이티브 대화", "submit": "요청 제출",
+    "receive": "응답 수신", "response_validation": "응답 검증",
+    "provider_rpc": "제공자 RPC", "provider_notification": "제공자 알림",
 }
 
 
@@ -70,22 +70,22 @@ def _short_title(value: object) -> str:
 
 def _started_label(value: str | None) -> str:
     if value is None:
-        return "Time unknown"
+        return "시간 알 수 없음"
     try:
         return datetime.fromisoformat(value).isoformat(sep=" ", timespec="seconds").replace("+00:00", " UTC")
     except ValueError:
-        return "Time unavailable"
+        return "시간 사용 불가"
 
 
 def entry_payload(entry: HistoryEntry) -> dict[str, object]:
     """Keep stable query identities alongside human-readable state labels."""
     legacy = entry.sequence is None
     if legacy:
-        recording = "Legacy details unavailable"
+        recording = "이전 형식의 세부 정보 없음"
     elif entry.status == "in_progress":
-        recording = "Recording in progress"
+        recording = "기록 진행 중"
     else:
-        recording = "Recorded" if entry.recording_complete else "Recording incomplete"
+        recording = "기록됨" if entry.recording_complete else "기록 불완전"
     values = asdict(entry)
     values.pop("missing_requested_fields")
     return {
@@ -98,12 +98,12 @@ def entry_payload(entry: HistoryEntry) -> dict[str, object]:
         "acceptance_label": ACCEPTANCE_LABELS[entry.acceptance],
         "recording_label": recording,
         "started_label": _started_label(entry.started_at),
-        "group_label": entry.group_title or entry.group_id or "No conversation",
+        "group_label": entry.group_title or entry.group_id or "대화 없음",
     }
 
 
 def _read_issue_payload(issue: HistoryReadIssue) -> dict[str, object]:
-    return {**asdict(issue), "message": _READ_ISSUE_LABELS.get(issue.code, "History detail unavailable")}
+    return {**asdict(issue), "message": _READ_ISSUE_LABELS.get(issue.code, "이력 세부 정보 사용 불가")}
 
 
 def page_payload(page: HistoryPage) -> dict[str, object]:
@@ -124,7 +124,23 @@ def _literal(value: object) -> str:
     return text.encode("utf-8", errors="backslashreplace").decode("utf-8")
 
 
-def _record_text(values: dict[str, object]) -> str:
+_TRANSCRIPT_FIELD_LABELS = {
+    "purpose": "목적", "question": "질문", "mode": "문서 모드", "sources": "참고 자료",
+    "target_path": "대상 경로", "target_range": "대상 범위", "expected_sha256": "예상 SHA-256",
+    "prior_review_id": "이전 검토 ID", "writer_task": "작가 작업", "warnings": "경고",
+    "answer": "답변", "answer_id": "답변 ID", "focus": "집중 항목", "reevaluate": "재평가",
+    "selected_answers": "선택한 답변", "directive": "지시", "target": "대상", "previous": "이전 값",
+    "text": "본문", "source_scope": "참고 자료 범위", "source_permissions": "참고 자료 권한",
+    "previous_revision": "이전 버전", "read_sources": "읽은 참고 자료",
+}
+
+
+def _record_text(values: dict[str, object], *, transcript: bool = False) -> str:
+    if transcript:
+        return "\n\n".join(
+            f"{_TRANSCRIPT_FIELD_LABELS.get(name, '필드: ' + name)}\n{_literal(value)}"
+            for name, value in values.items()
+        )
     return "\n\n".join(f"{name.replace('_', ' ').capitalize()}\n{_literal(value)}" for name, value in values.items())
 
 
@@ -351,30 +367,30 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
     request = _short_title(detail.entry.title)
     title = label
     if kind == "instructions":
-        title = f"{agent} · {'Inherited instructions' if content.get('inherited') is True else 'Role instructions'}"
+        title = f"{agent} · {'상속된 지침' if content.get('inherited') is True else '역할 지침'}"
     elif kind == "prompt":
         title = request or label
     elif kind == "turn_submit_attempt":
-        title = f"Send request to {agent}"
+        title = f"요청 전송 대상 {agent}"
     elif kind == "turn_started":
-        title = f"Provider accepted {agent} request"
+        title = f"제공자 접수: {agent} 요청"
     elif kind in ("raw_response", "agent_message", "agent_message_delta"):
         partial = kind == "agent_message_delta" and bool(fragments)
         if partial:
-            title = _response_title(_fragment_prefix(fragments), partial=True) or (f"Partial response to {request}" if request else label)
+            title = _response_title(_fragment_prefix(fragments), partial=True) or (f"부분 응답 대상 {request}" if request else label)
         elif kind != "agent_message_delta":
-            title = _response_title(content.get("text")) or (f"Response to {request}" if request else label)
+            title = _response_title(content.get("text")) or (f"응답 대상 {request}" if request else label)
     elif kind == "outcome":
         if content.get("outcome") == "timeout":
             title = label
         else:
             stage = _short_title(content.get("stage"))
             status = _short_title(content.get("status")) or _short_title(content.get("outcome"))
-            title = " · ".join(filter(None, (_OUTCOME_STAGES.get(stage, stage or "Recorded operation"),
+            title = " · ".join(filter(None, (_OUTCOME_STAGES.get(stage, stage or "기록된 작업"),
                                               STATUS_LABELS.get(status, status))))
     elif kind == "tool_call":
         name = _short_title(content.get("name")) or _short_title(content.get("tool"))
-        title = f"Requested {name}" if name else label
+        title = f"요청됨 {name}" if name else label
     elif kind == "tool_result":
         name = _short_title(content.get("name")) or _short_title(content.get("tool"))
         call = content.get("call_id")
@@ -383,7 +399,7 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
                         and type(item.ordinal) is int and item.ordinal < event.ordinal]
             if len(matching) == 1:
                 name = _short_title(matching[0].content.get("name")) or _short_title(matching[0].content.get("tool"))
-        title = f"Result of {name}" if name else label
+        title = f"결과 {name}" if name else label
     elif kind in ("host_snapshot", "source_read", "source_delivery", "tool_return"):
         path = _short_title(content.get("path"))
         if path:
@@ -425,7 +441,7 @@ def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) ->
             continue
         fragments = groups.get(event.ordinal, ())
         partial = event.kind == "agent_message_delta" and bool(fragments)
-        label = "Partial response" if partial else _event_label(event, delivered)
+        label = "부분 응답" if partial else _event_label(event, delivered)
         row = {"ordinal": event.ordinal, "kind": event.kind,
                "label": label, "title": _event_title(detail, event, label, fragments)}
         rows.append(row)
@@ -444,7 +460,7 @@ def _message_payload(event: HistoryEvent, text: str, label: str, is_json: bool,
     partial = event.kind == "agent_message_delta"
     original = event.content["text"]
     if partial:
-        label = "Partial response"
+        label = "부분 응답"
         original = "".join(fragment.content["text"] for fragment in fragments)
         text, is_json = _display_json(original, partial=True)
     return {"label": label, "text": text, "is_json": is_json,
@@ -476,29 +492,29 @@ def _deliveries(detail: HistoryDetail) -> set[tuple[object, ...]]:
 
 def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str:
     if event.kind == "tool_return" and event.content.get("status") == "denied":
-        return "Tool return · denied"
+        return "도구 반환 · 거부됨"
     if event.kind in ("tool_return", "source_read"):
         confirmed = _delivery_key(event) in delivered
-        state = "delivery confirmed" if confirmed else "delivery unconfirmed"
+        state = "전달 확인" if confirmed else "전달 미확인"
         return f"{EVENT_LABELS[event.kind]} · {state}"
     if event.kind == "outcome" and event.content.get("outcome") == "timeout":
-        return "Response timed out"
+        return "응답 시간 초과"
     if event.kind == "instructions" and event.content.get("inherited") is True:
-        return "Inherited role instructions"
+        return "상속된 역할 지침"
     if event.kind == "thread_configuration" and event.content.get("inherited") is True:
-        return "Inherited reported configuration"
+        return "상속된 보고된 설정"
     return EVENT_LABELS[event.kind]
 
 
 def _range_label(content: dict[str, object], key: str) -> str:
     if key not in content:
-        return "Range unavailable"
+        return "범위 사용 불가"
     span = content[key]
     if span is None:
-        return "Whole document"
+        return "전체 문서"
     if type(span) is list and len(span) == 2 and all(type(line) is int for line in span):
-        return f"Lines {span[0]}–{span[1]}"
-    return "Range unavailable"
+        return f"줄 {span[0]}–{span[1]}"
+    return "범위 사용 불가"
 
 
 def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> list[dict[str, object]]:
@@ -510,12 +526,12 @@ def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]
             if type(source) is dict and type(source.get("path")) is str:
                 references.append({"path": source["path"], "line_range": source.get("line_range"),
                                    "range_label": _range_label(source, "line_range"),
-                                   "sha256": None, "label": "Selected reference", "ordinal": None})
+                                   "sha256": None, "label": "선택한 참고 자료", "ordinal": None})
     target = request.get("target_path")
     if type(target) is str:
         references.append({"path": target, "line_range": request.get("target_range"),
                            "range_label": _range_label(request, "target_range"),
-                           "sha256": request.get("expected_sha256"), "label": "Selected review target", "ordinal": None})
+                           "sha256": request.get("expected_sha256"), "label": "선택한 검토 대상", "ordinal": None})
     for event in detail.events:
         if event.kind not in ("host_snapshot", "tool_return", "source_read", "source_delivery"):
             continue
@@ -531,77 +547,77 @@ def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]
 
 def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
     entry = detail.entry
-    unknown = "Unconfirmed"
+    unknown = "미확인"
 
     def requested(value: str | None, name: str) -> str:
         if value is None and entry.provider and name not in entry.missing_requested_fields:
-            return "Provider default (requested)"
+            return "제공자 기본값(요청됨)"
         return value or unknown
 
     elapsed = unknown
     if entry.elapsed_seconds is not None:
         elapsed = "< 0.001 s" if 0 < entry.elapsed_seconds < 0.001 else f"{entry.elapsed_seconds:.3f} s"
     rows = [
-        ("Requested provider (Story)", entry.provider or unknown),
-        ("Requested model", requested(entry.model, "model")),
-        ("Requested reasoning effort", requested(entry.effort, "effort")),
-        ("Response timeout", f"{entry.timeout_seconds} s" if entry.timeout_seconds is not None else unknown),
-        ("Local elapsed (invocation)", elapsed),
+        ("요청한 제공자(Story)", entry.provider or unknown),
+        ("요청한 모델", requested(entry.model, "model")),
+        ("요청한 추론 수준", requested(entry.effort, "effort")),
+        ("응답 제한 시간", f"{entry.timeout_seconds} s" if entry.timeout_seconds is not None else unknown),
+        ("로컬 소요 시간(호출)", elapsed),
     ]
     if entry.language is not None:
-        rows.append(("Language", entry.language))
+        rows.append(("언어", entry.language))
 
     reported = {"model_provider": unknown, "model": unknown, "effort": unknown}
-    reroute = "No correlated reroute recorded"
+    reroute = "관련 모델 전환 기록 없음"
     reroutes = 0
     for event in detail.events:
         content = event.content
         source = content.get("source")
         if event.kind == "thread_configuration" and source in ("thread/start", "thread/settings/updated"):
-            provenance = source + (", inherited" if content.get("inherited") is True else "")
+            provenance = source + (", 상속됨" if content.get("inherited") is True else "")
             for key in reported:
                 value = content.get(key)
                 if type(value) is str and value:
                     reported[key] = f"{_literal(value)} ({provenance})"
                 elif key == "effort" and key in content and value is None:
-                    reported[key] = f"Unspecified (reported null, {provenance})"
+                    reported[key] = f"미지정(보고된 null, {provenance})"
         elif event.kind == "model_rerouted" and source == "model/rerouted":
             previous, current = content.get("from_model"), content.get("to_model")
             if type(previous) is str and type(current) is str and previous and current:
                 reroutes += 1
                 reroute = f"{_literal(previous)} → {_literal(current)} ({source})"
     if reroutes > 1:
-        reroute += f" · {reroutes} recorded changes · see Execution details"
+        reroute += f" · {reroutes}개 기록된 변경 · 실행 세부 정보 참고"
     rows.extend((
-        ("Last reported thread model provider", reported["model_provider"]),
-        ("Last reported thread model", reported["model"]),
-        ("Last reported thread reasoning effort", reported["effort"]),
-        ("Last reported model reroute", reroute),
-        ("Upstream model and reasoning effort", unknown),
+        ("마지막으로 보고된 스레드 모델 제공자", reported["model_provider"]),
+        ("마지막으로 보고된 스레드 모델", reported["model"]),
+        ("마지막으로 보고된 스레드 추론 수준", reported["effort"]),
+        ("마지막으로 보고된 모델 전환", reroute),
+        ("상위 모델 및 추론 수준", unknown),
     ))
     return [{"label": label, "value": _literal(value)} for label, value in rows]
 
 
 def detail_payload(detail: HistoryDetail) -> dict[str, object]:
     """Describe the stored transcript and list exchange sections without copying their bodies."""
-    transcript = [{"label": "Submitted request", "text": _record_text(detail.request)
-                   if detail.request is not None else "Request detail unavailable."}]
+    transcript = [{"label": "제출된 요청", "text": _record_text(detail.request, transcript=True)
+                   if detail.request is not None else "요청 세부 정보 사용 불가."}]
     if detail.response is None:
-        transcript.append({"label": "Displayed response", "text": "No recorded displayed response."})
+        transcript.append({"label": "표시된 응답", "text": "기록된 표시 응답 없음."})
     else:
         displayed = detail.response.get("text")
         if isinstance(displayed, str):
-            transcript.append({"label": "Displayed response", "text": _literal(displayed)})
+            transcript.append({"label": "표시된 응답", "text": _literal(displayed)})
             metadata = {name: value for name, value in detail.response.items() if name != "text"}
             if metadata:
-                transcript.append({"label": "Response details", "text": _record_text(metadata)})
+                transcript.append({"label": "응답 세부 정보", "text": _record_text(metadata, transcript=True)})
         else:
-            transcript.append({"label": "Recorded response", "text": _record_text(detail.response)})
+            transcript.append({"label": "기록된 응답", "text": _record_text(detail.response, transcript=True)})
     for event in detail.events:
         if event.kind == "outcome" and event.content.get("outcome") == "timeout":
             message = event.content.get("message")
             if isinstance(message, str):
-                transcript.append({"label": "Observed outcome", "text": _literal(message)})
+                transcript.append({"label": "기록된 결과", "text": _literal(message)})
     delivered = _deliveries(detail)
     events, model_exchanges, execution_events = _exchange_rows(detail, delivered)
     return {
@@ -622,13 +638,13 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
 def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
     """Reveal the exact selected event by its persisted ordinal, even when other sections were lost."""
     if type(ordinal) is not int or ordinal < 0:
-        raise ValueError("Choose a history exchange.")
+        raise ValueError("이력의 통신 내역을 선택하세요.")
     event = next((item for item in detail.events if item.ordinal == ordinal), None)
     if event is None:
-        raise ValueError("The selected exchange is unavailable.")
+        raise ValueError("선택한 통신 내역을 사용할 수 없습니다.")
     label = _event_label(event, _deliveries(detail))
     fragments = _response_groups(detail).get(event.ordinal, ())
-    display_label = "Partial response" if event.kind == "agent_message_delta" and fragments else label
+    display_label = "부분 응답" if event.kind == "agent_message_delta" and fragments else label
     original_text, text, is_json = _exchange_projection(event.kind, event.content)
     return {
         "ordinal": event.ordinal, "kind": event.kind, "label": label,
@@ -641,8 +657,8 @@ def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
 
 
 def warning_payload(warnings: tuple[HistoryWarning, ...]) -> list[dict[str, object]]:
-    return [{**asdict(warning), "message": _WARNING_LABELS[warning.code]} for warning in warnings]
+    return [{**asdict(warning), "message": WARNING_LABELS[warning.code]} for warning in warnings]
 
 
 def warning_text(warnings: tuple[HistoryWarning, ...]) -> str:
-    return " ".join(dict.fromkeys(_WARNING_LABELS[warning.code] for warning in warnings))
+    return " ".join(dict.fromkeys(WARNING_LABELS[warning.code] for warning in warnings))

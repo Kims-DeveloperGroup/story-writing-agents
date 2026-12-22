@@ -48,11 +48,11 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   const eyebrow = text => node("p", text, "advice-caption");
   const note = text => node("p", text, "advice-note");
-  const rangeLabel = range => range ? "Lines " + range.start + "–" + range.end : "Whole document";
-  const shortRevision = sha => sha?.slice(0, 7) || "Unavailable";
+  const rangeLabel = range => range ? "줄 " + range.start + "–" + range.end : "전체 문서";
+  const shortRevision = sha => sha?.slice(0, 7) || "사용 불가";
   const nameOf = path => coreDocuments.find(item => item[1] === path)?.[0] || documentName(path);
   function specialistLabel(id, fallback) {
-    const labels = { execution_specialist: "Execution Specialist", plot_architect: "Plot Architect", character_custodian: "Character Custodian" };
+    const labels = { execution_specialist: "문체 및 표현 전문가", plot_architect: "플롯 및 구성 설계", character_custodian: "인물 및 세계관 관리" };
     return labels[id] || fallback;
   }
 
@@ -112,7 +112,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function collectHistoryWarnings(result) {
     const warnings = result.history_warnings || result.historyWarnings || [];
     for (const warning of warnings) {
-      const stage = { workflow_advice: "Lead explanation", ask: "Ask", review: "Review" }[warning.activity];
+      const stage = { workflow_advice: "총괄 설명", ask: "질문", review: "검토" }[warning.activity];
       const text = stage ? stage + ": " + warning.message : warning.message;
       if (text && !operationWarnings.includes(text)) operationWarnings.push(text);
     }
@@ -137,7 +137,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     writerFocus = undefined;
   }
 
-  function page({ view, title, items = [], back = ready, backLabel = "Back", primary, focus, skipFocus = false }) {
+  function page({ view, title, items = [], back = ready, backLabel = "뒤로", primary, focus, skipFocus = false }) {
     laneView = undefined;
     composer.hidden = true;
     composer.replaceChildren();
@@ -195,7 +195,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   async function load(view, title, back, operation, draw) {
-    page({ view, title, items: [note("Loading…")], back });
+    page({ view, title, items: [note("불러오는 중…")], back });
     const shown = revision;
     try {
       const data = await operation();
@@ -207,12 +207,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function refCount() {
     const n = references.size;
-    return n ? n + " saved reference" + (n === 1 ? "" : "s") + " selected." : "No references selected.";
+    return n ? n + "개의 저장된 참고 자료를 선택했습니다." : "선택한 참고 자료가 없습니다.";
   }
 
   function updateReady() {
     element("editor-specialist").textContent = selected.label;
-    element("editor-references").textContent = references.size ? refCount().replace(/\.$/, "") : "No references selected";
+    element("editor-references").textContent = references.size ? refCount().replace(/\.$/, "") : "선택한 참고 자료 없음";
     const list = element("advice-history-results");
     const path = getDocument()?.path;
     const key = keyFor(path, selected.id, null);
@@ -221,12 +221,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     if (signature === readySignature) return;
     readySignature = signature;
     if (!records.length) {
-      list.replaceChildren(note("No advice in this editor yet."),
-        note("Questions use saved references. Reviews use the selected saved document or line range."));
+      list.replaceChildren(note("아직 에이전트 응답이 없습니다."),
+        note("질문은 저장된 참고 자료를 사용합니다. 검토는 선택한 저장 문서 또는 줄 범위를 사용합니다."));
       return;
     }
     const pending = activeRequest(key);
-    list.replaceChildren(option(pending ? "Return to request · " + pendingLabel(pending) : "Open conversation",
+    list.replaceChildren(option(pending ? "요청으로 돌아가기 · " + pendingLabel(pending) : "대화 열기",
       () => showLane({ key, path, expert: selected })));
   }
 
@@ -237,7 +237,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     decidingIds.clear();
     polling = false;
     readySignature = undefined;
-    selected = { id: "execution_specialist", label: "Execution Specialist" };
+    selected = { id: "execution_specialist", label: "문체 및 표현 전문가" };
     references = new Set();
     moreReturn = moreRequestKey = undefined;
     showHistoryWarning("");
@@ -285,18 +285,18 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     if (laneRequests(key).length) showLane({ key, path, expert: selected });
     else back();
   }) {
-    const title = back === ready ? "Select a specialist" : "Choose a specialist";
+    const title = "전문가 선택";
     return load("specialist", title, back, () => request("editor-references"), inventory => {
       const specialists = inventory.specialists.map(expert => ({ ...expert, label: specialistLabel(expert.id, expert.label) })).sort((a, b) =>
         Number(b.id === "execution_specialist") - Number(a.id === "execution_specialist"));
       const items = specialists.map(expert => option(expert.label, () => choose(expert), undefined, current.id === expert.id));
-      if (back === ready) items.unshift(note("One specialist receives each question or review."));
+      if (back === ready) items.unshift(note("각 질문이나 검토는 전문가 한 명에게 전달됩니다."));
       page({ view: "specialist", title, items, back });
     });
   }
 
   function pickReferences(back = ready) {
-    return load("references", "Choose references", back, () => request("editor-references"), inventory => {
+    return load("references", "참고 자료 선택", back, () => request("editor-references"), inventory => {
       const chosen = new Set([...references].filter(path => inventory.paths.includes(path)));
       const summary = note("");
       const rows = inventory.paths.map(path => {
@@ -311,16 +311,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         row.title = path;
         return row;
       });
-      const apply = page({ view: "references", title: "Choose references",
-        items: [eyebrow("Saved documents"), ...rows, summary], back, primary: ["Use references", () => {
+      const apply = page({ view: "references", title: "참고 자료 선택",
+        items: [eyebrow("저장된 문서"), ...rows, summary], back, primary: ["참고 자료 사용", () => {
           references = chosen;
           updateReady();
           back();
         }] });
       function refresh() {
         const n = chosen.size;
-        summary.textContent = n ? n + " saved file" + (n === 1 ? "" : "s") + " selected." : "No additional files will be sent.";
-        apply.textContent = n ? "Use " + n + " reference" + (n === 1 ? "" : "s") : "Use no references";
+        summary.textContent = n ? n + "개의 저장 파일을 선택했습니다." : "추가 파일을 보내지 않습니다.";
+        apply.textContent = n ? "참고 자료 " + n + "개 사용" : "참고 자료 사용 안 함";
       }
       refresh();
     });
@@ -337,10 +337,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const back = retry ? () => pendingPage(thread) : target ? () => threadPage(thread) : ready;
     const input = node("textarea");
     input.rows = 3;
-    input.placeholder = "What would you like to ask?";
+    input.placeholder = "무엇을 질문하시겠습니까?";
     input.value = retry?.question || initialText;
-    const title = retry ? "Retry follow-up" : target ? "Send follow-up" : "Ask a specialist";
-    const label = retry ? "Send again" : target ? "Continue" : "Send question";
+    const title = retry ? "후속 질문 다시 시도" : target ? "후속 질문 보내기" : "전문가에게 질문";
+    const label = retry ? "다시 보내기" : target ? "계속" : "질문 보내기";
     function send(backTo) {
       if (!input.value.trim()) return;
       const data = { agent_id: expert.id, question: input.value, sources: [...references],
@@ -352,16 +352,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       });
     }
     function confirm() {
-      const submitButton = page({ view: "conversation-confirm", title: "Send follow-up",
-        items: [eyebrow(expert.label), detail("Question", input.value),
-          option("Choose references", () => pickReferences(confirm), "F6"), note(refCount())],
-        back: display, backLabel: "Cancel", primary: ["Send", () => send(confirm), Boolean(activeRequest(key))] });
+      const submitButton = page({ view: "conversation-confirm", title: "후속 질문 보내기",
+        items: [eyebrow(expert.label), detail("질문", input.value),
+          option("참고 자료 선택", () => pickReferences(confirm), "F6"), note(refCount())],
+        back: display, backLabel: "취소", primary: ["보내기", () => send(confirm), Boolean(activeRequest(key))] });
       updateSubmit = () => { submitButton.disabled = Boolean(activeRequest(key)); };
     }
     function display() {
-      const items = [eyebrow(expert.label), field(target && !retry ? "Follow-up" : "Question", input)];
-      if (retry) items.push(note("Check the original question before sending again."));
-      else items.push(option("Choose references", () => pickReferences(display), "F6"), note(refCount()));
+      const items = [eyebrow(expert.label), field(target && !retry ? "후속 질문" : "질문", input)];
+      if (retry) items.push(note("다시 보내기 전에 원래 질문을 확인하세요."));
+      else items.push(option("참고 자료 선택", () => pickReferences(display), "F6"), note(refCount()));
       const next = page({ view: "ask", title, items, back, focus: input,
         primary: [label, target && !retry ? confirm : () => send(display), !input.value.trim() || Boolean(activeRequest(key))] });
       input.oninput = updateSubmit = () => { next.disabled = !input.value.trim() || Boolean(activeRequest(key)); };
@@ -383,12 +383,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const read = () => {
       const a = start.valueAsNumber, b = end.valueAsNumber;
       if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < 1 || a > saved.lines || b > saved.lines) {
-        return { error: "Choose whole line numbers between 1 and " + saved.lines + "." };
+        return { error: "줄 번호는 1부터 다음 값 사이의 정수로 선택하세요: " + saved.lines + "." };
       }
-      if (b < a) return { error: "The end line must be at or after the start line." };
+      if (b < a) return { error: "끝 줄은 시작 줄과 같거나 그 이후여야 합니다." };
       return { start: a, end: b };
     };
-    return { start, end, fields: [field("From line", start), field("To line", end)], read };
+    return { start, end, fields: [field("시작 줄", start), field("끝 줄", end)], read };
   }
 
   function review(thread, prior, retry) {
@@ -400,17 +400,17 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     if (activeRequest(key)) return showLane({ key, path, expert, thread });
     const back = target ? () => threadPage(thread) : ready;
     if (!path || !target && !active.sha256) {
-      return page({ view: "review", title: "Review saved", back, items: [
-        detail("Document", path ? nameOf(path) : "No saved document"), note("Save this manuscript before requesting a review.")
-      ], primary: ["Request review", () => {}, true] });
+      return page({ view: "review", title: "저장본 검토", back, items: [
+        detail("문서", path ? nameOf(path) : "저장된 문서 없음"), note("검토를 요청하기 전에 이 원고를 저장하세요.")
+      ], primary: ["검토 요청", () => {}, true] });
     }
-    if (target) return load("review", "Review saved revision", back,
+    if (target) return load("review", "저장 버전 검토", back,
       () => request("editor-conversation-revision", { path }), saved => showReview(saved));
     const lines = active.text ? active.text.replace(/(?:\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/u).length : 0;
     return showReview({ sha256: active.sha256, lines });
 
     function showReview(saved) {
-      if (!saved.sha256) return page({ view: "review", title: "Saved document unavailable", items: [note(path)], back });
+      if (!saved.sha256) return page({ view: "review", title: "저장된 문서 사용 불가", items: [note(path)], back });
       const old = prior?.request || retry;
 
       const range = retry ? retry.target_range : old?.target_range;
@@ -426,19 +426,19 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         });
       }
       function scope(backTo = display) {
-        page({ view: "review-scope", title: "Review scope", back: backTo, items: [
-          option("Entire saved document", () => { selectedRange = null; display(); }, undefined, !selectedRange),
-          option("Saved line range", linePage, undefined, Boolean(selectedRange))
+        page({ view: "review-scope", title: "검토 범위", back: backTo, items: [
+          option("저장 문서 전체", () => { selectedRange = null; display(); }, undefined, !selectedRange),
+          option("저장본 줄 범위", linePage, undefined, Boolean(selectedRange))
         ] });
         if (!saved.lines) fields.lastElementChild.disabled = true;
       }
       function linePage() {
-        const hint = note(target ? "Lines are inclusive." : "Lines 1–" + saved.lines + " available.");
-        const items = [detail(target ? "Current" : "Document", nameOf(path) + " · " + shortRevision(saved.sha256))];
-        if (!target) items.push(option("Saved line range", () => scope(linePage), "F8"));
+        const hint = note(target ? "시작 줄과 끝 줄을 포함합니다." : "줄 1–" + saved.lines + " 사용 가능.");
+        const items = [detail(target ? "현재" : "문서", nameOf(path) + " · " + shortRevision(saved.sha256))];
+        if (!target) items.push(option("저장본 줄 범위", () => scope(linePage), "F8"));
         items.push(...controls.fields, hint);
-        const approve = page({ view: "range", title: target ? "Review scope" : "Review saved lines", items,
-          back: scope, focus: controls.start, primary: [target ? "Use these lines" : "Review lines", () => {
+        const approve = page({ view: "range", title: target ? "검토 범위" : "저장본 줄 검토", items,
+          back: scope, focus: controls.start, primary: [target ? "이 줄 사용" : "줄 검토", () => {
             const result = controls.read();
             if (result.error) return;
             selectedRange = result;
@@ -447,7 +447,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         function validate() {
           const result = controls.read();
           approve.disabled = Boolean(result.error) || Boolean(activeRequest(key));
-          if (!target) approve.textContent = result.error ? "Review lines" : "Review lines " + result.start + "–" + result.end;
+          if (!target) approve.textContent = result.error ? "줄 검토" : "검토할 줄 " + result.start + "–" + result.end;
           hint.hidden = Boolean(result.error);
           message(result.error);
         }
@@ -456,15 +456,15 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       function display() {
         if (!target && selectedRange) return linePage();
-        const items = [detail("Document", nameOf(path))];
-        if (old) items.push(detail("Previous", shortRevision(old.expected_sha256) + " · " + rangeLabel(old.target_range)));
-        items.push(detail(target ? "Current" : "Saved revision",
+        const items = [detail("문서", nameOf(path))];
+        if (old) items.push(detail("이전", shortRevision(old.expected_sha256) + " · " + rangeLabel(old.target_range)));
+        items.push(detail(target ? "현재" : "저장 버전",
           shortRevision(saved.sha256) + (target ? " · " + rangeLabel(selectedRange) : "")));
-        items.push(option(target ? "Change scope" : "Entire saved document", scope, "F8"));
-        if (target) items.push(option("Choose references", () => pickReferences(display), "F6"), note(refCount()));
-        else items.push(note("Unsaved edits stay in the manuscript."));
-        const approve = page({ view: "review", title: prior ? "Review revised passage" : target ? "Review saved revision" : "Review saved",
-          items, back, primary: ["Request review", () => send(selectedRange), Boolean(activeRequest(key))] });
+        items.push(option(target ? "범위 변경" : "저장 문서 전체", scope, "F8"));
+        if (target) items.push(option("참고 자료 선택", () => pickReferences(display), "F6"), note(refCount()));
+        else items.push(note("저장하지 않은 편집 내용은 원고에 남습니다."));
+        const approve = page({ view: "review", title: prior ? "수정된 문단 검토" : target ? "저장 버전 검토" : "저장본 검토",
+          items, back, primary: ["검토 요청", () => send(selectedRange), Boolean(activeRequest(key))] });
         updateSubmit = () => { approve.disabled = Boolean(activeRequest(key)); };
       }
       display();
@@ -520,10 +520,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       moreReturn = moreRequestKey = undefined;
       restore();
     };
-    const items = [option("Conversations", conversations), option("History", sessionHistory),
-      option("Sign-in status", signIn)];
+    const items = [option("대화", conversations), option("이력", sessionHistory),
+      option("로그인 상태", signIn)];
     const item = moreRequestKey ? activeRequest(moreRequestKey) : undefined;
-    if (item && !item.local) items.push(option("Interrupt current request", async () => {
+    if (item && !item.local) items.push(option("현재 요청 중단", async () => {
       const owner = attachment;
       try {
         const result = await request("editor-advice-cancel", { request_id: item.request_id });
@@ -533,15 +533,15 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         leave();
       } catch (problem) { if (owner === attachment) message(problem.message); }
     }));
-    page({ view: "advice-more", title: "More Advice options", back: leave, items });
+    page({ view: "advice-more", title: "에이전트 메뉴", back: leave, items });
   }
 
   function conversations() {
-    return load("conversations", "Conversations", more, () => request("editor-conversations"), data => {
+    return load("conversations", "대화", more, () => request("editor-conversations"), data => {
       const rows = data.conversations.map(item => option(item.title, () => openThread(item.id)));
-      page({ view: "conversations", title: "Conversations", back: more, items: [
-        option("New conversation", newThread, "F8"), eyebrow("This writing session"),
-        ...(rows.length ? rows : [note("No conversations yet.")])
+      page({ view: "conversations", title: "대화", back: more, items: [
+        option("새 대화", newThread, "F8"), eyebrow("현재 집필 세션"),
+        ...(rows.length ? rows : [note("아직 대화가 없습니다.")])
       ] });
     });
   }
@@ -551,11 +551,11 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     title.maxLength = 120;
     let expert = selected;
     function display() {
-      const create = page({ view: "conversation-new", title: "New conversation", focus: title, back: conversations,
-        items: [field("Conversation title", title), option(expert.label,
+      const create = page({ view: "conversation-new", title: "새 대화", focus: title, back: conversations,
+        items: [field("대화 제목", title), option(expert.label,
           () => pickSpecialist(display, expert, next => { expert = next; display(); }), "F3"),
-          note("The selected specialist stays with this conversation.")],
-        primary: ["Create conversation", async () => {
+          note("선택한 전문가를 이 대화에서 계속 사용합니다.")],
+        primary: ["대화 만들기", async () => {
           const name = title.value.trim();
           if (!name || create.disabled) return;
           create.disabled = true;
@@ -571,7 +571,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function openThread(id) {
-    return load("conversation", "Conversations", conversations,
+    return load("conversation", "대화", conversations,
       () => request("editor-conversation-read", { conversation_id: id }), threadPage);
   }
 
@@ -585,9 +585,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function pendingTitle(pending) {
-    const titles = { reserved: "Preparing request", submitted: "Request in progress", unsent: "Unsent request",
-      interrupted: "Interrupted request", failed: "Failed request" };
-    return titles[pending.state] || "Request status";
+    const titles = { reserved: "요청 준비 중", submitted: "요청 진행 중", unsent: "전송되지 않은 요청",
+      interrupted: "중단된 요청", failed: "실패한 요청" };
+    return titles[pending.state] || "요청 상태";
   }
 
   function pendingPage(thread) {
@@ -595,25 +595,25 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const data = pending.request;
     const reviewRequest = isReview(pending);
     const retry = ["unsent", "interrupted", "failed"].includes(pending.state);
-    const items = [eyebrow(reviewRequest ? "Review" : "Follow-up"),
-      note(retry ? "The specialist did not finish this request." : "Waiting for the specialist’s response."),
-      detail(reviewRequest ? "Document" : "Question", reviewRequest ? nameOf(data.target_path) : data.question)];
-    if (retry) items.push(option("Retry", () => {
+    const items = [eyebrow(reviewRequest ? "검토" : "후속 질문"),
+      note(retry ? "전문가가 이 요청을 완료하지 못했습니다." : "전문가의 응답을 기다리는 중입니다."),
+      detail(reviewRequest ? "문서" : "질문", reviewRequest ? nameOf(data.target_path) : data.question)];
+    if (retry) items.push(option("다시 시도", () => {
       if (!reviewRequest) return ask(thread, data);
       const prior = thread.turns.find(turn => turn.request_id === data.prior_review_id);
-      if (data.prior_review_id && !prior) return message("The earlier review is unavailable.");
+      if (data.prior_review_id && !prior) return message("이전 검토를 사용할 수 없습니다.");
       return review(thread, prior, data);
     }, "F8"));
-    else items.push(option("Refresh status", () => openThread(thread.conversation.id), "F8"));
+    else items.push(option("상태 새로고침", () => openThread(thread.conversation.id), "F8"));
     page({ view: "conversation-pending", title: pendingTitle(pending), items, back: () => threadPage(thread) });
     renderHistoryWarning(warningConversationId === thread.conversation.id && !warningResultCompleted && warningRequestId === pending.request_id
       ? operationWarnings.join(" ") : "");
   }
 
   function pendingLabel(item) {
-    if (item.state === "awaiting_decision") return "Review workflow warning";
-    if (item.state === "sending") return "Sending request";
-    return item.review ? "Reviewing saved manuscript" : "Preparing response";
+    if (item.state === "awaiting_decision") return "워크플로 경고 확인";
+    if (item.state === "sending") return "요청 전송 중";
+    return item.review ? "저장 원고 검토 중" : "응답 준비 중";
   }
 
   function timeLabel(seconds) {
@@ -624,33 +624,33 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function messageCard(who, text, state, style) {
     const card = node("article", undefined, "advice-message " + style);
     const header = node("div", undefined, "advice-message-header");
-    header.append(node("strong", who), node("span", state || "", state === "✓ Sent" ? "sent-status" : ""));
+    header.append(node("strong", who), node("span", state || "", state === "✓ 전송됨" ? "sent-status" : ""));
     card.append(header, node("p", text || "", "advice-copy"));
     return card;
   }
 
   function requestText(item) {
     const target = item.review_target;
-    return item.review ? "Review · " + nameOf(target?.path || item.document_path) + " · " +
+    return item.review ? "검토 · " + nameOf(target?.path || item.document_path) + " · " +
       rangeLabel(target?.line_range) + " · " + shortRevision(target?.expected_sha256) : item.question;
   }
 
   function addResponse(transcript, item, expert, back, compare) {
     const response = item.outcome?.advice || item.outcome?.recorded_advice || item.response;
     if (!response) return;
-    const card = messageCard(expert.label, response.response_text, response.previous_revision ? "Earlier saved revision" : "", "agent");
-    card.append(option("View evidence", () => answer({ ...response, review: item.review, expert: expert.label,
+    const card = messageCard(expert.label, response.response_text, response.previous_revision ? "이전 저장 버전" : "", "agent");
+    card.append(option("근거 보기", () => answer({ ...response, review: item.review, expert: expert.label,
       historyWarning: item.outcome?.history_warning || "", compare }, back)));
     transcript.append(card);
   }
 
   function showLane(context, skipFocus = false) {
     const transcript = node("div", undefined, "advice-transcript");
-    transcript.setAttribute("aria-label", "Conversation messages");
+    transcript.setAttribute("aria-label", "대화 메시지");
     const input = node("textarea");
     input.rows = 2;
-    input.placeholder = "Write a message";
-    input.setAttribute("aria-label", "Write a message");
+    input.placeholder = "메시지 작성";
+    input.setAttribute("aria-label", "메시지 작성");
     input.maxLength = 32768;
     const pending = node("div", undefined, "advice-composer-pending");
     const status = node("strong", "");
@@ -660,17 +660,17 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     head.append(status, elapsed);
     const track = node("div", undefined, "waiting-track");
     track.setAttribute("role", "progressbar");
-    track.setAttribute("aria-label", "Request progress");
+    track.setAttribute("aria-label", "요청 진행 상황");
     const reason = note("");
     const summary = node("div", undefined, "waiting-summary");
     summary.hidden = true;
     pending.append(head, track, reason, summary);
     const back = context.thread ? conversations : ready;
     const submitButton = page({ view: "advice-conversation", title: context.thread?.conversation.title || context.expert.label,
-      items: [transcript], back, skipFocus, primary: ["Send question", send, true] });
+      items: [transcript], back, skipFocus, primary: ["질문 보내기", send, true] });
     // Keep the composer outside the scrolling transcript and footer controls.
     composer.hidden = false;
-    composer.replaceChildren(pending, field("Your message", input));
+    composer.replaceChildren(pending, field("내 메시지", input));
     laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, submitButton, signature: "" };
     input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
     function send() {
@@ -701,20 +701,20 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       for (const turn of savedTurns) {
         if (recorded.has(turn.request_id)) continue;
         const isReviewTurn = isReview(turn);
-        transcript.append(messageCard("You", isReviewTurn ? "Review · " + nameOf(turn.request.target_path) +
-          " · " + rangeLabel(turn.request.target_range) : turn.request.question, "✓ Sent", "author"));
+        transcript.append(messageCard("나", isReviewTurn ? "검토 · " + nameOf(turn.request.target_path) +
+          " · " + rangeLabel(turn.request.target_range) : turn.request.question, "✓ 전송됨", "author"));
         addResponse(transcript, { review: isReviewTurn, response: turn }, context.expert, back,
           isReviewTurn && !active ? () => review(context.thread, turn) : undefined);
       }
       for (const item of records) {
-        const label = item.accepted ? "✓ Sent" : item.state === "sending" ? "Sending…" :
-          item.state === "awaiting_decision" ? "Awaiting decision" :
-          item.state === "cancelled" ? "Cancelled" : item.state === "failed" ? "Not confirmed" : "Completed";
-        const card = messageCard("You", requestText(item), label, "author");
+        const label = item.accepted ? "✓ 전송됨" : item.state === "sending" ? "전송 중…" :
+          item.state === "awaiting_decision" ? "결정 대기 중" :
+          item.state === "cancelled" ? "취소됨" : item.state === "failed" ? "확인되지 않음" : "완료됨";
+        const card = messageCard("나", requestText(item), label, "author");
         card.dataset.requestId = item.request_id;
         card.dataset.state = item.state;
         if (!context.thread && !active && ["failed", "cancelled"].includes(item.state)) {
-          card.append(option(item.review ? "Review again" : "Edit and send again", () => {
+          card.append(option(item.review ? "다시 검토" : "수정하여 다시 보내기", () => {
             if (item.review) return review();
             // A retry creates a new message. The original transcript entry
             // stays read-only, including when transmission was not confirmed.
@@ -729,15 +729,15 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (item.state === "awaiting_decision") {
           const result = item.outcome;
           const warning = node("section", undefined, "advice-message");
-          warning.append(eyebrow("Workflow warning"));
+          warning.append(eyebrow("워크플로 경고"));
           for (const w of result.warnings || []) {
-            warning.append(note(w.heading || w.code.replaceAll("_", " ")));
-            if (w.path) warning.append(detail("Reference", w.path + (w.line ? ":" + w.line : "")));
+            warning.append(note([writingWarningLabel(w.code), w.heading].filter(Boolean).join(" · ")));
+            if (w.path) warning.append(detail("참고 자료", w.path + (w.line ? ":" + w.line : "")));
             if (w.related_path) warning.append(note(w.related_path));
           }
-          warning.append(note(result.advisory_text || result.message || "Review the warning before sending this request."));
-          const ignore = control("Ignore once", () => decideRequest(item, "ignore"), undefined, "primary");
-          const cancel = control("Cancel", () => decideRequest(item, "cancel"));
+          warning.append(note(result.advisory_text || result.message || "요청을 보내기 전에 경고를 확인하세요."));
+          const ignore = control("한 번 무시", () => decideRequest(item, "ignore"), undefined, "primary");
+          const cancel = control("취소", () => decideRequest(item, "cancel"));
           ignore.disabled = cancel.disabled = decidingIds.has(item.request_id);
           warning.append(ignore, cancel);
           transcript.append(warning);
@@ -751,10 +751,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       if (pendingLegacy && !active && !records.some(item => item.outcome?.recorded_advice?.request_id === pendingLegacy.request_id)) {
         transcript.append(option(pendingTitle(pendingLegacy), () => pendingPage(context.thread)));
       }
-      if (!transcript.childElementCount) transcript.append(note("No messages yet."));
+      if (!transcript.childElementCount) transcript.append(note("아직 메시지가 없습니다."));
       if (context.thread && !active) {
         const previous = [...savedTurns, ...records.map(item => item.outcome?.recorded_advice).filter(Boolean)].filter(isReview).at(-1);
-        transcript.append(option(previous ? "Review revised passage" : "Review saved", () => review(context.thread, previous), "F5"));
+        transcript.append(option(previous ? "수정된 문단 검토" : "저장본 검토", () => review(context.thread, previous), "F5"));
       }
       view.signature = signature;
       scroll.scrollTop = initial || atBottom ? scroll.scrollHeight : top;
@@ -765,16 +765,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     input.disabled = busy;
     input.parentElement.hidden = busy;
     submitButton.disabled = busy || !input.value.trim();
-    submitButton.textContent = busy ? "Waiting for reply" : context.thread ? "Continue" : "Send question";
+    submitButton.textContent = busy ? "답변 대기 중" : context.thread ? "계속" : "질문 보내기";
     if (busy) {
       pending.dataset.state = active?.state || "waiting";
-      status.textContent = context.expert.label + " · " + (active ? pendingLabel(active) : "Waiting for response");
+      status.textContent = context.expert.label + " · " + (active ? pendingLabel(active) : "응답 대기 중");
       elapsed.textContent = active ? timeLabel(active.elapsed_seconds) : "";
       track.hidden = active?.state === "awaiting_decision";
-      reason.textContent = active?.state === "awaiting_decision" ? "Choose Ignore once or Cancel before sending another request." :
-        "Another message can be sent when this request finishes.";
+      reason.textContent = active?.state === "awaiting_decision" ? "다른 요청을 보내기 전에 한 번 무시 또는 취소를 선택하세요." :
+        "이 요청이 끝나면 다음 메시지를 보낼 수 있습니다.";
       if (active?.state === "waiting") {
-        const activity = active.activity || (active.reasoning_observed ? "Reasoning activity observed" : "");
+        const activity = writingProgressLabel(active.activity) || (active.reasoning_observed ? "추론 확인됨" : "");
         if (activity) reason.textContent += " " + activity + ".";
       }
     }
@@ -881,7 +881,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function sessionHistory() {
     const filters = { conversation_id: null, agent_id: null, activity: null };
-    const labels = { conversation_id: "All conversations", agent_id: "All agents", activity: "All activities" };
+    const labels = { conversation_id: "모든 대화", agent_id: "모든 에이전트", activity: "모든 활동" };
     let cursors = [null];
     const limit = 20;
     const selection = () => ({ ...filters, limit, before: cursors.at(-1) });
@@ -900,15 +900,15 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
 
     function query(view, title, back, run, draw) {
-      drawPage(view + "-loading", title, [note("Loading…")], back);
+      drawPage(view + "-loading", title, [note("불러오는 중…")], back);
       const shown = revision;
       return run().then(data => {
         if (shown === revision) draw(data);
       }).catch(problem => {
         if (shown !== revision) return;
         const retry = () => query(view, title, back, run, draw);
-        const items = [node("p", "History could not be read.", "history-recording-warning"),
-          note(problem.message), option("Try again", retry, "F8")];
+        const items = [node("p", "이력을 읽을 수 없습니다.", "history-recording-warning"),
+          note(problem.message), option("다시 시도", retry, "F8")];
         currentAdvice(items, () => drawPage(view + "-error", title, items, back));
         drawPage(view + "-error", title, items, back);
       });
@@ -936,9 +936,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     }
 
     function readIssues(items, issues, unavailable = false) {
-      if (unavailable) items.push(node("p", "History recording is unavailable for some activity.", "history-recording-warning"));
+      if (unavailable) items.push(node("p", "일부 활동의 이력 기록을 사용할 수 없습니다.", "history-recording-warning"));
       if (issues.length) {
-        items.push(node("p", "Some history records or details could not be read.", "history-recording-warning"));
+        items.push(node("p", "일부 이력 기록 또는 상세 정보를 읽을 수 없습니다.", "history-recording-warning"));
         for (const issue of issues) {
           items.push(note([issue.message, issue.section, issue.record_id].filter(Boolean).join(" · ")));
         }
@@ -947,7 +947,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
     function currentAdvice(items, back) {
       const latest = latestAdvice();
-      if (latest) items.push(keyed("Current advice (editor)", () => answer(latest, back, true), "current-advice"));
+      if (latest) items.push(keyed("최근 응답 (편집기)", () => answer(latest, back, true), "current-advice"));
     }
 
     function choose(filter, label, value) {
@@ -971,7 +971,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       let issues = [];
       let unavailable = false;
       function next() {
-        return query("groups", "Conversation", back, () => request("editor-history-list", {
+        return query("groups", "대화", back, () => request("editor-history-list", {
           conversation_id: null, agent_id: null, activity: null, limit, before: cursor
         }), data => {
           for (const entry of data.entries) {
@@ -984,7 +984,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         });
       }
       function draw(focusKey) {
-        const items = [keyed("All conversations", () => choose("conversation_id", "All conversations", null),
+        const items = [keyed("모든 대화", () => choose("conversation_id", "모든 대화", null),
           "all", filters.conversation_id === null)];
         readIssues(items, issues, unavailable);
         for (const [id, label] of groups) {
@@ -993,41 +993,41 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           row.append(node("strong", label), node("span", id, "history-row-meta"));
           items.push(row);
         }
-        if (!groups.size && !cursor) items.push(note("No recorded conversations."));
-        if (cursor) items.push(keyed("More conversations", next, "more"));
-        drawPage("groups", "Conversation", items, back, focusKey || filters.conversation_id || "all");
+        if (!groups.size && !cursor) items.push(note("기록된 대화가 없습니다."));
+        if (cursor) items.push(keyed("대화 더 보기", next, "more"));
+        drawPage("groups", "대화", items, back, focusKey || filters.conversation_id || "all");
       }
       next();
     }
 
     function loadList(focusKey) {
-      return query("list", "History", more, () => request("editor-history-list", selection()),
+      return query("list", "이력", more, () => request("editor-history-list", selection()),
         data => drawList(data, focusKey));
     }
 
     function drawList(data, focusKey) {
       const items = [
-        keyed("Conversation · " + labels.conversation_id, () => pickConversation(position(draw, "conversation_id")), "conversation_id"),
-        keyed("Agent · " + labels.agent_id, () => pickFilter("agent_id", "Agent", data.agent_options, "All agents",
+        keyed("대화 · " + labels.conversation_id, () => pickConversation(position(draw, "conversation_id")), "conversation_id"),
+        keyed("에이전트 · " + labels.agent_id, () => pickFilter("agent_id", "에이전트", data.agent_options, "모든 에이전트",
           position(draw, "agent_id")), "agent_id"),
-        keyed("Activity · " + labels.activity, () => pickFilter("activity", "Activity", data.activity_options, "All activities",
+        keyed("활동 · " + labels.activity, () => pickFilter("activity", "활동", data.activity_options, "모든 활동",
           position(draw, "activity")), "activity")
       ];
       function draw(key) { drawList(data, key); }
-      if (Object.values(filters).some(value => value !== null)) items.push(keyed("Clear filters", () => {
+      if (Object.values(filters).some(value => value !== null)) items.push(keyed("필터 지우기", () => {
         Object.assign(filters, { conversation_id: null, agent_id: null, activity: null });
-        Object.assign(labels, { conversation_id: "All conversations", agent_id: "All agents", activity: "All activities" });
+        Object.assign(labels, { conversation_id: "모든 대화", agent_id: "모든 에이전트", activity: "모든 활동" });
         cursors = [null];
         loadList();
       }, "clear"));
       readIssues(items, data.read_issues, data.recording_unavailable);
-      items.push(eyebrow("Recorded activity"));
+      items.push(eyebrow("기록된 활동"));
       if (!data.entries.length) {
         const filtered = Object.values(filters).some(value => value !== null);
         const text = data.read_issues.length
-          ? (filtered ? "No matching readable records." : "No verified records are available on this page.")
-          : data.has_records ? "No matching records."
-          : data.recording_unavailable ? "No recorded history in this session." : "No history in this session yet.";
+          ? (filtered ? "조건에 맞는 읽을 수 있는 기록이 없습니다." : "이 페이지에 확인된 기록이 없습니다.")
+          : data.has_records ? "조건에 맞는 기록이 없습니다."
+          : data.recording_unavailable ? "이 세션에 기록된 이력이 없습니다." : "이 세션에는 아직 이력이 없습니다.";
         items.push(note(text));
       } else {
         items.push(...data.entries.map(entry => recordRow(entry,
@@ -1035,16 +1035,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       if (data.recording_unavailable || data.read_issues.length || !data.has_records || operationWarnings.length) {
         const latest = latestAdvice();
-        if (latest) items.push(keyed("Current advice (editor)",
+        if (latest) items.push(keyed("최근 응답 (편집기)",
           () => answer(latest, position(draw, "current-advice"), true), "current-advice"));
       }
-      if (cursors.length > 1) items.push(keyed("Newer activity", () => { cursors.pop(); loadList(); }, "newer"));
-      if (data.next_cursor) items.push(keyed("Older activity", () => { cursors.push(data.next_cursor); loadList(); }, "older"));
-      drawPage("list", "History", items, more, focusKey);
+      if (cursors.length > 1) items.push(keyed("더 최신 활동", () => { cursors.pop(); loadList(); }, "newer"));
+      if (data.next_cursor) items.push(keyed("더 오래된 활동", () => { cursors.push(data.next_cursor); loadList(); }, "older"));
+      drawPage("list", "이력", items, more, focusKey);
     }
 
     function openRecord(recordId, back) {
-      return query("transcript", "Transcript", back, () => request("editor-history-read", { record_id: recordId }),
+      return query("transcript", "대화 기록", back, () => request("editor-history-read", { record_id: recordId }),
         data => transcript(data, back));
     }
 
@@ -1052,27 +1052,27 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const entry = data.entry;
       function draw(key) { transcript(data, back, key); }
       const items = [eyebrow(entry.agent_label + " · " + entry.activity_label),
-        keyed("References and evidence", () => referencesPage(data, position(draw, "references")), "references"),
-        keyed("Exchanges", () => exchanges(data, position(draw, "exchanges")), "exchanges"),
-        keyed("Execution details", () => executionDetails(data, position(draw, "execution")), "execution"),
-        detail("Activity", entry.title || entry.activity_label),
-        detail("Conversation", entry.group_label), detail("Submitted", entry.started_label),
-        detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
-        detail("Result", entry.status_label), detail("History recording", entry.recording_label)];
+        keyed("참고 자료 및 근거", () => referencesPage(data, position(draw, "references")), "references"),
+        keyed("통신 기록", () => exchanges(data, position(draw, "exchanges")), "exchanges"),
+        keyed("실행 상세", () => executionDetails(data, position(draw, "execution")), "execution"),
+        detail("활동", entry.title || entry.activity_label),
+        detail("대화", entry.group_label), detail("제출", entry.started_label),
+        detail("전송", entry.transmission_label), detail("접수", entry.acceptance_label),
+        detail("결과", entry.status_label), detail("이력 기록", entry.recording_label)];
       for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
-      if (data.authoritative_state) items.push(detail("Saved conversation state", data.authoritative_state.replaceAll("_", " ")));
-      if (data.disposition) items.push(detail("Decision", data.disposition.choice),
-        detail("Decision outcome", data.disposition.outcome.replaceAll("_", " ")),
-        detail("Command result", data.disposition.command_status.replaceAll("_", " ")));
+      if (data.authoritative_state) items.push(detail("저장된 대화 상태", writingStatusLabel(data.authoritative_state)));
+      if (data.disposition) items.push(detail("결정", writingStatusLabel(data.disposition.choice)),
+        detail("결정 결과", writingStatusLabel(data.disposition.outcome)),
+        detail("명령 결과", writingStatusLabel(data.disposition.command_status)));
       readIssues(items, data.read_issues);
       if (data.related_entries.length) {
-        items.push(eyebrow("Related activity"), ...data.related_entries.map(related => recordRow(related,
+        items.push(eyebrow("관련 활동"), ...data.related_entries.map(related => recordRow(related,
           () => openRecord(related.record_id, position(draw, related.record_id)))));
       }
       for (const section of data.transcript) {
         items.push(eyebrow(section.label), node("p", section.text, "advice-copy"));
       }
-      drawPage("transcript", "Transcript", items, back, focusKey);
+      drawPage("transcript", "대화 기록", items, back, focusKey);
     }
 
     function exchanges(data, back, focusKey) {
@@ -1080,42 +1080,42 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       function draw(key) { exchanges(data, back, key); }
       const items = [eyebrow(entry.activity_label + " · " + entry.agent_label)];
       if (!events.length) {
-        const noDetails = entry.sequence === null ? "Legacy model input/output details are unavailable."
-          : entry.status === "in_progress" ? "Model input/output details are not yet available."
+        const noDetails = entry.sequence === null ? "이전 모델 입출력 상세 정보를 사용할 수 없습니다."
+          : entry.status === "in_progress" ? "모델 입출력 상세 정보가 아직 없습니다."
           : (!entry.recording_complete || data.read_issues.length)
-            ? "Recorded model input/output details are unavailable or incomplete." : "No model input or output was observed.";
+            ? "기록된 모델 입출력 상세 정보가 없거나 불완전합니다." : "확인된 모델 입출력이 없습니다.";
         items.push(note(noDetails));
       } else {
-        if (data.read_issues.length) items.push(node("p", "Some recorded details could not be read.", "history-recording-warning"));
-        if (!entry.recording_complete && entry.status !== "in_progress") items.push(note("History recording incomplete."));
+        if (data.read_issues.length) items.push(node("p", "일부 기록 상세를 읽을 수 없습니다.", "history-recording-warning"));
+        if (!entry.recording_complete && entry.status !== "in_progress") items.push(note("이력 기록이 불완전합니다."));
       }
       items.push(...historyEventRows(entry, events, draw));
-      drawPage("exchanges", "Exchanges", items, back, focusKey);
+      drawPage("exchanges", "통신 기록", items, back, focusKey);
     }
 
     function executionDetails(data, back, focusKey) {
       const { entry, execution_events: events } = data;
       function draw(key) { executionDetails(data, back, key); }
       const items = [eyebrow(entry.activity_label + " · " + entry.agent_label),
-        detail("Transmission", entry.transmission_label), detail("Acceptance", entry.acceptance_label),
-        detail("Result", entry.status_label), detail("History recording", entry.recording_label)];
+        detail("전송", entry.transmission_label), detail("접수", entry.acceptance_label),
+        detail("결과", entry.status_label), detail("이력 기록", entry.recording_label)];
       for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
       readIssues(items, data.read_issues);
       if (!events.length) {
-        const noDetails = entry.sequence === null ? "Legacy execution details are unavailable."
-          : entry.status === "in_progress" ? "Execution details are not yet available."
+        const noDetails = entry.sequence === null ? "이전 실행 상세 정보를 사용할 수 없습니다."
+          : entry.status === "in_progress" ? "실행 상세 정보가 아직 없습니다."
           : (!entry.recording_complete || data.read_issues.length)
-            ? "Recorded execution details are unavailable or incomplete." : "No recorded execution events.";
+            ? "기록된 실행 상세가 없거나 불완전합니다." : "기록된 실행 이벤트가 없습니다.";
         items.push(note(noDetails));
       }
       items.push(...historyEventRows(entry, events, draw));
-      drawPage("execution-details", "Execution details", items, back, focusKey);
+      drawPage("execution-details", "실행 상세", items, back, focusKey);
     }
 
     function historyEventRows(entry, events, draw) {
       return events.map(event => {
         const key = String(event.ordinal);
-        const direction = event.direction === "input" ? "Input" : event.direction === "output" ? "Output" : "";
+        const direction = event.direction === "input" ? "입력" : event.direction === "output" ? "출력" : "";
         const metadata = [event.ordinal + 1, direction, event.label].filter(Boolean).join(" · ");
         return historyRow(event.title || event.label, metadata,
           () => openEvent(entry.record_id, event.ordinal, position(draw, key)), key);
@@ -1126,15 +1126,15 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const items = [];
       function draw(key) { referencesPage(data, back, key); }
       for (const [index, reference] of data.reference_evidence.entries()) {
-        items.push(eyebrow(reference.label), detail("Path", reference.path),
-          detail("Range", reference.range_label),
-          detail("Revision", reference.sha256 || "Unavailable"));
-        if (reference.ordinal !== null) items.push(keyed("View observed event",
+        items.push(eyebrow(reference.label), detail("경로", reference.path),
+          detail("범위", reference.range_label),
+          detail("버전", reference.sha256 || "사용 불가"));
+        if (reference.ordinal !== null) items.push(keyed("기록된 이벤트 보기",
           () => openEvent(data.entry.record_id, reference.ordinal, position(draw, String(index))), String(index)));
       }
-      if (!items.length) items.push(note("No verified reference details are available."));
+      if (!items.length) items.push(note("확인된 참고 자료 상세가 없습니다."));
       readIssues(items, data.read_issues);
-      drawPage("references", "References and evidence", items, back, focusKey);
+      drawPage("references", "참고 자료 및 근거", items, back, focusKey);
     }
 
     function exchangeBody(text, isJson) {
@@ -1185,16 +1185,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const items = [node("h3", event.title || displayed.label), eyebrow((event.ordinal + 1) + " · " + displayed.label)];
       if (displayed.original_text != null) {
         const title = event.message
-          ? (event.kind === "agent_message_delta" ? "Original partial response" : "Original response") : "Original event";
+          ? (event.kind === "agent_message_delta" ? "부분 응답 원문" : "응답 원문") : "이벤트 원문";
         items.push(keyed(title, () => drawPage("original-event", title,
           [exchangeBody(displayed.original_text, displayed.original_is_json)], position(draw, "original")), "original"));
       }
       items.push(exchangeBody(displayed.text, displayed.is_json));
-      drawPage("event", "Exchange detail", items, back, focusKey);
+      drawPage("event", "통신 상세", items, back, focusKey);
     }
 
     function openEvent(recordId, ordinal, back) {
-      return query("event", "Exchange detail", back, () => request("editor-history-event", {
+      return query("event", "통신 상세", back, () => request("editor-history-event", {
         record_id: recordId, event_index: ordinal
       }), event => eventDetail(event, back));
     }
@@ -1204,31 +1204,31 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function receiptView(receipt) {
     const sha = shortRevision(receipt.source_sha256 || receipt.selected_sha256);
-    return detail(nameOf(receipt.path), receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "Saved revision " + sha);
+    return detail(nameOf(receipt.path), receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "저장 버전 " + sha);
   }
 
   function answer(item, back, historyOnly = false) {
     const receipts = item.cited_sources || [];
     let chosen = receipts[0];
     function read(backTo = display) {
-      const items = item.review ? [eyebrow("Saved sources")] : [];
-      items.push(...(item.read_sources?.length ? item.read_sources.map(receiptView) : [note("No source records.")]));
-      if (item.review) items.push(option("Cited evidence", cited));
-      page({ view: "advice-read", title: "Read sources", items, back: backTo });
+      const items = item.review ? [eyebrow("저장된 원본")] : [];
+      items.push(...(item.read_sources?.length ? item.read_sources.map(receiptView) : [note("원본 기록이 없습니다.")]));
+      if (item.review) items.push(option("인용 근거", cited));
+      page({ view: "advice-read", title: "읽은 원본", items, back: backTo });
     }
     function cited() {
       const items = [];
       if (chosen) {
-        items.push(detail("Document", nameOf(chosen.path)),
-          detail("Saved revision", shortRevision(chosen.source_sha256 || chosen.selected_sha256)),
-          detail("Selected span", rangeLabel(chosen.line_range)), note("The cited range belongs to this saved revision."));
-      } else items.push(note("No source records."));
+        items.push(detail("문서", nameOf(chosen.path)),
+          detail("저장 버전", shortRevision(chosen.source_sha256 || chosen.selected_sha256)),
+          detail("선택한 범위", rangeLabel(chosen.line_range)), note("인용 범위는 이 저장 버전에 해당합니다."));
+      } else items.push(note("원본 기록이 없습니다."));
       if (receipts.length > 1) items.push(...receipts.map(receipt => option(
         nameOf(receipt.path) + " · " + rangeLabel(receipt.line_range),
         () => { chosen = receipt; cited(); }, undefined, chosen === receipt)));
-      items.push(option("Read sources", () => read(cited), "2"));
-      page({ view: "advice-citations", title: "Cited evidence", items, back: display,
-        primary: chosen && !historyOnly ? ["Open cited file", () => open(cited)] : undefined });
+      items.push(option("읽은 원본", () => read(cited), "2"));
+      page({ view: "advice-citations", title: "인용 근거", items, back: display,
+        primary: chosen && !historyOnly ? ["인용 파일 열기", () => open(cited)] : undefined });
     }
     function open(backTo = display) {
       if (!chosen) return;
@@ -1236,24 +1236,24 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const shown = revision;
       const mode = coreDocuments.some(item => item[1] === path) ? path : "manuscript";
       return openDocument(mode, path, { citedRevision: sha, originCurrent: () => shown === revision, onOpened(saved) {
-        page({ view: "cited-file", title: "Cited file opened", items: [
-          detail("Manuscript", nameOf(path)), detail("Saved revision", shortRevision(saved.sha256)),
-          detail("Cited range", rangeLabel(chosen.line_range))
+        page({ view: "cited-file", title: "인용 파일을 열었습니다", items: [
+          detail("원고", nameOf(path)), detail("저장 버전", shortRevision(saved.sha256)),
+          detail("인용 범위", rangeLabel(chosen.line_range))
         ], back: backTo });
       } });
     }
     function display() {
-      const items = [eyebrow((item.review ? "Review · " : "") + item.expert), node("p", item.response_text, "advice-copy")];
+      const items = [eyebrow((item.review ? "검토 · " : "") + item.expert), node("p", item.response_text, "advice-copy")];
       if (item.review) {
-        items.push(option("Cited evidence", cited), option("Read sources", read));
+        items.push(option("인용 근거", cited), option("읽은 원본", read));
         if (chosen) items.push(receiptView(chosen));
-        if (item.compare && !historyOnly) items.push(option("Review revised passage", item.compare, "F5"));
+        if (item.compare && !historyOnly) items.push(option("수정된 문단 검토", item.compare, "F5"));
       } else {
-        items.push(eyebrow("Cited evidence"), ...(receipts.length ? receipts.map(receiptView) : [note("No source records.")]),
-          option("Cited evidence", cited), option("Read sources", read, "F8"));
+        items.push(eyebrow("인용 근거"), ...(receipts.length ? receipts.map(receiptView) : [note("원본 기록이 없습니다.")]),
+          option("인용 근거", cited), option("읽은 원본", read, "F8"));
       }
-      page({ view: item.review ? "advice-evidence" : "advice-answer", title: item.review ? "Advice and evidence" : "Advice response",
-        items, back, primary: item.review && chosen && !historyOnly ? ["Open cited file", open] : undefined });
+      page({ view: item.review ? "advice-evidence" : "advice-answer", title: item.review ? "응답 및 근거" : "에이전트 응답",
+        items, back, primary: item.review && chosen && !historyOnly ? ["인용 파일 열기", open] : undefined });
       renderHistoryWarning(item.historyWarning ?? "");
     }
     display();
@@ -1261,32 +1261,32 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function signIn() {
     function check(operation = "auth-refresh", data) {
-      return load("auth-checking", "Checking status", more, () => {
+      return load("auth-checking", "상태 확인 중", more, () => {
         const shown = revision;
         return readCodexStatus(request, operation, data, () => shown === revision);
       }, status => { if (status) display(status); });
     }
     function display(status) {
-      const refresh = option("Refresh status", () => check(), "F8");
-      const unavailable = () => page({ view: "auth-unavailable", title: "Codex unavailable",
-        items: [detail("Provider", "Codex"), note("Install Codex CLI to use Ask or Review."), refresh], back: () => display(status) });
+      const refresh = option("상태 새로고침", () => check(), "F8");
+      const unavailable = () => page({ view: "auth-unavailable", title: "Codex 사용 불가",
+        items: [detail("제공자", "Codex"), note("질문 또는 검토를 사용하려면 Codex CLI를 설치하세요."), refresh], back: () => display(status) });
       if (status.status === "signing_in") {
-        return page({ view: "auth-pending", title: "Continue in Codex", items: [
-          detail("Sign-in", "Waiting for Codex"), note("Complete sign-in in Codex, then return to Story and refresh."), refresh
-        ], backLabel: "Cancel", back: () => check("auth-cancel", { token: status.pending }) });
+        return page({ view: "auth-pending", title: "Codex에서 계속", items: [
+          detail("로그인", "Codex 대기 중"), note("Codex에서 로그인을 완료한 후 Story로 돌아와 새로고침하세요."), refresh
+        ], backLabel: "취소", back: () => check("auth-cancel", { token: status.pending }) });
       }
       if (status.status === "authenticated") {
-        return page({ view: "auth-connected", title: "Codex connected",
-          items: [detail("Provider", "Codex"), note("Signed in. Advice is available."), refresh], back: more });
+        return page({ view: "auth-connected", title: "Codex 연결됨",
+          items: [detail("제공자", "Codex"), note("로그인되었습니다. 에이전트를 사용할 수 있습니다."), refresh], back: more });
       }
       const signedOut = status.status === "unauthenticated";
       const missing = status.status === "unavailable";
-      const items = [eyebrow("Provider"), detail("Codex", signedOut ? "Sign-in required" : missing ? "Codex is unavailable" : "Status unknown"),
-        note(signedOut ? "Sign in to send a question or request a review." :
-          missing ? "Install Codex CLI to use Ask or Review." : "Refresh status to check Codex again."), refresh];
-      if (signedOut || missing) items.push(option("Codex unavailable", unavailable));
-      page({ view: "auth", title: "Codex sign-in status", items, back: more,
-        primary: signedOut ? ["Sign in to Codex", () => check("auth-start")] : undefined });
+      const items = [eyebrow("제공자"), detail("Codex", signedOut ? "로그인 필요" : missing ? "Codex를 사용할 수 없습니다" : "상태 알 수 없음"),
+        note(signedOut ? "질문을 보내거나 검토를 요청하려면 로그인하세요." :
+          missing ? "질문 또는 검토를 사용하려면 Codex CLI를 설치하세요." : "상태를 새로고침하여 Codex를 다시 확인하세요."), refresh];
+      if (signedOut || missing) items.push(option("Codex 사용 불가", unavailable));
+      page({ view: "auth", title: "Codex 로그인 상태", items, back: more,
+        primary: signedOut ? ["Codex 로그인", () => check("auth-start")] : undefined });
     }
     return check();
   }

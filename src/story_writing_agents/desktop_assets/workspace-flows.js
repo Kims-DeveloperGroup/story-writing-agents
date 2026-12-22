@@ -128,22 +128,22 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
     const options = known.map(item => [item.path, async () => {
       next(await request("workspace-probe", { path: item.path }));
     }, item.path === activePath, true]);
-    const pick = ["Choose another folder…", async () => {
+    const pick = ["다른 폴더 선택…", async () => {
       const probed = await pickFolder(activePath);
       if (probed) next(probed);
     }];
-    const controls = [["Back", back, "", 84]];
+    const controls = [["뒤로", back, "", 84]];
     if (known.length > 2) controls.push([...pick, "quiet"]);
     else options.push(pick);
     if (allowNew) {
-      controls.push(["Select a new folder name…", async () => {
+      controls.push(["새 폴더 이름 선택…", async () => {
         const result = await request("choose-new-folder", { path: activePath });
         if (result.path) next(await request("workspace-probe", { path: result.path }));
       }, "quiet"]);
     }
     show({
-      view: "choose", title: "Select a workspace folder",
-      description: "Choose an existing v3 workspace or a v2 archive.",
+      view: "choose", title: "워크스페이스 폴더 선택",
+      description: "기존 v3 워크스페이스 또는 v2 보관함을 선택하세요.",
       content: [rows(options, "workspace-location-rows")], controls, cancel: back
     });
   }
@@ -157,16 +157,16 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
       return chooseWorkspace(archive, choice);
     };
     const choose = () => chooseFolder(() => chooseWorkspace(archive, selection), refresh, selection || current);
-    const format = selection?.kind === "archive" ? "Available workspace format · Story v2 archive" :
-      selection?.kind === "writing" ? "Available workspace format · Story v3" :
-      selection?.error || (archive ? "Choose a folder containing a read-only Story v2 archive." : "Choose a folder to check its workspace format.");
+    const format = selection?.kind === "archive" ? "사용 가능한 워크스페이스 형식 · Story v2 보관함" :
+      selection?.kind === "writing" ? "사용 가능한 워크스페이스 형식 · Story v3" :
+      selection?.error || (archive ? "읽기 전용 Story v2 보관함이 있는 폴더를 선택하세요." : "워크스페이스 형식을 확인할 폴더를 선택하세요.");
     show({
-      view: "open", title: "Open workspace", description: "Choose a local Story workspace folder.",
+      view: "open", title: "워크스페이스 열기", description: "로컬 Story 워크스페이스 폴더를 선택하세요.",
       content: [
-        selector(selection?.path || "Select a workspace folder", choose),
-        node("p", !canOpen && archive && selection?.kind === "writing" ? "Select a Story v2 archive." : format, "workspace-caption")
+        selector(selection?.path || "워크스페이스 폴더 선택", choose),
+        node("p", !canOpen && archive && selection?.kind === "writing" ? "Story v2 보관함을 선택하세요." : format, "workspace-caption")
       ],
-      controls: [["Cancel", close, "", 86], ["Open workspace", () => openWorkspace(selection.path), "primary", 157, !canOpen]],
+      controls: [["취소", close, "", 86], ["워크스페이스 열기", () => openWorkspace(selection.path), "primary", 157, !canOpen]],
       cancel: close
     });
   }
@@ -198,14 +198,14 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
     const choose = () => chooseFolder(() => initialize(selected), initialize, selected, true);
     const eligible = selected?.kind === "uninitialized" && selected.eligible;
     show({
-      view: "initialize", title: "Initialize a workspace",
-      description: "Choose an empty or new directory to create a Story v3 workspace.",
+      view: "initialize", title: "워크스페이스 초기화",
+      description: "Story v3 워크스페이스를 만들 빈 디렉터리 또는 새 디렉터리를 선택하세요.",
       content: [
-        selector(selected?.path || "Select a workspace folder", choose),
-        node("p", eligible ? "Folder check · Empty and eligible" :
-          selected?.error || (selected ? "Choose an empty directory." : "Choose a directory to check its contents."), "workspace-caption")
+        selector(selected?.path || "워크스페이스 폴더 선택", choose),
+        node("p", eligible ? "폴더 확인 · 비어 있고 사용 가능" :
+          selected?.error || (selected ? "빈 디렉터리를 선택하세요." : "내용을 확인할 디렉터리를 선택하세요."), "workspace-caption")
       ],
-      controls: [["Cancel", close, "", 83], ["Initialize workspace", () => navigate(async () => {
+      controls: [["취소", close, "", 83], ["워크스페이스 초기화", () => navigate(async () => {
         const result = await request("workspace-initialize", { path: selected.path });
         initialized(result);
       }), "primary", 164, !eligible]], cancel: close
@@ -214,24 +214,24 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
 
   function initialized(result) {
     show({
-      view: "initialized", title: "Workspace initialized", description: "Story v3 · " + result.path,
-      content: [panel("Ready for writing", "Create your first local writing session.", "workspace-success")],
-      controls: [["Close", close, "", 97], ["Create a session", newSession, "primary", 150]], cancel: close
+      view: "initialized", title: "워크스페이스 초기화 완료", description: "Story v3 · " + result.path,
+      content: [panel("집필 준비됨", "첫 로컬 집필 세션을 만드세요.", "workspace-success")],
+      controls: [["닫기", close, "", 97], ["세션 만들기", newSession, "primary", 150]], cancel: close
     });
   }
 
   async function inspect() {
     const result = await request("workspace-inspect");
     const { sessions: inventory } = getState();
-    const count = result.kind === "writing" ? inventory.filter(item => item.ready).length + " ready" : result.sessions;
+    const count = result.kind === "writing" ? inventory.filter(item => item.ready).length + "개 준비됨" : result.sessions;
     const version = result.kind === "writing" ? 3 : result.kind === "archive" ? 2 : "—";
-    const access = result.kind === "writing" ? "Read and write" : result.kind === "archive" ? "Read only" : "Unavailable";
-    const lines = ["Folder       " + result.path, "Schema      " + version, "Access        " + access];
-    if (count != null) lines.push("Sessions    " + count);
+    const access = result.kind === "writing" ? "읽기 및 쓰기" : result.kind === "archive" ? "읽기 전용" : "사용 불가";
+    const lines = ["폴더 " + result.path, "스키마 " + version, "접근 " + access];
+    if (count != null) lines.push("세션 " + count);
     if (result.error) lines.push(result.error);
     show({
-      view: "inspect", title: "Workspace details", description: "Local inspection of the selected workspace.",
-      content: [node("pre", lines.join("\n"), "path")], controls: [["Close", close, "", 98]], cancel: close
+      view: "inspect", title: "워크스페이스 상세", description: "선택한 워크스페이스의 로컬 검사 결과입니다.",
+      content: [node("pre", lines.join("\n"), "path")], controls: [["닫기", close, "", 98]], cancel: close
     });
   }
 
@@ -256,7 +256,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
   }
 
   function newSession() {
-    const label = node("label", "Session name", "eyebrow");
+    const label = node("label", "세션 이름", "eyebrow");
     const input = node("input", null, "workspace-input");
     input.id = "workspace-session-name";
     input.autocomplete = "off";
@@ -266,7 +266,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
       const name = input.value.trim();
       if (!name) {
         input.focus();
-        throw new Error("Enter a session name.");
+        throw new Error("세션 이름을 입력하세요.");
       }
       return navigate(async () => {
         await request("create-session", { name });
@@ -277,19 +277,19 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
       if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !event.repeat) invoke(create);
     });
     show({
-      view: "new", title: "Create a writing session",
-      description: "Add a local session to the selected v3 workspace.",
-      content: [label, input, node("p", "This creates a session branch and isolated worktree.")],
-      controls: [["Cancel", close, "", 84], ["Create and open", create, "primary", 177]], cancel: close
+      view: "new", title: "집필 세션 만들기",
+      description: "선택한 v3 워크스페이스에 로컬 세션을 추가합니다.",
+      content: [label, input, node("p", "세션 브랜치와 독립된 작업 트리를 만듭니다.")],
+      controls: [["취소", close, "", 84], ["만들고 열기", create, "primary", 177]], cancel: close
     });
   }
 
   function unavailable(item, message) {
     show({
-      view: "unavailable", title: "Session cannot open",
-      description: item.name + " has worktree resources that need attention.",
-      content: [panel("Session stays closed", message || "Choose a ready session or inspect commit status.", "workspace-warning")],
-      controls: [["Back to lobby", close, "", 142], ["Commit status", () => commitStatus(item.name), "primary", 158]],
+      view: "unavailable", title: "세션을 열 수 없음",
+      description: item.name + " 세션의 작업 트리 상태를 확인해야 합니다.",
+      content: [panel("세션을 열지 않음", message || "준비된 세션을 선택하거나 커밋 상태를 검사하세요.", "workspace-warning")],
+      controls: [["로비로 돌아가기", close, "", 142], ["커밋 상태", () => commitStatus(item.name), "primary", 158]],
       cancel: close
     });
   }
@@ -299,9 +299,9 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
     const selected = name || state.session || state.sessions[0]?.name;
     if (!selected) {
       show({
-        view: "commit-empty", title: "Commit status",
-        description: "Create a writing session to inspect its local commits.",
-        controls: [["Close", close, "", 98]], cancel: close
+        view: "commit-empty", title: "커밋 상태",
+        description: "로컬 커밋을 검사하려면 집필 세션을 만드세요.",
+        controls: [["닫기", close, "", 98]], cancel: close
       });
       return;
     }
@@ -320,18 +320,18 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
     const { session } = getState();
     if (!session) return close();
     show({
-      view: "pause", title: "Pause this writing session?",
-      description: "Your saved files stay in " + session + ". Leaving the session releases the attachment.",
-      content: [panel("Check unsaved edits before pausing", "Return to the editor to save anything you want to keep.", "workspace-warning")],
-      controls: [["Return to editor", close, "", 145], ["Pause session", returnToLobby, "primary", 162]]
+      view: "pause", title: "이 집필 세션을 일시 중지하시겠습니까?",
+      description: "저장 파일의 위치: " + session + ". 세션을 떠나면 연결이 해제됩니다.",
+      content: [panel("일시 중지하기 전에 저장하지 않은 편집 내용 확인", "보존할 내용이 있으면 편집기로 돌아가 저장하세요.", "workspace-warning")],
+      controls: [["편집기로 돌아가기", close, "", 145], ["세션 일시 중지", returnToLobby, "primary", 162]]
     });
   }
 
   function quit() {
     show({
-      view: "quit", title: "Quit Story?",
-      description: "Save any drafts you want to keep before quitting.",
-      controls: [["Cancel", close, "", 89], ["Quit Story", () => {
+      view: "quit", title: "Story를 종료하시겠습니까?",
+      description: "종료하기 전에 보존할 초안을 저장하세요.",
+      controls: [["취소", close, "", 89], ["Story 종료", () => {
         close();
         return request("quit-window");
       }, "primary", 145]],

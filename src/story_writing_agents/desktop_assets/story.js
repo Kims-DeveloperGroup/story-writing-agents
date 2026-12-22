@@ -7,14 +7,14 @@ const timeoutStatus = byId("timeout-status");
 const prompt = byId("prompt");
 const calls = new Map();
 const waitingLabels = {
-  state: "Loading workspace…",
-  "workspace-open": "Opening workspace…",
-  "workspace-open-recent": "Opening workspace…",
-  "workspace-initialize": "Creating workspace…",
-  "open-session": "Opening session…",
-  "create-session": "Creating session…",
-  "editor-open": "Opening document…",
-  back: "Returning to lobby…"
+  state: "워크스페이스 불러오는 중…",
+  "workspace-open": "워크스페이스 여는 중…",
+  "workspace-open-recent": "워크스페이스 여는 중…",
+  "workspace-initialize": "워크스페이스 만드는 중…",
+  "open-session": "세션 여는 중…",
+  "create-session": "세션 만드는 중…",
+  "editor-open": "문서 여는 중…",
+  back: "로비로 돌아가는 중…"
 };
 const waitingDialog = byId("operation-wait");
 const waitingLabel = byId("operation-wait-label");
@@ -67,7 +67,7 @@ window.storyReceive = message => {
     }
     if (message.ok) call.resolve(message.result);
     else {
-      const problem = new Error(message.error || "Story could not complete the action.");
+      const problem = new Error(message.error || "Story에서 작업을 완료할 수 없습니다.");
       problem.historyWarnings = message.history_warnings || [];
       problem.historyWarning = message.history_warning || "";
       call.reject(problem);
@@ -94,8 +94,8 @@ function updateWaitingProgress() {
   if (!waitingProgress) return;
   const elapsed = Math.floor((performance.now() - waitingProgress.started) / 1000);
   const time = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
-  waitingLabel.textContent = time + " · " + (waitingProgress.activity ||
-    (waitingProgress.observed ? "Reasoning observed" : "Waiting for advice"));
+  waitingLabel.textContent = time + " · " + (writingProgressLabel(waitingProgress.activity) ||
+    (waitingProgress.observed ? "추론 확인됨" : "응답 대기 중"));
   renderWaitingSummary(waitingSummary, waitingProgress.summary);
 }
 
@@ -116,7 +116,7 @@ function request(action, data = {}, waiting) {
   return new Promise((resolve, reject) => {
     const host = window.webkit?.messageHandlers?.story;
     if (!host) {
-      reject(new Error("Open this workspace with story gui."));
+      reject(new Error("story gui로 이 워크스페이스를 여세요."));
       return;
     }
     const id = ++sequence;
@@ -158,7 +158,7 @@ async function action(name, data) {
   try {
     await request(name, data);
   } catch (error) {
-    if (settings.open) showPrompt({ title: "Settings", description: error.message });
+    if (settings.open) showPrompt({ title: "설정", description: error.message });
     else notice(error.message);
   }
 }
@@ -178,12 +178,12 @@ function sessionCard(item, index) {
   const heading = document.createElement("h3");
   heading.textContent = item.name;
   const description = document.createElement("p");
-  description.textContent = item.description || "Local writing session";
+  description.textContent = item.description || "로컬 집필 세션";
   const badge = document.createElement("span");
   badge.className = item.ready ? "badge ready" : "badge";
-  badge.textContent = item.ready ? "Ready" : item.state.replaceAll("_", " ");
-  const open = button("Open session", () => workspaceFlows.openSession(item), index === 0 && item.ready ? "primary" : undefined);
-  open.setAttribute("aria-label", "Open " + item.name);
+  badge.textContent = item.ready ? "준비됨" : writingStatusLabel(item.state);
+  const open = button("세션 열기", () => workspaceFlows.openSession(item), index === 0 && item.ready ? "primary" : undefined);
+  open.setAttribute("aria-label", "열기 " + item.name);
   card.append(heading, description, badge, open);
   return card;
 }
@@ -201,7 +201,7 @@ function recentWorkspaceRow(item) {
   if (item.current) {
     const current = document.createElement("span");
     current.className = "recent-workspace-current";
-    current.textContent = "Current";
+    current.textContent = "현재";
     row.append(current);
     row.disabled = true;
     row.setAttribute("aria-current", "true");
@@ -234,14 +234,14 @@ function render(state) {
   if (activeArchive && (!archived || activeArchive !== state.workspace.path)) archive.close();
   activeArchive = archived ? state.workspace.path : null;
   if (archived) archive.update(state);
-  byId("view-name").textContent = archived ? state.workspace.name + " · v2 archive" :
-    editing ? state.workspace.name : "Workspace lobby";
-  byId("workspace-format").textContent = initialized ? "Story v3 workspace" : "Select a Story workspace";
-  byId("screen-title").textContent = initialized ? "Writing sessions" : "Open a workspace";
-  byId("screen-description").textContent = initialized ? "Open a local session to continue writing." :
-    "Choose an existing workspace or initialize a new folder.";
+  byId("view-name").textContent = archived ? state.workspace.name + " · v2 보관함" :
+    editing ? state.workspace.name : "워크스페이스 로비";
+  byId("workspace-format").textContent = initialized ? "Story v3 워크스페이스" : "Story 워크스페이스 선택";
+  byId("screen-title").textContent = initialized ? "집필 세션" : "워크스페이스 열기";
+  byId("screen-description").textContent = initialized ? "로컬 세션을 열어 집필을 계속하세요." :
+    "기존 워크스페이스를 선택하거나 새 폴더를 초기화하세요.";
   const newButton = byId("new-session");
-  newButton.textContent = state.session ? "Back to lobby" : initialized ? "+ New session" : "Open workspace";
+  newButton.textContent = state.session ? "로비로 돌아가기" : initialized ? "+ 새 세션" : "워크스페이스 열기";
   byId("archive-link").hidden = Boolean(state.session);
   const list = byId("session-list");
   if (state.session) {
@@ -252,18 +252,18 @@ function render(state) {
       entry.textContent = path;
       paths.append(entry);
     }
-    if (!state.manuscripts.length) paths.textContent = "No saved manuscripts yet.";
+    if (!state.manuscripts.length) paths.textContent = "아직 저장된 원고가 없습니다.";
     list.replaceChildren(paths);
   } else if (state.sessions.length) {
     list.replaceChildren(...workspaceFlows.sessionChoices(state).map(sessionCard));
   } else {
     const empty = document.createElement("p");
-    empty.textContent = "No writing sessions yet.";
+    empty.textContent = "아직 집필 세션이 없습니다.";
     list.replaceChildren(...(initialized ? [empty] : []));
   }
   const language = byId("language-value");
   const value = state.languageOverride ?? "default";
-  language.textContent = value === "default" ? "Default" : value.toLowerCase() === "ko" ? "Korean (ko)" : value;
+  language.textContent = value === "default" ? "기본값" : value.toLowerCase() === "ko" ? "한국어 (ko)" : value;
   language.title = state.language;
   agentSettings.sync();
   syncTimeoutInput();
@@ -274,7 +274,7 @@ function render(state) {
   notice(state.notice);
 }
 
-function showPrompt({ title, description = "", input, options = [], submit, submitLabel = "Continue" }) {
+function showPrompt({ title, description = "", input, options = [], submit, submitLabel = "계속" }) {
   byId("prompt-title").textContent = title;
   byId("prompt-description").textContent = description;
   byId("prompt-description").hidden = !description;
@@ -286,7 +286,7 @@ function showPrompt({ title, description = "", input, options = [], submit, subm
   byId("prompt-submit").hidden = !submit;
   byId("prompt-submit").textContent = submitLabel;
   const close = prompt.querySelector("[data-close]");
-  close.textContent = submit || options.length ? "Cancel" : "Done";
+  close.textContent = submit || options.length ? "취소" : "완료";
   const error = byId("prompt-error");
   error.textContent = "";
   error.hidden = true;

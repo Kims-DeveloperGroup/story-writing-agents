@@ -17,6 +17,7 @@ from .workspace.session_artifact_binding import SessionArtifactBindingError
 from .writing_artifacts.repository import ManualDocumentConflict
 from .writing_commands import CommandDecision, CommandResult, CommandStatus, DecisionChoice, WritingWarning
 from .writing_commit_host import WritingCommitHost
+from .writing_ui_text import command_message, warning_heading, warning_label
 
 
 def open_selected_commit(
@@ -29,39 +30,39 @@ def open_selected_commit(
         candidates = host.candidates()
         groups = tuple(dict.fromkeys(item.rename_group for item in candidates))
         states = {
-            item.path: ("Added" if item.before_sha256 is None else "Deleted" if item.after_sha256 is None else "Modified")
+            item.path: ("추가됨" if item.before_sha256 is None else "삭제됨" if item.after_sha256 is None else "수정됨")
             for item in candidates
         }
         paths = view.select(groups, states=states, show_shortcuts=True)
         if not paths:
             return None
-        message = InteractivePromptInput(terminal).read_prompt(Prompt("Commit message"))
+        message = InteractivePromptInput(terminal).read_prompt(Prompt("커밋 메시지"))
         if message.kind is not ControlOutcomeKind.COMMIT or message.text is None:
             return None
         preview = host.prepare(paths, message.text)
     except SelectedCommitError as exc:
-        output.write_component(Notice(str(exc)))
+        output.write_component(Notice(command_message(str(exc))))
         return None
     except (SessionArtifactBindingError, ManualDocumentConflict):
-        output.write_component(Notice("Commit requires a ready worktree and an unstaged index."))
+        output.write_component(Notice("커밋하려면 준비된 작업 트리와 스테이징되지 않은 인덱스가 필요합니다."))
         return None
     if not view.confirm(
-        "Commit preview", _preview_text(preview), "Commit", "c", diff=preview.diff, show_shortcuts=True,
+        "커밋 미리보기", _preview_text(preview), "커밋", "c", diff=preview.diff, show_shortcuts=True,
     ):
         return None
     result = host.confirm(preview.preview_id)
     if result.status is CommandStatus.AWAITING_DECISION:
         assert result.pending_id is not None
         proceed = view.confirm(
-            "Commit warnings", _warning_text(result.warnings), "Ignore once", "i", show_shortcuts=True,
+            "커밋 경고", _warning_text(result.warnings), "한 번 무시", "i", show_shortcuts=True,
         )
         result = host.decide(CommandDecision(
             result.pending_id, DecisionChoice.IGNORE if proceed else DecisionChoice.CANCEL,
         ))
     if result.status is CommandStatus.COMPLETED:
-        output.write_component(Notice(f"Committed {result.message}"))
+        output.write_component(Notice(f"커밋 완료 {result.message}"))
     elif result.message:
-        output.write_component(Notice(result.message))
+        output.write_component(Notice(command_message(result.message, result.status)))
     return result
 
 
@@ -69,15 +70,15 @@ def _preview_text(preview: SelectedCommitPreview) -> str:
     author = preview.identity.author
     selected = tuple(f"  {item.path}" for item in preview.paths)
     return "\n".join((
-        f"Branch {preview.branch}",
+        f"브랜치 {preview.branch}",
         f"HEAD {preview.base_head}",
-        "Index clean at preview",
-        f"Author {author.name} <{author.email}>",
-        "Selected files",
+        "미리보기 시 인덱스 변경 없음",
+        f"작성자 {author.name} <{author.email}>",
+        "선택한 파일",
         *selected,
-        "Message",
+        "메시지",
         preview.message,
-        "Diff",
+        "변경 내용",
     ))
 
 
@@ -85,7 +86,7 @@ def _warning_text(warnings: tuple[WritingWarning, ...]) -> str:
     lines = []
     for warning in warnings:
         location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
-        reason = warning.code.value.replace("_", " ").capitalize()
-        detail = warning.related_path or warning.heading
+        reason = warning_label(warning.code.value)
+        detail = warning.related_path or warning_heading(warning.heading)
         lines.extend((location, reason if detail is None else f"{reason} · {detail}"))
     return "\n".join(lines)

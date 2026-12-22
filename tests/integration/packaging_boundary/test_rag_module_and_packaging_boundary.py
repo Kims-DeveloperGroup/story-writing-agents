@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 537)
-        self.assertEqual(len(edges), 3365)
+        self.assertEqual(len(modules), 538)
+        self.assertEqual(len(edges), 3381)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2609,7 +2609,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_cli_settings': (
                 ('agents', 'config', 'errors', 'provider_adapter', 'provider_auth', 'provider_catalog',
-                 'workspace.writing_workspace', 'writing_advice_preferences', 'writing_session'),
+                 'workspace.writing_workspace', 'writing_advice_preferences', 'writing_session', 'writing_ui_text'),
                 ('writing_cli_terminal', 'writing_desktop'),
             ),
             'writing_advisory_history': (
@@ -2628,12 +2628,12 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_advisory_host', 'writing_desktop_editor', 'writing_history_presentation', 'writing_history_terminal', 'writing_outline_session_state', 'writing_session'),
             ),
             'writing_history_presentation': (
-                ('agents', 'writing_history'),
+                ('agents', 'writing_history', 'writing_ui_text'),
                 ('writing_desktop_editor', 'writing_desktop_outline', 'writing_editor', 'writing_editor_advice_panel',
                  'writing_history_terminal', 'writing_outline_terminal'),
             ),
             'writing_history_terminal': (
-                ('errors', 'writing_commands', 'writing_editor_view', 'writing_history', 'writing_history_presentation'),
+                ('errors', 'writing_commands', 'writing_editor_view', 'writing_history', 'writing_history_presentation', 'writing_ui_text'),
                 ('writing_editor',),
             ),
             'advisory_native_read._observation': (
@@ -2695,17 +2695,17 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_session',),
             ),
             'writing_desktop_outline': (
-                ('writing_commands', 'writing_history_presentation', 'writing_outline', 'writing_request_progress'),
+                ('writing_commands', 'writing_history_presentation', 'writing_outline', 'writing_request_progress', 'writing_ui_text'),
                 ('writing_desktop_editor',),
             ),
             'writing_outline_terminal': (
                 ('interactive_terminal', 'writing_history_presentation', 'writing_outline',
                  'writing_outline_terminal_layout', 'writing_outline_terminal_review', 'writing_outline_terminal_view',
-                 'writing_request_progress'),
+                 'writing_request_progress', 'writing_ui_text'),
                 ('writing_editor', 'writing_editor_view'),
             ),
             'writing_request_progress': (
-                (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_witness',
+                ('writing_ui_text',), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_witness',
                      'writing_advice_requests', 'writing_advisory_host', 'writing_desktop',
                      'writing_desktop_outline', 'writing_lobby_view', 'writing_outline_terminal'),
             ),
@@ -2719,12 +2719,18 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline_terminal', 'writing_outline_terminal_review', 'writing_outline_terminal_view'),
             ),
             'writing_outline_terminal_review': (
-                ('writing_outline', 'writing_outline_terminal_layout'),
+                ('writing_outline', 'writing_outline_terminal_layout', 'writing_ui_text'),
                 ('writing_outline_terminal', 'writing_outline_terminal_view'),
+            ),
+            'writing_ui_text': (
+                (), ('interactive_terminal._advisory_progress', 'writing_cli_settings', 'writing_cli_terminal', 'writing_commit_view', 'writing_desktop_archive',
+                     'writing_desktop_editor', 'writing_desktop_outline', 'writing_editor', 'writing_editor_advice_panel', 'writing_editor_view',
+                     'writing_history_presentation', 'writing_history_terminal', 'writing_outline_terminal',
+                     'writing_outline_terminal_review', 'writing_outline_terminal_view', 'writing_request_progress'),
             ),
             'writing_outline_terminal_view': (
                 ('interactive_terminal', 'writing_editor_advice_panel', 'writing_editor_canvas', 'writing_outline',
-                 'writing_outline_terminal_layout', 'writing_outline_terminal_review'),
+                 'writing_outline_terminal_layout', 'writing_outline_terminal_review', 'writing_ui_text'),
                 ('writing_editor_view', 'writing_outline_terminal'),
             ),
         }
@@ -3957,7 +3963,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                   for suffix in (".ttf", "-OFL.txt")),
                 *(f"story_writing_agents/writing_editor_{module}.py"
                   for module in ("advice_view", "advice_panel", "canvas", "documents", "dropdown")),
-                "story_writing_agents/writing_history_presentation.py",
+                "story_writing_agents/writing_history_presentation.py", "story_writing_agents/writing_ui_text.py",
                 "story_writing_agents/writing_history_terminal.py",
                 "story_writing_agents/writing_recent_workspaces.py",
                 "story_writing_agents/writing_advice_requests.py",

@@ -15,6 +15,7 @@ from terminal_text_input import TextInput
 from .interactive_terminal import MenuTheme
 from .writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineView
 from .writing_history_presentation import warning_text
+from .writing_ui_text import display_notice, progress_label, status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
 from .writing_outline_terminal_review import ordered_todos, section_name, selected_todo, todo_actions
 from .writing_outline_terminal_view import OutlinePresentation
@@ -45,7 +46,7 @@ class _PlotWorker:
             self._ready.wait()
         loop = self._loop
         if loop is None:
-            raise OutlineError("Plot outline help could not start.")
+            raise OutlineError("플롯 개요 도움말을 시작하지 못했습니다.")
         future: Future[OutlineView] = Future()
 
         def finished(task: asyncio.Task[OutlineView]) -> None:
@@ -137,7 +138,7 @@ class OutlineTerminalSession:
         self.request_edit = False
         self.picker: OutlinePicker | None = None
         self.previous_edit = view.proposed_edit
-        self.previous_status = "Previous suggestion"
+        self.previous_status = "이전 제안"
         self.comparison_id: str | None = None
         self.comparison_revision: int | None = None
         self.scroll: dict[str, int] = {}
@@ -163,8 +164,8 @@ class OutlineTerminalSession:
         self.theme: MenuTheme
         if not transcript and view.guidance is not None:
             for answer in view.answers:
-                self.transcript.append(("You · Sent", answer.text))
-            self.transcript.append(("Plot", self._guidance_text(view)))
+                self.transcript.append(("나 · 전송됨", answer.text))
+            self.transcript.append(("플롯", self._guidance_text(view)))
 
     @staticmethod
     def _guidance_text(view: OutlineView) -> str:
@@ -194,10 +195,10 @@ class OutlineTerminalSession:
     def _operation_label(self, view: OutlineView) -> str:
         action = self.job.action if self.job is not None else ""
         if self._evaluating(view):
-            return "Reevaluating overall outline" if action == "reevaluate" else "Evaluating overall outline"
+            return "전체 개요 재평가 중" if action == "reevaluate" else "전체 개요 평가 중"
         return {
-            "convert": "Converting outline", "placement": "Adding answers", "edit": "Preparing an edit",
-        }.get(action, "Waiting for Plot")
+            "convert": "개요 변환 중", "placement": "답변 추가 중", "edit": "편집 준비 중",
+        }.get(action, "플롯 대기 중")
 
     def _pending_label(self, view: OutlineView) -> str:
         job = self.job
@@ -207,15 +208,15 @@ class OutlineTerminalSession:
         minutes, seconds = divmod(progress["elapsed_seconds"], 60)
         label = self._operation_label(view)
         if self.interrupting:
-            label = "Interrupting Plot request…"
+            label = "플롯 요청 중단 중…"
         elif job.sent is not None and not job.progress.accepted:
-            label = "Sending to Plot"
+            label = "플롯에 전송 중"
         elif progress["activity"]:
-            label = progress["activity"]
+            label = progress_label(progress["activity"])
         elif progress["reasoning_observed"]:
-            label = "Reasoning observed"
+            label = "추론 확인됨"
         elif self._evaluating(view):
-            label = "Evaluating outline"
+            label = "개요 평가 중"
         return f"{minutes}:{seconds:02d} · {label}"
 
     def _motion_step(self) -> int | None:
@@ -294,7 +295,7 @@ class OutlineTerminalSession:
             if view.needs_initial_evaluation:
                 self._reevaluate(view, initial=True)
         except ValueError as error:
-            self.notice = str(error)
+            self.notice = display_notice(str(error))
 
     def _set_pane(self, pane: str) -> None:
         self.tab = pane
@@ -314,7 +315,7 @@ class OutlineTerminalSession:
                 self.readers[name] = TextInput(text)
         if view.proposed_edit is not None and view.proposed_edit != self.previous_edit:
             self.previous_edit = view.proposed_edit
-            self.previous_status = "Previous suggestion"
+            self.previous_status = "이전 제안"
         if self.comparison_id is not None and (
             view.proposed_edit is None or view.proposed_edit.id != self.comparison_id
             or view.revision != self.comparison_revision
@@ -366,10 +367,11 @@ class OutlineTerminalSession:
         messages = []
         locked = self._locked(view)
         for notice in (self.notice, view.notice):
-            if notice and notice not in messages and not (locked and notice.startswith("Plot is ")):
+            notice = display_notice(notice or "")
+            if notice and notice not in messages and not (locked and notice.startswith("플롯 상태: ")):
                 messages.append(notice)
         for item in view.persistence_notices:
-            label = {"checkpoint": "Temporary work", "saved_review": "Saved review", "recovery": "Recovery"}[item.area]
+            label = {"checkpoint": "임시 작업", "saved_review": "저장된 검토", "recovery": "복구"}[item.area]
             messages.append(f"{label}: {item.message}")
         return messages
 
@@ -388,7 +390,7 @@ class OutlineTerminalSession:
             self.pressed = None
             if self.picker is not None:
                 self.picker = None
-                self.notice = "The outline changed. Open the action again."
+                self.notice = "개요가 변경되었습니다. 동작을 다시 여세요."
                 return
             # Background guidance can change review state while the author types.
             # Qualify buffer edits by draft revision and keep the local reply.
@@ -447,7 +449,7 @@ class OutlineTerminalSession:
                 amount = 4 if "page_" in event else 1
                 self._scroll_pane(self.tab, amount if event.endswith("down") else -amount)
         except (ValueError, OSError, RuntimeError) as error:
-            self.notice = str(error)
+            self.notice = display_notice(str(error))
 
     def _cycle_focus(self, frame: OutlineFrame, view: OutlineView, *, backwards: bool) -> None:
         if view.recovery == "conflict":
@@ -577,7 +579,7 @@ class OutlineTerminalSession:
             view, self.selected_todo, mutable=self._mutable(view), pending=self.job is not None,
         )
         if choices:
-            self.picker = OutlinePicker("actions", "TODO actions", choices, view)
+            self.picker = OutlinePicker("actions", "할 일 작업", choices, view)
 
     def _activate(self, target: str, view: OutlineView) -> None:
         if target.startswith("choice:"):
@@ -683,69 +685,69 @@ class OutlineTerminalSession:
 
     def _actions(self, view: OutlineView) -> None:
         if view.recovery == "conflict":
-            choices = (("recovered", "View previous temporary draft"), ("original", "View current original"),
-                       ("recovery:resume", "Resume previous draft"), ("recovery:current", "Start latest"),
-                       ("recovery:cancel", "Cancel"))
-            self.picker = OutlinePicker("actions", "Choose outline source", choices, view)
+            choices = (("recovered", "이전 임시 초안 보기"), ("original", "현재 원본 보기"),
+                       ("recovery:resume", "이전 초안 재개"), ("recovery:current", "최신 버전으로 시작"),
+                       ("recovery:cancel", "취소"))
+            self.picker = OutlinePicker("actions", "개요 원본 선택", choices, view)
             return
         choices: list[tuple[str, str]] = []
         if self.job is not None and not self.interrupting:
-            choices.append(("interrupt", "Interrupt Plot request"))
+            choices.append(("interrupt", "플롯 요청 중단"))
         if view.can_preview and not view.preview_open and self._mutable(view):
-            choices.append(("open_draft", "Open draft"))
+            choices.append(("open_draft", "초안 열기"))
         if self.job is None and self._mutable(view):
             if view.preview_open and view.answers and view.preset is not None and not view.structure.problems:
-                choices.append(("answers", "Add answers"))
-            choices.extend((("ask", "Ask Plot"), ("reevaluate", "Reevaluate")))
+                choices.append(("answers", "답변 추가"))
+            choices.extend((("ask", "플롯에 질문"), ("reevaluate", "재평가")))
             if view.preview_open:
-                choices.append(("request_edit", "Request edit"))
+                choices.append(("request_edit", "편집 요청"))
             if not view.structure.blank and (view.preset is None or view.structure.problems):
-                choices.append(("convert", "Convert outline"))
+                choices.append(("convert", "개요 변환"))
         if self._mutable(view):
             if view.proposed_edit is not None:
-                choices.extend((("apply_edit", "Apply suggestion"), ("preview_edit", "Preview Before/After"),
-                                ("discuss", "Discuss further"), ("reject_edit", "Reject suggestion")))
+                choices.extend((("apply_edit", "제안 적용"), ("preview_edit", "변경 전/후 미리보기"),
+                                ("discuss", "추가 논의"), ("reject_edit", "제안 거절")))
             if view.switch_suggestion is not None:
                 if self.job is None:
-                    choices.append(("switch", "Change preset"))
-                choices.append(("decline", "Keep current preset"))
+                    choices.append(("switch", "유형 변경"))
+                choices.append(("decline", "현재 유형 유지"))
             if view.structure.blank and view.can_preview:
-                choices.append(("preset", "Choose preset"))
+                choices.append(("preset", "유형 선택"))
             focus = self._deferral_target(view)
             if view.preview_open and view.preset is not None and focus not in (None, "overall"):
-                action = "Resume" if focus in view.structure.deferred else "Defer"
-                label = section_name(focus, view) if view.structure.structured else "section"
+                action = "재개" if focus in view.structure.deferred else "보류"
+                label = section_name(focus, view) if view.structure.structured else "항목"
                 choices.append(("defer", f"{action} {label}"))
             selected_optional = self._focus(view, include_deferred=True)
             optional = view.optional_action(selected_optional) if selected_optional is not None else None
             if optional == "omit_optional":
-                choices.append(("omit_optional_scope", "Omit optional writing"))
+                choices.append(("omit_optional_scope", "선택적 집필 생략"))
             elif optional == "reopen":
-                choices.append(("reopen_optional_scope", "Reopen optional writing"))
+                choices.append(("reopen_optional_scope", "선택적 집필 다시 열기"))
             if view.preview_open:
-                choices.append(("apply", "Apply to editor"))
+                choices.append(("apply", "편집기에 적용"))
             if self.tab == "todo":
                 choices.extend(todo_actions(
                     view, self.selected_todo, mutable=self._mutable(view), pending=self.job is not None,
                 ))
-        choices.extend((("todo", "Items and TODOs"), ("sections", "Section status"),
-                        ("context", "Working context"), ("original", "Starting outline")))
+        choices.extend((("todo", "항목과 할 일"), ("sections", "항목 상태"),
+                        ("context", "작업 맥락"), ("original", "시작 개요")))
         if self.tab == "context" and self.job is None:
-            choices.append(("correct_context", "Correct context with Plot"))
+            choices.append(("correct_context", "플롯으로 맥락 수정"))
         columns, rows = self.host.terminal_size()
         if columns >= 100 and rows >= 20:
-            choices.append(("collapse_todo", "Hide TODO rail") if self.todo_expanded else ("todo", "Show TODO rail"))
+            choices.append(("collapse_todo", "할 일 목록 숨기기") if self.todo_expanded else ("todo", "할 일 목록 표시"))
         if view.conversion_original is not None:
-            choices.append(("conversion", "Show before conversion"))
+            choices.append(("conversion", "변환 전 보기"))
         if self.comparison_id is not None:
-            choices.extend((("before", "Show Before"), ("after", "Show After")))
+            choices.extend((("before", "변경 전 보기"), ("after", "변경 후 보기")))
         if self._warnings(view) or self.history_warning:
-            choices.append(("warnings", "Warnings"))
+            choices.append(("warnings", "경고"))
         if any(item.retryable for item in view.persistence_notices) and not self._locked(view):
-            choices.append(("retry", "Retry checkpoint"))
+            choices.append(("retry", "임시 작업 다시 저장"))
         if self._mutable(view):
-            choices.append(("discard", "Discard temporary work"))
-        self.picker = OutlinePicker("actions", "Outline actions", tuple(choices), view)
+            choices.append(("discard", "임시 작업 폐기"))
+        self.picker = OutlinePicker("actions", "개요 작업", tuple(choices), view)
 
     def _choose(self, view: OutlineView) -> None:
         picker = self.picker
@@ -782,7 +784,7 @@ class OutlineTerminalSession:
     def _check_picker(self, picker: OutlinePicker, view: OutlineView) -> None:
         if _revisions(picker.view) != _revisions(view):
             self.picker = None
-            raise OutlineError("The outline changed. Open the action again.")
+            raise OutlineError("개요가 변경되었습니다. 동작을 다시 여세요.")
 
     def _open_draft(self, view: OutlineView) -> None:
         if view.structure.blank and view.preset is None:
@@ -808,15 +810,15 @@ class OutlineTerminalSession:
             if self._mutable(view):
                 self._open_draft(view)
         elif choice == "answers":
-            items = tuple((answer.id, ("Applied · " if answer.applied else "") + answer.text) for answer in view.answers)
+            items = tuple((answer.id, ("적용됨 · " if answer.applied else "") + answer.text) for answer in view.answers)
             default = view.default_answer_id
             focus = next((index for index, (identity, _) in enumerate(items) if identity == default), 0)
-            self.picker = OutlinePicker("answers", "Add answers", items, view, focus, {default} if default else set())
+            self.picker = OutlinePicker("answers", "답변 추가", items, view, focus, {default} if default else set())
         elif choice in ("preset", "convert"):
-            items = tuple((preset.value, preset.value.title()) for preset in OutlinePreset)
+            items = tuple((preset.value, status_label(preset.value)) for preset in OutlinePreset)
             suggested = view.preset_suggestion.preset if view.preset_suggestion else view.preset
             focus = next((index for index, (identity, _) in enumerate(items) if identity == suggested), 0)
-            self.picker = OutlinePicker(choice, "Convert outline" if choice == "convert" else "Choose preset", items, view, focus)
+            self.picker = OutlinePicker(choice, "개요 변환" if choice == "convert" else "유형 선택", items, view, focus)
         elif choice == "ask":
             focus = self._focus(view)
             self._set_pane("guide")
@@ -843,8 +845,8 @@ class OutlineTerminalSession:
             self._set_pane("before")
         elif choice == "reject_edit" and view.proposed_edit is not None:
             self.help.reject_edit(*_revisions(view), view.proposed_edit.id)
-            self.previous_status = "Rejected suggestion"
-            self.notice = "Suggestion rejected. Draft kept."
+            self.previous_status = "제안 거절됨"
+            self.notice = "제안을 거절했습니다. 초안을 유지했습니다."
         elif choice in ("switch", "decline") and view.switch_suggestion is not None:
             suggestion = view.switch_suggestion
             assert suggestion.id is not None
@@ -859,22 +861,22 @@ class OutlineTerminalSession:
             if focus not in (None, "overall"):
                 held = focus in view.structure.deferred
                 self.help.defer(view.revision, focus, not held, **_expected(view))
-                name = section_name(focus, view) if view.structure.structured else "Section"
-                self.notice = name + (" resumed." if held else " deferred.")
+                name = section_name(focus, view) if view.structure.structured else "항목"
+                self.notice = name + (" 재개됨." if held else " 보류됨.")
         elif choice in ("omit_optional_scope", "reopen_optional_scope") and self._mutable(view):
             focus = self._focus(view, include_deferred=True)
             action = "omit_optional" if choice == "omit_optional_scope" else "reopen"
             if focus is not None and view.optional_action(focus) == action:
                 self.help.decide_optional(*_revisions(view), focus, action)
-                self.notice = ("Optional writing omitted." if action == "omit_optional"
-                               else "Optional writing reopened.")
+                self.notice = ("선택적 집필을 생략했습니다." if action == "omit_optional"
+                               else "선택적 집필을 다시 열었습니다.")
         elif choice.startswith("todo_"):
             self._todo_action(choice, view)
         elif choice == "retry":
             self.help.retry_checkpoint(*_revisions(view))
         elif choice == "discard":
-            self.picker = OutlinePicker("discard", "Discard temporary work?",
-                                  (("cancel", "Keep temporary work"), ("discard", "Discard temporary work")), view)
+            self.picker = OutlinePicker("discard", "임시 작업을 폐기할까요?",
+                                  (("cancel", "임시 작업 유지"), ("discard", "임시 작업 폐기")), view)
         elif choice == "apply" and view.preview_open and self._mutable(view):
             self.result = self.help.apply_to_editor(view.revision, self.current_buffer(), **_expected(view))
             self.finished = True
@@ -884,9 +886,9 @@ class OutlineTerminalSession:
         if proposal is None:
             return
         if proposal.preset is not None and view.preset != proposal.preset and preset is None:
-            self.picker = OutlinePicker("proposal_preset", "Choose proposal preset",
-                                  ((proposal.preset.value, f"Use {proposal.preset.value.title()}"),
-                                   ("cancel", "Cancel")), view)
+            self.picker = OutlinePicker("proposal_preset", "제안 유형 선택",
+                                  ((proposal.preset.value, f"사용: {status_label(proposal.preset.value)}"),
+                                   ("cancel", "취소")), view)
             return
         # Verify source before opening a preview; a chosen preset can advance
         # the draft and requalify this exact proposal.
@@ -894,10 +896,10 @@ class OutlineTerminalSession:
         if not view.preview_open or preset is not None:
             view = self.help.open_preview(view.revision, preset, **_expected(view))
         if view.proposed_edit is None or view.proposed_edit.id != proposal.id:
-            raise OutlineError("The suggestion changed. Request a new proposal.")
+            raise OutlineError("제안이 변경되었습니다. 새 제안을 요청하세요.")
         self.help.apply_edit(view.revision, proposal.id, **_expected(view))
-        self.previous_status = "Applied suggestion"
-        self.notice = "Suggestion applied to temporary draft."
+        self.previous_status = "적용된 제안"
+        self.notice = "임시 초안에 제안을 적용했습니다."
         self._set_pane("draft")
 
     def _todo_action(self, choice: str, view: OutlineView) -> None:
@@ -911,7 +913,7 @@ class OutlineTerminalSession:
             self._launch("todo", view, lambda: self.help.start_todo(*_revisions(view), todo.id), focus=todo.scope)
         else:
             label = dict(available)[choice]
-            self.picker = OutlinePicker("reason", f"{label} TODO", (), view, reason=TextInput(multiline=False),
+            self.picker = OutlinePicker("reason", f"{label} 할 일", (), view, reason=TextInput(multiline=False),
                                   todo_id=todo.id, decision=action)
 
     def _submit_reason(self, view: OutlineView) -> None:
@@ -993,10 +995,10 @@ class OutlineTerminalSession:
         try:
             job.future.result()
         except (CancelledError, asyncio.CancelledError):
-            self.notice = "Plot request interrupted. Edits kept."
+            self.notice = "플롯 요청 중단. 편집 내용을 유지했습니다."
             failed = True
         except (ValueError, OSError, RuntimeError) as error:
-            self.notice = str(error)
+            self.notice = display_notice(str(error))
             failed = True
         else:
             if job.writing and self.tab == "guide":
@@ -1008,7 +1010,7 @@ class OutlineTerminalSession:
             self.history_warning = warning_text(take()) if callable(take) else ""
             self._on_history_warning(self.history_warning)
         if job.sent is not None:
-            self.transcript.append(("You · Sent" if job.progress.accepted or not failed else "You · Unconfirmed", job.sent))
+            self.transcript.append(("나 · 전송됨" if job.progress.accepted or not failed else "나 · 미확인", job.sent))
             answer_retained = not self.help.closed and len(self.help.view().answers) > job.answer_count
             if failed and not job.progress.accepted and not answer_retained:
                 # A guide can already have recorded the author's answer even
@@ -1016,11 +1018,11 @@ class OutlineTerminalSession:
                 # answer in the transcript without prompting a duplicate.
                 self.reply = TextInput(job.sent, multiline=False)
         if failed:
-            self.transcript.append(("Plot · Request ended", self.notice or "Request failed."))
+            self.transcript.append(("플롯 · 요청 종료", self.notice or "요청 실패."))
         elif not self.help.closed and job.action != "placement":
             guidance = self._guidance_text(self.help.view())
             if guidance:
-                self.transcript.append(("Plot", guidance))
+                self.transcript.append(("플롯", guidance))
         self.scroll["guide"] = 1_000_000
 
 

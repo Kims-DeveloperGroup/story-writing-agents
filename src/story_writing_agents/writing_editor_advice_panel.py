@@ -12,7 +12,8 @@ from .interactive_terminal import sanitize_terminal_text
 from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_commands import AskSpecialist
-from .writing_history_presentation import warning_text
+from .writing_history_presentation import WARNING_LABELS, warning_text
+from .writing_ui_text import command_message, progress_label, role_label, status_label
 
 
 def cell_width(text: str) -> int:
@@ -72,21 +73,22 @@ def history_warning_lines(warning: str, width: int, *, max_rows: int = 1) -> lis
     """Keep both recording warning meanings readable in the narrow Advice surface."""
     if not warning:
         return []
-    states = [state for state in ("unavailable", "incomplete") if f"History recording {state}." in warning]
+    states = [state for state, label in WARNING_LABELS.items() if label in warning]
     if not states:
         return split_cells("! " + sanitize_terminal_text(warning), width, wrap_words=True)
-    full = [line for state in states for line in split_cells(f"! History recording {state}.", width, wrap_words=True)]
+    full = [line for state in states for line in split_cells(f"! {WARNING_LABELS[state]}", width, wrap_words=True)]
     if len(full) <= max_rows:
         return full
-    return [line for state in states for line in split_cells(f"! History {state}", width, wrap_words=True)]
+    short = {"unavailable": "이력 사용 불가", "incomplete": "이력 불완전"}
+    return [line for state in states for line in split_cells(f"! {short[state]}", width, wrap_words=True)]
 
 
 def reasoning_summary_lines(summary: str, width: int, rows: int) -> list[str]:
     """Keep the most recent plain-text lines within the waiting area."""
     if not summary.strip() or rows <= 0 or width < 12:
         return []
-    prefix = "Summary: "
-    lines = split_cells(summary.strip(), width - len(prefix) - 1, wrap_words=True)
+    prefix = "요약: "
+    lines = split_cells(summary.strip(), width - cell_width(prefix) - 1, wrap_words=True)
     latest = lines[-rows:]
     omitted = len(lines) > rows or summary.startswith("…")
     latest[0] = prefix + ("…" if omitted and not latest[0].startswith("…") else "") + latest[0]
@@ -124,9 +126,21 @@ class AdviceBounds:
         return self.compact or self.bottom
 
     @property
+    def hide_width(self) -> int:
+        """Keep room for the eight-cell agent title on the narrow side rail."""
+        return 11 if not self.short and self.width < 26 else 13
+
+    @property
+    def hide_label(self) -> str:
+        return "접기" if self.hide_width == 11 else "숨기기"
+
+    @property
     def position_column(self) -> int:
-        """Leave eleven header cells for Hide after the four-cell position button."""
-        return self.width - 15
+        return self.width - self.hide_width - 4
+
+    @property
+    def title_column(self) -> int:
+        return 0 if self.compact or self.position_column == 8 else 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +209,7 @@ class AdvicePanel:
         checked: bool | None = None, enabled: bool = True, primary: bool = False,
         selected: bool = False, label_row: int | None = None, key_row: int | None = None,
         disclosure: bool = False, brackets: bool | None = None, primary_key_bold: bool = True,
+        key_at_edge: bool = False,
     ) -> None:
         column = int(not self.bounds.compact) if column is None else column
         available = self.bounds.width - column
@@ -217,7 +232,7 @@ class AdvicePanel:
             bracket = bracket and width >= cell_width(name) + len(keycap) + 3
         elif key_row != label_row and width < cell_width(name) + 2 * pad:
             pad = 1
-        key_x = width - pad - len(keycap) - (3 if disclosure else 0)
+        key_x = width - (0 if key_at_edge else pad) - len(keycap) - (3 if disclosure else 0)
         name_width = key_x - pad - 1 if key_row == label_row and keycap else width - pad * 2
         if name_width < 1 or key_x < 0:
             return
@@ -304,13 +319,13 @@ class AdvicePanel:
         h, w = self.bounds.height, self.bounds.width
         if self.bounds.bottom:
             self.line(0, title, col=1, role="heading", width=self.bounds.position_column - 2)
-            self.button(0, "Hide", "advice", "F7", column=self.bounds.position_column + 4, width=11)
+            self.button(0, self.bounds.hide_label, "advice", "F7", column=self.bounds.position_column + 4, width=self.bounds.hide_width)
             return 1
         if self.bounds.compact or h < 10:
             self.line(0, title, role="heading")
             return 1
-        self.line(1, "Advice", col=1, role="heading", width=10)
-        self.button(0, "Hide", "advice", "F7", column=self.bounds.position_column + 4, width=11, height=3)
+        self.line(1, "에이전트", col=self.bounds.title_column, role="heading", width=8)
+        self.button(0, self.bounds.hide_label, "advice", "F7", column=self.bounds.position_column + 4, width=self.bounds.hide_width, height=3)
         self.line(4, title, col=1, role="heading")
         self.line(5, "─" * max(0, w - 1), col=1, role="rule")
         return 7
@@ -330,37 +345,38 @@ def ready_advice(
     panel = AdvicePanel(bounds, focus)
     panel.hover, panel.pressed = hover, pressed
     w, h = bounds.width, bounds.height
-    specialist = specialist or "Choose specialist"
+    specialist = role_label(specialist) if specialist else "전문가 선택"
+    latest_specialist = role_label(latest_specialist) if latest_specialist else None
     latest = sanitize_terminal_text(latest or "").replace("\n", " ")
     if bounds.compact:
         if w >= 32 and h >= 10:
             panel.line(0, "─" * w, role="edge")
-        panel.line(0, "Advice", role="heading")
-        panel.button(0, "Hide", "advice", "F7", column=max(7, w - 13), width=13)
+        panel.line(0, "에이전트", role="heading")
+        panel.button(0, "숨기기", "advice", "F7", column=max(8, w - 13), width=13)
         panel.button(1, specialist, "specialist", "F3")
         first = min(12, max(8, w // 3))
-        panel.button(2, "Ask", "ask", "F4", column=0, width=first)
-        panel.button(2, "Review saved", "review", "F5", column=first + 2, enabled=can_review, primary=True)
+        panel.button(2, "질문", "ask", "F4", column=0, width=first)
+        panel.button(2, "저장본 검토", "review", "F5", column=first + 2, enabled=can_review, primary=True)
         # Saved documents can yield the final row to the frame. When a warning
         # takes the extra row, Back remains visible within that lower edge.
         bordered = w >= 32 and h >= 10
         ref = 3 if bordered and can_review else 4
         if not can_review:
-            panel.line(3, "Save first to review", role="warning")
-        panel.button(ref, "Choose references", "references", "F6")
+            panel.line(3, "먼저 저장", role="warning")
+        panel.button(ref, "참고 자료 선택", "references", "F6")
         panel.line(ref + 1, reference_summary, role="muted")
         more = ref + 2
-        panel.button(more, "More", "advice tools", "Ctrl+O")
+        panel.button(more, "더 보기", "advice tools", "Ctrl+O")
         warnings = history_warning_lines(history_warning, w)
         if warnings:
             for offset, line in enumerate(warnings[:2]):
                 panel.line(more + 1 + offset, line, role="warning")
         else:
-            panel.line(more + 1, "Current advice · " + (latest or "No advice yet"), role="muted")
+            panel.line(more + 1, "최근 응답 · " + (latest or "응답 없음"), role="muted")
         if len(warnings) <= 1:
-            panel.line(more + 2, " · ".join(filter(None, ("Provider", provider, provider_status))), role="muted")
+            panel.line(more + 2, " · ".join(filter(None, ("제공자", provider, provider_status))), role="muted")
         if h >= 10:
-            panel.button(h - (2 if bordered and can_review else 1), "Back", "advice", "Esc")
+            panel.button(h - (2 if bordered and can_review else 1), "뒤로", "advice", "Esc")
         return panel
 
     if bounds.bottom:
@@ -371,11 +387,11 @@ def ready_advice(
     # four-row priority actions at the approved 100-column, 30-row viewport.
     tall = h >= 25
     panel.line(0, "─" * w, role="edge")
-    panel.line(0, "Advice ", col=1, role="heading", width=10)
-    panel.button(0, "Hide", "advice", "F7", column=bounds.position_column + 4, width=11)
+    panel.line(0, "에이전트", col=bounds.title_column, role="heading", width=8)
+    panel.button(0, bounds.hide_label, "advice", "F7", column=bounds.position_column + 4, width=bounds.hide_width)
     if tall:
         panel.line(1, "─" * (w - 2), col=1, role="rule")
-    panel.line(2, "SPECIALIST", col=1, role="caption")
+    panel.line(2, "전문가", col=1, role="caption")
     panel.button(3, specialist, "specialist", "F3", height=4 if tall else 2,
                  label_row=1 if tall else 0, key_row=2 if tall else 1, disclosure=True)
     # Leave room for the latest response above the provider on the shortest side pane.
@@ -383,20 +399,20 @@ def ready_advice(
     top = 8 if tall else 6 - short_side
     button_height = 4 if tall else 2
     priority = {"height": button_height, "label_row": 1 if tall else 0, "key_row": 2 if tall else 1}
-    panel.button(top, "Ask", "ask", "F4", width=7, **priority)
-    panel.button(top, "Review saved", "review", "F5", column=9, enabled=can_review, primary=True,
+    panel.button(top, "질문", "ask", "F4", width=7, **priority)
+    panel.button(top, "저장본 검토", "review", "F5", column=9, enabled=can_review, primary=True,
                  primary_key_bold=False, **priority)
     if not can_review:
-        panel.line(top + button_height, "Save first to review", col=1, role="warning")
+        panel.line(top + button_height, "먼저 저장", col=1, role="warning")
     elif tall:
         panel.line(top + button_height, "─" * (w - 2), col=1, role="rule")
     ref = 13 if tall else 9 - short_side
-    panel.button(ref, "Choose references", "references", "F6", height=2, label_row=0, key_row=1)
+    panel.button(ref, "참고 자료 선택", "references", "F6", height=2, label_row=0, key_row=1)
     panel.line(ref + 2, reference_summary, col=1, role="muted")
-    panel.button(ref + 3, "More", "advice tools", "Ctrl+O")
+    panel.button(ref + 3, "더 보기", "advice tools", "Ctrl+O")
     panel.line(ref + 4, "─" * (w - 1), col=1, role="rule")
     history_row = ref + 5
-    panel.line(history_row, "CURRENT ADVICE", col=1, role="caption")
+    panel.line(history_row, "최근 응답", col=1, role="caption")
     if history_warning:
         first = history_row + int(history_row + 2 < h - 3)
         count = min(2, max(1, h - 3 - first))
@@ -405,30 +421,28 @@ def ready_advice(
             panel.line(first + offset, line, col=1, role="warning")
         remaining = first + min(count, len(warnings))
         if latest and remaining < h - 3:
-            panel.line(remaining, "Latest · " + latest, col=1)
+            panel.line(remaining, "최신 · " + latest, col=1)
     elif latest:
         # On a short rail the attribution doubles as the section heading, leaving
         # at least one row for the answer above the provider divider.
         author_row = history_row + 1 if history_row + 2 < h - 3 else history_row
-        short_names = {"Plot Architect": "Plot", "Character Custodian": "Character", "Execution Specialist": "Execution"}
-        author = short_names.get(latest_specialist, latest_specialist)
-        label = "Latest · " + author if author else "Latest"
-        panel.line(author_row, label.ljust(w - 1), col=1, role="accent-strong")
+        label = "최신 · " + latest_specialist if latest_specialist else "최신"
+        panel.line(author_row, label + " " * max(0, w - 1 - cell_width(label)), col=1, role="accent-strong")
         first = author_row + 1
         for offset, line in enumerate(split_cells(latest, w - 1, wrap_words=True)[:max(0, h - 3 - first)]):
             panel.line(first + offset, line, col=1)
     else:
-        panel.line(ref + 6, "No advice in this" if tall else "No advice yet", col=1, role="muted")
+        panel.line(ref + 6, "이 편집기에서는" if tall else "응답 없음", col=1, role="muted")
         if tall:
-            panel.line(ref + 7, "editor yet.", col=1, role="muted")
+            panel.line(ref + 7, "응답 없음.", col=1, role="muted")
     panel.line(h - 3, "─" * (w - 1), col=1, role="rule")
-    panel.line(h - 2, "PROVIDER", col=1, role="caption")
+    panel.line(h - 2, "제공자", col=1, role="caption")
     provider = clip_cells(sanitize_terminal_text(provider), 11)
     panel.line(h - 1, provider, col=1, role="heading")
     if provider_status:
         first = 1 + cell_width(provider) + 1
         status = clip_cells(sanitize_terminal_text(provider_status), max(1, w - first - 1))
-        role = "status" if provider_status.casefold() == "signed in" else "muted"
+        role = "status" if provider_status.casefold() == "로그인됨" else "muted"
         col = max(first, w - cell_width(status) - 1)
         panel.line(h - 1, status + " " if role == "status" else status, col=col, role=role)
     return panel
@@ -441,40 +455,40 @@ def _ready_bottom(
     width = panel.bounds.width
     actions = width // 3 + 2
     history = width * 2 // 3 + 3
-    panel.line(0, "Advice", col=1, role="heading")
-    panel.button(0, "Hide", "advice", "F7", column=panel.bounds.position_column + 4, width=11)
-    panel.line(2, "SPECIALIST", col=1, role="caption")
+    panel.line(0, "에이전트", col=1, role="heading")
+    panel.button(0, panel.bounds.hide_label, "advice", "F7", column=panel.bounds.position_column + 4, width=panel.bounds.hide_width)
+    panel.line(2, "전문가", col=1, role="caption")
     panel.button(3, specialist, "specialist", "F3", width=actions - 2, height=2,
                  label_row=0, key_row=1, disclosure=True)
-    panel.button(6, "Choose references", "references", "F6", width=actions - 2)
+    panel.button(6, "참고 자료 선택", "references", "F6", width=actions - 2)
     panel.line(7, reference_summary, col=1, width=actions - 2, role="muted")
-    panel.button(3, "Ask", "ask", "F4", column=actions, width=8, height=2, label_row=0, key_row=1)
-    panel.button(3, "Review saved", "review", "F5", column=actions + 8, width=history - actions - 9,
+    panel.button(3, "질문", "ask", "F4", column=actions, width=8, height=2, label_row=0, key_row=1)
+    panel.button(3, "저장본 검토", "review", "F5", column=actions + 8, width=history - actions - 9,
                  height=2, label_row=0, key_row=1, enabled=can_review, primary=True)
     if not can_review:
-        panel.line(5, "Save first to review", col=actions, width=history - actions - 1, role="warning")
-    panel.button(6, "More", "advice tools", "Ctrl+O", column=actions, width=history - actions - 1)
+        panel.line(5, "먼저 저장", col=actions, width=history - actions - 1, role="warning")
+    panel.button(6, "더 보기", "advice tools", "Ctrl+O", column=actions, width=history - actions - 1)
     for row in range(2, panel.bounds.height - 1):
         panel.line(row, "│", col=history - 1, role="rule")
-    panel.line(2, "CURRENT ADVICE", col=history, role="caption")
+    panel.line(2, "최근 응답", col=history, role="caption")
     if history_warning:
         warnings = history_warning_lines(history_warning, width - history, max_rows=2)[:2]
         for row, line in enumerate(warnings, 3):
             panel.line(row, line, col=history, role="warning")
         if latest and 3 + len(warnings) < 6:
-            panel.line(3 + len(warnings), "Latest · " + latest, col=history, role="muted")
+            panel.line(3 + len(warnings), "최신 · " + latest, col=history, role="muted")
     elif latest:
-        label = "Latest · " + latest_specialist if latest_specialist else "Latest"
+        label = "최신 · " + latest_specialist if latest_specialist else "최신"
         panel.line(3, label, col=history, role="accent")
         for row, line in enumerate(split_cells(latest, width - history, wrap_words=True)[:2], 4):
             panel.line(row, line, col=history, role="muted")
     else:
-        panel.line(3, "No advice yet", col=history, role="muted")
-    panel.line(6, "PROVIDER", col=history, role="caption")
+        panel.line(3, "응답 없음", col=history, role="muted")
+    panel.line(6, "제공자", col=history, role="caption")
     panel.line(7, provider, col=history, role="heading")
     if provider_status:
         col = history + cell_width(provider) + 2
-        role = "status" if provider_status.casefold() == "signed in" else "muted"
+        role = "status" if provider_status.casefold() == "로그인됨" else "muted"
         panel.line(7, provider_status, col=col, role=role)
 
 
@@ -491,27 +505,28 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
     lines: list[tuple[str, str]] = []
     for request in requests:
         arguments = request.arguments
-        status = "Sent" if request.accepted else {
-            "awaiting_decision": "Awaiting decision", "waiting": "Waiting", "sending": "Sending",
-        }.get(request.state, "Unconfirmed")
-        body = arguments.question if isinstance(arguments, AskSpecialist) else f"Review saved · {arguments.target.path}"
+        status = "전송됨" if request.accepted else {
+            "awaiting_decision": "결정 대기 중", "waiting": "대기 중", "sending": "전송 중",
+        }.get(request.state, "미확인")
+        body = arguments.question if isinstance(arguments, AskSpecialist) else f"저장본 검토 · {arguments.target.path}"
         if not isinstance(arguments, AskSpecialist) and arguments.target.line_range is not None:
             bounds = arguments.target.line_range
-            body += f" · Lines {bounds.start}–{bounds.end}"
-        lines.extend((line, "muted") for line in split_cells(f"You · {status}", width, wrap_words=True))
+            body += f" · 줄 {bounds.start}–{bounds.end}"
+        lines.extend((line, "muted") for line in split_cells(f"나 · {status}", width, wrap_words=True))
         lines.extend((line, "ink") for line in split_cells(body, width, wrap_words=True))
         outcome = request.outcome
         if outcome is not None and not request_active(request):
             warning = warning_text(outcome.history_warnings)
             if warning:
                 lines.extend((line, "warning") for line in history_warning_lines(warning, width, max_rows=2))
-            text = outcome.advice.response_text if outcome.advice is not None else outcome.result.message or request.error
+            text = (outcome.advice.response_text if outcome.advice is not None
+                    else command_message(outcome.result.message or request.error, outcome.result.status))
             if text:
-                heading = "Advice response" if request.state == "completed" else "Advice unavailable"
+                heading = "에이전트 응답" if request.state == "completed" else "에이전트 사용 불가"
                 lines.extend((line, "heading") for line in split_cells(heading, width))
                 lines.extend((line, "ink") for line in split_cells(text, width, wrap_words=True))
         elif request.error and not request_active(request):
-            lines.extend((line, "warning") for line in split_cells(request.error, width, wrap_words=True))
+            lines.extend((line, "warning") for line in split_cells(command_message(request.error, request.state), width, wrap_words=True))
         lines.append(("", "ink"))
     return lines
 
@@ -532,47 +547,48 @@ def waiting_advice(
     col = int(not bounds.compact)
     latest = requests[-1]
     active = request_active(latest)
-    active_label = "Sending" if not latest.accepted else "Waiting for advice"
+    active_label = "전송 중" if not latest.accepted else "응답 대기 중"
     if latest.state == "awaiting_decision":
-        active_label = "Review decision needed"
+        active_label = "검토 결정 필요"
     if isinstance(latest.arguments, AskSpecialist):
-        operation = "Question"
+        operation = "질문"
     else:
-        operation = "Review saved"
-    panel.line(0, "Advice", col=col, role="heading")
+        operation = "저장본 검토"
+    panel.line(0, "에이전트", col=bounds.title_column, role="heading")
     if detail:
-        panel.button(0, "Back", "back", "Esc", column=max(col, w - 14), width=min(w, 14))
-        panel.line(1, specialist if active else "Advice response", col=col, role="accent")
+        panel.button(0, "뒤로", "back", "Esc", column=max(col, w - bounds.hide_width),
+                     width=min(w, bounds.hide_width), key_at_edge=bounds.hide_width == 11)
+        panel.line(1, specialist if active else "에이전트 응답", col=col, role="accent")
         top = 2
     else:
-        panel.button(0, "Hide", "advice", "F7", column=max(col, w - 11), width=min(w, 11))
+        panel.button(0, bounds.hide_label, "advice", "F7", column=max(col, w - bounds.hide_width), width=min(w, bounds.hide_width))
         panel.button(1, specialist, "specialist", "F3")
         if w < 42:
             half = max(9, (w - col) // 2)
-            panel.button(2, "Ask", "ask", None if active else "F4", column=col, width=half, enabled=not active)
-            panel.button(2, "Review", "review", None if active else "F5", column=col + half,
+            panel.button(2, "질문", "ask", None if active else "F4", column=col, width=half, enabled=not active)
+            panel.button(2, "검토", "review", None if active else "F5", column=col + half,
                          enabled=not active and can_review)
             if bounds.compact and active:
                 # At 38×12 the fixed two-row transcript is more useful than
                 # a duplicate set of disabled input actions.
-                panel.button(2, "More", "advice tools", "Ctrl+O", column=col)
+                panel.button(2, "더 보기", "advice tools", "Ctrl+O", column=col)
                 top = 3
             elif h >= 9:
-                panel.button(3, "More", "advice tools", "Ctrl+O", column=col)
+                panel.button(3, "더 보기", "advice tools", "Ctrl+O", column=col)
                 top = 4
                 if h >= 14:
-                    panel.button(4, "Choose references", "references", "F6", height=2, label_row=0, key_row=1)
+                    panel.button(4, "참고 자료 선택", "references", "F6", height=2, label_row=0, key_row=1)
                     top = 6
             else:
                 top = 3
         else:
             segment = max(9, w // 3)
-            panel.button(2, "Ask", "ask", "F4", column=col, width=segment, enabled=not active)
-            panel.button(2, "Review", "review", "F5", column=col + segment, width=segment, enabled=not active and can_review)
-            panel.button(2, "More", "advice tools", "Ctrl+O", column=col + segment * 2)
+            panel.button(2, "질문", "ask", "F4", column=col, width=segment, enabled=not active)
+            panel.button(2, "검토", "review", "F5", column=col + segment, width=segment, enabled=not active and can_review)
+            panel.button(2, "더 보기", "advice tools", "Ctrl+O", column=col + segment * 2)
             top = 3
             if h >= 15:
-                panel.button(3, "Choose references", "references", "F6")
+                panel.button(3, "참고 자료 선택", "references", "F6")
                 top = 4
     compact_frame = bounds.compact and w >= 32 and h >= 10
     footer = h - 2 if compact_frame else h - 1
@@ -594,9 +610,9 @@ def waiting_advice(
     for row, (line, role) in enumerate(lines[first:first + span], top):
         panel.line(row, line, col=col, role=role)
     if scroll_controls and bottom > top:
-        panel.button(bottom - 1, "Prev" if w < 30 else "Earlier", "request earlier", "PgUp", column=col,
+        panel.button(bottom - 1, "이전", "request earlier", "PgUp", column=col,
                      width=max(9, w // 2 - col), enabled=first > 0)
-        panel.button(bottom - 1, "Next" if w < 30 else "Later", "request later", "PgDn", column=max(col, w // 2),
+        panel.button(bottom - 1, "다음", "request later", "PgDn", column=max(col, w // 2),
                      enabled=scroll > 0)
     if active:
         step = None if reduced_motion else int(monotonic() * 5)
@@ -607,25 +623,25 @@ def waiting_advice(
         if footer - bottom >= 2:
             panel.line(bottom + 1, f"{spinner} {minutes}:{seconds:02d} · {operation}", col=col, role="accent")
         if footer - bottom >= 3:
-            panel.line(bottom + 2, latest.activity or (
-                "Reasoning observed" if latest.reasoning_observed else "Input locked until reply"
-            ) if latest.state == "waiting" else "Input locked until reply", col=col, role="disabled")
+            panel.line(bottom + 2, progress_label(latest.activity) or (
+                "추론 확인됨" if latest.reasoning_observed else "답변까지 입력 잠김"
+            ) if latest.state == "waiting" else "답변까지 입력 잠김", col=col, role="disabled")
         for row, line in enumerate(summary, bottom + reserved):
             panel.line(row, line, col=col, role="muted")
         if latest.state == "awaiting_decision":
-            panel.button(footer, "Review warning", "request decision", "F9")
+            panel.button(footer, "경고 검토", "request decision", "F9")
         else:
             first = max(10, w // 2)
-            panel.button(footer, "Send off" if w < 30 else "Send locked", "send", enabled=False, width=first)
-            panel.button(footer, "Stop" if w < 30 else "Interrupt", "request interrupt",
+            panel.button(footer, "전송 불가" if w < 30 else "전송 잠김", "send", enabled=False, width=first)
+            panel.button(footer, "중단", "request interrupt",
                          column=min(w - 4, first + col))
     else:
-        status = latest.error or ("Completed" if latest.state == "completed" else latest.state.title())
+        status = command_message(latest.error, latest.state) or status_label(latest.state)
         panel.line(bottom, status, col=col, role="muted")
         if footer - bottom >= 2 and latest.state == "completed":
-            panel.button(bottom + 1, "Read response", "request response")
+            panel.button(bottom + 1, "응답 읽기", "request response")
         if not detail:
-            panel.button(footer, "Request history", "request open")
+            panel.button(footer, "요청 이력", "request open")
         else:
-            panel.button(footer, "Back", "back", "Esc")
+            panel.button(footer, "뒤로", "back", "Esc")
     return panel, scroll
