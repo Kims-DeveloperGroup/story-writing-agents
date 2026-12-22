@@ -126,9 +126,21 @@ class AdviceBounds:
         return self.compact or self.bottom
 
     @property
+    def hide_width(self) -> int:
+        """Keep room for the eight-cell agent title on the narrow side rail."""
+        return 11 if not self.short and self.width < 26 else 13
+
+    @property
+    def hide_label(self) -> str:
+        return "접기" if self.hide_width == 11 else "숨기기"
+
+    @property
     def position_column(self) -> int:
-        """Leave thirteen header cells for Hide after the four-cell position button."""
-        return self.width - 17
+        return self.width - self.hide_width - 4
+
+    @property
+    def title_column(self) -> int:
+        return 0 if self.compact or self.position_column == 8 else 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +209,7 @@ class AdvicePanel:
         checked: bool | None = None, enabled: bool = True, primary: bool = False,
         selected: bool = False, label_row: int | None = None, key_row: int | None = None,
         disclosure: bool = False, brackets: bool | None = None, primary_key_bold: bool = True,
+        key_at_edge: bool = False,
     ) -> None:
         column = int(not self.bounds.compact) if column is None else column
         available = self.bounds.width - column
@@ -219,7 +232,7 @@ class AdvicePanel:
             bracket = bracket and width >= cell_width(name) + len(keycap) + 3
         elif key_row != label_row and width < cell_width(name) + 2 * pad:
             pad = 1
-        key_x = width - pad - len(keycap) - (3 if disclosure else 0)
+        key_x = width - (0 if key_at_edge else pad) - len(keycap) - (3 if disclosure else 0)
         name_width = key_x - pad - 1 if key_row == label_row and keycap else width - pad * 2
         if name_width < 1 or key_x < 0:
             return
@@ -306,13 +319,13 @@ class AdvicePanel:
         h, w = self.bounds.height, self.bounds.width
         if self.bounds.bottom:
             self.line(0, title, col=1, role="heading", width=self.bounds.position_column - 2)
-            self.button(0, "숨기기", "advice", "F7", column=self.bounds.position_column + 4, width=13)
+            self.button(0, self.bounds.hide_label, "advice", "F7", column=self.bounds.position_column + 4, width=self.bounds.hide_width)
             return 1
         if self.bounds.compact or h < 10:
             self.line(0, title, role="heading")
             return 1
-        self.line(1, "조언", col=1, role="heading", width=10)
-        self.button(0, "숨기기", "advice", "F7", column=self.bounds.position_column + 4, width=13, height=3)
+        self.line(1, "에이전트", col=self.bounds.title_column, role="heading", width=8)
+        self.button(0, self.bounds.hide_label, "advice", "F7", column=self.bounds.position_column + 4, width=self.bounds.hide_width, height=3)
         self.line(4, title, col=1, role="heading")
         self.line(5, "─" * max(0, w - 1), col=1, role="rule")
         return 7
@@ -338,8 +351,8 @@ def ready_advice(
     if bounds.compact:
         if w >= 32 and h >= 10:
             panel.line(0, "─" * w, role="edge")
-        panel.line(0, "조언", role="heading")
-        panel.button(0, "숨기기", "advice", "F7", column=max(7, w - 13), width=13)
+        panel.line(0, "에이전트", role="heading")
+        panel.button(0, "숨기기", "advice", "F7", column=max(8, w - 13), width=13)
         panel.button(1, specialist, "specialist", "F3")
         first = min(12, max(8, w // 3))
         panel.button(2, "질문", "ask", "F4", column=0, width=first)
@@ -359,7 +372,7 @@ def ready_advice(
             for offset, line in enumerate(warnings[:2]):
                 panel.line(more + 1 + offset, line, role="warning")
         else:
-            panel.line(more + 1, "현재 조언 · " + (latest or "조언 없음"), role="muted")
+            panel.line(more + 1, "최근 응답 · " + (latest or "응답 없음"), role="muted")
         if len(warnings) <= 1:
             panel.line(more + 2, " · ".join(filter(None, ("제공자", provider, provider_status))), role="muted")
         if h >= 10:
@@ -374,8 +387,8 @@ def ready_advice(
     # four-row priority actions at the approved 100-column, 30-row viewport.
     tall = h >= 25
     panel.line(0, "─" * w, role="edge")
-    panel.line(0, "조언 ", col=1, role="heading", width=10)
-    panel.button(0, "숨기기", "advice", "F7", column=bounds.position_column + 4, width=13)
+    panel.line(0, "에이전트", col=bounds.title_column, role="heading", width=8)
+    panel.button(0, bounds.hide_label, "advice", "F7", column=bounds.position_column + 4, width=bounds.hide_width)
     if tall:
         panel.line(1, "─" * (w - 2), col=1, role="rule")
     panel.line(2, "전문가", col=1, role="caption")
@@ -399,7 +412,7 @@ def ready_advice(
     panel.button(ref + 3, "더 보기", "advice tools", "Ctrl+O")
     panel.line(ref + 4, "─" * (w - 1), col=1, role="rule")
     history_row = ref + 5
-    panel.line(history_row, "현재 조언", col=1, role="caption")
+    panel.line(history_row, "최근 응답", col=1, role="caption")
     if history_warning:
         first = history_row + int(history_row + 2 < h - 3)
         count = min(2, max(1, h - 3 - first))
@@ -419,9 +432,9 @@ def ready_advice(
         for offset, line in enumerate(split_cells(latest, w - 1, wrap_words=True)[:max(0, h - 3 - first)]):
             panel.line(first + offset, line, col=1)
     else:
-        panel.line(ref + 6, "이 편집기의" if tall else "조언 없음", col=1, role="muted")
+        panel.line(ref + 6, "이 편집기에서는" if tall else "응답 없음", col=1, role="muted")
         if tall:
-            panel.line(ref + 7, "조언 없음.", col=1, role="muted")
+            panel.line(ref + 7, "응답 없음.", col=1, role="muted")
     panel.line(h - 3, "─" * (w - 1), col=1, role="rule")
     panel.line(h - 2, "제공자", col=1, role="caption")
     provider = clip_cells(sanitize_terminal_text(provider), 11)
@@ -442,8 +455,8 @@ def _ready_bottom(
     width = panel.bounds.width
     actions = width // 3 + 2
     history = width * 2 // 3 + 3
-    panel.line(0, "조언", col=1, role="heading")
-    panel.button(0, "숨기기", "advice", "F7", column=panel.bounds.position_column + 4, width=13)
+    panel.line(0, "에이전트", col=1, role="heading")
+    panel.button(0, panel.bounds.hide_label, "advice", "F7", column=panel.bounds.position_column + 4, width=panel.bounds.hide_width)
     panel.line(2, "전문가", col=1, role="caption")
     panel.button(3, specialist, "specialist", "F3", width=actions - 2, height=2,
                  label_row=0, key_row=1, disclosure=True)
@@ -457,7 +470,7 @@ def _ready_bottom(
     panel.button(6, "더 보기", "advice tools", "Ctrl+O", column=actions, width=history - actions - 1)
     for row in range(2, panel.bounds.height - 1):
         panel.line(row, "│", col=history - 1, role="rule")
-    panel.line(2, "현재 조언", col=history, role="caption")
+    panel.line(2, "최근 응답", col=history, role="caption")
     if history_warning:
         warnings = history_warning_lines(history_warning, width - history, max_rows=2)[:2]
         for row, line in enumerate(warnings, 3):
@@ -470,7 +483,7 @@ def _ready_bottom(
         for row, line in enumerate(split_cells(latest, width - history, wrap_words=True)[:2], 4):
             panel.line(row, line, col=history, role="muted")
     else:
-        panel.line(3, "조언 없음", col=history, role="muted")
+        panel.line(3, "응답 없음", col=history, role="muted")
     panel.line(6, "제공자", col=history, role="caption")
     panel.line(7, provider, col=history, role="heading")
     if provider_status:
@@ -509,7 +522,7 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
             text = (outcome.advice.response_text if outcome.advice is not None
                     else command_message(outcome.result.message or request.error, outcome.result.status))
             if text:
-                heading = "조언 응답" if request.state == "completed" else "조언을 사용할 수 없음"
+                heading = "에이전트 응답" if request.state == "completed" else "에이전트 사용 불가"
                 lines.extend((line, "heading") for line in split_cells(heading, width))
                 lines.extend((line, "ink") for line in split_cells(text, width, wrap_words=True))
         elif request.error and not request_active(request):
@@ -534,20 +547,21 @@ def waiting_advice(
     col = int(not bounds.compact)
     latest = requests[-1]
     active = request_active(latest)
-    active_label = "전송 중" if not latest.accepted else "조언 대기 중"
+    active_label = "전송 중" if not latest.accepted else "응답 대기 중"
     if latest.state == "awaiting_decision":
         active_label = "검토 결정 필요"
     if isinstance(latest.arguments, AskSpecialist):
         operation = "질문"
     else:
         operation = "저장본 검토"
-    panel.line(0, "조언", col=col, role="heading")
+    panel.line(0, "에이전트", col=bounds.title_column, role="heading")
     if detail:
-        panel.button(0, "뒤로", "back", "Esc", column=max(col, w - 13), width=min(w, 13))
-        panel.line(1, specialist if active else "조언 응답", col=col, role="accent")
+        panel.button(0, "뒤로", "back", "Esc", column=max(col, w - bounds.hide_width),
+                     width=min(w, bounds.hide_width), key_at_edge=bounds.hide_width == 11)
+        panel.line(1, specialist if active else "에이전트 응답", col=col, role="accent")
         top = 2
     else:
-        panel.button(0, "숨기기", "advice", "F7", column=max(col, w - 13), width=min(w, 13))
+        panel.button(0, bounds.hide_label, "advice", "F7", column=max(col, w - bounds.hide_width), width=min(w, bounds.hide_width))
         panel.button(1, specialist, "specialist", "F3")
         if w < 42:
             half = max(9, (w - col) // 2)

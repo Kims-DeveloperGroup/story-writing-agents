@@ -137,10 +137,10 @@ class DesktopOutline:
 
         revision = args["revision"]
         if type(revision) is not int:
-            raise OutlineError("현재 개요 리비전을 선택하세요.")
+            raise OutlineError("현재 개요 버전을 선택하세요.")
         state_revision = args.get("state_revision")
         if "state_revision" in args and type(state_revision) is not int:
-            raise OutlineError("현재 개요 상태 리비전을 선택하세요.")
+            raise OutlineError("현재 개요 상태를 선택하세요.")
         expected = {} if state_revision is None else {"state_revision": state_revision}
         if action == "interrupt":
             return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))

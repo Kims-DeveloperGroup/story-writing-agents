@@ -61,7 +61,7 @@
       </div>
     </section>
   </main>
-  <footer id="lobby-footer"><span>로컬 워크스페이스 및 세션</span><span>집필에 Codex는 선택 사항입니다</span></footer>
+  <footer id="lobby-footer"><span>로컬 워크스페이스 및 세션</span><span>Codex 없이도 집필할 수 있습니다.</span></footer>
   <main id="archive-view" hidden></main>
   <main id="writing-editor" hidden>
     <nav class="editor-toolbar" aria-label="집필 도구">
@@ -72,7 +72,7 @@
       </div>
       <div id="editor-dropdown" role="menu" hidden></div>
       <div class="editor-file-actions">
-        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>조언 표시</button>
+        <button class="quiet" id="editor-show-advice" aria-controls="editor-advice" aria-expanded="false" aria-keyshortcuts="F7" hidden>에이전트 표시</button>
         <button id="editor-save" aria-keyshortcuts="Control+S F9">저장</button>
       </div>
     </nav>
@@ -125,15 +125,15 @@
       </div>
     </section>
     <div class="editor-advice-dock">
-      <div class="advice-resize" role="separator" tabindex="0" aria-label="조언 영역 너비 조절" aria-controls="editor-advice" aria-orientation="vertical"></div>
-      <aside class="advice-rail" id="editor-advice" aria-label="조언">
+      <div class="advice-resize" role="separator" tabindex="0" aria-label="에이전트 영역 너비 조절" aria-controls="editor-advice" aria-orientation="vertical"></div>
+      <aside class="advice-rail" id="editor-advice" aria-label="에이전트">
         <div class="advice-heading">
-          <h2>조언</h2>
+          <h2>에이전트</h2>
           <div class="advice-heading-actions">
-            <button id="editor-advice-position" aria-label="조언 위치" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-advice-position-menu" title="조언 위치">
+            <button id="editor-advice-position" aria-label="에이전트 위치" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-advice-position-menu" title="에이전트 위치">
               <span class="advice-position-icon" aria-hidden="true"></span><span aria-hidden="true">⌄</span>
             </button>
-            <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>조언 숨기기</button>
+            <button class="quiet" id="editor-hide-advice" aria-controls="editor-advice" aria-expanded="true" aria-keyshortcuts="F7" hidden>에이전트 숨기기</button>
           </div>
         </div>
         <h3 class="eyebrow advice-specialist-label">전문가</h3>
@@ -149,9 +149,9 @@
         <button class="quiet" id="editor-advice-more" aria-controls="advice-panel" aria-keyshortcuts="Control+O">더 보기</button>
         <p id="advice-ready-history-warning" class="history-recording-warning" role="alert" hidden></p>
         <div class="advice-history">
-          <h3 class="eyebrow">현재 조언</h3>
+          <h3 class="eyebrow">최근 응답</h3>
           <div id="advice-history-results" aria-live="polite">
-            <p>이 편집기에는 아직 조언이 없습니다.</p>
+            <p>아직 에이전트 응답이 없습니다.</p>
             <p>질문은 저장된 참고 자료를 사용합니다. 검토는 선택한 저장 문서 또는 줄 범위를 사용합니다.</p>
           </div>
         </div>
@@ -185,7 +185,7 @@
     <p class="error" id="commit-error" role="alert" hidden></p>
     <div class="commit-actions" id="commit-actions"></div>
   </main>
-  <footer id="commit-footer" hidden><span>저장된 리비전만 포함</span><span>저장하지 않은 초안은 편집기에 남습니다</span></footer>
+  <footer id="commit-footer" hidden><span>저장된 버전만 포함</span><span>저장하지 않은 초안은 편집기에 남습니다</span></footer>
   <footer id="editor-footer" hidden><span id="editor-location"></span><span id="editor-summary"></span></footer>
   <dialog id="editor-dialog" aria-labelledby="editor-dialog-title">
     <h2 id="editor-dialog-title"></h2>
@@ -215,7 +215,7 @@
       <p id="outline-status" role="status" hidden></p>
       <p id="outline-review-warning" class="outline-warning" role="alert" hidden></p>
       <p id="outline-recovery-warning" class="outline-warning" role="alert" hidden></p>
-      <button type="button" data-outline-action="retry-checkpoint" hidden>작업 지점 다시 저장</button>
+      <button type="button" data-outline-action="retry-checkpoint" hidden>임시 작업 다시 저장</button>
       <p id="outline-history-warning" class="history-recording-warning" role="alert" hidden></p>
     </div>
     <div class="outline-layout">
@@ -411,7 +411,7 @@
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <h2 id="settings-title">설정</h2>
-    <p class="settings-intro">조언 설정 변경은 Story를 종료할 때까지 적용됩니다.</p>
+    <p class="settings-intro">에이전트 설정은 Story를 종료할 때까지 적용됩니다.</p>
     <div class="agent-settings">
       <div class="setting">
         <label for="settings-agent" class="eyebrow">에이전트</label>
@@ -419,15 +419,15 @@
       </div>
       <div class="setting">
         <label for="settings-provider" class="eyebrow">제공자</label>
-        <select id="settings-provider" disabled><option value="">설정된 기본값</option></select>
+        <select id="settings-provider" disabled><option value="">기본값</option></select>
       </div>
       <div class="setting">
         <label for="settings-model" class="eyebrow">모델</label>
-        <select id="settings-model" aria-describedby="agent-settings-status" disabled><option value="">설정된 기본값</option></select>
+        <select id="settings-model" aria-describedby="agent-settings-status" disabled><option value="">기본값</option></select>
       </div>
       <div class="setting">
         <label for="settings-effort" class="eyebrow">추론 수준</label>
-        <select id="settings-effort" aria-describedby="agent-settings-status" disabled><option value="">설정된 기본값</option></select>
+        <select id="settings-effort" aria-describedby="agent-settings-status" disabled><option value="">기본값</option></select>
       </div>
     </div>
     <p id="agent-settings-status" role="status" hidden></p>
@@ -443,15 +443,15 @@
     </div>
     <div class="settings-progress">
       <button class="progress-switch quiet" id="progress" role="switch" aria-checked="true">
-        <span>셸 조언 진행 상황 유지</span><span class="switch" aria-hidden="true"></span>
+        <span>터미널 요청 진행 상황 표시</span><span class="switch" aria-hidden="true"></span>
       </button>
-      <p>편집기는 조언을 기다리는 동안 항상 진행 상황을 표시합니다.</p>
+      <p>편집기는 응답을 기다리는 동안 항상 진행 상황을 표시합니다.</p>
     </div>
     <div class="settings-theme">
       <span id="appearance-label">화면 모드</span>
       <div role="group" aria-labelledby="appearance-label">
-        <button data-theme-value="light" aria-pressed="true">밝은</button>
-        <button data-theme-value="dark" aria-pressed="false">어두운</button>
+        <button data-theme-value="light" aria-pressed="true">밝게</button>
+        <button data-theme-value="dark" aria-pressed="false">어둡게</button>
       </div>
     </div>
     <div class="settings-actions">

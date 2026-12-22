@@ -30,15 +30,15 @@ TRANSMISSION_LABELS = {
     "not_sent": "미전송", "unknown": "전송 미확인", "handed_off": "전송 계층에 전달됨",
 }
 ACCEPTANCE_LABELS = {
-    "not_applicable": "해당 없음", "unknown": "수락 미확인", "accepted": "제공자가 수락함",
+    "not_applicable": "해당 없음", "unknown": "접수 미확인", "accepted": "제공자가 접수함",
 }
 EVENT_LABELS = {
     "instructions": "역할 지침", "prompt": "제출된 프롬프트", "tool_call": "도구 호출",
-    "tool_result": "모델 도구 결과 관찰됨", "source_read": "일치한 자료 프레임",
-    "raw_response": "원시 응답", "outcome": "관찰된 결과", "turn_started": "제공자가 대화를 수락함",
+    "tool_result": "모델 도구 결과 확인", "source_read": "일치한 자료 프레임",
+    "raw_response": "응답 원문", "outcome": "기록된 결과", "turn_started": "제공자가 대화를 접수함",
     "agent_message": "에이전트 메시지", "agent_message_delta": "응답 조각",
     "recording_error": "기록 오류", "turn_submit_attempt": "전송 시도됨",
-    "host_snapshot": "호스트 읽기 스냅샷", "tool_return": "도구 반환 관찰됨",
+    "host_snapshot": "호스트 읽기 스냅샷", "tool_return": "도구 반환 확인",
     "source_delivery": "자료 전달 확인",
     "thread_configuration": "보고된 스레드 설정",
     "model_rerouted": "보고된 모델 전환",
@@ -131,7 +131,7 @@ _TRANSCRIPT_FIELD_LABELS = {
     "answer": "답변", "answer_id": "답변 ID", "focus": "집중 항목", "reevaluate": "재평가",
     "selected_answers": "선택한 답변", "directive": "지시", "target": "대상", "previous": "이전 값",
     "text": "본문", "source_scope": "참고 자료 범위", "source_permissions": "참고 자료 권한",
-    "previous_revision": "이전 리비전", "read_sources": "읽은 참고 자료",
+    "previous_revision": "이전 버전", "read_sources": "읽은 참고 자료",
 }
 
 
@@ -373,7 +373,7 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
     elif kind == "turn_submit_attempt":
         title = f"요청 전송 대상 {agent}"
     elif kind == "turn_started":
-        title = f"제공자 수락: {agent} 요청"
+        title = f"제공자 접수: {agent} 요청"
     elif kind in ("raw_response", "agent_message", "agent_message_delta"):
         partial = kind == "agent_message_delta" and bool(fragments)
         if partial:
@@ -617,7 +617,7 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
         if event.kind == "outcome" and event.content.get("outcome") == "timeout":
             message = event.content.get("message")
             if isinstance(message, str):
-                transcript.append({"label": "관찰된 결과", "text": _literal(message)})
+                transcript.append({"label": "기록된 결과", "text": _literal(message)})
     delivered = _deliveries(detail)
     events, model_exchanges, execution_events = _exchange_rows(detail, delivered)
     return {

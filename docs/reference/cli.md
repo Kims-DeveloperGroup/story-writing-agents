@@ -46,11 +46,11 @@ current buffer against the opened revision. A draft stays in memory when you ret
 window lets you keep working, save the draft, or discard it. Open **도움말** in
 the editor to see the corresponding keyboard shortcuts.
 
-The **조언** pane contains the specialist selector, **참고 자료 선택**,
+The **에이전트** pane contains the specialist selector, **참고 자료 선택**,
 **질문**, and **저장본 검토**, with the shortcut beside each control. Use
-**조언 표시** or F7 to reopen it. **질문** uses your question and selected
+**에이전트 표시** or F7 to reopen it. **질문** uses your question and selected
 references. **저장본 검토** uses a saved revision and
-can restrict the review to an inclusive line range. **저장된 변경 검토**
+can restrict the review to an inclusive line range. **변경 사항 검토**
 lets you select paths, inspect the exact diff, and confirm a local Git commit.
 A warning asks for a separate decision.
 The Advice pane keeps submitted messages and specialist responses in chronological order.
@@ -102,7 +102,7 @@ retain the current work and allow the existing retry actions. Cancellation and
 other failures have their own outcomes.
 
 When an operation's History record cannot be saved completely, a separate
-recording warning appears with the result. **현재 조언** still lets you
+recording warning appears with the result. **최근 응답** still lets you
 read the retained response in that editor when it is available.
 
 
@@ -189,7 +189,7 @@ asks you to confirm the exact location. New and reopened writing sessions start 
 **전체 개요** (`core_documents/global_outline.md`). Open **문서** to edit a
 different file.
 
-In Global outline, open **도구 → 개요 도움 받기** to bring the current editor
+In Global outline, open **도구 → 전체 개요 작성** to bring the current editor
 buffer into a temporary working copy. Give Plot a line about your idea, or ask
 about an outline you already have. Plot can propose a small draft or a revision
 to one section, explain the reason, and identify the next required or optional
@@ -253,9 +253,9 @@ it. Use Left and Right to switch menus, Up and Down to highlight a command, and
 Enter to select it. Press Esc or click outside the menu to return to the draft.
 In a narrow terminal, Page Down and Page Up move through a long menu.
 
-In a wide terminal, click the **조언 위치** symbol in the panel header or press
+In a wide terminal, click the **에이전트 위치** symbol in the panel header or press
 Ctrl+P while Advice is visible. Choose Right, Left, or Bottom. Drag the divider or
-choose **조언 크기 조절** in **도구** and use the arrow keys.
+choose **에이전트 크기 조절** in **도구** and use the arrow keys.
 Press Enter to keep the keyboard adjustment or Esc to cancel it. A narrow terminal
 opens Advice in its compact panel and restores the chosen layout when it widens.
 

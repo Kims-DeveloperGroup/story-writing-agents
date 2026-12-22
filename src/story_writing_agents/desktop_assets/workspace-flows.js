@@ -279,7 +279,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
     show({
       view: "new", title: "집필 세션 만들기",
       description: "선택한 v3 워크스페이스에 로컬 세션을 추가합니다.",
-      content: [label, input, node("p", "세션 브랜치와 격리된 워크트리를 만듭니다.")],
+      content: [label, input, node("p", "세션 브랜치와 독립된 작업 트리를 만듭니다.")],
       controls: [["취소", close, "", 84], ["만들고 열기", create, "primary", 177]], cancel: close
     });
   }
@@ -287,7 +287,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
   function unavailable(item, message) {
     show({
       view: "unavailable", title: "세션을 열 수 없음",
-      description: item.name + "에 확인이 필요한 워크트리 리소스가 있습니다.",
+      description: item.name + " 세션의 작업 트리 상태를 확인해야 합니다.",
       content: [panel("세션을 열지 않음", message || "준비된 세션을 선택하거나 커밋 상태를 검사하세요.", "workspace-warning")],
       controls: [["로비로 돌아가기", close, "", 142], ["커밋 상태", () => commitStatus(item.name), "primary", 158]],
       cancel: close

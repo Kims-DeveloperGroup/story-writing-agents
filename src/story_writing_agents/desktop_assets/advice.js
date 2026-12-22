@@ -221,7 +221,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     if (signature === readySignature) return;
     readySignature = signature;
     if (!records.length) {
-      list.replaceChildren(note("이 편집기에는 아직 조언이 없습니다."),
+      list.replaceChildren(note("아직 에이전트 응답이 없습니다."),
         note("질문은 저장된 참고 자료를 사용합니다. 검토는 선택한 저장 문서 또는 줄 범위를 사용합니다."));
       return;
     }
@@ -404,7 +404,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         detail("문서", path ? nameOf(path) : "저장된 문서 없음"), note("검토를 요청하기 전에 이 원고를 저장하세요.")
       ], primary: ["검토 요청", () => {}, true] });
     }
-    if (target) return load("review", "저장 리비전 검토", back,
+    if (target) return load("review", "저장 버전 검토", back,
       () => request("editor-conversation-revision", { path }), saved => showReview(saved));
     const lines = active.text ? active.text.replace(/(?:\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/u).length : 0;
     return showReview({ sha256: active.sha256, lines });
@@ -458,12 +458,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (!target && selectedRange) return linePage();
         const items = [detail("문서", nameOf(path))];
         if (old) items.push(detail("이전", shortRevision(old.expected_sha256) + " · " + rangeLabel(old.target_range)));
-        items.push(detail(target ? "현재" : "저장 리비전",
+        items.push(detail(target ? "현재" : "저장 버전",
           shortRevision(saved.sha256) + (target ? " · " + rangeLabel(selectedRange) : "")));
         items.push(option(target ? "범위 변경" : "저장 문서 전체", scope, "F8"));
         if (target) items.push(option("참고 자료 선택", () => pickReferences(display), "F6"), note(refCount()));
         else items.push(note("저장하지 않은 편집 내용은 원고에 남습니다."));
-        const approve = page({ view: "review", title: prior ? "수정된 문단 검토" : target ? "저장 리비전 검토" : "저장본 검토",
+        const approve = page({ view: "review", title: prior ? "수정된 문단 검토" : target ? "저장 버전 검토" : "저장본 검토",
           items, back, primary: ["검토 요청", () => send(selectedRange), Boolean(activeRequest(key))] });
         updateSubmit = () => { approve.disabled = Boolean(activeRequest(key)); };
       }
@@ -533,7 +533,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         leave();
       } catch (problem) { if (owner === attachment) message(problem.message); }
     }));
-    page({ view: "advice-more", title: "조언 옵션 더 보기", back: leave, items });
+    page({ view: "advice-more", title: "에이전트 메뉴", back: leave, items });
   }
 
   function conversations() {
@@ -638,7 +638,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function addResponse(transcript, item, expert, back, compare) {
     const response = item.outcome?.advice || item.outcome?.recorded_advice || item.response;
     if (!response) return;
-    const card = messageCard(expert.label, response.response_text, response.previous_revision ? "이전 저장 리비전" : "", "agent");
+    const card = messageCard(expert.label, response.response_text, response.previous_revision ? "이전 저장 버전" : "", "agent");
     card.append(option("근거 보기", () => answer({ ...response, review: item.review, expert: expert.label,
       historyWarning: item.outcome?.history_warning || "", compare }, back)));
     transcript.append(card);
@@ -947,7 +947,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
     function currentAdvice(items, back) {
       const latest = latestAdvice();
-      if (latest) items.push(keyed("현재 조언 (편집기)", () => answer(latest, back, true), "current-advice"));
+      if (latest) items.push(keyed("최근 응답 (편집기)", () => answer(latest, back, true), "current-advice"));
     }
 
     function choose(filter, label, value) {
@@ -1035,7 +1035,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       if (data.recording_unavailable || data.read_issues.length || !data.has_records || operationWarnings.length) {
         const latest = latestAdvice();
-        if (latest) items.push(keyed("현재 조언 (편집기)",
+        if (latest) items.push(keyed("최근 응답 (편집기)",
           () => answer(latest, position(draw, "current-advice"), true), "current-advice"));
       }
       if (cursors.length > 1) items.push(keyed("더 최신 활동", () => { cursors.pop(); loadList(); }, "newer"));
@@ -1057,7 +1057,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         keyed("실행 상세", () => executionDetails(data, position(draw, "execution")), "execution"),
         detail("활동", entry.title || entry.activity_label),
         detail("대화", entry.group_label), detail("제출", entry.started_label),
-        detail("전송", entry.transmission_label), detail("수락", entry.acceptance_label),
+        detail("전송", entry.transmission_label), detail("접수", entry.acceptance_label),
         detail("결과", entry.status_label), detail("이력 기록", entry.recording_label)];
       for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
       if (data.authoritative_state) items.push(detail("저장된 대화 상태", writingStatusLabel(data.authoritative_state)));
@@ -1083,7 +1083,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         const noDetails = entry.sequence === null ? "이전 모델 입출력 상세 정보를 사용할 수 없습니다."
           : entry.status === "in_progress" ? "모델 입출력 상세 정보가 아직 없습니다."
           : (!entry.recording_complete || data.read_issues.length)
-            ? "기록된 모델 입출력 상세 정보가 없거나 불완전합니다." : "모델 입출력이 관찰되지 않았습니다.";
+            ? "기록된 모델 입출력 상세 정보가 없거나 불완전합니다." : "확인된 모델 입출력이 없습니다.";
         items.push(note(noDetails));
       } else {
         if (data.read_issues.length) items.push(node("p", "일부 기록 상세를 읽을 수 없습니다.", "history-recording-warning"));
@@ -1097,7 +1097,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const { entry, execution_events: events } = data;
       function draw(key) { executionDetails(data, back, key); }
       const items = [eyebrow(entry.activity_label + " · " + entry.agent_label),
-        detail("전송", entry.transmission_label), detail("수락", entry.acceptance_label),
+        detail("전송", entry.transmission_label), detail("접수", entry.acceptance_label),
         detail("결과", entry.status_label), detail("이력 기록", entry.recording_label)];
       for (const row of data.execution_metadata) items.push(detail(row.label, row.value));
       readIssues(items, data.read_issues);
@@ -1128,8 +1128,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       for (const [index, reference] of data.reference_evidence.entries()) {
         items.push(eyebrow(reference.label), detail("경로", reference.path),
           detail("범위", reference.range_label),
-          detail("리비전", reference.sha256 || "사용 불가"));
-        if (reference.ordinal !== null) items.push(keyed("관찰된 이벤트 보기",
+          detail("버전", reference.sha256 || "사용 불가"));
+        if (reference.ordinal !== null) items.push(keyed("기록된 이벤트 보기",
           () => openEvent(data.entry.record_id, reference.ordinal, position(draw, String(index))), String(index)));
       }
       if (!items.length) items.push(note("확인된 참고 자료 상세가 없습니다."));
@@ -1204,7 +1204,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function receiptView(receipt) {
     const sha = shortRevision(receipt.source_sha256 || receipt.selected_sha256);
-    return detail(nameOf(receipt.path), receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "저장 리비전 " + sha);
+    return detail(nameOf(receipt.path), receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "저장 버전 " + sha);
   }
 
   function answer(item, back, historyOnly = false) {
@@ -1220,8 +1220,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const items = [];
       if (chosen) {
         items.push(detail("문서", nameOf(chosen.path)),
-          detail("저장 리비전", shortRevision(chosen.source_sha256 || chosen.selected_sha256)),
-          detail("선택한 범위", rangeLabel(chosen.line_range)), note("인용 범위는 이 저장 리비전에 해당합니다."));
+          detail("저장 버전", shortRevision(chosen.source_sha256 || chosen.selected_sha256)),
+          detail("선택한 범위", rangeLabel(chosen.line_range)), note("인용 범위는 이 저장 버전에 해당합니다."));
       } else items.push(note("원본 기록이 없습니다."));
       if (receipts.length > 1) items.push(...receipts.map(receipt => option(
         nameOf(receipt.path) + " · " + rangeLabel(receipt.line_range),
@@ -1237,7 +1237,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const mode = coreDocuments.some(item => item[1] === path) ? path : "manuscript";
       return openDocument(mode, path, { citedRevision: sha, originCurrent: () => shown === revision, onOpened(saved) {
         page({ view: "cited-file", title: "인용 파일을 열었습니다", items: [
-          detail("원고", nameOf(path)), detail("저장 리비전", shortRevision(saved.sha256)),
+          detail("원고", nameOf(path)), detail("저장 버전", shortRevision(saved.sha256)),
           detail("인용 범위", rangeLabel(chosen.line_range))
         ], back: backTo });
       } });
@@ -1252,7 +1252,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         items.push(eyebrow("인용 근거"), ...(receipts.length ? receipts.map(receiptView) : [note("원본 기록이 없습니다.")]),
           option("인용 근거", cited), option("읽은 원본", read, "F8"));
       }
-      page({ view: item.review ? "advice-evidence" : "advice-answer", title: item.review ? "조언 및 근거" : "조언 응답",
+      page({ view: item.review ? "advice-evidence" : "advice-answer", title: item.review ? "응답 및 근거" : "에이전트 응답",
         items, back, primary: item.review && chosen && !historyOnly ? ["인용 파일 열기", open] : undefined });
       renderHistoryWarning(item.historyWarning ?? "");
     }
@@ -1277,7 +1277,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       if (status.status === "authenticated") {
         return page({ view: "auth-connected", title: "Codex 연결됨",
-          items: [detail("제공자", "Codex"), note("로그인되었습니다. 조언을 사용할 수 있습니다."), refresh], back: more });
+          items: [detail("제공자", "Codex"), note("로그인되었습니다. 에이전트를 사용할 수 있습니다."), refresh], back: more });
       }
       const signedOut = status.status === "unauthenticated";
       const missing = status.status === "unavailable";

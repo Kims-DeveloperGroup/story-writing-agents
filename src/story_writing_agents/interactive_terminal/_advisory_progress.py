@@ -78,8 +78,8 @@ def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = Fals
     if korean:
         phase = {"Phase 1": "1단계", "Phase 2": "2단계", "Done": "완료", "Stopped": "중단"}.get(phase)
         disposition_label = {
-            "check observed": "검사 관찰됨", "response rejected": "응답 거부됨",
-            "control accepted": "제어 수락됨", "result accepted": "결과 수락됨",
+            "check observed": "검사 확인됨", "response rejected": "응답 거부됨",
+            "control accepted": "제어 접수됨", "result accepted": "결과 접수됨",
             "retry not started": "재시도 전", "retry started": "재시도 시작",
             "retry succeeded": "재시도 성공", "retry failed": "재시도 실패",
         }[disposition_label]

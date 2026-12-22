@@ -136,7 +136,7 @@ class OutlinePresentation:
         if top < maximum and (wide or view.restored_work or view.recovery != "ready"):
             label = work_label(view, compact=not wide)
             if wide and view.preset is not None:
-                label += f" · 프리셋 · {ui_status_label(view.preset.value)}"
+                label += f" · 유형 · {ui_status_label(view.preset.value)}"
             canvas.put(top, 1, label, width, ink="muted")
             top += 1
         if top < maximum and warnings:
@@ -195,7 +195,7 @@ class OutlinePresentation:
                 lines += wrapped(view.guidance.question, width)
         elif self.submitted is None and not self.transcript and view.structure.blank:
             lines += wrapped("아이디어를 한 줄 입력해\n시작하세요.", width)
-        for suggestion, label in ((view.preset_suggestion, "추천 프리셋"), (view.switch_suggestion, "프리셋 변경")):
+        for suggestion, label in ((view.preset_suggestion, "추천 유형"), (view.switch_suggestion, "유형 변경")):
             if suggestion is not None:
                 lines += wrapped(f"{label} · {ui_status_label(suggestion.preset.value)}\n{suggestion.reason}", width)
         item = view.proposed_edit

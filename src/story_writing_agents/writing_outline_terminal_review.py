@@ -212,7 +212,7 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
             parts.append(history_warning)
         lines = [line for part in parts for line in wrapped(part, pane.width, ink="warning")]
         if any(item.retryable for item in view.persistence_notices):
-            lines.append(OutlineLine(actions=(("retry", "[체크포인트 재시도]"),)))
+            lines.append(OutlineLine(actions=(("retry", "[임시 작업 다시 저장]"),)))
     frame.paint_lines(OutlinePane(pane.name, pane.left, pane.top + 1, pane.width, pane.bottom), lines, scroll)
 
 

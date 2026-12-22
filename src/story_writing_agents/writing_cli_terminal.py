@@ -62,8 +62,8 @@ if TYPE_CHECKING:
 
 _EDITOR_HELP = (
     "F2 문서 · F3 전문가 · F4 질문",
-    "F5 저장본 검토 · F6 참고 자료 · F7 조언",
-    "Ctrl+O 조언 더 보기 · F9 저장 · F10 파일 메뉴",
+    "F5 저장본 검토 · F6 참고 자료 · F7 에이전트",
+    "Ctrl+O 에이전트 메뉴 · F9 저장 · F10 파일 메뉴",
     "Tab 또는 방향키로 동작을 선택하고 Enter 또는 클릭으로 실행하세요.",
 )
 
@@ -370,7 +370,7 @@ class _WritingMenu:
     def _show_reply_language(self) -> None:
         action = self.ui.choose(
             "응답 언어",
-            (Choice("default", "설정된 기본값 사용"), Choice("ko", "한국어 (ko)"),
+            (Choice("default", "기본값 사용"), Choice("ko", "한국어 (ko)"),
              Choice("override", "사용자 지정 언어"), Choice("cancel", "취소")),
             theme=self._theme,
         )
@@ -405,8 +405,8 @@ class _WritingMenu:
                 label,
                 (
                     Choice("provider", "제공자 · " + ("Codex" if codex else "AGY · 지원하지 않음")),
-                    Choice("model", "모델 · " + (profile["model"] or "설정된 기본값"), enabled=codex),
-                    Choice("effort", "추론 수준 · " + (profile["effort"] or "설정된 기본값"), enabled=codex),
+                    Choice("model", "모델 · " + (profile["model"] or "기본값"), enabled=codex),
+                    Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값"), enabled=codex),
                     Choice("back", "뒤로"),
                 ),
                 theme=self._theme, highlighted_id=selected,
@@ -436,10 +436,10 @@ class _WritingMenu:
                 if not options and catalog is not None:
                     empty = "이 모델의 추론 수준 없음" if model else "목록에서 모델 선택"
             case _:
-                raise ValueError("조언 설정을 선택하세요.")
+                raise ValueError("에이전트 설정을 선택하세요.")
         if not options:
             empty = empty or ("Codex 모델 불러오는 중…" if discovery is None else "Codex 모델 목록 사용 불가")
-        choices = (Choice("default", "설정된 기본값"), *options)
+        choices = (Choice("default", "기본값"), *options)
         if empty:
             choices += (Choice("unavailable", empty, enabled=False),)
         current = profile[f"{field}Override"]
@@ -598,7 +598,7 @@ class _WritingMenu:
             while True:
                 match result["status"]:
                     case "authenticated":
-                        options = (Choice("ready", "로그인됨 · Codex 조언 사용 가능", enabled=False),)
+                        options = (Choice("ready", "로그인됨 · Codex 사용 가능", enabled=False),)
                         if view is None:
                             options += (Choice("settings", "설정"), Choice("back", "집필로 돌아가기"))
                         else:

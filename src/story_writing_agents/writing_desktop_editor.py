@@ -281,7 +281,7 @@ class DesktopEditor:
                 or (raw.keys() != EDITOR_ACTION_FIELDS[action] and not (
                     action in RETRY_ACTIONS and raw.keys() == EDITOR_ACTION_FIELDS[action] - {"retry_of_request_id"}
                 ))):
-            raise ValueError("알 수 없는 조언 요청이거나 필드가 잘못되었습니다.")
+            raise ValueError("알 수 없는 에이전트 요청이거나 필드가 잘못되었습니다.")
         references = self._references(raw["sources"])
         if action.endswith("ask"):
             mode = raw["mode"]
@@ -371,7 +371,7 @@ class DesktopEditor:
             # outcomes already carry their own command-scoped warnings.
             warnings = self._session.take_history_warnings(command_id=command_id, group_id=group_id)
             if warnings or isinstance(error, CancelledError):
-                message = "조언 요청이 중단되었습니다." if isinstance(error, CancelledError) else str(error)
+                message = "에이전트 요청이 중단되었습니다." if isinstance(error, CancelledError) else str(error)
                 raise DesktopAdviceError(message, warnings) from error
             raise
 
@@ -529,7 +529,7 @@ def _recorded_range(value: object) -> dict[str, int] | None:
     if value is None:
         return None
     if type(value) is not list or len(value) != 2 or any(type(part) is not int for part in value):
-        raise ValueError("조언 기록의 저장 범위가 잘못되었습니다.")
+        raise ValueError("에이전트 기록의 저장 범위가 잘못되었습니다.")
     span = ArtifactLineRange(*value)
     return {"start": span.start, "end": span.end}
 
@@ -537,7 +537,7 @@ def _recorded_range(value: object) -> dict[str, int] | None:
 def _conversation_request(request: dict[str, object]) -> dict[str, object]:
     purpose = AdvicePurpose(_text(request.get("purpose")))
     if purpose not in (AdvicePurpose.SPECIALIST_ANSWER, AdvicePurpose.SPECIALIST_REVIEW):
-        raise ValueError("조언 기록의 요청 유형이 잘못되었습니다.")
+        raise ValueError("에이전트 기록의 요청 유형이 잘못되었습니다.")
     return {
         "purpose": purpose.value,
         "question": _text(request.get("question")) if purpose is AdvicePurpose.SPECIALIST_ANSWER else None,
@@ -552,12 +552,12 @@ def _conversation_request(request: dict[str, object]) -> dict[str, object]:
 def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
     sources = turn.advice.get("read_sources")
     if type(sources) is not list:
-        raise ValueError("조언 기록의 원본 근거가 잘못되었습니다.")
+        raise ValueError("에이전트 기록의 출처 정보가 잘못되었습니다.")
     read_sources = []
     cited_sources = []
     for item in sources:
         if type(item) is not dict:
-            raise ValueError("조언 기록의 원본 근거가 잘못되었습니다.")
+            raise ValueError("에이전트 기록의 출처 정보가 잘못되었습니다.")
         receipt = {
             "path": _text(item.get("path")),
             "line_range": _recorded_range(item.get("line_range")),

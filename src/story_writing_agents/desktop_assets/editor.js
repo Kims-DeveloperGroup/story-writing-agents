@@ -655,7 +655,7 @@ function createAdviceDock(root, toolbar, compact) {
     position = next;
     root.dataset.advicePosition = next.toLowerCase();
     grip.setAttribute("aria-orientation", next === "Bottom" ? "horizontal" : "vertical");
-    grip.setAttribute("aria-label", next === "Bottom" ? "조언 영역 높이 조절" : "조언 영역 너비 조절");
+    grip.setAttribute("aria-label", next === "Bottom" ? "에이전트 영역 높이 조절" : "에이전트 영역 너비 조절");
     sync();
   }
 
@@ -704,7 +704,7 @@ function createAdviceDock(root, toolbar, compact) {
     },
     reset() { sideWidth = bottomHeight = undefined; select("Right"); },
     options() {
-      return ["조언 위치", ...positions.map(next => [{ Right: "오른쪽", Left: "왼쪽", Bottom: "아래쪽" }[next], () => select(next), null, false, null, next === position])];
+      return ["에이전트 위치", ...positions.map(next => [{ Right: "오른쪽", Left: "왼쪽", Bottom: "아래쪽" }[next], () => select(next), null, false, null, next === position])];
     }
   };
 }
@@ -730,7 +730,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   revisionBanner.className = "editor-revision-conflict writing-revision-conflict";
   revisionBanner.setAttribute("role", "status");
   const revisionTitle = document.createElement("strong");
-  revisionTitle.textContent = "저장 차단 · 리비전 변경됨";
+  revisionTitle.textContent = "저장 차단 · 버전 변경됨";
   const revisionGuidance = document.createElement("p");
   revisionGuidance.textContent = "초안을 보존했습니다. 다시 시도하기 전에 최신 저장 버전을 비교하세요.";
   revisionBanner.append(revisionTitle, revisionGuidance);
@@ -884,7 +884,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     const badge = element("writing-status");
     const shownRevision = comparison?.document.sha256 || active?.sha256;
     badge.dataset.state = dirty && !comparison ? "dirty" : "saved";
-    badge.textContent = dirty && !comparison ? "저장하지 않은 편집 내용" : shownRevision ? "저장됨 · 리비전 " + shownRevision.slice(0, 7) : "";
+    badge.textContent = dirty && !comparison ? "저장하지 않은 편집 내용" : shownRevision ? "저장됨 · 버전 " + shownRevision.slice(0, 7) : "";
     const unavailable = composing || pending;
     const blocked = unavailable || advice.deciding();
     const protectedOutline = outline.protects(active?.path);
@@ -914,7 +914,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       while (token.exec(text)) words++;
     }
     element("editor-location").textContent = root.dataset.layout === "focus" ? "집중 모드 · " + (path.startsWith("manuscript/") ? "원고" : "핵심 문서") : path.startsWith("manuscript/") ?
-      ["원고", ...path.split("/").slice(1, -1).map(formatDocumentName)].join("  /  ") :
+      ["원고", ...path.split("/").slice(1, -1).map(formatPartName)].join("  /  ") :
       path ? "핵심 문서" : "집필 세션";
     element("editor-summary").textContent = active ? words + "단어  ·  UTF-8  ·  Markdown" : "";
   }
@@ -1041,7 +1041,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       if (!initial) flows.close();
       const focus = !initial || (!document.querySelector("dialog:modal") && !advice.active());
       applyDocument(result.document, focus);
-      if (citedRevision && result.document.sha256 !== citedRevision) report("현재 문서가 인용된 저장 리비전과 다릅니다.");
+      if (citedRevision && result.document.sha256 !== citedRevision) report("현재 문서가 인용된 저장 버전과 다릅니다.");
       onOpened?.(result.document);
       return true;
     }, undefined, undefined, { action: "editor-open", isCurrent });
@@ -1331,12 +1331,12 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
         }
       }],
       null, ["편집…", beginEdit, null, !active],
-      ["조언", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
-      ...(active?.path === coreDocuments[0][1] ? [["개요 도움 받기", openOutlineHelp]] : []),
+      ["에이전트", () => { setAdvice(true); if (!advice.resume()) element("editor-specialist-picker").focus(); }],
+      ...(active?.path === coreDocuments[0][1] ? [["전체 개요 작성", openOutlineHelp]] : []),
       null, ["설정…", showSettings], ["도움말…", () => flows.help(), "F1"]
     ];
     if (view === "source") {
-      const label = comparison ? "저장 리비전 다시 불러오기" : sourceText.readOnly ? "원문 편집" : "편집 완료";
+      const label = comparison ? "저장 버전 다시 불러오기" : sourceText.readOnly ? "원문 편집" : "편집 완료";
       options.push([label, editSource]);
     }
     return options;

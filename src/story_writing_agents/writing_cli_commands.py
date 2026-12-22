@@ -32,8 +32,8 @@ _COMMON = (
 _WORKSPACE = (
     _Command("/session", "[list | create NAME | resume [NAME]]", "집필 세션 관리"),
     _Command("/auth", "", "Codex 로그인 확인"),
-    _Command("/settings", "[model [MODEL|default] | language [LANG|default]]", "조언 설정 표시 또는 변경"),
-    _Command("/progress", "[on | off | toggle]", "조언 진행 표시 설정", ("/toggle",)),
+    _Command("/settings", "[model [MODEL|default] | language [LANG|default]]", "에이전트 설정 표시 또는 변경"),
+    _Command("/progress", "[on | off | toggle]", "요청 진행 상황 표시 설정", ("/toggle",)),
 )
 _NEW_SESSION = _Command("/new", "SESSION", "집필 세션 생성 및 열기", bare_action=True)
 _EDIT_MODES = tuple(mode.name.lower() for mode in AuthoringTarget)

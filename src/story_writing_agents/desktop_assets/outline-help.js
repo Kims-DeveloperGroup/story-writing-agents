@@ -41,7 +41,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const compactWritingLabels = { required_deferred: "필수 보류", required_met: "개선 가능" };
   const needLabels = { required: "필수", conditional: "조건부 필수", optional: "선택" };
   const compactNeedLabels = { conditional: "조건부" };
-  const todoLabels = { open: "열림", deferred: "보류", completed: "완료됨", excluded: "제외", withdrawn: "철회" };
+  const todoLabels = { open: "미완료", deferred: "보류", completed: "완료됨", excluded: "제외", withdrawn: "철회" };
   const actionLabels = { start: "시작", complete: "완료", defer: "보류", exclude: "제외", reopen: "다시 열기",
     keep_detail: "세부 내용 유지", omit_optional: "선택 사항 생략" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
@@ -206,7 +206,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       ["재검토: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");
     const decision = selected.author_decision;
     controls["todo-reason"].textContent = "작가 결정: " + (decision ?
-      (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "none");
+      (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "없음");
     controls["todo-reason"].setAttribute("aria-expanded", String(s.reasonOpen));
     controls["todo-reason"].title = "다음 결정의 이유 추가 (선택)";
     controls["todo-reason"].disabled = busy(s) || conflict(s);

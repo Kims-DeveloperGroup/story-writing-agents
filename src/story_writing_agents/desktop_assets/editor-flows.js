@@ -252,7 +252,7 @@ function createEditorFlows({
     details.append(node("strong", "저장 차단됨"), node("p",
       "예상 " + (expected?.slice(0, 7) || "새 파일") + " · 현재 " + (current?.slice(0, 7) || (current === null ? "없음" : "사용 불가"))));
     show({
-      title: "저장 리비전 변경됨",
+      title: "저장 버전 변경됨",
       view: "conflict",
       description: "초안을 보존했습니다. 편집 내용을 다시 적용하기 전에 저장 파일을 확인하세요.",
       fields: [details],
@@ -263,7 +263,7 @@ function createEditorFlows({
 
   function confirmRevisionReload(reload) {
     show({
-      title: "저장 리비전을 다시 불러오시겠습니까?",
+      title: "저장 버전을 다시 불러오시겠습니까?",
       view: "leave",
       description: "다시 불러오면 저장하지 않은 초안이 표시된 저장 버전으로 교체됩니다.",
       controls: [["초안 유지", close], ["초안 버리고 다시 불러오기", reload, "danger"]],
@@ -280,9 +280,9 @@ function createEditorFlows({
     if (result.status === "stale") {
       if (context?.onStale) context.onStale(result);
       else show({
-        title: "저장 리비전 변경됨",
+        title: "저장 버전 변경됨",
         view: "conflict",
-        description: result.message || "이 작업이 참조하는 리비전은 더 이상 현재 버전이 아닙니다.",
+        description: result.message || "이 작업을 시작한 뒤 문서가 변경되었습니다.",
         controls: [["집필 계속", close], ["문서 열기", documents, "primary"]]
       });
       if (context?.historyWarning && dialog.open) showHistoryWarning(context.historyWarning);
@@ -290,7 +290,7 @@ function createEditorFlows({
     }
     if (result.status === "recovery_required" && decision === "commit-decide") return commitStatus();
     show({
-      title: result.status === "recovery_required" ? "작업 검사 필요" : "Story에서 작업을 완료할 수 없음",
+      title: result.status === "recovery_required" ? "작업 상태 확인 필요" : "Story에서 작업을 완료할 수 없음",
       description: result.message || "작업 상태를 확인할 수 없습니다.",
       historyWarning: context?.historyWarning,
       controls: [["편집기로 돌아가기", close]]
@@ -355,11 +355,11 @@ function createEditorFlows({
       const remove = context?.action === "editor-delete";
       const opening = context?.action === "editor-open" || context?.action === "editor-new";
       const title = commit ? "커밋 경고" : rename ? "이름 변경으로 링크가 깨질 수 있음" :
-        remove ? "저장된 문서가 여전히 이곳을 참조함" : opening ? "원고 열기" : "이 경고 확인";
+        remove ? "다른 문서에서 이 원고를 참조하고 있음" : opening ? "원고 열기" : "이 경고 확인";
       const view = commit ? "warning" : rename ? "rename-warning" : remove ? "delete-warning" : "warning-open";
       const description = commit ? "커밋 확인은 방금 검토한 미리보기에 적용됩니다." :
-        rename ? "계속하면 저장 경로가 변경됩니다." :
-        remove ? "Story에서 삭제를 확인한 파일의 참조를 찾았습니다." :
+        rename ? "계속하면 파일 경로가 바뀝니다." :
+        remove ? "삭제할 파일을 참조하는 문서가 있습니다." :
         result.message || "한 번 무시는 이 요청에만 적용됩니다.";
       if (commit) {
         const list = node("div", undefined, "commit-warning-list");
@@ -371,10 +371,10 @@ function createEditorFlows({
         fields = [list, guidance];
       }
       if (rename) {
-        fields.push(node("p", "출발지 " + context.data.path + "\n대상 " + context.data.new_path, "path warning-paths"));
-        fields.push(node("p", "이름을 변경한 후 참조를 업데이트하세요.", "editor-dialog-description"));
+        fields.push(node("p", "기존 경로 " + context.data.path + "\n새 경로 " + context.data.new_path, "path warning-paths"));
+        fields.push(node("p", "이름을 바꾼 뒤 참조하는 곳도 수정하세요.", "editor-dialog-description"));
       }
-      if (remove) fields.push(node("p", "계속하면 원고를 삭제하므로 링크를 직접 해결해야 합니다.", "editor-dialog-description"));
+      if (remove) fields.push(node("p", "원고를 삭제한 뒤 연결된 링크는 직접 고쳐야 합니다.", "editor-dialog-description"));
       controls.push([commit ? "한 번 무시하고 커밋" : "한 번 무시", () => decide("ignore"), remove ? "danger" : "primary"]);
       show({ title, view, description, fields, controls, cancel: back, historyWarning: context?.historyWarning });
       context?.onWarningShown?.(version);
@@ -412,7 +412,7 @@ function createEditorFlows({
       name.value = draft.filename || suggestFilename();
       name.maxLength = 240;
       const row = node("div", undefined, "editor-new-file-inputs");
-      row.append(field("파트", part), field("파일명", name));
+      row.append(field("부", part), field("파일명", name));
       const fullPath = node("p", draft.part + "/" + name.value, "path");
       name.addEventListener("input", () => {
         draft.filename = name.value;
@@ -421,7 +421,7 @@ function createEditorFlows({
       show({
         title: "새 원고",
         view: "new",
-        description: "파트를 선택하고 Markdown 파일명을 입력하세요. 저장하면 파일을 만듭니다.",
+        description: "부를 선택하고 Markdown 파일명을 입력하세요. 저장하면 파일을 만듭니다.",
         fields: [row, fullPath],
         controls: [
           ["취소", close],
@@ -442,9 +442,9 @@ function createEditorFlows({
         options.append(choice);
       }
       show({
-        title: "원고 파트 선택",
+        title: "원고 부 선택",
         view: "manuscript-part",
-        description: "새 초안에 사용할 파트를 선택하세요.",
+        description: "새 초안이 속할 부를 선택하세요.",
         fields: [options], controls: [["취소", showForm]], cancel: showForm
       });
     }
@@ -462,7 +462,7 @@ function createEditorFlows({
     if (manuscript && document.sha256 && !isDirty()) {
       options.push(null, ["원고 이름 변경…", () => rename(document)], ["원고 삭제…", () => remove(document)]);
     }
-    options.push(null, ["저장된 변경 검토…", commits], null, ["세션 일시 중지", pauseSession], ["편집기 닫기", closeEditor, "Control+Q"], ["Story 종료", quitStory]);
+    options.push(null, ["변경 사항 검토…", commits], null, ["세션 일시 중지", pauseSession], ["편집기 닫기", closeEditor, "Control+Q"], ["Story 종료", quitStory]);
     return options;
   }
 
@@ -476,12 +476,12 @@ function createEditorFlows({
     const existing = node("div", undefined, "editor-field");
     existing.append(node("span", "현재 경로", "eyebrow"), node("p", document.path, "path"));
     const destination = node("div", undefined, "editor-field");
-    destination.append(node("span", "제안 경로", "eyebrow"), proposed);
+    destination.append(node("span", "새 경로", "eyebrow"), proposed);
     input.addEventListener("input", () => { proposed.textContent = target(); });
     show({
       title: "원고 이름 변경",
       view: "rename",
-      description: "현재 경로와 제안된 정규 경로를 확인하세요.",
+      description: "현재 경로와 변경할 경로를 확인하세요.",
       fields: [existing, field("새 파일명", input), destination],
       controls: [["취소", close], ["이름 변경", () => perform("editor-rename", {
         path: document.path, new_path: target(), expected_sha256: document.sha256
@@ -594,7 +594,7 @@ function createEditorFlows({
     show({
       title: "원고 편집",
       view: "edit",
-      description: "편집 명령은 활성 텍스트 버퍼에 적용됩니다.",
+      description: "편집 명령은 현재 초안에 적용됩니다.",
       fields: [menu],
       controls: [["닫기", () => returnToDraft(selection)]],
       cancel: () => returnToDraft(selection)
@@ -633,7 +633,7 @@ function createEditorFlows({
     const wrapper = node("div", undefined, "commit-diff");
     const result = output("");
     result.tabIndex = 0;
-    result.setAttribute("aria-label", "전체 통합 diff");
+    result.setAttribute("aria-label", "전체 변경 내용");
     wrapper.append(result);
     const lines = text ? text.split("\n") : [];
     const pageSize = 900;
@@ -643,7 +643,7 @@ function createEditorFlows({
     if (pages > 1) {
       paging = node("div");
       paging.setAttribute("role", "group");
-      paging.setAttribute("aria-label", "diff 페이지");
+      paging.setAttribute("aria-label", "변경 내용 페이지");
       wrapper.append(paging);
     }
     function display() {
@@ -653,7 +653,7 @@ function createEditorFlows({
         if (line.startsWith("-") && !line.startsWith("--- ")) item.dataset.kind = "remove";
         return item;
       }));
-      if (!lines.length) result.textContent = "표시할 저장 diff가 없습니다.";
+      if (!lines.length) result.textContent = "저장된 변경 내용이 없습니다.";
       result.scrollTop = 0;
       if (paging) {
         const prior = button("이전 페이지", () => { page--; display(); });
@@ -673,7 +673,7 @@ function createEditorFlows({
     if (prepared) {
       details.append(node("p", prepared.branch, "path"), node("p", "기준 HEAD " + prepared.base_head.slice(0, 7), "path"));
       if (prepared.author) details.append(node("p", "작성자 " + prepared.author.name + " <" + prepared.author.email + ">", "path"));
-      if (prepared.index_clean) details.append(node("p", "미리보기 시점에 인덱스가 깨끗함"));
+      if (prepared.index_clean) details.append(node("p", "미리보기 시점의 Git 인덱스에 변경 사항 없음"));
     }
     return details;
   }
@@ -728,7 +728,7 @@ function createEditorFlows({
     function updateSelection() {
       const selected = draft.selected.size;
       const remaining = draft.paths.length - selected;
-      count.textContent = selected + "개 선택됨" + (selected && remaining ? " · " + remaining + "개 워크트리에 남음" : "");
+      count.textContent = selected + "개 선택됨" + (selected && remaining ? " · " + remaining + "개는 작업 트리에 남음" : "");
       for (const check of rows.querySelectorAll("input")) check.checked = draft.selected.has(check.value);
       nextCandidate = undefined;
       if (selected > 1 && draft.inspected) {
@@ -817,9 +817,9 @@ function createEditorFlows({
       button("선택 해제", () => { draft.selected.clear(); selectionChanged(); }, "quiet")
     );
     session.replaceChildren(...commitMeta(draft.prepared).children);
-    const buttons = commitScreen("저장된 변경 검토", "로컬 커밋 하나에 포함할 저장 변경 사항을 선택하세요.",
+    const buttons = commitScreen("변경 사항 검토", "이번 커밋에 포함할 변경 사항을 선택하세요.",
       [node("h3", "저장된 파일"), count, rows, bulk, session],
-      [node("h3", "저장 diff"), activePath, activeDiff, messageField, node("p", "선택한 저장 리비전만 이 커밋에 포함됩니다."), otherDiff],
+      [node("h3", "저장된 변경 내용"), activePath, activeDiff, messageField, node("p", "선택한 저장 버전만 이 커밋에 포함됩니다."), otherDiff],
       [["취소", () => { ticket++; setCommitOpen(false); }], ["커밋 미리보기", async () => {
         if (!currentScreen() || continueButton.disabled) return;
         previewing = true;
@@ -859,17 +859,17 @@ function createEditorFlows({
       const row = node("div", undefined, "commit-file-row commit-preview-row");
       row.append(node("strong", summary.path.split("/").at(-1)));
       const revision = summary.after_sha256 || summary.before_sha256;
-      row.append(node("small", candidateLabel(summary) + (revision ? " · 리비전 " + revision.slice(0, 7) : ""), "path"));
+      row.append(node("small", candidateLabel(summary) + (revision ? " · 버전 " + revision.slice(0, 7) : ""), "path"));
       rows.append(row);
     }
     let busy = false;
     const back = () => showChanges(draft);
     const selection = new Set(prepared.paths.map(item => item.path));
     const retained = draft.paths.filter(item => !selection.has(item.path));
-    const details = [node("h3", "정확한 diff"), node("p", [...selection].join(" · "), "path"), diffView(prepared.diff), messageField];
-    if (retained.length === 1) details.push(node("p", retained[0].path + "개가 워크트리에 남습니다."));
-    const actions = commitScreen("로컬 커밋 확인", "선택한 경로와 메시지, 정확한 diff를 확인하세요.",
-      [node("h3", "선택한 파일"), node("p", prepared.paths.length + "개 선택됨 · " + retained.length + "개 워크트리에 남음"), rows, commitMeta(prepared)],
+    const details = [node("h3", "커밋할 변경 내용"), node("p", [...selection].join(" · "), "path"), diffView(prepared.diff), messageField];
+    if (retained.length === 1) details.push(node("p", retained[0].path + " 파일은 작업 트리에 남습니다."));
+    const actions = commitScreen("로컬 커밋 확인", "선택한 경로와 메시지, 커밋할 변경 내용을 확인하세요.",
+      [node("h3", "선택한 파일"), node("p", prepared.paths.length + "개 선택됨 · " + retained.length + "개는 작업 트리에 남음"), rows, commitMeta(prepared)],
       details,
       [["뒤로", back], ["로컬 커밋 확인", async () => {
         if (busy) return;
@@ -880,10 +880,10 @@ function createEditorFlows({
           show({
             title: "로컬 커밋 생성됨",
             view: "commit-done",
-            description: "선택한 저장 변경 사항을 커밋한 위치: " + getState().session + ".",
+            description: getState().session + " 세션의 선택한 변경 사항을 커밋했습니다.",
             fields: [
-              outcomeCard((outcome?.commit_id || outcome?.commit) ? "커밋 " + (outcome.commit_id || outcome.commit).slice(0, 7) : "저장 변경 사항 커밋 완료", prepared.message),
-              node("p", "세션에 남은 저장 변경 사항을 확인하세요.", "editor-dialog-description")
+              outcomeCard((outcome?.commit_id || outcome?.commit) ? "커밋 " + (outcome.commit_id || outcome.commit).slice(0, 7) : "저장된 변경 사항 커밋 완료", prepared.message),
+              node("p", "세션에 남은 저장된 변경 사항을 확인하세요.", "editor-dialog-description")
             ],
             controls: [["집필로 돌아가기", close], ["커밋 상태", commitStatus, "primary"]]
           });
@@ -936,9 +936,9 @@ function createEditorFlows({
       ));
     }
     show({
-      title: recovery ? "커밋 검사 필요" : "커밋 상태",
+      title: recovery ? "커밋 상태 확인 필요" : "커밋 상태",
       description: recovery ? sessionId + " · 마지막 시도에서 최종 결과를 확인하지 못했습니다." :
-        "선택한 세션의 마지막 로컬 커밋 결과를 검사하세요.",
+        "선택한 세션의 마지막 로컬 커밋 결과를 확인하세요.",
       view: recovery ? "commit-recovery" : "commit-status",
       fields, controls: [["닫기", close]]
     });
@@ -949,7 +949,7 @@ function createEditorFlows({
     for (const [action, key] of [
       ["문서", "Ctrl+G · F2"], ["도구", "Ctrl+R · F8"], ["파일 메뉴", "Ctrl+X · F10"],
       ["저장", "Ctrl+S · F9"], ["편집기 닫기", "Ctrl+Q"], ["전문가", "F3"], ["질문", "F4"],
-      ["검토", "F5"], ["참고 자료", "F6"], ["조언", "F7"], ["조언 옵션 더 보기", "Ctrl+O"]
+      ["검토", "F5"], ["참고 자료", "F6"], ["에이전트", "F7"], ["에이전트 메뉴", "Ctrl+O"]
     ]) {
       const pair = node("div");
       pair.append(node("dt", action), node("dd", key));

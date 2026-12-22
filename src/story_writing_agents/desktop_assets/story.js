@@ -95,7 +95,7 @@ function updateWaitingProgress() {
   const elapsed = Math.floor((performance.now() - waitingProgress.started) / 1000);
   const time = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
   waitingLabel.textContent = time + " · " + (writingProgressLabel(waitingProgress.activity) ||
-    (waitingProgress.observed ? "추론 확인됨" : "조언 대기 중"));
+    (waitingProgress.observed ? "추론 확인됨" : "응답 대기 중"));
   renderWaitingSummary(waitingSummary, waitingProgress.summary);
 }
 

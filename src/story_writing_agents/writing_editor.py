@@ -879,7 +879,7 @@ class WritingEditor:
             try:
                 self._requests.start_advice_request(arguments, document_path=state.document.path)
             except (ValueError, RuntimeError, OSError) as error:
-                view.page("조언을 사용할 수 없음", str(error))
+                view.page("에이전트 사용 불가", str(error))
                 return
             self._request_action(view, "request open")
         elif action in (EditorAction.ASK, EditorAction.REVIEW):
@@ -889,7 +889,7 @@ class WritingEditor:
                 self._read_advice(view, state.advice, history_warning=self._warning_for_advice(state.advice))
             elif state.status is not self._api.ReplyStatus.COMPLETED and state.message:
                 warning = self._result_history_warning
-                view.page("조언", _without_warning(state.message, warning),
+                view.page("에이전트", _without_warning(state.message, warning),
                           **({"history_warning": warning} if warning else {}))
         else:
             self._dispatch(view, event)
@@ -939,11 +939,11 @@ class WritingEditor:
                     if advice is not None:
                         self._read_advice(view, advice, read_only=True, history_warning=warning_text(current.outcome.history_warnings))
                     else:
-                        view.page("조언 응답", command_message(current.outcome.result.message, current.outcome.result.status) or "일치하는 응답 없음.")
+                        view.page("에이전트 응답", command_message(current.outcome.result.message, current.outcome.result.status) or "일치하는 응답 없음.")
                 else:
                     return
             except (ValueError, RuntimeError, OSError) as error:
-                view.page("조언을 사용할 수 없음", str(error))
+                view.page("에이전트 사용 불가", str(error))
             action = "request open"
 
     def _review_event(self, view: WritingEditorView) -> EditorEvent | None:
@@ -1011,11 +1011,11 @@ class WritingEditor:
                 entries.append((entry.kind, entry))
                 seen.add(id(entry))
         if not entries:
-            view.page("조언 이력", "조언 없음")
+            view.page("에이전트 이력", "응답 없음")
             return
         options = tuple((str(i), title) for i, (title, _) in enumerate(entries))
         while True:
-            selected = view.choose("조언 이력", options)
+            selected = view.choose("에이전트 이력", options)
             if selected is None:
                 return
             if self._read_advice(view, entries[int(selected)][1]):
@@ -1026,7 +1026,7 @@ class WritingEditor:
     ) -> bool:
         while True:
             group = view.choose(
-                "조언 응답" if advice.kind in ("Advice", "조언") else advice.kind,
+                "에이전트 응답" if advice.kind in ("Advice", "조언", "에이전트") else advice.kind,
                 (("cited", f"인용 근거 ({len(advice.citations)})"),
                  ("read", f"읽은 자료 ({len(advice.reads)})")),
                 note="\n".join(filter(None, (advice.specialist, advice.text))),
@@ -1121,10 +1121,10 @@ class WritingEditor:
                     self._run_conversation_action(view, host, conversation, history, pending, latest_review, choice)
             except ValueError as error:
                 warning = self._drain_history_warning()
-                view.page("조언 / 대화", str(error), **({"history_warning": warning} if warning else {}))
+                view.page("에이전트 / 대화", str(error), **({"history_warning": warning} if warning else {}))
             except (OSError, RuntimeError):
                 warning = self._drain_history_warning()
-                view.page("조언 / 대화", "대화를 열 수 없습니다. 편집 내용을 유지했습니다.",
+                view.page("에이전트 / 대화", "대화를 열 수 없습니다. 편집 내용을 유지했습니다.",
                           **({"history_warning": warning} if warning else {}))
                 return
             finally:
@@ -1153,7 +1153,7 @@ class WritingEditor:
             turn = turns[int(selected)]
             reads, cited = self._recorded_sources(turn)
             advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
-                                      tuple(reads), tuple(cited), "조언 응답")
+                                      tuple(reads), tuple(cited), "에이전트 응답")
             if self._read_advice(view, advice):
                 return True
         return False
@@ -1218,7 +1218,7 @@ class WritingEditor:
         self._history_warning_request_id = None
         self._active_conversation_id = conversation.conversation_id
         try:
-            waiting = ("조언 대기 중", conversation.title)
+            waiting = ("응답 대기 중", conversation.title)
             result = view.wait(
                 *waiting, lambda: host.submit_advisory_turn(
                     conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
@@ -1232,17 +1232,17 @@ class WritingEditor:
             self._deliver(view, reply, lambda final: self._show_conversation_outcome(view, final), waiting=waiting)
         except KeyboardInterrupt:
             warning = self._drain_history_warning(clear=True)
-            view.page("조언 / 대화", "작업 중단. 편집 내용을 유지했습니다.",
+            view.page("에이전트 / 대화", "작업 중단. 편집 내용을 유지했습니다.",
                       **({"history_warning": warning} if warning else {}))
 
     def _show_conversation_outcome(self, view: WritingEditorView, reply: EditorReply) -> None:
         warning = self._result_history_warning
         if reply.status is self._api.ReplyStatus.CANCELLED and warning:
             message = _without_warning(reply.message, warning) or "작업 취소. 편집 내용을 유지했습니다."
-            view.page("조언 / 대화", message, history_warning=warning)
+            view.page("에이전트 / 대화", message, history_warning=warning)
         elif reply.status not in (self._api.ReplyStatus.COMPLETED, self._api.ReplyStatus.CANCELLED) and reply.message:
             message = _advice_text(reply.advice) if reply.advice is not None else reply.message
-            view.page("조언 / 대화", _without_warning(message, warning),
+            view.page("에이전트 / 대화", _without_warning(message, warning),
                       **({"history_warning": warning} if warning else {}))
 
     def _conversation_question(
@@ -1367,15 +1367,15 @@ class WritingEditor:
         citations: list[SourceScope] = []
         sources = turn.advice.get("read_sources", [])
         if not isinstance(sources, list):
-            raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
+            raise ValueError("에이전트 기록의 출처 정보가 유효하지 않습니다.")
         for item in sources:
             if not isinstance(item, dict):
-                raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
+                raise ValueError("에이전트 기록의 출처 정보가 유효하지 않습니다.")
             path, revision, bounds = item.get("path"), item.get("sha256"), item.get("line_range")
             if not isinstance(path, str) or not isinstance(revision, str):
-                raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
+                raise ValueError("에이전트 기록의 출처 정보가 유효하지 않습니다.")
             if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 2):
-                raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
+                raise ValueError("에이전트 기록의 출처 정보가 유효하지 않습니다.")
             first, last = bounds if bounds is not None else (None, None)
             source = self._api.SourceScope(path, first, last, revision=revision)
             reads.append(source)
@@ -1394,7 +1394,7 @@ class WritingEditor:
             waiting = ("문서 여는 중…", detail)
         elif isinstance(event, (self._api.Ask, self._api.Review)):
             detail = dict(_SPECIALIST_LABELS).get(event.specialist, "")
-            waiting = ("조언 대기 중", detail)
+            waiting = ("응답 대기 중", detail)
         reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
         self._deliver(view, reply, lambda result: self._receive(event, result), waiting=waiting)
 
@@ -1566,7 +1566,7 @@ class WritingEditor:
             self._pending = (result.pending_id, arguments)
             return self._api.EditorReply(status, message, pending_id=result.pending_id, advice=advice)
         if result.status is not CommandStatus.COMPLETED:
-            footer = _with_warning("조언 사용 불가 · F7", history_warning) if advice is not None else message
+            footer = _with_warning("응답 사용 불가 · F7", history_warning) if advice is not None else message
             return self._api.EditorReply(status, footer, advice=advice)
         if result.request_id is None:
             return self._missing_projection()
@@ -1598,12 +1598,12 @@ class WritingEditor:
             if advice is None:
                 return self._api.EditorReply(
                     self._api.ReplyStatus.FAILED,
-                    _with_warning("조언 사용 불가 · F7", history_warning),
+                    _with_warning("응답 사용 불가 · F7", history_warning),
                     advice=self._api.Advice(
-                        "이 요청에 해당하는 조언이 반환되지 않았습니다.", kind="조언을 사용할 수 없음"
+                        "이 요청에 대한 에이전트 응답이 없습니다.", kind="에이전트 사용 불가"
                     ),
                 )
-            return self._api.EditorReply(status, _with_warning("조언 있음 · F7", history_warning), advice=advice)
+            return self._api.EditorReply(status, _with_warning("응답 있음 · F7", history_warning), advice=advice)
         advice = self._workspace.advice_for(result.request_id)
         if not isinstance(advice, self._api.Advice):
             return self._missing_projection()
@@ -1620,14 +1620,14 @@ class WritingEditor:
                 and advice.purpose is AdvicePurpose.WORKFLOW_ADVICE
                 and outcome.result.advisory_text == advice.response_text
             ):
-                return self._api.Advice(advice.response_text, kind="총괄 작업 조언")
+                return self._api.Advice(advice.response_text, kind="총괄 작업 안내")
             return self._api.Advice(message, kind="작업 경고") if message else None
         if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
             return None
         specialist = dict(_SPECIALIST_LABELS).get(arguments.agent_id)
         if status in (CommandStatus.FAILED, CommandStatus.STALE, CommandStatus.RECOVERY_REQUIRED):
             return self._api.Advice(
-                message or "조언 요청을 완료하지 못했습니다.", specialist, kind="조언을 사용할 수 없음"
+                message or "에이전트 요청을 완료하지 못했습니다.", specialist, kind="에이전트 사용 불가"
             )
         expected = (
             AdvicePurpose.SPECIALIST_ANSWER if isinstance(arguments, AskSpecialist)
@@ -1639,7 +1639,7 @@ class WritingEditor:
             or outcome.result.message != advice.response_text
         ):
             return None
-        kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "조언"
+        kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "에이전트"
         if advice.previous_revision:
             kind += " · 이전 저장본"
         return self._api.Advice(

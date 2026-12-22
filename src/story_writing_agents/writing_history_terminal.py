@@ -53,7 +53,7 @@ class HistoryBrowser:
             except _READ_ERRORS:
                 options = [("retry", "재시도")]
                 if current_advice is not None:
-                    options.append(("current", "현재 조언"))
+                    options.append(("current", "최근 응답"))
                 choice = view.choose("이력 사용 불가", options, note="이력을 안전하게 읽을 수 없습니다.")
                 if choice == "current":
                     current_advice()
@@ -66,7 +66,7 @@ class HistoryBrowser:
                 entries = page["entries"]
                 rows = [("filters", "필터")]
                 if current_advice is not None:
-                    rows.append(("current", "현재 조언"))
+                    rows.append(("current", "최근 응답"))
                 secondary = {}
                 compact_labels = {}
                 for entry in entries:
@@ -279,7 +279,7 @@ class HistoryBrowser:
             elif not entry["recording_complete"] or payload["read_issues"]:
                 message = "기록된 모델 입출력 세부 정보가 없거나 불완전합니다."
             else:
-                message = "관찰된 모델 입력 또는 출력 없음."
+                message = "확인된 모델 입출력이 없습니다."
             view.page("통신 내역", message)
             return
         notes = []
@@ -406,7 +406,7 @@ def _detail_note(payload: dict[str, object]) -> str:
     entry = payload["entry"]
     facts = [f'{entry["started_label"]} · {entry["agent_label"]} · {entry["activity_label"]}',
              f'대화 · {entry["group_label"]}', f'결과 · {entry["status_label"]}',
-             f'전송 · {entry["transmission_label"]}', f'수락 · {entry["acceptance_label"]}',
+             f'전송 · {entry["transmission_label"]}', f'접수 · {entry["acceptance_label"]}',
              f'기록 · {entry["recording_label"]}']
     if entry["group_id"]:
         facts.append(f'대화 ID · {entry["group_id"]}')

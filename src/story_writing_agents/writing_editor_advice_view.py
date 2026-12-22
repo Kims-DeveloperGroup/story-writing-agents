@@ -168,7 +168,7 @@ class InlineAdvice:
         secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
         history_warning: str = "",
     ) -> str | None:
-        if title == "조언 더 보기":
+        if title == "에이전트 메뉴":
             order = {"history": 0, "conversations": 1, "auth": 2}
             choices = tuple(sorted(choices, key=lambda entry: order.get(entry[0], len(order))))
         keys = keys or {}
@@ -198,7 +198,7 @@ class InlineAdvice:
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             h, w = bounds.height, bounds.width
             compact, tall = bounds.short, not bounds.short and h >= 24
-            start = panel.heading("더 보기" if title == "조언 더 보기" else title)
+            start = panel.heading("더 보기" if title == "에이전트 메뉴" else title)
             footer_h, submit_y, back_y = _footer(bounds)
             if tall and (title == "전문가" or marked is not None):
                 button_h, stride = 4, 5
@@ -213,10 +213,10 @@ class InlineAdvice:
                 panel.line(start, "전문가를 선택하세요", col=1, role="muted")
             if marked is not None and not compact:
                 panel.line(start, "저장된 파일 선택", col=1, role="muted")
-            if compact and title == "조언 더 보기" and h >= 10:
+            if compact and title == "에이전트 메뉴" and h >= 10:
                 status, latest = self._more_context() if self._more_context else ("미확인", "")
                 panel.line(2, "제공자 · Codex · " + status, role="muted")
-                panel.line(4, "현재 조언 · " + (latest or "조언 없음"), role="muted")
+                panel.line(4, "최근 응답 · " + (latest or "응답 없음"), role="muted")
                 top = 5
             bottom = submit_y - 1 if marked is not None else back_y
             if history_warning:
@@ -254,9 +254,22 @@ class InlineAdvice:
                              selected=selected, checked=checked, height=button_h, label_row=0 if multi else None,
                              key_row=0 if multi else 2 if button_h == 4 else 1 if button_h == 2 else None)
                 if multi:
-                    for offset, line in enumerate(subtitle.splitlines()[:button_h - 1], 1):
-                        panel.line(row + offset, line, col=int(not bounds.compact) + 2,
-                                   width=max(1, w - int(not bounds.compact) - 4), role="selected" if selected else "paper")
+                    lines = subtitle.splitlines()
+                    narrow_side = not bounds.short and w < 26
+                    if narrow_side and len(lines) == 1 and cell_width(lines[0]) > w and button_h > 2:
+                        original = lines[0]
+                        lines = split_cells(original, w - 2, wrap_words=True)
+                        if len(lines) > button_h - 1:
+                            lines = split_cells(original, w, wrap_words=True)
+                    for offset, line in enumerate(lines[:button_h - 1], 1):
+                        col = int(not bounds.compact) + 2
+                        width = max(1, w - int(not bounds.compact) - 4)
+                        if narrow_side and cell_width(line) > width:
+                            # Reclaim only the padding needed to keep the history category readable.
+                            col = min(1, max(0, w - cell_width(line)))
+                            width = max(w - 2, min(cell_width(line), w - col))
+                        panel.line(row + offset, line, col=col, width=width,
+                                   role="selected" if selected else "paper")
             if marked is not None:
                 preferred_y = 16 if tall else 4 if compact else submit_y - 1
                 count_y = min(submit_y - 1, max(preferred_y, top + (min(count, len(choices)) - 1) * stride + button_h))

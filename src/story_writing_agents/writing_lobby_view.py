@@ -620,7 +620,7 @@ def run_writing_wait_on_host(
     drawn_size: tuple[int, int] | None = None
     drawn_title: str | None = None
     drawn_summary: str | None = None
-    progress = RequestProgress() if title == "조언 대기 중" else None
+    progress = RequestProgress() if title == "응답 대기 중" else None
     present_editor_frame = getattr(host, "present_editor_frame", None)
 
     def draw(step: int | None) -> bool:
@@ -952,17 +952,17 @@ def _display_prefix(value: str, limit: int) -> tuple[str, int]:
 
 
 def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme) -> None:
-    for label, column, option in (("밝은", light, MenuTheme.LIGHT), ("어두운", dark, MenuTheme.DARK)):
+    for label, column, option in (("밝게", light, MenuTheme.LIGHT), ("어둡게", dark, MenuTheme.DARK)):
         marker = "x" if theme is option else " "
         frame.control(row, column, f"[{marker}] {label}", option.value, toggle=True)
 
 
 def _settings_progress(frame: _Frame, row: int, column: int, enabled: bool) -> None:
     marker = "x" if enabled else " "
-    label = "셸 조언 진행 표시 유지"
+    label = "요청 진행 상황 표시"
     badge = frame.shortcuts.label("Space")
     if column + _cells(f"[{marker}] {label} <{badge}>") > frame.width:
-        label = "셸 조언 진행 표시"
+        label = "진행 상황 표시"
     frame.control(row, column, f"[{marker}] {label}", "progress", key="Space", toggle=True)
 
 
@@ -974,18 +974,18 @@ def _settings_panel(
         frame.fill(row, 0, width, "paper")
     for row in range(3, height - 3):
         frame.fill(row, 5, width - 4, "paper")
-    heading = "어두운 화면" if theme is MenuTheme.DARK else "조언 환경 설정"
+    heading = "어두운 화면" if theme is MenuTheme.DARK else "에이전트 설정"
     frame.text(0, 2, f"Story  /  {heading}")
     frame.text(4, 7, "설정")
     if notice:
         frame.text(5, 7, notice, "warning", stop=width - 6)
-    frame.text(6, 7, "조언 재정의는 Story를 닫을 때까지 적용됩니다.", "muted")
+    frame.text(6, 7, "에이전트 설정은 Story를 종료할 때까지 적용됩니다.", "muted")
     frame.button(8, 7, "에이전트 설정", "agents", edge=width - 6)
     frame.text(9, 7, "응답 언어", "muted")
     frame.button(10, 7, settings.language, "language", edge=width - 6)
     frame.button(11, 7, f"응답 제한 시간 · {settings.timeout_seconds} s", "timeout", edge=width - 6)
     _settings_progress(frame, 12, 7, settings.progress)
-    frame.text(13, 7, "편집기는 조언을 기다리는 동안 진행 상황을 표시합니다.", "muted")
+    frame.text(13, 7, "편집기에서는 응답 대기 중 진행 상황을 표시합니다.", "muted")
     frame.text(14, 7, "화면 테마")
     _theme_controls(frame, 14, 19, 36, theme)
     frame.button(15, 7, "Codex 로그인 상태", "auth")
@@ -999,7 +999,7 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     if frame.height < 12 or frame.width < 34:
         frame.text(2, 1, "창 크기 조절 또는 Esc", "warning")
         return
-    frame.text(1, 1, "조언 재정의는", "muted")
+    frame.text(1, 1, "에이전트 설정은", "muted")
     frame.text(2, 1, "Story 종료까지 적용됩니다.", "muted")
     frame.button(3, 1, "에이전트 설정", "agents", edge=frame.width - 1)
     frame.text(4, 1, "응답 언어", "muted")

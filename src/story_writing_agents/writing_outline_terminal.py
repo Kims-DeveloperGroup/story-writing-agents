@@ -709,10 +709,10 @@ class OutlineTerminalSession:
                                 ("discuss", "추가 논의"), ("reject_edit", "제안 거절")))
             if view.switch_suggestion is not None:
                 if self.job is None:
-                    choices.append(("switch", "프리셋 변경"))
-                choices.append(("decline", "현재 프리셋 유지"))
+                    choices.append(("switch", "유형 변경"))
+                choices.append(("decline", "현재 유형 유지"))
             if view.structure.blank and view.can_preview:
-                choices.append(("preset", "프리셋 선택"))
+                choices.append(("preset", "유형 선택"))
             focus = self._deferral_target(view)
             if view.preview_open and view.preset is not None and focus not in (None, "overall"):
                 action = "재개" if focus in view.structure.deferred else "보류"
@@ -744,7 +744,7 @@ class OutlineTerminalSession:
         if self._warnings(view) or self.history_warning:
             choices.append(("warnings", "경고"))
         if any(item.retryable for item in view.persistence_notices) and not self._locked(view):
-            choices.append(("retry", "체크포인트 재시도"))
+            choices.append(("retry", "임시 작업 다시 저장"))
         if self._mutable(view):
             choices.append(("discard", "임시 작업 폐기"))
         self.picker = OutlinePicker("actions", "개요 작업", tuple(choices), view)
@@ -818,7 +818,7 @@ class OutlineTerminalSession:
             items = tuple((preset.value, status_label(preset.value)) for preset in OutlinePreset)
             suggested = view.preset_suggestion.preset if view.preset_suggestion else view.preset
             focus = next((index for index, (identity, _) in enumerate(items) if identity == suggested), 0)
-            self.picker = OutlinePicker(choice, "개요 변환" if choice == "convert" else "프리셋 선택", items, view, focus)
+            self.picker = OutlinePicker(choice, "개요 변환" if choice == "convert" else "유형 선택", items, view, focus)
         elif choice == "ask":
             focus = self._focus(view)
             self._set_pane("guide")
@@ -886,7 +886,7 @@ class OutlineTerminalSession:
         if proposal is None:
             return
         if proposal.preset is not None and view.preset != proposal.preset and preset is None:
-            self.picker = OutlinePicker("proposal_preset", "제안 프리셋 선택",
+            self.picker = OutlinePicker("proposal_preset", "제안 유형 선택",
                                   ((proposal.preset.value, f"사용: {status_label(proposal.preset.value)}"),
                                    ("cancel", "취소")), view)
             return

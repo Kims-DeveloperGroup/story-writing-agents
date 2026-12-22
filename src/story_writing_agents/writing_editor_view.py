@@ -142,7 +142,7 @@ _MIN_ADVICE_ROWS = 10
 _MIN_MANUSCRIPT_COLUMNS = 38
 _MIN_MANUSCRIPT_ROWS = 3
 _ADVICE_DIVIDER = "resize advice divider"
-_ADVICE_POSITION_MENU = "조언 위치"
+_ADVICE_POSITION_MENU = "에이전트 위치"
 _WIDE_COLUMNS = 96
 _WIDE_ROWS = 24
 _FIRST_WIDE_TEXT_ROW = 9
@@ -198,18 +198,18 @@ _LABELS = {
     EditorAction.SAVE: "저장",
     EditorAction.SPECIALIST: "전문가",
     EditorAction.ASK: "질문",
-    EditorAction.ADVICE: "조언",
+    EditorAction.ADVICE: "에이전트",
     EditorAction.REQUEST_OPEN: "요청 이력",
     EditorAction.REQUEST_RESPONSE: "응답 읽기",
     EditorAction.REQUEST_INTERRUPT: "중단",
     EditorAction.REQUEST_DECISION: "경고 검토",
     EditorAction.REQUEST_EARLIER: "이전 요청",
     EditorAction.REQUEST_LATER: "다음 요청",
-    EditorAction.ADVICE_POSITION: "조언 위치",
-    EditorAction.RESIZE_ADVICE: "조언 크기 조절",
+    EditorAction.ADVICE_POSITION: "에이전트 위치",
+    EditorAction.RESIZE_ADVICE: "에이전트 크기 조절",
     EditorAction.EXIT_CONFIRMED: "편집기 닫기",
     EditorAction.ACTIONS: "파일 메뉴",
-    EditorAction.ADVICE_TOOLS: "조언",
+    EditorAction.ADVICE_TOOLS: "에이전트",
     EditorAction.SESSIONS: "집필 세션",
     EditorAction.NEW: "+ 새로 만들기",
     EditorAction.RENAME: "원고 이름 변경",
@@ -217,7 +217,7 @@ _LABELS = {
     EditorAction.REVIEW: "저장본 검토",
     EditorAction.REFERENCES: "참고 자료 선택",
     EditorAction.HISTORY: "이력",
-    EditorAction.COMMIT: "저장된 변경 검토",
+    EditorAction.COMMIT: "변경 사항 검토",
     EditorAction.EXIT: "편집기 닫기",
     EditorAction.QUIT: "Story 종료",
     EditorAction.AUTH: "로그인 상태",
@@ -646,9 +646,9 @@ class _EditorChrome:
                 control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[저장]", pad=0, surface="surface",
                         key_ink="ink")
             if layout.wide and layout.advice is None:
-                control(max(paper_x + 1, end - 24), 4, 23, 2, EditorAction.ADVICE, "[조언 표시]")
+                control(max(paper_x + 1, end - 24), 4, 23, 2, EditorAction.ADVICE, "[에이전트 표시]")
             elif compact and height >= 8:
-                control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "조언 표시", bounds=True)
+                control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "에이전트 표시", bounds=True)
 
         dirty = set(self._dirty_paths)
         if state.dirty:
@@ -816,7 +816,7 @@ class _EditorChrome:
             status = canvas.height - 2
             axes = "↑/↓ 높이" if layout.bottom else "←/→ 너비"
             canvas.fill(0, status, canvas.width, 1, "accentSoft")
-            canvas.put(status, 1, f"조언 크기 조절  {axes}   Enter 완료   Esc 취소",
+            canvas.put(status, 1, f"에이전트 크기 조절  {axes}   Enter 완료   Esc 취소",
                        ink="accent", surface="accentSoft")
 
     @staticmethod
@@ -1608,11 +1608,11 @@ class WritingEditorView:
                         current = None
                         if name == "Tools":
                             if has_outline_help:
-                                actions.append((EditorAction.OUTLINE_HELP, "개요 도움 받기", True))
+                                actions.append((EditorAction.OUTLINE_HELP, "전체 개요 작성", True))
                             base_tools_count = len(actions)
                             if chrome._inline_menu:
                                 actions = [(action, label, False) for action, label, _ in actions]
-                            actions.append((EditorAction.RESIZE_ADVICE, "조언 크기 조절",
+                            actions.append((EditorAction.RESIZE_ADVICE, "에이전트 크기 조절",
                                             chrome._advice_open and not chrome._focused))
                         choices = _menu_buttons(actions)
                     default_index = initial if initial is not None else current if name == "Documents" else None
@@ -1672,7 +1672,7 @@ class WritingEditorView:
                     more = tuple((option.value, label) for option, label, _ in options
                                  if option in (EditorAction.HISTORY, EditorAction.CONVERSATIONS, EditorAction.AUTH))
                     selected = None
-                    while choice := inline.choose("조언 더 보기", more, initial=selected):
+                    while choice := inline.choose("에이전트 메뉴", more, initial=selected):
                         invoke(EditorAction(choice))
                         selected = choice
                 finally:
@@ -1765,7 +1765,7 @@ class WritingEditorView:
                     actions += (EditorAction.RENAME, EditorAction.DELETE)
                 actions += (EditorAction.COMMIT, EditorAction.PAUSE, EditorAction.EXIT, EditorAction.QUIT)
             case EditorAction.ADVICE_TOOLS:
-                title = "편집기 · 조언"
+                title = "편집기 · 에이전트"
                 actions = (
                     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW,
                     EditorAction.REFERENCES, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.ADVICE,
@@ -1781,7 +1781,7 @@ class WritingEditorView:
                 )
         options = [
             (action, (
-                ("조언 숨기기" if advice_open and not focused else "조언 표시")
+                ("에이전트 숨기기" if advice_open and not focused else "에이전트 표시")
                 if action is EditorAction.ADVICE else _action_label(action, focused, can_review)
             ), action is not EditorAction.REVIEW or can_review)
             for action in actions
@@ -2037,7 +2037,7 @@ def _read_conversations(
                 button(row, right_start, label, right_width, identity)
         else:
             span = last = 0
-        header = "조언 / 대화" if show_listing else title
+        header = "에이전트 / 대화" if show_listing else title
         color = host.color_enabled()
         if wide:
             rows = [

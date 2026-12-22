@@ -3307,7 +3307,7 @@ class CliTests(unittest.TestCase):
                 choose(lobby, "provider", "codex")
                 choose(lobby, "model", "fixture-story")
                 choose(lobby, "effort", "low")
-                self.assertEqual(choose(lobby, "provider", "antigravity", ok=False), "지원하지 않는 조언 제공자입니다.")
+                self.assertEqual(choose(lobby, "provider", "antigravity", ok=False), "지원하지 않는 에이전트 제공자입니다.")
                 self.assertEqual(choose(lobby, "effort", "high", ok=False), "이 Codex 모델이 지원하는 추론 수준을 선택하세요.")
                 selected = {row["agent"]: row for row in request(lobby)["agents"]}
                 chosen = selected.pop(PLOT_ARCHITECT)
@@ -3349,8 +3349,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(preference.stat().st_mode & 0o777, 0o600)
                 host = lobby._session._commands
                 with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=OSError("Fixture save unavailable")) as replace_file:
-                    self.assertIn("조언 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", request(lobby, "timeout", value="300", ok=False))
-                    self.assertIn("조언 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", choose(lobby, "model", "fixture-other", ok=False))
+                    self.assertIn("에이전트 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", request(lobby, "timeout", value="300", ok=False))
+                    self.assertIn("에이전트 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", choose(lobby, "model", "fixture-other", ok=False))
                 self.assertEqual([call.args[1] for call in replace_file.call_args_list], [preference.name] * 2)
                 self.assertFalse(list(preference.parent.glob(".story-advice-settings.json-*")))
                 self.assertEqual(request(lobby), saved)
@@ -3952,8 +3952,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual(remembered["entry"]["display_title"], entry["display_title"])
             self.assertIn(pending["request_id"], {item["request_id"] for item in remembered["related_entries"]})
             self.assertEqual([item["label"] for item in remembered["reference_evidence"]], [
-                "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 관찰됨 · 전달 확인",
-                "도구 반환 관찰됨 · 전달 미확인", "자료 전달 확인",
+                "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 확인 · 전달 확인",
+                "도구 반환 확인 · 전달 미확인", "자료 전달 확인",
             ])
             events = remembered["events"]
             metadata = {row["label"]: row["value"] for row in remembered["execution_metadata"]}
@@ -3980,7 +3980,7 @@ class CliTests(unittest.TestCase):
             transcript = {item["label"]: item["text"] for item in remembered["transcript"]}
             self.assertEqual(transcript["표시된 응답"], raw)
             self.assertIn("질문\nRetry this", transcript["제출된 요청"])
-            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("전송 계층에 전달됨", "제공자가 수락함"))
+            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("전송 계층에 전달됨", "제공자가 접수함"))
             self.assertEqual(ask("Incomplete", observed=True)["history_warnings"][0]["code"], "incomplete")
             activity, summary, interrupted = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
                                                              question="Interrupt", sources=[path], mode=None))
@@ -3988,7 +3988,7 @@ class CliTests(unittest.TestCase):
                              ("interrupted", "request_progress", "interrupted", "request_progress"))
             self.assertEqual(summary["snapshot"]["reasoning_summary"], "Transient fixture summary")
             self.assertEqual((interrupted["ok"], interrupted["error"], interrupted["history_warnings"][0]["code"]),
-                             (False, "조언 요청이 중단되었습니다.", "incomplete"))
+                             (False, "에이전트 요청이 중단되었습니다.", "incomplete"))
             self.assertNotIn("progress", interrupted)
             self.assertEqual(ask("Timed out", observed=True)["status"], "failed")
             with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
@@ -4032,7 +4032,7 @@ class CliTests(unittest.TestCase):
             updated, = exchange(frame("restore-timeout", "timeout", value="173"))
             self.assertEqual(updated["state"]["timeoutSeconds"], 173)
             detail = request("editor-history-read", record_id=failed["record_id"])
-            self.assertIn({"label": "관찰된 결과", "text": "Agent response timed out after 300 seconds."}, detail["transcript"])
+            self.assertIn({"label": "기록된 결과", "text": "Agent response timed out after 300 seconds."}, detail["transcript"])
             outcome = next(event for event in detail["events"] if event["kind"] == "outcome")
             self.assertEqual([(event["kind"], event["direction"]) for event in detail["model_exchanges"]], [("prompt", "input")])
             self.assertIn(outcome, detail["execution_events"])

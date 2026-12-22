@@ -178,7 +178,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
       await request("language", { value });
       cancel();
     };
-    const options = [["설정된 기본값 사용", () => apply("default")], ["한국어 (ko)", () => apply("ko")]];
+    const options = [["기본값 사용", () => apply("default")], ["한국어 (ko)", () => apply("ko")]];
     const selected = current == null ? 0 : current.toLowerCase() === "ko" ? 1 : -1;
     const applyInput = () => apply(input.value.trim());
     input.addEventListener("keydown", event => {
@@ -252,7 +252,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
         view: "auth-connected",
         heading: "Codex 연결됨",
         intro: "Story에서 Codex 로그인 상태를 확인했습니다.",
-        contents: [details("로그인됨", "Codex 조언을 사용할 수 있습니다.", "success")],
+        contents: [details("로그인됨", "Codex 에이전트를 사용할 수 있습니다.", "success")],
         buttons: [["설정", () => openSettings(authFromSettings ? "auth" : undefined)], ["집필로 돌아가기", close, "primary", "Escape"]]
       });
       return;
@@ -264,7 +264,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
         view: "auth-unavailable",
         heading: missing ? "Codex를 사용할 수 없습니다" : "Codex를 사용할 수 없는 경우",
         intro: missing ? "Story에서 네이티브 Codex CLI를 찾지 못했습니다." : "Story에서 네이티브 Codex CLI를 찾았습니다.",
-        contents: [details("조언을 사용할 수 없음", "질문 또는 검토를 사용하려면 Codex CLI를 설치하세요.", "danger")],
+        contents: [details("에이전트 사용 불가", "질문 또는 검토를 사용하려면 Codex CLI를 설치하세요.", "danger")],
         buttons: [["뒤로", cancel, "", "Escape"], ["집필 계속", close, "primary"]],
         cancel
       });
@@ -349,7 +349,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
   }
 
   function setChoices(control, choices, override, effective) {
-    const label = !override && effective ? "설정된 기본값 (" + effective + ")" : "설정된 기본값";
+    const label = !override && effective ? "기본값 (" + effective + ")" : "기본값";
     const options = [{ value: "", label }, ...choices];
     if (override && !choices.some(choice => choice.value === override)) {
       options.push({ value: override, label: override + " · 사용 불가", disabled: true });

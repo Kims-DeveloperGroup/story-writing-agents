@@ -181,7 +181,7 @@ class AdviceSettings:
         match field:
             case "provider":
                 if value not in (None, "codex"):
-                    raise ValueError("지원하지 않는 조언 제공자입니다.")
+                    raise ValueError("지원하지 않는 에이전트 제공자입니다.")
                 updated = self._with_options(replace(option, provider=value))
                 if updated.profiles(root)[agent].provider != "codex":
                     return self._with_options(_AgentAdviceOptions(agent))
@@ -189,7 +189,7 @@ class AdviceSettings:
             case "model":
                 if value is not None:
                     if self.profiles(root)[agent].provider != "codex":
-                        raise ValueError("먼저 지원되는 조언 제공자를 선택하세요.")
+                        raise ValueError("지원되는 에이전트 제공자를 먼저 선택하세요.")
                     if catalog is None or catalog.model_for(value) is None:
                         raise ValueError("Codex 모델 목록에서 모델을 선택하세요.")
                 option = replace(option, model=value)
@@ -207,7 +207,7 @@ class AdviceSettings:
                 if profile.provider != "codex" or not _supports_effort(catalog, profile.model, value):
                     raise ValueError("이 Codex 모델이 지원하는 추론 수준을 선택하세요.")
                 return self._with_options(replace(option, effort=value, effort_model=profile.model))
-        raise ValueError("조언 설정을 선택하세요.")
+        raise ValueError("에이전트 설정을 선택하세요.")
 
     def agent_choices(self, root: Path) -> tuple[dict[str, str | None], ...]:
         """Project effective values and the saved choices that apply in this workspace."""

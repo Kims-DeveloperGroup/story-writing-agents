@@ -1,7 +1,7 @@
 # Story v3 Interactive CLI design system
 
 The [WebKit page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-128)
-contains the graphical screen states, including the current [Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=389-18527).
+contains the graphical screen states, including the [Tools menu with a manuscript open](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=558-33507) and the [Tools menu with the overall outline open](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1266-34837). The **전체 개요 작성** action appears in the overall outline state.
 It uses the editable screen masters from [Design System](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=89-129).
 The [Terminal page](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=253-14183)
 maps the same actions to iTerm2 and macOS Terminal cells. It includes
@@ -9,7 +9,7 @@ maps the same actions to iTerm2 and macOS Terminal cells. It includes
 and [38×12 with NO_COLOR](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=254-14597),
 with [editor selectors and lobby dialogs](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=421-16043)
 and [compact Editor Tools](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=262-15137).
-The editor opens Documents and Advice beside the manuscript. The native references show
+The editor opens **문서** and **에이전트** beside the manuscript. The native references show
 the [100×30 Light editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=615-33126),
 [100×30 Dark editor](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=615-33225),
 [compact Documents](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=620-33249)
