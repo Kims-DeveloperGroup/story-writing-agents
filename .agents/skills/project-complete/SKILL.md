@@ -75,6 +75,7 @@ This adds no lifecycle authority or extra approval stage.
 1. Inventory worktree, branch, HEAD, porcelain, PR/Issue state, integration, recoverability,
    and cleanup authority. Preserve resources needed by an unfinished owning Issue and
    parent/release worktrees until their integration completes.
+   Preserve client screenshots and verify removal of the owned worktree environment under the [environment policy](../../../GITHUB_WORKFLOW.md#delivery-worktree-environment).
 2. Remove only a clean, integrated worktree without force. Delete local and remote branches
    separately only after their state and recoverability are verified. Never reset, clean,
    rebase, force-push, or force-remove to manufacture safe cleanup.

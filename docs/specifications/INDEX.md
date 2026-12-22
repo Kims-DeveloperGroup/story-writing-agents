@@ -7,6 +7,7 @@ document when it already owns the subject. Keep new feature requirements in
 or subsystem. Register durable documents in this index. The
 [documentation index](../INDEX.md) also lists existing design and reference documents.
 
+- [WebKit client tester requirements](../project-workflow/webkit-client-tester.md)
 - [Design and specification template](template.md)
 - [Requirements discussion history requirements](../project-workflow/requirements-discussion-history.md)
 - [Requirements Analyst and Project Planning requirements](../project-workflow/requirements-analyst.md)
