@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 from itertools import groupby
+from os.path import commonprefix
 from pathlib import Path
 from textwrap import wrap
 from threading import Event, Thread
@@ -42,6 +43,7 @@ class LobbySelection:
     action: str
     session_id: str | None = None
     first: int = 0
+    workspace_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,28 +162,28 @@ class _Frame:
 
     def control(
         self, row: int, column: int, label: str, action: str, session_id: str | None = None, *,
-        key: str | None = None, toggle: bool = False,
+        key: str | None = None, toggle: bool = False, workspace_path: Path | None = None,
     ) -> None:
         badge = self.shortcuts.label(key)
         face = f"{label} <{badge}>" if toggle else ActionShortcuts.caption(label, badge)
         width = _cells(face)
         if not 0 <= row < self.height or column < 1 or column + width > self.width:
             return
-        target = LobbySelection(action, session_id)
+        target = LobbySelection(action, session_id, workspace_path=workspace_path)
         self.text(row, column, face)
         self.controls.append(_Control(target, row, column, width))
         self.shortcuts.bind(target, key)
 
     def button(
         self, row: int, column: int, label: str, action: str, key: str | None = None, *,
-        edge: int | None = None, session_id: str | None = None,
+        edge: int | None = None, session_id: str | None = None, workspace_path: Path | None = None,
     ) -> None:
         badge = self.shortcuts.label(key)
         available = (self.width if edge is None else edge) - column - _cells(ActionShortcuts.caption("", badge))
         if available < 1:
             return
         text, _ = _display_prefix(label, available)
-        self.control(row, column, text, action, session_id, key=key)
+        self.control(row, column, text, action, session_id, key=key, workspace_path=workspace_path)
 
     def right_buttons(
         self, row: int, edge: int, controls: tuple[tuple[str, str, str | None], ...], *, gap: int = 1,
@@ -277,7 +279,10 @@ def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, 
         frame.button(row + 3, button_left, "Open session", "open", session_id=session.identity)
 
 
-def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None) -> None:
+def _wide(
+    frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None,
+    *, has_recent: bool = False,
+) -> None:
     width, height = frame.width, frame.height
     split = max(31, (width + 1) // 3)
     left, edge = split + 3, width - 3
@@ -293,10 +298,10 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
     for row in range(2, height - 2):
         frame.fill(row, 0, split, "side")
     frame.text(3, 1, "LOCAL WORKSPACE", "accent")
-    frame.text(6, 2, root.name or str(root), stop=split - 1)
-    frame.text(9, 2, _workspace_path(root, split - 3), "muted", stop=split - 1)
-    frame.text(11, 2, "Story v3 workspace", "muted")
-    frame.button(14, 2, "Inspect workspace", "inspect", edge=split - 1)
+    frame.text(5 if has_recent else 6, 2, root.name or str(root), stop=split - 1)
+    frame.text(6 if has_recent else 9, 2, _workspace_path(root, split - 3), "muted", stop=split - 1)
+    frame.text(7 if has_recent else 11, 2, "Story v3 workspace", "muted")
+    frame.button(9 if has_recent else 14, 2, "Inspect workspace", "inspect", edge=split - 1)
     frame.text(4, left, "Writing sessions")
     frame.right_buttons(4 if edge - left >= 42 else 5, edge + 1, (("+ New session", "new", None),))
     frame.text(6, left, "Open a local session to continue writing.", "muted", stop=edge)
@@ -312,13 +317,16 @@ def _wide(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: i
         (18, "Codex sign-in status", "auth"),
         (19, "Inspect Commit status", "commit-status"),
     ):
-        frame.button(row, 2, label, action, edge=split - 1)
+        frame.button(row - 6 if has_recent else row, 2, label, action, edge=split - 1)
     frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Quit", "muted")
     frame.text(height - 1, 2, "Local workspaces and sessions", "muted")
     frame.text(height - 1, max(35, width - 28), "Codex optional", "muted")
 
 
-def _compact(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None) -> None:
+def _compact(
+    frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page: int, pages: int, notice: str | None,
+    *, has_recent: bool = False,
+) -> None:
     width, height = frame.width, frame.height
     frame.text(0, 1, "Story / Workspace lobby")
     if height < 12 or width < 31:
@@ -345,7 +353,137 @@ def _compact(frame: _Frame, root: Path, sessions: tuple[LobbySession, ...], page
         frame.button(row, 1, *left_button, edge=right - 1)
         frame.button(row, right, *right_button)
     _pager(frame, 10, 1, width, page, pages, compact=True)
+    if has_recent:
+        if width >= 37:
+            frame.button(0, 25, "Recent", "recent-panel")
+        elif notice:
+            frame.text(0, 1, " " * (width - 1))
+            frame.text(0, 1, "Workspace lobby")
+            frame.button(0, 17, "Recent", "recent-panel")
+        else:
+            frame.button(3, 1, "Recent workspaces", "recent-panel")
     frame.text(height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
+
+
+@dataclass(frozen=True, slots=True)
+class _RecentPage:
+    first: int
+    per_page: int
+    detail_row: int
+    detail_rows: int
+    left: int
+    edge: int
+
+
+def _recent_captions(entries: tuple[Path, ...], width: int) -> dict[Path, str]:
+    captions = {path: _workspace_path(path, width) for path in entries}
+    for path, label in tuple(captions.items()):
+        collisions = tuple(other for other in entries if other != path and _workspace_path(other, width) == label)
+        if not collisions:
+            continue
+        value = str(path)
+        difference = max(len(commonprefix((value, str(other)))) for other in collisions)
+        leaf = _workspace_path(Path(path.name or str(path)), max(3, width // 2))
+        available = width - _cells(leaf) - 3
+        start = max(value.rfind("/", 0, difference + 1) + 1, difference - max(1, available // 3))
+        fragment, _ = _display_prefix(value[start:], available)
+        captions[path] = f"…{fragment}…/{leaf}"
+    # A distinguishing component can still coincide for exceptionally long paths.
+    # Give those rows stable positions as well as the inspectable focused path.
+    duplicates = {label for label in captions.values() if tuple(captions.values()).count(label) > 1}
+    for index, path in enumerate(entries, 1):
+        if captions[path] in duplicates:
+            prefix = f"{index} · "
+            label, _ = _display_prefix(captions[path], width - _cells(prefix))
+            captions[path] = prefix + label
+    return captions
+
+
+def _recent_rows(
+    frame: _Frame, root: Path | None, entries: tuple[Path, ...], first: int, *, wide: bool,
+    panel_start: int = 3,
+) -> _RecentPage:
+    if wide:
+        left, edge = 2, max(31, (frame.width + 1) // 3) - 1
+        start, bottom, detail_rows = 16, frame.height - 2, 2
+        frame.text(15, left, "RECENT WORKSPACES", "accent")
+    else:
+        left, edge = 1, frame.width - 1
+        start, bottom, detail_rows = panel_start, frame.height - 1, 3
+    available = bottom - start - detail_rows
+    per_page = max(1, available - (len(entries) > available))
+    pages = max(1, (len(entries) + per_page - 1) // per_page)
+    page = min(max(first, 0) // per_page, pages - 1)
+    first = page * per_page
+    capacity = edge - left - _cells(ActionShortcuts.caption("", "1"))
+    captions = _recent_captions(entries, capacity)
+    for row, path in enumerate(entries[first:first + per_page], start):
+        if path == root:
+            caption = "Current · "
+            frame.text(row, left, caption + _workspace_path(path, edge - left - _cells(caption)), "ready", stop=edge)
+        else:
+            frame.button(row, left, captions[path], "open-recent", edge=edge, workspace_path=path)
+    if pages > 1:
+        row = bottom - detail_rows - 1
+        if page:
+            frame.button(row, left, "Prev", "recent-previous", None if wide else "PgUp", edge=edge)
+        if page + 1 < pages:
+            frame.button(row, edge - 13, "Next", "recent-next", None if wide else "PgDn", edge=edge)
+    return _RecentPage(first, per_page, bottom - detail_rows, detail_rows, left, edge)
+
+
+def _recent_panel(
+    size: tuple[int, int], root: Path, entries: tuple[Path, ...], first: int, notice: str | None,
+    *, unselected: bool = False,
+) -> tuple[_Frame, _RecentPage | None]:
+    frame = _new_frame(size)
+    frame.text(0, 1, "Story / Workspace lobby" if unselected else "Story / Recent workspaces")
+    if frame.width < 30 or frame.height < 12:
+        frame.text(2, 1, "Resize window or Esc", "warning")
+        return frame, None
+    if unselected:
+        frame.button(1, 1, "Open folder" if frame.width >= 32 else "Open", "open-workspace")
+        frame.button(1, 19 if frame.width >= 32 else 16, "Quit", "quit", "Esc")
+        frame.button(2, 1, "Initialize workspace", "initialize")
+        frame.text(3, 1, notice or _workspace_path(root, frame.width - 2), "warning" if notice else "muted")
+        frame.text(4, 1, "RECENT WORKSPACES", "accent")
+        page = _recent_rows(frame, None, entries, first, wide=False, panel_start=5)
+    else:
+        frame.button(1, 1, "Back to sessions", "recent-back", "Esc")
+        if notice:
+            frame.text(2, 1, notice, "warning")
+        page = _recent_rows(frame, root, entries, first, wide=False)
+    frame.text(frame.height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
+    return frame, page
+
+
+def _path_lines(path: Path, width: int) -> tuple[str, ...]:
+    value = sanitize_terminal_text(str(path)).replace("\n", " ")
+    lines: list[str] = []
+    current, used = "", 0
+    for character in value:
+        columns = _cells(character)
+        if used + columns > width:
+            lines.append(current)
+            current, used = "", 0
+        current += character
+        used += columns
+    lines.append(current)
+    return tuple(lines)
+
+
+def _recent_detail(frame: _Frame, page: _RecentPage, focus: LobbySelection | None, offset: int) -> int:
+    if focus is None or focus.workspace_path is None:
+        return 1
+    lines = _path_lines(focus.workspace_path, page.edge - page.left)
+    visible = page.detail_rows - 1
+    pages = max(1, (len(lines) + visible - 1) // visible)
+    offset = min(max(0, offset), pages - 1)
+    for index, line in enumerate(lines[offset * visible:(offset + 1) * visible]):
+        frame.text(page.detail_row + index, page.left, line, "muted", stop=page.edge)
+    if pages > 1:
+        frame.text(page.detail_row + visible, page.left, f"←/→ Path {offset + 1}/{pages}", "muted", stop=page.edge)
+    return pages
 
 
 def _new_frame(size: tuple[int, int]) -> _Frame:
@@ -578,6 +716,7 @@ def run_writing_wait(
 
 def _layout(
     size: tuple[int, int], root: Path, sessions: tuple[LobbySession, ...], first: int, notice: str | None,
+    *, has_recent: bool = False,
 ) -> tuple[_Frame, int, int]:
     frame = _new_frame(size)
     wide = frame.width >= 74 and frame.height >= 23
@@ -586,7 +725,7 @@ def _layout(
     page = min(max(first, 0) // per_page, pages - 1)
     start = page * per_page
     draw = _wide if wide else _compact
-    draw(frame, root, sessions[start:start + per_page], page, pages, notice)
+    draw(frame, root, sessions[start:start + per_page], page, pages, notice, has_recent=has_recent)
     return frame, start, per_page
 
 
@@ -690,7 +829,8 @@ def _read_session_name(
 def run_lobby(
     terminal: InteractiveTerminal, *, root: Path, sessions: tuple[LobbySession, ...],
     theme: MenuTheme, notice: str | None = None, first: int = 0,
-    retained: WritingWaitScreen | None = None,
+    retained: WritingWaitScreen | None = None, recent_workspaces: tuple[Path, ...] = (),
+    unselected: bool = False,
 ) -> LobbySelection:
     """Return the exact visible selection while the terminal owns the screen and input."""
     selected = LobbySelection("quit", first=first)
@@ -701,14 +841,36 @@ def run_lobby(
         pressed = None
         redraw = True
         painted_size = None
+        recent_first = 0
+        compact_recent = False
+        detail_offset = 0
+        detail_pages = 1
+        recent_page: _RecentPage | None = None
+        focus_recent = False
         while True:
             size = host.terminal_size()
             if redraw or size != painted_size:
                 pressed = None
-                frame, first, per_page = _layout(size, root, sessions, first, notice)
+                wide = size[0] - 1 >= 74 and size[1] >= 23
+                if wide:
+                    compact_recent = False
+                if compact_recent or unselected:
+                    frame, recent_page = _recent_panel(size, root, recent_workspaces, recent_first, notice, unselected=unselected)
+                else:
+                    frame, first, per_page = _layout(size, root, sessions, first, notice, has_recent=bool(recent_workspaces))
+                    recent_page = _recent_rows(frame, root, recent_workspaces, recent_first, wide=True) if wide and recent_workspaces else None
                 selections = [control.selection for control in frame.controls]
                 if focus not in selections:
-                    focus = _default_focus(selections, empty=not sessions)
+                    focus = (next((selection for selection in selections if selection.action == "open-recent"), selections[0] if selections else None)
+                             if compact_recent or unselected or focus_recent else _default_focus(selections, empty=not sessions))
+                    detail_offset = 0
+                focus_recent = False
+                if recent_page is not None:
+                    recent_first = recent_page.first
+                    detail_pages = _recent_detail(frame, recent_page, focus, detail_offset)
+                    detail_offset = min(detail_offset, detail_pages - 1)
+                else:
+                    detail_pages = 1
                 host.present(frame.paint(theme, focus, color=host.color_enabled()))
                 if retained is not None and host.terminal_size() == size:
                     retained.remember(partial(_lobby_wait_paint, frame))
@@ -719,6 +881,9 @@ def run_lobby(
             if event == "key\tinterrupt":
                 raise KeyboardInterrupt
             if event == "key\tescape":
+                if compact_recent:
+                    compact_recent, focus, redraw = False, LobbySelection("recent-panel"), True
+                    continue
                 selected = LobbySelection("quit", first=first)
                 return
             if host.terminal_size() != painted_size:
@@ -730,25 +895,41 @@ def run_lobby(
             if event == "key\tenter":
                 choice = focus
             if choice is not None:
+                if choice.action in ("recent-panel", "recent-back"):
+                    compact_recent = choice.action == "recent-panel"
+                    focus, detail_offset, redraw = (None if compact_recent else LobbySelection("recent-panel")), 0, True
+                    continue
+                if choice.action in ("recent-previous", "recent-next") and recent_page is not None:
+                    offset = recent_page.per_page if choice.action == "recent-next" else -recent_page.per_page
+                    recent_first, focus, detail_offset, redraw = recent_first + offset, None, 0, True
+                    focus_recent = True
+                    continue
                 if choice.action == "new":
-                    name = _read_session_name(
-                        host, theme, lambda size: _layout(size, root, sessions, first, notice)[0], retained,
-                    )
+                    def background(size: tuple[int, int]) -> _Frame:
+                        screen, _, _ = _layout(size, root, sessions, first, notice, has_recent=bool(recent_workspaces))
+                        if screen.width >= 74 and screen.height >= 23 and recent_workspaces:
+                            _recent_rows(screen, root, recent_workspaces, recent_first, wide=True)
+                        return screen
+                    name = _read_session_name(host, theme, background, retained)
                     if name is None:
                         redraw = True
                         continue
                     selected = LobbySelection("new", name, first)
                     return
                 if choice.action not in ("previous", "next"):
-                    selected = LobbySelection(choice.action, choice.session_id, first)
+                    selected = LobbySelection(choice.action, choice.session_id, first, choice.workspace_path)
                     return
                 offset = per_page if choice.action == "next" else -per_page
                 if 0 <= first + offset < len(sessions):
                     first, focus, redraw = first + offset, None, True
                 continue
 
+            if focus is not None and focus.workspace_path is not None and detail_pages > 1 and event in ("key\tleft", "key\tright"):
+                step = 1 if event == "key\tright" else -1
+                detail_offset, redraw = (detail_offset + step) % detail_pages, True
+                continue
             if selections and event in _NAVIGATION:
-                focus, redraw = _move_focus(selections, focus, event), True
+                focus, detail_offset, redraw = _move_focus(selections, focus, event), 0, True
 
     InteractiveExternalViewer(terminal).open(visit, pointer_events=True)
     return selected

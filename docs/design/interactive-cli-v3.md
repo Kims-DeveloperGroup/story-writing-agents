@@ -23,6 +23,33 @@ defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
 tracks the move from typed commands to visible controls across the application.
 
+## Recent workspaces
+
+[Recent-workspace requirements](../requirements/recent-workspaces.md) define the
+shared history and interaction criteria for [#1391](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1391).
+
+The two lobbies share a private user-local history of up to ten v3 main
+workspace paths in most-recent-first order. Record a successful interactive
+admission, including a direct session admission using its main root.
+The history file is separate from the per-workspace Git repositories and from
+the desktop's transient folder-inspection candidates. Its storage owner bounds,
+validates and atomically replaces the path list. Normal admission remains usable
+when the local history cannot be read or saved.
+
+A recent row is identified by its main path. The current workspace is marked.
+Choosing another row rechecks that it still admits an exact v3 main workspace
+before entering that workspace's session list. Failed revalidation stays at
+the existing lobby and leaves the record order available for retry. Loading the
+record does not inspect its historical paths.
+
+The WebKit lobby shows an accessible recent list with name and distinguishing
+path beside the workspace controls. It accommodates all ten through scrolling
+and keyboard focus. In a wide terminal, recent workspace rows are in the lobby.
+At 38×12 a visible Recent workspaces action enters a compact list within the
+lobby, with navigation and return to the session controls. The selected path
+remains identifiable and its rendered control and pointer target agree. Both
+interfaces retain ordinary folder selection and initialization.
+
 ## Themes
 
 **Light** uses Cool Blue surfaces, navy text and a blue action color.

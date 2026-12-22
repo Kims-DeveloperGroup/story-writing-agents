@@ -9,6 +9,7 @@ const calls = new Map();
 const waitingLabels = {
   state: "Loading workspace…",
   "workspace-open": "Opening workspace…",
+  "workspace-open-recent": "Opening workspace…",
   "workspace-initialize": "Creating workspace…",
   "open-session": "Opening session…",
   "create-session": "Creating session…",
@@ -187,7 +188,30 @@ function sessionCard(item, index) {
   return card;
 }
 
+function recentWorkspaceRow(item) {
+  const row = button("", () => workspaceFlows.openRecentWorkspace(item.path), "recent-workspace");
+  const name = document.createElement("span");
+  name.className = "recent-workspace-name";
+  name.textContent = item.name;
+  const path = document.createElement("span");
+  path.className = "path";
+  path.textContent = item.path;
+  row.append(name, path);
+  row.title = item.path;
+  if (item.current) {
+    const current = document.createElement("span");
+    current.className = "recent-workspace-current";
+    current.textContent = "Current";
+    row.append(current);
+    row.disabled = true;
+    row.setAttribute("aria-current", "true");
+  }
+  return row;
+}
+
 function render(state) {
+  const recent = state.workspace.recentWorkspaces || [];
+  const recentChanged = JSON.stringify(current?.workspace.recentWorkspaces || []) !== JSON.stringify(recent);
   if (current?.session !== state.session || current?.workspace.path !== state.workspace.path) {
     latestDocumentRead = undefined;
   }
@@ -196,6 +220,8 @@ function render(state) {
   document.documentElement.dataset.theme = state.theme;
   byId("workspace-name").textContent = state.workspace.name;
   byId("workspace-path").textContent = state.workspace.path;
+  byId("recent-workspaces").hidden = !recent.length;
+  if (recentChanged) byId("recent-workspaces-list").replaceChildren(...recent.map(recentWorkspaceRow));
   const editing = writingEditor.update(state);
   const archived = state.workspace.kind === "archive";
   const initialized = state.workspace.kind === "writing";

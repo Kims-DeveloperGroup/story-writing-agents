@@ -53,6 +53,7 @@ from .writing_lobby_view import (
     LobbySelection, LobbySession, LobbySettings, WritingWaitScreen, confirm_story_quit, run_lobby, run_lobby_settings,
     run_writing_wait,
 )
+from .writing_recent_workspaces import RecentWorkspaces, recent_workspaces_path
 from .writing_session import WritingSession
 
 if TYPE_CHECKING:
@@ -168,6 +169,21 @@ def _choose_workspace(ui: _Terminal) -> Path | None:
     return path
 
 
+def _require_recent_workspace(path: Path) -> Path:
+    workspace = require_writing_workspace(path)
+    if workspace.root != path or workspace.main_root != path or workspace.session_id is not None:
+        raise ValueError("The folder is no longer a v3 main workspace.")
+    return workspace.main_root
+
+
+def _recent_choices(entries: tuple[Path, ...], current: Path | None = None) -> tuple[Choice, ...]:
+    return tuple(
+        Choice(f"recent:{index}", f"{'Current · ' if path == current else ''}{path}",
+               enabled=path != current)
+        for index, path in enumerate(entries)
+    )
+
+
 def _copy_from_archive(
     root: Path, ui: _Terminal, theme: MenuTheme, preferred: Path | None = None,
 ) -> None:
@@ -256,6 +272,7 @@ class _WritingMenu:
     def __init__(
         self, root: Path, ui: _Terminal, settings: AdviceSettings, *,
         preference: Path, theme: MenuTheme, catalog: WritingAdviceCatalog,
+        recent: RecentWorkspaces | None = None,
     ) -> None:
         self.root = root
         self.ui = ui
@@ -266,6 +283,13 @@ class _WritingMenu:
         self._retained = WritingWaitScreen(root.name)
         self.session: WritingSession | None = None
         self.last_session_id: str | None = None
+        self._recent = recent
+        self._admitted = False
+
+    def _record_workspace(self) -> None:
+        if not self._admitted and self._recent is not None:
+            self._recent.record(self.root)
+            self._admitted = True
 
     def _session_lines(self) -> tuple[str, ...]:
         return tuple(
@@ -476,18 +500,25 @@ class _WritingMenu:
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
 
-    def _choose_lobby_action(self) -> str | None:
-        return self.ui.choose(
+    def _choose_lobby_action(self) -> LobbySelection | None:
+        entries = self._recent.entries if self._recent is not None else ()
+        action = self.ui.choose(
             "Workspace lobby",
             (
                 Choice("open-workspace", "Open workspace"), Choice("inspect", "Inspect workspace"),
                 Choice("initialize", "Initialize workspace"), Choice("archive", "Open v2 archive"),
                 Choice("auth", "Codex sign-in status"),
                 Choice("commit-status", "Inspect Commit status"),
+                *_recent_choices(entries, self.root),
                 Choice("quit", "Quit Story"),
             ),
             theme=self._theme,
         )
+        if action is None:
+            return None
+        if action.startswith("recent:"):
+            return LobbySelection("open-recent", workspace_path=entries[int(action.removeprefix("recent:"))])
+        return LobbySelection(action)
 
     def _confirm_quit(self) -> bool:
         try:
@@ -641,9 +672,10 @@ class _WritingMenu:
                 case _:
                     return False
 
-    def _lobby_sessions(self) -> tuple[LobbySession, ...]:
+    def _lobby_sessions(self, root: Path | None = None) -> tuple[LobbySession, ...]:
+        target = self.root if root is None else root
         inventory = run_writing_wait(
-            self.ui.terminal, self._theme, "Loading sessions…", self.root.name, lambda: WritingSession.list(self.root),
+            self.ui.terminal, self._theme, "Loading sessions…", target.name, lambda: WritingSession.list(target),
             fallback_notice=False, retained=self._retained,
         )
         return tuple(
@@ -651,11 +683,30 @@ class _WritingMenu:
                 item.identity.session_id,
                 item.state.value.replace("_", " ").capitalize(),
                 item.state is GitSessionResourceState.READY,
-                "Last opened in this run" if item.identity.session_id == self.last_session_id
+                "Last opened in this run" if target == self.root and item.identity.session_id == self.last_session_id
                 else "Local writing session",
             )
             for item in inventory.sessions
         )
+
+    def _open_recent_workspace(self, path: Path | None) -> tuple[LobbySession, ...] | None:
+        if self._recent is None or path not in self._recent.entries:
+            raise ValueError("This recent workspace is no longer listed. Use Open workspace to select it.")
+        if path == self.root:
+            return None
+        assert path is not None
+        try:
+            target = _require_recent_workspace(path)
+            settings = self.settings.for_workspace(target, self.catalog.snapshot())
+            sessions = self._lobby_sessions(target)
+        except (StoryWritingAgentsError, OSError, ValueError) as error:
+            raise ValueError(f"Recent unavailable. Retry or Open. {error}") from error
+        self.root, self.settings = target, settings
+        self.last_session_id = None
+        self._retained = WritingWaitScreen(target.name)
+        self._admitted = False
+        self._record_workspace()
+        return sessions
 
     def _dispatch_lobby(self, selection: LobbySelection, sessions: tuple[LobbySession, ...]) -> bool | Path:
         match selection.action:
@@ -675,27 +726,37 @@ class _WritingMenu:
                     return self._edit_document(self._attach(selection.session_id))
         return False
 
-    def _run_lobby(self) -> bool | Path:
+    def _run_lobby(self, prepared: tuple[LobbySession, ...] | None = None) -> bool | Path:
         notice = None
         first = 0
         while True:
             try:
-                sessions = self._lobby_sessions()
+                sessions = self._lobby_sessions() if prepared is None else prepared
+                prepared = None
+                self._record_workspace()
+                entries = self._recent.entries if self._recent is not None else ()
                 try:
                     selection = run_lobby(
                         self.ui.terminal, root=self.root, sessions=sessions,
                         theme=self._theme, notice=notice, first=first, retained=self._retained,
+                        recent_workspaces=entries,
                     )
                 except ExternalViewUnavailableError:
-                    action = self._choose_lobby_action()
-                    if action is None:
+                    if notice:
+                        self.ui.show(notice)
+                    selection = self._choose_lobby_action()
+                    if selection is None:
                         return True
-                    selection = LobbySelection(action, first=first)
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 self.ui.show(str(error))
                 return True
             first, notice = selection.first, None
             try:
+                if selection.action == "open-recent":
+                    prepared = self._open_recent_workspace(selection.workspace_path)
+                    if prepared is not None:
+                        first = 0
+                    continue
                 result = self._dispatch_lobby(selection, sessions)
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
@@ -776,13 +837,19 @@ class _WritingMenu:
             lines.append("This Commit still requires recovery.")
         self._show_lobby_summary("Commit status", tuple(lines))
 
-    def run(self, selected: str | None) -> int | Path:
+    def run(
+        self, selected: str | None, *, prepared: tuple[LobbySession, ...] | None = None,
+    ) -> int | Path:
         try:
-            if selected is not None and self._edit_document(self._attach(selected)):
-                return 0
+            if selected is not None:
+                session = self._attach(selected)
+                self._record_workspace()
+                if self._edit_document(session):
+                    return 0
             while True:
                 try:
-                    result = self._run_lobby()
+                    result = self._run_lobby(prepared)
+                    prepared = None
                     if isinstance(result, Path):
                         return result
                     if result:
@@ -807,6 +874,8 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
     ui = _Terminal(terminal)
     previous_workspace: Path | None = None
     settings = AdviceSettings(codex_model)
+    recent = RecentWorkspaces(recent_workspaces_path())
+    startup_notice = None
 
     def archive_settings(current: MenuTheme) -> MenuTheme:
         nonlocal settings
@@ -834,12 +903,48 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
             else:
                 if version is None:
                     ui.show("Story v3 writing workspace")
-                    choice = ui.choose(
-                        f"Workspace · {root}",
-                        (Choice("open", "Open workspace"), Choice("init", "Initialize workspace"),
-                         Choice("quit", "Quit")),
-                        theme=theme,
-                    )
+                    entries = recent.entries
+                    selection = None
+                    if entries:
+                        try:
+                            selection = run_lobby(
+                                ui.terminal, root=root, sessions=(), theme=theme, notice=startup_notice,
+                                recent_workspaces=entries, unselected=True,
+                            )
+                        except ExternalViewUnavailableError:
+                            if startup_notice:
+                                ui.show(startup_notice)
+                    startup_notice = None
+                    if selection is None:
+                        choice = ui.choose(
+                            f"Workspace · {root}",
+                            (Choice("open", "Open workspace"), Choice("init", "Initialize workspace"),
+                             *_recent_choices(entries), Choice("quit", "Quit")),
+                            theme=theme,
+                        )
+                        if choice is not None and choice.startswith("recent:"):
+                            selection = LobbySelection("open-recent", workspace_path=entries[int(choice.removeprefix("recent:"))])
+                    else:
+                        choice = {"open-workspace": "open", "initialize": "init", "quit": "quit"}.get(selection.action)
+                    if selection is not None and selection.action == "open-recent":
+                        try:
+                            path = selection.workspace_path
+                            if path not in entries or path is None:
+                                raise ValueError("This recent workspace is no longer listed.")
+                            target = _require_recent_workspace(path)
+                            restored = settings.for_workspace(target, catalog.snapshot())
+                            menu = _WritingMenu(target, ui, restored, preference=preference, theme=theme,
+                                                catalog=catalog, recent=recent)
+                            sessions = menu._lobby_sessions()
+                        except (StoryWritingAgentsError, OSError, ValueError) as error:
+                            startup_notice = f"Recent unavailable. Retry or Open. {error}"
+                            continue
+                        result = menu.run(None, prepared=sessions)
+                        settings, previous_workspace = menu.settings, menu.root
+                        if not isinstance(result, Path):
+                            return result
+                        root, selected = result, None
+                        continue
                     if choice == "open":
                         alternate = _choose_workspace(ui)
                         if alternate is not None:
@@ -853,10 +958,10 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                     raise WorkspaceFormatError("The workspace belongs to a different writing session.")
                 menu = _WritingMenu(
                     workspace.main_root, ui, settings.for_workspace(workspace.main_root, catalog.snapshot()),
-                    preference=preference, theme=theme, catalog=catalog,
+                    preference=preference, theme=theme, catalog=catalog, recent=recent,
                 )
                 result = menu.run(selected or workspace.session_id)
-                settings = menu.settings
+                settings, previous_workspace = menu.settings, menu.root
             if not isinstance(result, Path):
                 return result
             root, selected = result, None

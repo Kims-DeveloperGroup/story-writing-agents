@@ -190,6 +190,10 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
     });
   }
 
+  function openRecentWorkspace(path) {
+    return navigate(() => request("workspace-open-recent", { path })).catch(problem => report(problem.message));
+  }
+
   function initialize(selected = null) {
     const choose = () => chooseFolder(() => initialize(selected), initialize, selected, true);
     const eligible = selected?.kind === "uninitialized" && selected.eligible;
@@ -336,7 +340,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
   }
 
   return {
-    chooseWorkspace, initialize, openWorkspace, inspect, newSession, openSession, pause, returnToLobby, sessionChoices, commitStatus, quit,
+    chooseWorkspace, initialize, openWorkspace, openRecentWorkspace, inspect, newSession, openSession, pause, returnToLobby, sessionChoices, commitStatus, quit,
     update(state) {
       if (state.session) {
         recentWorkspace = state.workspace.path;
