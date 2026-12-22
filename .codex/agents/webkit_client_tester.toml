@@ -15,6 +15,8 @@ Write only owned temporary fixtures and evidence. Root owns delivery decisions.
 Launch that executable with gui --workspace and the assigned fixture path.
 Identify the host child of this launch and its Story window before interacting.
 Use native Computer Use to observe and operate the window in the specified order.
+If app selection cannot address the unbundled osascript host, use the
+window-scoped native Computer Use adapter in the WebKit client handoff.
 Select native controls or visible targets according to the criterion. For pointer
 visibility criteria, click the observed visible target. For focus or IME criteria,
 preserve the specified key path and composition. Do not refocus, paste instead

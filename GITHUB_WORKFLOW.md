@@ -216,7 +216,8 @@ When an accepted feature requirement changes or requires a new durable specifica
 root completes the following work after the planning gate passes:
 
 1. Create or verify the owning Issue's Development-linked branch from the accepted
-   base and a matching worktree. Check repository, branch, ancestry and porcelain.
+   base and a matching worktree. Check repository, branch, ancestry and porcelain,
+   then prepare the [delivery environment](#delivery-worktree-environment).
 2. Create or update Story feature requirements under [docs/requirements/](docs/requirements/).
    Maintain new or changed Project workflow requirements and technical specifications under
    [docs/project-workflow/](docs/project-workflow/).
@@ -624,7 +625,7 @@ A later clean review or changed SHA does not erase an unresolved blocker. Reasse
 edited finding and record a fresh disposition after the edit. Code fixes require affected
 verification and final diff inspection, not an automatic fresh review cycle.
 
-### Delivery worktree environment
+## Delivery worktree environment
 
 Root prepares a private Python environment when creating a delivery worktree,
 including one first created for specification publication or restored for PR

@@ -91,6 +91,16 @@ evidence to the criterion and routes a mismatch to its owner. Missing capture or
 host access leaves the criterion unverified. Keep verified artifact links
 reachable after cleanup.
 
+When the native app picker cannot address the unbundled host, use the
+[window adapter](scripts/story-window.swift) for screenshot-guided Computer Use.
+Compile once with `swiftc` into the run's temporary directory. Supply the
+verified Story launcher PID and its osascript child PID to each invocation.
+Use `capture NEW.png`, inspect that window image, then choose one
+`click X_FRACTION Y_FRACTION` or `key MAC_KEYCODE [modifier ...]` at a time.
+Fractions start at the top left. Re-observe after transitions. The adapter
+checks window ownership and focus and sends native events. It contains no
+scenario sequence. Treat missing permissions or an ambiguous target as blocked.
+
 ## Accepted specification handoff
 
 Root reads the owning Issue's accepted baseline and the applicable requirements
