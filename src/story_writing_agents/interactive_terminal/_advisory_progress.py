@@ -9,6 +9,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 
 from ._progress_process import ProgressContent
+from ..writing_ui_text import role_label
 
 from ..agent_context.actions import ContextSourceBoundaryKind
 from ..agent_context.progress import (
@@ -53,7 +54,7 @@ def _sanitize_preview_text(text: str) -> str:
     return "".join(rendered)
 
 
-def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = False) -> tuple[str, ...]:
+def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = False, korean: bool = False) -> tuple[str, ...]:
     check = event.native_context_check
     disposition = event.native_disposition
     if check is None or disposition is None:
@@ -74,19 +75,31 @@ def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = Fals
     stage = {
         "pre_submit": "before submit", "post_complete": "after completion", "unknown": "unknown stage",
     }[check.stage.value]
+    if korean:
+        phase = {"Phase 1": "1단계", "Phase 2": "2단계", "Done": "완료", "Stopped": "중단"}.get(phase)
+        disposition_label = {
+            "check observed": "검사 관찰됨", "response rejected": "응답 거부됨",
+            "control accepted": "제어 수락됨", "result accepted": "결과 수락됨",
+            "retry not started": "재시도 전", "retry started": "재시도 시작",
+            "retry succeeded": "재시도 성공", "retry failed": "재시도 실패",
+        }[disposition_label]
+        stage = {"before submit": "제출 전", "after completion": "완료 후", "unknown stage": "단계 불명"}[stage]
+    native_label, check_label = ("네이티브", "검사") if korean else ("Native", "Check")
     lines = [
-        " · ".join(part for part in ("Native", phase, disposition_label) if part),
-        f"Check: {stage} · {check.outcome} · {check.reason.value.replace('_', ' ')}",
+        " · ".join(part for part in (native_label, phase, disposition_label) if part),
+        f"{check_label}: {stage} · {check.outcome} · {check.reason.value.replace('_', ' ')}",
     ]
     identities = (
         ("call", check.call_id), ("prior call", check.prior_call_id),
         ("attempt", event.attempt_id), ("invocation", event.invocation_id),
     )
+    korean_identities = {"call": "호출", "prior call": "이전 호출", "attempt": "시도", "invocation": "실행"}
     if detailed:
-        lines.append(f"Operation: {event.operation_id}")
-        lines.extend(f"{label.title()}: {value}" for label, value in identities if value is not None)
+        operation_label = "작업" if korean else "Operation"
+        lines.append(f"{operation_label}: {event.operation_id}")
+        lines.extend(f"{korean_identities[label] if korean else label.title()}: {value}" for label, value in identities if value is not None)
         lines.extend(
-            "Observed: " + " · ".join((
+            ("관찰: " if korean else "Observed: ") + " · ".join((
                 observation.stage.value.replace("_", " "),
                 observation.source_stage.value.replace("_", " "),
                 observation.reason.value.replace("_", " "),
@@ -95,7 +108,7 @@ def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = Fals
         )
     else:
         links = [
-            f"{label} {value if len(value) <= 12 else value[:12] + '…'}"
+            f"{korean_identities[label] if korean else label} {value if len(value) <= 12 else value[:12] + '…'}"
             for label, value in identities if value is not None and label in {"call", "attempt"}
         ]
         if links:
@@ -131,6 +144,13 @@ class AdvisoryProgressState:
         self.failure_snapshot: tuple[dict[tuple[str, str], tuple[str, ...]], str | None] | None = None
         self.failure_agent_errors: dict[tuple[str, str], str] = {}
         self.last_buffer_event_was_text: dict[tuple[str, str], bool] = {}
+
+    @property
+    def _writing_ui(self) -> bool:
+        return any(request.operation_id == "writing-advice" for request in self.requests)
+
+    def _label(self, english: str, korean: str) -> str:
+        return korean if self._writing_ui else english
 
     def toggle_collapsed(self) -> bool:
         """Toggle collapsed mode and return the new state."""
@@ -224,7 +244,7 @@ class AdvisoryProgressState:
         self.context_events[key] = event
         self.last_buffer_event_was_text[key] = False
         buffer = self.agent_buffers.setdefault(key, [])
-        buffer.extend(_native_context_lines(event, detailed=True))
+        buffer.extend(_native_context_lines(event, detailed=True, korean=self._writing_ui))
         if len(buffer) > 2000:
             del buffer[:-2000]
 
@@ -256,7 +276,7 @@ class AdvisoryProgressState:
             self.stream_status[key] = first_line[:120]
             if first_line:
                 buf = self.agent_buffers.setdefault(key, [])
-                buf.append(f"Status: {first_line[:120]}")
+                buf.append(f"{self._label('Status', '상태')}: {first_line[:120]}")
                 if len(buf) > 2000:
                     del buf[:-2000]
             lower = first_line.lower()
@@ -273,10 +293,11 @@ class AdvisoryProgressState:
                 self.snapshot_failure()
         elif event.kind is ProviderStreamEventKind.THOUGHT_DELTA:
             self.last_buffer_event_was_text[key] = False
-            self.stream_status[key] = "Thinking..."
+            thought = self._label("Thinking...", "추론 중…")
+            self.stream_status[key] = thought
             buf = self.agent_buffers.setdefault(key, [])
-            if not buf or buf[-1] != "Thinking...":
-                buf.append("Thinking...")
+            if not buf or buf[-1] != thought:
+                buf.append(thought)
                 if len(buf) > 2000:
                     del buf[:-2000]
         elif event.kind is ProviderStreamEventKind.TEXT_DELTA:
@@ -364,13 +385,14 @@ class AdvisoryProgressState:
 
     def _header_suffix(self, ordered: list[AdvisoryProgressRequest]) -> str:
         if not self.collapsed:
-            return " · Working"
+            return self._label(" · Working", " · 작업 중")
         if not ordered:
-            return " · Working (press 't' to expand)"
+            return self._label(" · Working (press 't' to expand)", " · 작업 중 (t 키로 펼치기)")
         focused_idx = self.focused_agent_index % len(ordered)
         focused_req = ordered[focused_idx]
         multi_indicator = f" ({focused_idx + 1}/{len(ordered)})" if len(ordered) > 1 else ""
-        active_label = f"{focused_req.agent_id}{multi_indicator}"
+        agent = role_label(focused_req.agent_id) if self._writing_ui else focused_req.agent_id
+        active_label = f"{agent}{multi_indicator}"
         status_summary = ""
         key = (focused_req.agent_id, focused_req.operation_id)
         status_text = self.stream_status.get(key)
@@ -380,8 +402,8 @@ class AdvisoryProgressState:
         elif context_event is None and focused_req.request:
             status_summary = f" · {focused_req.request[:40]}"
         if context_event is not None:
-            status_summary += f" · {_native_context_lines(context_event)[0]}"
-        return f" · {active_label}{status_summary} (press 't' to expand)"
+            status_summary += f" · {_native_context_lines(context_event, korean=self._writing_ui)[0]}"
+        return f" · {active_label}{status_summary}" + self._label(" (press 't' to expand)", " (t 키로 펼치기)")
 
     def process_content(self) -> ProgressContent:
         """Capture ticker data without lending mutable runtime or provider state."""
@@ -408,14 +430,14 @@ class AdvisoryProgressState:
                 key=lambda item: item.action_index,
             )
             lines.append("")
-            lines.append(request.agent_id)
+            lines.append(role_label(request.agent_id) if self._writing_ui else request.agent_id)
             if request.request:
-                lines.append(f"  Request: {request.request}")
+                lines.append(f"  {self._label('Request', '요청')}: {request.request}")
             status = self.stream_status.get(key)
             preview = self.stream_preview.get(key)
             if not related:
                 if not status and not preview and key not in self.context_events:
-                    lines.append("  Preparing context")
+                    lines.append(self._label("  Preparing context", "  맥락 준비 중"))
             else:
                 event = related[-1]
                 action = "SEARCH" if "search" in event.kind.value else "READ"
@@ -428,14 +450,16 @@ class AdvisoryProgressState:
                     }
                     else "running"
                 )
-                lines.append(f"  {action} #{event.action_index} · {state}")
+                action_label = self._label(action, "검색" if action == "SEARCH" else "읽기")
+                state_label = self._label(state, "완료" if state == "completed" else "진행 중")
+                lines.append(f"  {action_label} #{event.action_index} · {state_label}")
                 if event.queries:
                     query = event.queries[-1]
-                    lines.append(f'  Searching for: "{query.text}"')
+                    lines.append(f'  {self._label("Searching for", "검색어")}: "{query.text}"')
                     scope = ", ".join(item.value for item in query.source_kinds)
                     if query.artifact_path_prefix is not None:
-                        scope += f" under {query.artifact_path_prefix}"
-                    lines.append(f"  Scope: {scope}")
+                        scope += self._label(" under ", " 경로: ") + query.artifact_path_prefix
+                    lines.append(f"  {self._label('Scope', '범위')}: {scope}")
                 if event.sources:
                     if len(event.sources) <= 2:
                         for source in event.sources:
@@ -443,35 +467,35 @@ class AdvisoryProgressState:
                             suffix = ""
                             if boundary.kind is not ContextSourceBoundaryKind.WHOLE:
                                 label = (
-                                    "lines"
+                                    self._label("lines", "줄")
                                     if boundary.kind is ContextSourceBoundaryKind.ARTIFACT_LINES
-                                    else "records"
+                                    else self._label("records", "기록")
                                 )
                                 suffix = f" · {label} {boundary.start}–{boundary.end}"
                             byte_suffix = (
-                                "" if source.utf8_bytes is None else f" · {source.utf8_bytes} bytes"
+                                "" if source.utf8_bytes is None else f" · {source.utf8_bytes}{self._label(' bytes', '바이트')}"
                             )
-                            verb = "Found" if action == "SEARCH" else "Reading"
+                            verb = self._label("Found", "찾음") if action == "SEARCH" else self._label("Reading", "읽는 중")
                             lines.append(f"  {verb}: {source.locator}{suffix}{byte_suffix}")
                     else:
-                        verb = "Found" if action == "SEARCH" else "Reading"
+                        verb = self._label("Found", "찾음") if action == "SEARCH" else self._label("Reading", "읽는 중")
                         latest = event.sources[-1]
                         boundary = latest.boundary
                         suffix = ""
                         if boundary.kind is not ContextSourceBoundaryKind.WHOLE:
                             label = (
-                                "lines"
+                                self._label("lines", "줄")
                                 if boundary.kind is ContextSourceBoundaryKind.ARTIFACT_LINES
-                                else "records"
+                                else self._label("records", "기록")
                             )
                             suffix = f" · {label} {boundary.start}–{boundary.end}"
                         lines.append(
-                            f"  {verb}: {len(event.sources)} sources (latest: {latest.locator}{suffix})"
+                            f"  {verb}: {len(event.sources)}{self._label(' sources (latest: ', '개 자료 (최근: ')}{latest.locator}{suffix})"
                         )
                 elif action == "SEARCH" and state == "completed":
-                    lines.append("  Found: no matches")
+                    lines.append(self._label("  Found: no matches", "  검색 결과: 일치 항목 없음"))
                 if event.truncated:
-                    lines.append("  Results: truncated")
+                    lines.append(self._label("  Results: truncated", "  결과 일부 생략됨"))
 
             if status:
                 lines.append(f"  {status}")
@@ -488,11 +512,11 @@ class AdvisoryProgressState:
                             preview_lines.append(rline)
                     if preview_lines:
                         for idx, pline in enumerate(preview_lines[-5:]):
-                            label = "Preview: " if idx == 0 else "         "
+                            label = self._label("Preview: ", "미리보기: ") if idx == 0 else self._label("         ", "          ")
                             lines.append(f"  {label}{pline[-120:]}")
             context_event = self.context_events.get(key)
             if context_event is not None:
-                lines.extend(f"  {line}" for line in _native_context_lines(context_event))
+                lines.extend(f"  {line}" for line in _native_context_lines(context_event, korean=self._writing_ui))
         if len(lines) > 10:
             lines = [lines[0]] + lines[-9:]
         return "\n".join(lines)

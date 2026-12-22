@@ -26,6 +26,7 @@ from .interactive_terminal import (
     sanitize_terminal_text,
 )
 from .interactive_terminal.action_shortcuts import ActionShortcuts
+from .writing_ui_text import status_label
 from .writing_editor_advice_panel import (
     AdviceBounds, AdvicePanel, history_warning_lines, ready_advice, request_fingerprint, waiting_advice,
 )
@@ -141,7 +142,7 @@ _MIN_ADVICE_ROWS = 10
 _MIN_MANUSCRIPT_COLUMNS = 38
 _MIN_MANUSCRIPT_ROWS = 3
 _ADVICE_DIVIDER = "resize advice divider"
-_ADVICE_POSITION_MENU = "Advice position"
+_ADVICE_POSITION_MENU = "조언 위치"
 _WIDE_COLUMNS = 96
 _WIDE_ROWS = 24
 _FIRST_WIDE_TEXT_ROW = 9
@@ -183,20 +184,44 @@ _MENU_SHORTCUTS = {
     EditorAction.EXIT: "Ctrl+Q",
 }
 _LABELS = {
-    EditorAction.ACTIONS: "File menu",
-    EditorAction.ADVICE_TOOLS: "Advice",
-    EditorAction.SESSIONS: "Writing session",
-    EditorAction.NEW: "+ New",
-    EditorAction.RENAME: "Rename manuscript",
-    EditorAction.DELETE: "Delete manuscript",
-    EditorAction.REVIEW: "Review saved",
-    EditorAction.REFERENCES: "Choose references",
-    EditorAction.HISTORY: "History",
-    EditorAction.COMMIT: "Review saved changes",
-    EditorAction.EXIT: "Close editor",
-    EditorAction.QUIT: "Quit Story",
-    EditorAction.AUTH: "Sign-in status",
-    EditorAction.PAUSE: "Pause session",
+    EditorAction.DOCUMENT: "문서",
+    EditorAction.BROWSE: "문서 탐색",
+    EditorAction.TOOLS: "도구",
+    EditorAction.OUTLINE_HELP: "개요 도움말",
+    EditorAction.SOURCE: "원본",
+    EditorAction.EDIT: "편집",
+    EditorAction.CONVERSATIONS: "대화",
+    EditorAction.HELP: "도움말",
+    EditorAction.SETTINGS: "설정",
+    EditorAction.PREVIEW: "미리보기",
+    EditorAction.FOCUS: "집중 모드",
+    EditorAction.SAVE: "저장",
+    EditorAction.SPECIALIST: "전문가",
+    EditorAction.ASK: "질문",
+    EditorAction.ADVICE: "조언",
+    EditorAction.REQUEST_OPEN: "요청 이력",
+    EditorAction.REQUEST_RESPONSE: "응답 읽기",
+    EditorAction.REQUEST_INTERRUPT: "중단",
+    EditorAction.REQUEST_DECISION: "경고 검토",
+    EditorAction.REQUEST_EARLIER: "이전 요청",
+    EditorAction.REQUEST_LATER: "다음 요청",
+    EditorAction.ADVICE_POSITION: "조언 위치",
+    EditorAction.RESIZE_ADVICE: "조언 크기 조절",
+    EditorAction.EXIT_CONFIRMED: "편집기 닫기",
+    EditorAction.ACTIONS: "파일 메뉴",
+    EditorAction.ADVICE_TOOLS: "조언",
+    EditorAction.SESSIONS: "집필 세션",
+    EditorAction.NEW: "+ 새로 만들기",
+    EditorAction.RENAME: "원고 이름 변경",
+    EditorAction.DELETE: "원고 삭제",
+    EditorAction.REVIEW: "저장본 검토",
+    EditorAction.REFERENCES: "참고 자료 선택",
+    EditorAction.HISTORY: "이력",
+    EditorAction.COMMIT: "저장된 변경 검토",
+    EditorAction.EXIT: "편집기 닫기",
+    EditorAction.QUIT: "Story 종료",
+    EditorAction.AUTH: "로그인 상태",
+    EditorAction.PAUSE: "세션 일시 중지",
 }
 _NAVIGATION_ACTIONS = frozenset({
     EditorAction.HELP, EditorAction.SETTINGS, EditorAction.SESSIONS,
@@ -210,10 +235,10 @@ _FOCUS_STEPS = {
 
 def _action_label(action: EditorAction, focused: bool, can_review: bool) -> str:
     if action is EditorAction.REVIEW and not can_review:
-        return "Review · Save first"
+        return "검토 · 먼저 저장"
     if action is EditorAction.FOCUS and focused:
-        return "Exit focus mode"
-    return _LABELS.get(action, action.value.title())
+        return "집중 모드 종료"
+    return _LABELS[action]
 
 
 # Hit regions use half-open, one-based terminal column coordinates.
@@ -420,8 +445,8 @@ class _EditorChrome:
         self._documents_open = False
         self._compact_advice = False
         self._dirty_paths = dirty_paths
-        self._references = reference_summary or (lambda: "No references selected")
-        self._provider_status = provider_status or (lambda: "Not checked")
+        self._references = reference_summary or (lambda: "선택한 참고 자료 없음")
+        self._provider_status = provider_status or (lambda: "미확인")
         self._history_warning = history_warning or (lambda: "")
         self._requests = requests or (lambda: ())
         self._outline_status = outline_status or (lambda: None)
@@ -502,7 +527,7 @@ class _EditorChrome:
         width = canvas.width
         bindings = ActionShortcuts[str]()
         state = self._state
-        saved = "Modified" if state.dirty else "Saved" if state.revision else "Draft"
+        saved = "수정됨" if state.dirty else "저장됨" if state.revision else "초안"
         current = self._documents.by_target.get("open:" + state.document.path)
         name = current.label if current else clean(state.document.title or state.document.path)
         compact = not layout.wide
@@ -569,11 +594,11 @@ class _EditorChrome:
                 canvas.put(height - 2, width - 2, "─┤", ink="edge")
         title = self._workspace if layout.wide and self._workspace else name
         if self._editing_source and compact:
-            title = "Markdown source"
-        status_col = min(29, width - 10) if layout.wide else max(1, width - len(saved) - 2)
+            title = "Markdown 원본"
+        status_col = min(29, width - 10) if layout.wide else max(1, width - _cells(saved) - 2)
         canvas.put(0, 1, "Story / " + title, status_col - 2, bold=True)
         fill = "warningSoft" if state.dirty else "successSoft"
-        canvas.fill(status_col, 0, len(saved) + 2, 1, fill)
+        canvas.fill(status_col, 0, _cells(saved) + 2, 1, fill)
         canvas.put(0, status_col + 1, saved, ink="warning" if state.dirty else "success", bold=True)
 
         def control(x: int, y: int, w: int, h: int, action: EditorAction, label: str, *, pad: int = 2,
@@ -605,24 +630,25 @@ class _EditorChrome:
                 surface = "accentSoft" if selected else "surface"
                 # Keep shortcuts at normal weight even when the menu name has focus.
                 ink = "accent" if selected else "ink"
-                label_width = len(heading.name) + 1
-                canvas.put(bar_row, heading.column, face[:label_width], ink=ink, surface=surface, bold=True)
-                trailing = face[label_width:]
+                label_length = len(heading.label) + 1
+                label_width = _cells(face[:label_length])
+                canvas.put(bar_row, heading.column, face[:label_length], ink=ink, surface=surface, bold=True)
+                trailing = face[label_length:]
                 canvas.put(bar_row, heading.column + label_width, trailing, ink=ink, surface=surface)
                 if framed_menu or heading != headings[-1]:
-                    canvas.put(bar_row, heading.column + len(face), "│",
+                    canvas.put(bar_row, heading.column + _cells(face), "│",
                                ink="muted" if heading == headings[-1] else "divider")
-                canvas.hit(bar_row, heading.column, len(face), identity)
+                canvas.hit(bar_row, heading.column, _cells(face), identity)
                 bindings.bind(identity, heading.key)
             if layout.wide or height >= 8:
-                save_width = _cells(ActionShortcuts.caption("Save", _EDITOR_SHORTCUTS[EditorAction.SAVE]))
+                save_width = _cells(ActionShortcuts.caption("저장", _EDITOR_SHORTCUTS[EditorAction.SAVE]))
                 save_x, save_y = (width - save_width, bar_row) if layout.wide else (2 if framed_menu else 1, height - 3)
-                control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[Save]", pad=0, surface="surface",
+                control(save_x, save_y, save_width, 1, EditorAction.SAVE, "[저장]", pad=0, surface="surface",
                         key_ink="ink")
             if layout.wide and layout.advice is None:
-                control(max(paper_x + 1, end - 24), 4, 23, 2, EditorAction.ADVICE, "[Show advice]")
+                control(max(paper_x + 1, end - 24), 4, 23, 2, EditorAction.ADVICE, "[조언 표시]")
             elif compact and height >= 8:
-                control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "Show advice", bounds=True)
+                control(2 if framed_menu else 1, 5 if framed_menu else 3, min(23, width - 2), 1, EditorAction.ADVICE, "조언 표시", bounds=True)
 
         dirty = set(self._dirty_paths)
         if state.dirty:
@@ -637,9 +663,9 @@ class _EditorChrome:
         original = frame.split("\n")
         shifted = None
         if body:
-            label = "Documents · " + (name if compact else clean(state.document.path) or name)
+            label = "문서 · " + (name if compact else clean(state.document.path) or name)
             row = (4 if compact else 0) if framed_menu else 2
-            path_start = status_col + len(saved) + 4 if layout.wide else 2 if framed_menu else 1
+            path_start = status_col + _cells(saved) + 4 if layout.wide else 2 if framed_menu else 1
             path_width = min(width - path_start - 1, _cells(label) + len(" <Shift+Tab>"))
             canvas.button(path_start, row, path_width, 1, label, "Shift+Tab", EditorAction.BROWSE.value,
                           pad=0, state=self._mark(EditorAction.BROWSE.value), surface="paper" if layout.wide else "surface",
@@ -702,7 +728,10 @@ class _EditorChrome:
                 )
             self._place_advice(canvas, panel)
             if layout.advice is not None:
-                self._paint_advice_position(canvas, bounds, layout.dock, inline is not None, active_menu)
+                inline_header_back = any(row == 0 and identity == "back" for row, _, _, identity in panel.controls)
+                self._paint_advice_position(
+                    canvas, bounds, layout.dock, inline is not None and not inline_header_back, active_menu,
+                )
             if inline is None:
                 for action in _EDITOR_SHORTCUTS:
                     if any(control[3] == action.value for control in panel.controls):
@@ -711,11 +740,11 @@ class _EditorChrome:
         if body and height >= 3:
             if layout.wide:
                 canvas.put(height - 2, 0, "─" * (end - 1) + ("┤" if layout.right else "─"), ink="line")
-                control(1, height - 2, 28, 1, EditorAction.EXIT, "[Close editor]", surface="surface")
-                status = f"{name}  ·  {saved}  ·  UTF-8  ·  {'Markdown source' if self._editing_source else 'Markdown'}"
+                control(1, height - 2, 28, 1, EditorAction.EXIT, "[편집기 닫기]", surface="surface")
+                status = f"{name}  ·  {saved}  ·  UTF-8  ·  {'Markdown 원본' if self._editing_source else 'Markdown'}"
                 canvas.put(height - 1, 1, status, end - 2, ink="muted")
             else:
-                control(2 if framed_menu else 1, height - 1, min(25, width - 2), 1, EditorAction.EXIT, "Close editor", bounds=True)
+                control(2 if framed_menu else 1, height - 1, min(25, width - 2), 1, EditorAction.EXIT, "편집기 닫기", bounds=True)
         if body and inline is None:
             history_warning = self._history_warning() if layout.advice is None else ""
             status_message = (history_warning_lines(history_warning, max(1, text_stop - center))[0]
@@ -785,9 +814,9 @@ class _EditorChrome:
                 canvas.hit(row, x, 1, _ADVICE_DIVIDER)
         if self._keyboard_resize is not None:
             status = canvas.height - 2
-            axes = "↑/↓ height" if layout.bottom else "←/→ width"
+            axes = "↑/↓ 높이" if layout.bottom else "←/→ 너비"
             canvas.fill(0, status, canvas.width, 1, "accentSoft")
-            canvas.put(status, 1, f"Resize Advice  {axes}   Enter done   Esc cancel",
+            canvas.put(status, 1, f"조언 크기 조절  {axes}   Enter 완료   Esc 취소",
                        ink="accent", surface="accentSoft")
 
     @staticmethod
@@ -1038,7 +1067,7 @@ class _EditorChrome:
         positions = tuple(_AdviceDock)
         current = positions.index(layout.dock)
         choice = read_dropdown(
-            self._host, _ADVICE_POSITION_MENU, [(dock.value.title(), True, None) for dock in positions],
+            self._host, _ADVICE_POSITION_MENU, [(status_label(dock.value), True, None) for dock in positions],
             self.present_menu, current=current, initial=current, anchor=(left, row + 1),
         )
         if isinstance(choice, int) and self._host.terminal_size() == layout.physical:
@@ -1515,7 +1544,7 @@ class WritingEditorView:
         self._workspace = sanitize_terminal_text(workspace).replace("\n", " ")
         self._session = session
         self._inline: InlineAdvice | None = None
-        self._provider_status = "Not checked"
+        self._provider_status = "미확인"
         self._documents_visited = False
         self._advice_placement = _AdvicePlacement()
 
@@ -1547,7 +1576,7 @@ class WritingEditorView:
             nonlocal action
             if callable(manuscripts):
                 paths = run_writing_wait_on_host(
-                    host, self._theme, "Loading documents…", self._session, manuscripts, retained=self._retained,
+                    host, self._theme, "문서 불러오는 중…", self._session, manuscripts, retained=self._retained,
                 )
             else:
                 paths = manuscripts
@@ -1579,11 +1608,11 @@ class WritingEditorView:
                         current = None
                         if name == "Tools":
                             if has_outline_help:
-                                actions.append((EditorAction.OUTLINE_HELP, "Get outline help", True))
+                                actions.append((EditorAction.OUTLINE_HELP, "개요 도움 받기", True))
                             base_tools_count = len(actions)
                             if chrome._inline_menu:
                                 actions = [(action, label, False) for action, label, _ in actions]
-                            actions.append((EditorAction.RESIZE_ADVICE, "Resize Advice",
+                            actions.append((EditorAction.RESIZE_ADVICE, "조언 크기 조절",
                                             chrome._advice_open and not chrome._focused))
                         choices = _menu_buttons(actions)
                     default_index = initial if initial is not None else current if name == "Documents" else None
@@ -1626,7 +1655,7 @@ class WritingEditorView:
 
                 inline = InlineAdvice(
                     chrome, lambda: invoke(EditorAction.REFERENCES),
-                    reference_summary or (lambda: "No references selected"),
+                    reference_summary or (lambda: "선택한 참고 자료 없음"),
                     specialist=lambda: next((item.label for item in state.specialists if item.value == state.specialist), ""),
                     confirm_scope=action is EditorAction.REVIEW, more_context=chrome.advice_context,
                 )
@@ -1643,7 +1672,7 @@ class WritingEditorView:
                     more = tuple((option.value, label) for option, label, _ in options
                                  if option in (EditorAction.HISTORY, EditorAction.CONVERSATIONS, EditorAction.AUTH))
                     selected = None
-                    while choice := inline.choose("More Advice", more, initial=selected):
+                    while choice := inline.choose("조언 더 보기", more, initial=selected):
                         invoke(EditorAction(choice))
                         selected = choice
                 finally:
@@ -1730,13 +1759,13 @@ class WritingEditorView:
     ) -> tuple[str, list[tuple[EditorAction, str, bool]]]:
         match menu:
             case EditorAction.ACTIONS:
-                title = "Manuscript actions"
+                title = "원고 작업"
                 actions = (EditorAction.NEW,)
                 if can_manage_files:
                     actions += (EditorAction.RENAME, EditorAction.DELETE)
                 actions += (EditorAction.COMMIT, EditorAction.PAUSE, EditorAction.EXIT, EditorAction.QUIT)
             case EditorAction.ADVICE_TOOLS:
-                title = "Editor · Advice"
+                title = "편집기 · 조언"
                 actions = (
                     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW,
                     EditorAction.REFERENCES, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.ADVICE,
@@ -1744,7 +1773,7 @@ class WritingEditorView:
                 if has_conversations:
                     actions += (EditorAction.CONVERSATIONS,)
             case _:
-                title = "Editor · Tools"
+                title = "편집기 · 도구"
                 actions = (
                     EditorAction.SOURCE, EditorAction.PREVIEW, EditorAction.FOCUS, EditorAction.EDIT,
                     EditorAction.ADVICE_TOOLS, EditorAction.HELP, EditorAction.SETTINGS,
@@ -1752,7 +1781,7 @@ class WritingEditorView:
                 )
         options = [
             (action, (
-                ("Hide advice" if advice_open and not focused else "Show advice")
+                ("조언 숨기기" if advice_open and not focused else "조언 표시")
                 if action is EditorAction.ADVICE else _action_label(action, focused, can_review)
             ), action is not EditorAction.REVIEW or can_review)
             for action in actions
@@ -1783,7 +1812,7 @@ class WritingEditorView:
 
     def prompt(
         self, label: str, *, default: str | None = None, field: str | None = None,
-        submit: str = "Continue", references: bool = False,
+        submit: str = "계속", references: bool = False,
     ) -> str | None:
         if self._inline is not None:
             return self._inline.prompt(label, default=default, field=field, submit=submit, references=references)
@@ -1798,9 +1827,9 @@ class WritingEditorView:
         marked = set(selected)
         focus = None
         while True:
-            choices = (("done", "Done"), *((identity, ("[x] " if identity in marked else "[ ] ") + label)
+            choices = (("done", "완료"), *((identity, ("[x] " if identity in marked else "[ ] ") + label)
                                             for identity, label in options))
-            focus = self.choose("Reference sources", choices, highlighted=focus, toggle=True)
+            focus = self.choose("참고 자료", choices, highlighted=focus, toggle=True)
             if focus is None:
                 return None
             if focus == "done":
@@ -1813,19 +1842,20 @@ class WritingEditorView:
     def review_scope(
         self, path: str, revision: str, *, references: bool = True,
         validate_range: Callable[[int, int], bool] = lambda start, end: True,
-        line_count: int | None = None,
+        line_count: int | None = None, source_label: str | None = None,
     ) -> tuple[int | None, int | None] | None:
         if self._inline is None:
             return None
         return self._inline.review_scope(
             path, revision, references=references, validate_range=validate_range, line_count=line_count,
+            source_label=source_label,
         )
 
-    def review_comparison(self, path: str, prior: str | None, current: str, confirm: str = "Review saved") -> bool:
+    def review_comparison(self, path: str, prior: str | None, current: str, confirm: str = "저장본 검토") -> bool:
         if self._inline is not None:
             return self._inline.review_comparison(path, prior, current, confirm)
         lines = "\n".join(line for line in (path, prior, current) if line is not None)
-        return self.page("Review saved revision", lines, confirm=confirm)
+        return self.page("저장된 버전 검토", lines, confirm=confirm)
 
     def progress(self, title: str, detail: str = "") -> bool:
         if self._inline is None:
@@ -1846,10 +1876,10 @@ class WritingEditorView:
     ) -> tuple[str, str] | None:
         if self._inline is not None:
             return self._inline.new_conversation(specialists, selected)
-        title = self.prompt("Conversation title")
+        title = self.prompt("대화 제목")
         if title is None:
             return None
-        specialist = self.choose("Specialist", specialists, selected=selected)
+        specialist = self.choose("전문가", specialists, selected=selected)
         return (title, specialist) if specialist is not None else None
 
     def conversation(
@@ -1867,13 +1897,13 @@ class WritingEditorView:
     ) -> str | None:
         if self._inline is not None:
             if selected is None or not open_history:
-                options = (*((identity, name) for identity, name, _ in listing), ("new", "New conversation"))
-                return self._inline.choose("Conversations", options, initial=selected, history_warning=history_warning)
-            options = (*actions, ("history", "Saved turns"), ("list", "Conversations"))
+                options = (*((identity, name) for identity, name, _ in listing), ("new", "새 대화"))
+                return self._inline.choose("대화", options, initial=selected, history_warning=history_warning)
+            options = (*actions, ("history", "저장된 대화"), ("list", "대화"))
             while choice := self._inline.choose(title, options, note=specialist, history_warning=history_warning):
                 if choice != "history":
                     return choice
-                self._inline.page("Saved turns", history, history_warning=saved_turn_warning)
+                self._inline.page("저장된 대화", history, history_warning=saved_turn_warning)
             return None
         choice = None
 
@@ -1975,7 +2005,7 @@ def _read_conversations(
             put(row, column, f"{prefix}[{label}]{key}", span, target, focused=focused)
 
         if show_listing:
-            put(0, 0, "CONVERSATIONS", left_width)
+            put(0, 0, "대화", left_width)
             show_open = not wide and bool(ids) and body_height >= 6
             limit = max(1, (body_height - (3 if show_open else 2)) // 2)
             visible_from = 0 if focus not in ids else max(0, ids.index(focus) - limit + 1)
@@ -1991,9 +2021,9 @@ def _read_conversations(
             new_row = min(len(ids[visible_from:visible_from + limit]) * 2 + 1, body_height - 1)
             if show_open:
                 target = focus if focus in ids else ids[visible_from]
-                button(new_row, 0, "Open conversation", left_width, target, show_focus=target == selected)
+                button(new_row, 0, "대화 열기", left_width, target, show_focus=target == selected)
                 new_row += 1
-            button(new_row, 0, "New conversation", left_width, "new")
+            button(new_row, 0, "새 대화", left_width, "new")
         if show_history:
             put(0, right_start, title, right_width)
             put(1, right_start, specialist, right_width)
@@ -2007,7 +2037,7 @@ def _read_conversations(
                 button(row, right_start, label, right_width, identity)
         else:
             span = last = 0
-        header = "Advice / Conversations" if show_listing else title
+        header = "조언 / 대화" if show_listing else title
         color = host.color_enabled()
         if wide:
             rows = [
@@ -2022,13 +2052,13 @@ def _read_conversations(
         if show_history and not show_listing:
             rows = rows[1:] + [""]
             hits = {row - 1: targets for row, targets in hits.items()}
-        footer_options = [("back", ("> " if focus == "back" else "") + "[Back] <Esc>")]
+        footer_options = [("back", ("> " if focus == "back" else "") + "[뒤로] <Esc>")]
         if first:
-            footer_options.append(("previous", "[Previous] <PgUp>"))
+            footer_options.append(("previous", "[이전] <PgUp>"))
         if first is not None and first < last:
-            footer_options.append(("next", "[Next] <PgDn>"))
+            footer_options.append(("next", "[다음] <PgDn>"))
         if show_listing:
-            navigation = "[Move] <Up/Down>   [Select] <Enter>" if wide else "[Move] <Up/Down>"
+            navigation = "[이동] <Up/Down>   [선택] <Enter>" if wide else "[이동] <Up/Down>"
             footer_options.insert(0, ("move", navigation))
         buttons, button_hits = _buttons(footer_options, width)
         footer_start = max(2, height - len(buttons) + 1)
@@ -2116,7 +2146,7 @@ def _read_actions(
             if active and length <= width and height >= 5:
                 hits[len(top) + len(buttons)] = [(3, length + 1, str(number))]
                 bindings.bind(str(number), key)
-        back = ("> " if focus == back_index else "  ") + ActionShortcuts.caption("Back", "Esc")
+        back = ("> " if focus == back_index else "  ") + ActionShortcuts.caption("뒤로", "Esc")
         if _cells(back) <= width and height >= 5:
             hits[len(top) + len(buttons) + 1] = [(3, _cells(back) + 1, "back")]
             bindings.bind("back", "Esc")
@@ -2124,11 +2154,11 @@ def _read_actions(
         next_choice = next((index for index in offsets if stop <= index < back_index), None)
         pages = []
         if previous_choice is not None:
-            pages.append(("prev", ActionShortcuts.caption("Prev", "PgUp")))
+            pages.append(("prev", ActionShortcuts.caption("이전", "PgUp")))
         if next_choice is not None:
-            pages.append(("next", ActionShortcuts.caption("Next", "PgDn")))
+            pages.append(("next", ActionShortcuts.caption("다음", "PgDn")))
         page_rows, page_hits = _buttons(pages, width)
-        footer = _clip("Tab/Arrows Focus · Enter Activate", width)
+        footer = _clip("Tab/방향키 초점 · Enter 실행", width)
         if page_rows and height >= 5:
             footer = page_rows[0]
             hits[len(top) + len(buttons) + 2] = page_hits[1]
@@ -2229,29 +2259,29 @@ def _read_page(
             confirm is not None and height >= 5 and not rest
             and width >= 2 + _cells(ActionShortcuts.caption(confirm, approve_key))
         )
-        back = ActionShortcuts.caption("Cancel" if confirm else "Back", "Esc")
+        back = ActionShortcuts.caption("취소" if confirm else "뒤로", "Esc")
         if approval_visible and not selected_ignore:
             back = "> " + back
         options = [("back", back)]
         if first:
-            options.append(("previous", ActionShortcuts.caption("Prev", "PgUp")))
+            options.append(("previous", ActionShortcuts.caption("이전", "PgUp")))
         if rest:
-            options.append(("next", ActionShortcuts.caption("Next", "PgDn")))
+            options.append(("next", ActionShortcuts.caption("다음", "PgDn")))
         if approval_visible:
             face = ActionShortcuts.caption(confirm, approve_key)
             options.append(("approve", ("> " if selected_ignore else "") + face))
         buttons, button_hits = _buttons(options, width)
         header = _wrap(title, width)[0]
-        count = f"Page {first // page_size + 1}/{(len(rows) + page_size - 1) // page_size}"
+        count = f"페이지 {first // page_size + 1}/{(len(rows) + page_size - 1) // page_size}"
         if approval_visible:
-            count += " · Tab, Enter or click"
+            count += " · Tab, Enter 또는 클릭"
         elif rest or first:
-            count += " · Left/Right or click"
+            count += " · ←/→ 또는 클릭"
         body = rows[first:first + page_size]
         if height < 5 or len(buttons) > 2:
             button_hits = {}
             approval_visible = False
-            frame = [header, *body, "Resize terminal or Esc"][:max(1, height - len(warnings))]
+            frame = [header, *body, "터미널 크기 조절 또는 Esc"][:max(1, height - len(warnings))]
         else:
             buttons_at = len(body) + 2 + len(warnings)
             button_hits = {row + buttons_at: hits for row, hits in button_hits.items()}

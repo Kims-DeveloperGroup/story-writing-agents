@@ -86,4 +86,4 @@ def save_preferences(root: Path, value: dict[str, object]) -> None:
                     pass
                 raise
     except OSError as error:
-        raise OSError("Advice settings could not be saved. Previous settings retained.") from error
+        raise OSError("조언 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.") from error

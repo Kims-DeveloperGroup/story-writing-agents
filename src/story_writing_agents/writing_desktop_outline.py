@@ -16,6 +16,7 @@ from .writing_outline import (
     OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
+from .writing_ui_text import display_notice
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -48,8 +49,8 @@ _OPERATIONS = {
 }
 _WRITES = {"add", "transform"}
 _EVALUATIONS = {"guide", "reevaluate", "start-todo"}
-_EVALUATION_MESSAGE = "Plot is evaluating the outline. You can continue editing when it finishes."
-_WRITE_MESSAGE = "Plot is updating the outline. You can continue editing when it finishes."
+_EVALUATION_MESSAGE = "플롯 및 구성 설계에서 개요를 평가 중입니다. 끝나면 편집을 계속할 수 있습니다."
+_WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입니다. 끝나면 편집을 계속할 수 있습니다."
 
 
 class _PlotJob:
@@ -111,22 +112,22 @@ class DesktopOutline:
     def dispatch(self, data: dict[str, object]) -> dict[str, object]:
         action, args = data["operation"], data["arguments"]
         if not isinstance(action, str) or action not in _OPERATIONS or not isinstance(args, dict):
-            raise OutlineError("Unknown outline action or invalid fields.")
+            raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         required = _OPERATIONS[action]
         optional = {"state_revision"} if "revision" in required else set()
         if action == "propose":
             optional.add("focus")
         if not required <= args.keys() <= required | optional:
-            raise OutlineError("Unknown outline action or invalid fields.")
+            raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
             if self._job is not None or (self._help is not None and not self._help.closed):
-                raise OutlineBusy("An outline help session is already open. Return to its current view.")
+                raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
             self._settled_request = None
             return self._state(self._help)
         help_session = self._help
         if help_session is None:
-            raise OutlineError("Open outline help first.")
+            raise OutlineError("먼저 개요 작성 지원을 여세요.")
 
         error = self._finished_error() if action == "view" else None
         if action == "document":
@@ -136,10 +137,10 @@ class DesktopOutline:
 
         revision = args["revision"]
         if type(revision) is not int:
-            raise OutlineError("Choose a current outline revision.")
+            raise OutlineError("현재 개요 리비전을 선택하세요.")
         state_revision = args.get("state_revision")
         if "state_revision" in args and type(state_revision) is not int:
-            raise OutlineError("Choose a current outline state revision.")
+            raise OutlineError("현재 개요 상태 리비전을 선택하세요.")
         expected = {} if state_revision is None else {"state_revision": state_revision}
         if action == "interrupt":
             return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))
@@ -166,7 +167,7 @@ class DesktopOutline:
             case "add":
                 ids = args["answer_ids"]
                 if not isinstance(ids, list) or any(not isinstance(id_, str) for id_ in ids):
-                    raise OutlineError("Choose one or more outline answers.")
+                    raise OutlineError("개요 답변을 하나 이상 선택하세요.")
                 self._launch(action, lambda: help_session.add_answers(revision, tuple(ids), **expected))
             case "propose":
                 focus = _optional_text(args.get("focus"))
@@ -184,7 +185,7 @@ class DesktopOutline:
                 help_session.decline_transform(revision, _text(args["proposal_id"]), **expected)
             case "apply":
                 if args["path"] != AuthoringTarget.GLOBAL_OUTLINE.value:
-                    raise OutlineError("Return to the overall outline before applying the draft.")
+                    raise OutlineError("초안을 적용하기 전에 전체 개요로 돌아가세요.")
                 buffer = help_session.apply_to_editor(revision, _text(args["buffer"]), **expected)
                 self._help = None
                 self._retire_job()
@@ -227,7 +228,7 @@ class DesktopOutline:
         self, operation: str, run: Callable[[], Awaitable[OutlineView]], *, evaluating: bool = False,
     ) -> None:
         if self._job is not None:
-            raise OutlineBusy("Wait for the current Plot request before starting another.")
+            raise OutlineBusy("다른 요청을 시작하기 전에 현재 플롯 설계 요청을 기다리세요.")
 
         self._job = _PlotJob(operation, self._worker, run, evaluating=evaluating or operation in _EVALUATIONS)
         self._settled_request = None
@@ -237,10 +238,10 @@ class DesktopOutline:
     ) -> dict[str, object]:
         view = session.view()
         if view.revision != revision or view.state_revision != state_revision:
-            raise OutlineStale("The current outline has changed. Reopen the current draft.")
+            raise OutlineStale("현재 개요가 변경되었습니다. 현재 초안을 다시 여세요.")
         job = self._job
         if job is None or job.request_id != request_id:
-            raise OutlineStale("This Plot request is no longer pending.")
+            raise OutlineStale("이 플롯 설계 요청은 더 이상 대기 중이지 않습니다.")
         job.retire()
         try:
             job.future.result()
@@ -271,9 +272,9 @@ class DesktopOutline:
         try:
             job.future.result()
         except (asyncio.CancelledError, CancelledError):
-            error_text = "Plot request interrupted."
+            error_text = "플롯 설계 요청이 중단되었습니다."
         except (OutlineError, OSError, RuntimeError) as error:
-            error_text = str(error)
+            error_text = display_notice(str(error))
         self._settled_request = {
             "request_id": job.request_id,
             "operation": job.operation,
@@ -359,7 +360,7 @@ class DesktopOutline:
                 "switch_suggestion": asdict(view.switch_suggestion) if view.switch_suggestion is not None else None,
                 "proposed_edit": asdict(view.proposed_edit) if view.proposed_edit is not None else None,
                 "has_conversion_original": view.conversion_original is not None,
-                "notice": view.notice,
+                "notice": display_notice(view.notice) if view.notice is not None else None,
             },
         }
 
@@ -408,13 +409,13 @@ def _document(view: OutlineView, source: str) -> dict[str, object]:
     elif source == "conversion" and view.conversion_original is not None:
         buffer = view.conversion_original
     else:
-        raise OutlineError("Choose an available outline document.")
+        raise OutlineError("사용 가능한 개요 문서를 선택하세요.")
     return {"buffer": buffer, "revision": view.revision, "state_revision": view.state_revision}
 
 
 def _text(value: object) -> str:
     if not isinstance(value, str):
-        raise OutlineError("Expected outline text.")
+        raise OutlineError("개요 텍스트가 필요합니다.")
     return value
 
 
@@ -426,4 +427,4 @@ def _preset(value: object) -> OutlinePreset:
     try:
         return OutlinePreset(_text(value))
     except ValueError:
-        raise OutlineError("Choose a supported outline preset.") from None
+        raise OutlineError("지원되는 개요 유형을 선택하세요.") from None

@@ -31,6 +31,7 @@ from .writing_desktop_workspace import (
     session_rows,
 )
 from .writing_session import WritingSession
+from .writing_ui_text import command_message
 
 
 ARCHIVE_ACTION_FIELDS = {
@@ -49,14 +50,14 @@ ARCHIVE_ACTION_FIELDS = {
 
 def _text(value: object, limit: int = 4096) -> str:
     if not isinstance(value, str) or not 0 < len(value) <= limit or "\x00" in value:
-        raise ValueError("Enter a bounded text value.")
+        raise ValueError("허용 범위의 텍스트 값을 입력하세요.")
     return value
 
 
 def _writing_location(path: Path) -> DesktopLocation:
     location = inspect_location(path)
     if location.kind != "writing" or location.main_root is None:
-        raise ValueError("Choose an existing v3 writing workspace.")
+        raise ValueError("기존 v3 집필 워크스페이스를 선택하세요.")
     return location
 
 
@@ -71,7 +72,7 @@ class _CopyDestination:
 def _copy_destination(path: Path, session: str) -> _CopyDestination:
     location = _writing_location(path)
     if location.session is not None and location.session != session:
-        raise ValueError("The workspace belongs to a different writing session.")
+        raise ValueError("워크스페이스가 다른 집필 세션에 속합니다.")
     assert location.main_root is not None
     main_identity = directory_identity(location.main_root)
     resources = require_ready_session_resources(location.main_root, session)
@@ -134,16 +135,16 @@ class DesktopArchive:
         path = self._location.path
         if (self._location.kind != "archive" or directory_identity(path) != self._location.identity
                 or workspace_format(path) != 2):
-            raise ValueError("The selected archive folder changed. Open it again.")
+            raise ValueError("선택한 보관함 폴더가 변경되었습니다. 다시 여세요.")
         return path
 
     def _read(self, root: Path, data: dict[str, object]) -> dict[str, object]:
         mode, value = data["mode"], data["value"]
         if mode == "all":
             if value is not None:
-                raise ValueError("All archived events do not take a range value.")
+                raise ValueError("모든 보관 이벤트를 선택할 때는 범위 값을 사용하지 않습니다.")
         elif mode not in ("from", "last") or type(value) is not int or value < 1:
-            raise ValueError("Choose all events, a positive last count, or a positive starting sequence.")
+            raise ValueError("모든 이벤트, 양의 마지막 개수 또는 양의 시작 순번을 선택하세요.")
         records = read_v2_history(root, _text(data["session"], 256), _text(data["conversation"], 256))
         if mode == "last" and isinstance(value, int):
             records = records[-value:]
@@ -157,7 +158,7 @@ class DesktopArchive:
         destination = _copy_destination(desktop_path(data["workspace"]),
                                         validate_workspace_identifier(_text(data["session"], 256)))
         if destination.resources.identity.worktree_root.is_relative_to(root):
-            raise ValueError("Choose a writing session outside the read-only archive.")
+            raise ValueError("읽기 전용 보관함 외부의 집필 세션을 선택하세요.")
         content = read_archive_markdown(root, source)
         self._source()
         with self._open_session(destination.location.path, destination.resources.identity.session_id) as session:
@@ -173,15 +174,15 @@ class DesktopArchive:
         destination = preview.destination
         identity = destination.resources.identity
         if content != preview.command.buffer or _copy_destination(destination.location.path, identity.session_id) != destination:
-            raise ValueError("The copy source or destination changed. Preview it again.")
+            raise ValueError("복사 원본 또는 대상이 변경되었습니다. 다시 미리보세요.")
         if session is not None:
             if prepare_archive_copy(session.load_document(preview.command.path), content) != preview.command:
-                raise ValueError("The saved copy destination changed. Preview it again.")
+                raise ValueError("저장된 복사 대상이 변경되었습니다. 다시 미리보세요.")
 
     def _confirm(self, token: object) -> dict[str, object]:
         preview = self._preview
         if preview is None or _text(token, 64) != preview.token:
-            raise ValueError("The copy preview is no longer current.")
+            raise ValueError("복사 미리보기가 더 이상 최신 상태가 아닙니다.")
         self._preview = None
         identity = preview.destination.resources.identity
         self._check(preview)
@@ -207,7 +208,7 @@ class DesktopArchive:
                     "advisory_text": result.advisory_text,
                 }
             if result.status is not CommandStatus.COMPLETED:
-                raise ValueError(result.message or "The archive copy could not be saved.")
+                raise ValueError(command_message(result.message, result.status.value) if result.message else "보관함 복사본을 저장할 수 없습니다.")
             return {"status": "completed", **preview.facts()}
         finally:
             if not held:
@@ -220,7 +221,7 @@ class DesktopArchive:
         choice = DecisionChoice(_text(raw_choice, 16))
         pending = self._pending
         if pending is None or _text(token, 64) != pending.token:
-            raise ValueError("The copy warning decision is no longer current.")
+            raise ValueError("복사 경고 결정이 더 이상 유효하지 않습니다.")
         self._pending = None
         try:
             if choice is DecisionChoice.IGNORE:
@@ -229,7 +230,7 @@ class DesktopArchive:
             if outcome.result.status is CommandStatus.CANCELLED:
                 return {"status": "canceled"}
             if outcome.result.status is not CommandStatus.COMPLETED:
-                raise ValueError(outcome.result.message or "The archive copy could not be saved.")
+                raise ValueError(command_message(outcome.result.message, outcome.result.status.value) if outcome.result.message else "보관함 복사본을 저장할 수 없습니다.")
             return {"status": "completed", **pending.preview.facts()}
         finally:
             pending.close()
@@ -249,7 +250,7 @@ class DesktopArchive:
             case "archive-search":
                 limit = data["limit"]
                 if type(limit) is not int:
-                    raise ValueError("Enter a whole-number search limit between 1 and 200.")
+                    raise ValueError("1부터 200 사이의 정수 검색 제한을 입력하세요.")
                 return {"matches": search_archive(root, _text(data["query"]), limit=limit)}
             case "archive-export":
                 return export_archive(root, desktop_path(data["destination"]))
@@ -264,4 +265,4 @@ class DesktopArchive:
                 return self._prepare(root, data)
             case "archive-copy-confirm":
                 return self._confirm(data["token"])
-        raise ValueError("Unknown archive action.")
+        raise ValueError("알 수 없는 보관함 작업입니다.")

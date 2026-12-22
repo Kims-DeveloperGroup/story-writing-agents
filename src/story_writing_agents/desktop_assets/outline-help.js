@@ -26,7 +26,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const recoverySources = [...dialog.querySelectorAll("[data-outline-recovery-source]")];
   const recoveryChoices = [...dialog.querySelectorAll("[data-outline-recovery-choice]")];
   const compact = window.matchMedia("(max-width: 900px)");
-  const presetLabels = { novel: "Novel", essay: "Essay", commentary: "Commentary" };
+  const presetLabels = { novel: "소설", essay: "에세이", commentary: "논평" };
   const sectionLabels = {
     overall: "전체 개요", intent: "주제 및 기획 의도", characters: "주요 인물", plot: "줄거리 전개",
     ending: "결말", world: "세계관 개요", experience: "경험 또는 관찰",
@@ -41,9 +41,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const compactWritingLabels = { required_deferred: "필수 보류", required_met: "개선 가능" };
   const needLabels = { required: "필수", conditional: "조건부 필수", optional: "선택" };
   const compactNeedLabels = { conditional: "조건부" };
-  const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded", withdrawn: "Withdrawn" };
-  const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen",
-    keep_detail: "Keep detail", omit_optional: "Omit optional" };
+  const todoLabels = { open: "열림", deferred: "보류", completed: "완료됨", excluded: "제외", withdrawn: "철회" };
+  const actionLabels = { start: "시작", complete: "완료", defer: "보류", exclude: "제외", reopen: "다시 열기",
+    keep_detail: "세부 내용 유지", omit_optional: "선택 사항 생략" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
   const automaticWrites = new Set(["add", "transform"]);
   const evaluations = new Set(["guide", "reevaluate", "start-todo", "transform"]);
@@ -76,8 +76,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const sectionDeferred = (s, key) => Boolean(sectionState(s, key)?.deferred || s.view?.deferred.includes(key));
   const remaining = todo => todo.status === "open" || todo.status === "deferred";
   const evidenceText = (s, evidence) => Array.isArray(evidence)
-    ? evidence.map(item => "Evidence · " + sectionName(s, item.section) + ": " + item.quote).join("\n")
-    : evidence ? "Evidence: " + evidence : "";
+    ? evidence.map(item => "근거 · " + sectionName(s, item.section) + ": " + item.quote).join("\n")
+    : evidence ? "근거: " + evidence : "";
   const put = (id, text) => {
     const item = element(id);
     if (item.textContent !== (text || "")) item.textContent = text || "";
@@ -175,7 +175,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           group.append(summary);
         }
         for (const todo of todos) {
-          const importance = todo.importance === "required" ? "Required" : "Improvement";
+          const importance = todo.importance === "required" ? "필수" : "개선";
           const row = button(todo.task + " · " + importance + " · " + todoLabels[todo.status], () => selectTodo(s, todo.id, true), "quiet outline-todo-row");
           row.dataset.outlineTodoId = todo.id;
           row.dataset.importance = todo.importance;
@@ -185,30 +185,30 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }
         rows.push(group);
       }
-      if (!rows.length) rows.push(node("p", evaluating(s) ? "Evaluation pending." :
-        s.view?.evaluation_state !== "current" ? "Evaluation needed." : "No remaining tasks.", "outline-todo-empty"));
+      if (!rows.length) rows.push(node("p", evaluating(s) ? "평가 대기 중입니다." :
+        s.view?.evaluation_state !== "current" ? "평가가 필요합니다." : "남은 작업이 없습니다.", "outline-todo-empty"));
       todoList.replaceChildren(...rows);
       if (active) {
         [...todoList.querySelectorAll("[data-outline-todo-id]")].find(row => row.dataset.outlineTodoId === active)?.focus();
       }
     }
     element("outline-todo-details").hidden = !selected;
-    controls["show-resolved"].textContent = s.showResolved ? "Hide resolved" : "Show resolved";
+    controls["show-resolved"].textContent = s.showResolved ? "해결된 항목 숨기기" : "해결된 항목 표시";
     controls["show-resolved"].setAttribute("aria-pressed", String(s.showResolved));
     controls["show-resolved"].disabled = !s.view;
     if (!selected) return;
-    put("outline-todo-reason", "Reason: " + selected.reason);
+    put("outline-todo-reason", "이유: " + selected.reason);
     put("outline-todo-evidence", evidenceText(s, selected.evidence));
     put("outline-todo-related", selected.related_sections?.length ?
-      "Related: " + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
+      "관련:" + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
     const reconsider = selected.reopen_suggestion;
     put("outline-todo-reconsideration", reconsider ?
-      ["Reconsider: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");
+      ["재검토: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");
     const decision = selected.author_decision;
-    controls["todo-reason"].textContent = "Writer decision: " + (decision ?
+    controls["todo-reason"].textContent = "작가 결정: " + (decision ?
       (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "none");
     controls["todo-reason"].setAttribute("aria-expanded", String(s.reasonOpen));
-    controls["todo-reason"].title = "Add an optional reason for your next decision";
+    controls["todo-reason"].title = "다음 결정의 이유 추가 (선택)";
     controls["todo-reason"].disabled = busy(s) || conflict(s);
     decisionReason.hidden = !s.reasonOpen;
     decisionReason.disabled = busy(s) || conflict(s);
@@ -517,31 +517,31 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       section.append(node("h4", title), ...content);
       sections.push(section);
     };
-    if (context?.intent) add("Intent", [node("p", context.intent)]);
-    for (const [status, title] of [["confirmed", "Confirmed"], ["pending", "Undecided"], ["rejected", "Rejected"]]) {
+    if (context?.intent) add("의도", [node("p", context.intent)]);
+    for (const [status, title] of [["confirmed", "확정됨"], ["pending", "미확정"], ["rejected", "거절됨"]]) {
       const items = (context?.ideas || []).filter(idea => idea.status === status);
       add(title, items.map(idea => {
         const item = node("div");
         item.append(node("p", idea.text), node("small", idea.reason));
-        if (idea.author_evidence) item.append(node("p", "Author evidence: " + idea.author_evidence, "outline-context-evidence"));
+        if (idea.author_evidence) item.append(node("p", "작가 근거: " + idea.author_evidence, "outline-context-evidence"));
         return item;
       }));
     }
-    add("Open questions", (context?.open_questions || []).map(question => node("p", question)));
-    if (context?.next_direction) add("Next direction", [node("p", context.next_direction)]);
-    if (!sections.length) sections.push(node("p", "No working context yet."));
+    add("미해결 질문", (context?.open_questions || []).map(question => node("p", question)));
+    if (context?.next_direction) add("다음 방향", [node("p", context.next_direction)]);
+    if (!sections.length) sections.push(node("p", "아직 작업 맥락이 없습니다."));
     element("outline-context-content").replaceChildren(...sections);
   }
 
   function taskLabel(s) {
     const action = s.pending || s.action;
-    if (s.action === "interrupt") return "Interrupting Plot request";
-    if (action === "transform") return "Converting overall outline";
-    if (action === "add") return "Updating overall outline";
-    if (action === "propose") return evaluating(s) ? "Evaluating outline for an edit proposal" : "Preparing edit proposal";
-    if (action === "reevaluate" && !s.initialEvaluationActive) return "Re-evaluating overall outline";
-    if (evaluating(s)) return "Evaluating overall outline";
-    return "Preparing Plot response";
+    if (s.action === "interrupt") return "플롯 설계 요청 중단 중";
+    if (action === "transform") return "전체 개요 변환 중";
+    if (action === "add") return "전체 개요 업데이트 중";
+    if (action === "propose") return evaluating(s) ? "수정 제안을 위한 개요 평가 중" : "수정 제안 준비 중";
+    if (action === "reevaluate" && !s.initialEvaluationActive) return "전체 개요 재평가 중";
+    if (evaluating(s)) return "전체 개요 평가 중";
+    return "플롯 설계 응답 준비 중";
   }
 
   function progressTime(s) {
@@ -552,7 +552,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function plotCard(who, text, state, style) {
     const card = node("article", undefined, "advice-message " + style);
     const header = node("div", undefined, "advice-message-header");
-    header.append(node("strong", who), node("span", state || "", state === "✓ Sent" ? "sent-status" : ""));
+    header.append(node("strong", who), node("span", state || "", state === "✓ 전송됨" ? "sent-status" : ""));
     card.append(header, node("p", text, "advice-copy"));
     return card;
   }
@@ -565,14 +565,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     transcript.replaceChildren();
     for (const turn of [...s.turns].reverse()) {
       if (turn.text) {
-        const state = turn.accepted ? "✓ Sent" : turn.state === "sending" ? "Sending…" :
-          turn.state === "waiting" ? "Transmission unconfirmed" : turn.state === "completed" ? "Completed" : "Not confirmed";
-        const card = plotCard("You", turn.text, state, "author");
+        const state = turn.accepted ? "✓ 전송됨" : turn.state === "sending" ? "전송 중…" :
+          turn.state === "waiting" ? "전송 확인되지 않음" : turn.state === "completed" ? "완료됨" : "확인되지 않음";
+        const card = plotCard("나", turn.text, state, "author");
         card.dataset.state = turn.state;
         transcript.append(card);
       }
       if (turn.response) {
-        const card = plotCard("Plot", turn.response, "", "agent");
+        const card = plotCard("플롯 및 구성 설계", turn.response, "", "agent");
         transcript.append(card);
         if (turn === s.scrollResult) resultCard = card;
       }
@@ -688,7 +688,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         (view.structured && view.actual_required_unmet ? " · 필수 내용 미충족" : "");
       put("outline-counts", count + (!fresh && view.evaluation ? " · 이전 검토" : ""));
     } else put("outline-counts", "");
-    controls["toggle-todo"].textContent = s.todosOpen ? "Hide TODO" : "Show TODO";
+    controls["toggle-todo"].textContent = s.todosOpen ? "할 일 숨기기" : "할 일 표시";
     controls["toggle-todo"].setAttribute("aria-expanded", String(s.todosOpen));
     controls["toggle-todo"].disabled = !view || recovering;
     for (const control of views) {
@@ -700,29 +700,29 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const isContext = s.reader === "context";
     const isOriginal = s.reader === "original";
     const isComparison = s.reader === "comparison";
-    put("outline-document-title", recovering ? "Recover outline" : isContext ? "Working context" :
-      isComparison ? "Compare suggestion" : isOriginal ? "Original outline" : "Working outline");
+    put("outline-document-title", recovering ? "개요 복구" : isContext ? "작업 맥락" :
+      isComparison ? "제안 비교" : isOriginal ? "원본 개요" : "작업 중인 개요");
     const storageWarning = s.recoveryWarning || s.reviewWarning;
     put("outline-draft-status", recovering ? "" : isContext ? "" : isComparison ?
-      (s.comparison?.stale ? "Previous suggestion · draft changed" : "Read only · Apply explicitly to change the draft") :
-      isOriginal ? "Read only" :
-      (view?.restored_work ? "Restored temporary draft" : "Temporary draft") +
-        (storageWarning ? " · Storage needs attention" : s.dirty || s.edit ? " · Keeping local changes…" : " · kept automatically") + " · Save in editor");
+      (s.comparison?.stale ? "이전 제안 · 초안 변경됨" : "읽기 전용 · 초안 변경은 명시적으로 적용") :
+      isOriginal ? "읽기 전용" :
+      (view?.restored_work ? "복원된 임시 초안" : "임시 초안") +
+        (storageWarning ? " · 저장 상태 확인 필요" : s.dirty || s.edit ? " · 로컬 변경 사항 보존 중…" : " · 자동 보존") + " · 편집기에서 저장");
     const reviewFocused = sectionReview.contains(document.activeElement);
     workingArea.hidden = !draftReader || recovering;
     const sectionCount = view?.section_states?.length || 0;
     const hasSections = draftReader && !recovering && sectionCount > 0;
     sectionReview.hidden = !hasSections;
     sectionContent.hidden = !s.sectionsExpanded;
-    const sectionLabel = (s.sectionsExpanded ? "Hide" : "Show") + " section states (" + sectionCount + ")";
+    const sectionLabel = "항목 상태 " + (s.sectionsExpanded ? "숨기기" : "표시") + " (" + sectionCount + ")";
     if (sectionToggle.textContent !== sectionLabel) sectionToggle.textContent = sectionLabel;
     sectionToggle.setAttribute("aria-expanded", String(s.sectionsExpanded));
     draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened;
     draft.readOnly = !opened || !loaded || protectedTarget || s.loadingDraft || recovering ||
       ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery", "interrupt"].includes(s.action);
     draftPrompt.hidden = !draftReader || (opened && loaded) || recovering;
-    draftPrompt.querySelector("p").textContent = opened ? "Load the current working outline." : "Open the draft to edit the whole outline.";
-    controls.preview.textContent = opened ? "Reload draft" : "Open draft";
+    draftPrompt.querySelector("p").textContent = opened ? "현재 작업 중인 개요를 불러오세요." : "전체 개요를 편집하려면 초안을 여세요.";
+    controls.preview.textContent = opened ? "초안 다시 불러오기" : "초안 열기";
     controls.preview.hidden = !view || (opened ? loaded : !view.can_preview) || recovering;
     controls.preview.disabled = locked || s.dirty;
     if (reviewFocused && !hasSections && draftReader && !recovering && !protectedTarget && !draft.hidden) {
@@ -753,8 +753,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const focus = selectedFocus || s.pendingFocus || view?.current_section || activeTodo?.scope ||
       view?.guidance?.focus?.section || recommended?.scope;
     const focusDetail = s.guidance?.focus?.section === focus ? s.guidance?.focus?.detail : null;
-    const focusLabel = selectedFocus ? "Selected target · " :
-      s.pendingFocus || view?.current_section || activeTodo || view?.guidance?.focus ? "Current task · " : "Recommended · ";
+    const focusLabel = selectedFocus ? "선택한 대상 · " :
+      s.pendingFocus || view?.current_section || activeTodo || view?.guidance?.focus ? "현재 작업 · " : "권장 · ";
     put("outline-focus", focus ? focusLabel +
       [sectionName(s, focus), activeTodo?.scope === focus ? activeTodo.task : focusDetail].filter(Boolean).join(" › ") : "");
     drawTranscript(s);
@@ -762,14 +762,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const transcriptShowsGuidance = guidanceText && s.turns.some(turn => turn.response === guidanceText);
     put("outline-message", transcriptShowsGuidance ? "" : s.guidance?.message);
     put("outline-question", transcriptShowsGuidance ? "" : s.guidance?.question);
-    put("outline-edit-label", currentProposal ? "Suggested edit" : s.lastProposalState ||
-      (proposal && (s.dirty || proposal.basis_sha256 !== view?.draft_sha256) ? "Stale suggestion · draft changed" : "Previous suggestion"));
+    put("outline-edit-label", currentProposal ? "수정 제안" : s.lastProposalState ||
+      (proposal && (s.dirty || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
     put("outline-edit-target", proposal?.section ?
-      "Target · " + sectionName(s, proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
+      "대상 · " + sectionName(s, proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
     const matchingPreset = !proposal?.preset || view?.preset === proposal.preset ||
       (!view?.preset && chooser.value === proposal.preset);
     put("outline-edit-reason", proposal ? proposal.message + (currentProposal && !matchingPreset ?
-      " Choose " + presetLabels[proposal.preset] + " to apply this suggestion." : "") : "");
+      " 이 제안을 적용하려면 " + presetLabels[proposal.preset] + " 유형을 선택하세요." : "") : "");
     put("outline-edit-before", proposal?.original);
     put("outline-edit-after", proposal?.replacement);
     const proposalCard = element("outline-edit-review");
@@ -789,19 +789,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     conversion.hidden = recovering || !view || !(s.showConversion || (presetNeeded && !chooseInDraft));
     chooser.disabled = locked || recovering;
     controls.transform.hidden = !s.showConversion || !view || recovering;
-    controls.transform.textContent = view?.blank ? "Use preset" : "Convert outline";
+    controls.transform.textContent = view?.blank ? "유형 사용" : "개요 변환";
     controls.transform.disabled = reviewing || recovering || !view?.can_preview || (!view?.blank && chooser.value === view?.preset);
     controls.keep.hidden = !change || recovering;
     controls.keep.disabled = locked || recovering;
     controls.switch.hidden = !change || recovering;
     controls.switch.disabled = reviewing || recovering;
-    controls.switch.textContent = change ? "Change to " + presetLabels[change.preset] : "Change preset";
+    controls.switch.textContent = change ? "변경 대상: " + presetLabels[change.preset] : "유형 변경";
 
     reply.disabled = !view || recovering || waiting;
     reply.parentElement.hidden = waiting;
     reply.readOnly = reviewing;
-    reply.placeholder = view?.blank && !view.answers.length ? "Write a line about your idea" : "Reply to Plot";
-    put("outline-reply-label", s.requestEdit ? "Your edit request" : "Your reply");
+    reply.placeholder = view?.blank && !view.answers.length ? "아이디어를 한 줄로 작성하세요" : "플롯 설계에 답변";
+    put("outline-reply-label", s.requestEdit ? "내 수정 요청" : "내 답변");
     controls.guide.disabled = reviewing || recovering || (Boolean(view?.blank && !view.answers.length) && !reply.value.trim());
     controls.propose.hidden = !s.requestEdit || !opened || recovering || waiting;
     controls.propose.disabled = reviewing || recovering || !reply.value.trim();
@@ -820,7 +820,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.interrupt.hidden = !s.pending || !s.requestId;
     controls.interrupt.disabled = Boolean(s.action);
     const deferral = selectedFocus || view?.current_section || view?.guidance?.focus?.section;
-    controls.defer.textContent = view?.structured && deferral ? "Defer " + sectionName(s, deferral) : "Defer this section";
+    controls.defer.textContent = view?.structured && deferral ? "보류: " + sectionName(s, deferral) : "이 항목 보류";
     controls.defer.hidden = !opened || !deferral || deferral === "overall" || sectionDeferred(s, deferral) || recovering;
     controls.defer.disabled = locked || recovering;
     element("outline-deferred").querySelectorAll("button").forEach(control => { control.disabled = locked || recovering || !opened; });
@@ -831,15 +831,15 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     element("outline-discard-confirmation").hidden = !s.confirmDiscard;
     controls["confirm-discard"].disabled = locked || recovering;
     controls.close.disabled = !view || s.opening || s.loadingDraft || (locked && !waiting);
-    controls.close.textContent = waiting ? "Return to editor" : "Close";
+    controls.close.textContent = waiting ? "편집기로 돌아가기" : "닫기";
     controls.apply.disabled = locked || !opened || !loaded || recovering || s.confirmDiscard;
     controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
     controls["retry-checkpoint"].disabled = locked || recovering;
 
-    const observedActivity = s.progress?.activity || (s.progress?.reasoning_observed ? "Reasoning observed" : "");
+    const observedActivity = writingProgressLabel(s.progress?.activity) || (s.progress?.reasoning_observed ? "추론 확인됨" : "");
     const observation = observedActivity ? " " + observedActivity + "." : "";
     element("editor-outline-pending-time").textContent = protectedTarget ? progressTime(s) : "";
-    element("editor-outline-pending-reason").textContent = "Editing resumes when the request finishes." +
+    element("editor-outline-pending-reason").textContent = "요청이 끝나면 편집을 재개합니다." +
       (protectedTarget ? observation : "");
     renderWaitingSummary(element("editor-outline-pending-summary"), protectedTarget && waiting ? s.progress?.reasoning_summary : "");
     const showOverlay = protectedTarget && draftReader && !recovering;
@@ -854,25 +854,25 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (showOverlay) {
       element("outline-evaluation-label").textContent = taskLabel(s);
       element("outline-evaluation-time").textContent = progressTime(s);
-      element("outline-evaluation-reason").textContent = (evaluation ? "Editing resumes when evaluation finishes." :
-        "Editing resumes when the outline update finishes.") + observation;
+      element("outline-evaluation-reason").textContent = (evaluation ? "평가가 끝나면 편집을 재개합니다." :
+        "개요 업데이트가 끝나면 편집을 재개합니다.") + observation;
       if (documentPanel.contains(document.activeElement) && document.activeElement !== overlay) controls.close.focus();
     }
     renderWaitingSummary(element("outline-evaluation-summary"), showOverlay && waiting ? s.progress?.reasoning_summary : "");
     composerPending.hidden = !waiting;
     if (waiting) {
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
-      element("outline-composer-label").textContent = "Plot · " + taskLabel(s);
+      element("outline-composer-label").textContent = "플롯 및 구성 설계 · " + taskLabel(s);
       element("outline-composer-time").textContent = progressTime(s);
-      element("outline-composer-reason").textContent = (evaluation ? "Ask Plot when evaluation finishes." :
-        "Send another message when this request finishes.") + observation;
+      element("outline-composer-reason").textContent = (evaluation ? "평가가 끝나면 플롯 설계에 질문하세요." :
+        "이 요청이 끝나면 다음 메시지를 보내세요.") + observation;
       composerPending.querySelector(".waiting-track").hidden = Boolean(showOverlay && !intro && !documentPanel.hidden &&
         (!compact.matches || s.pane === "draft"));
-      controls.guide.textContent = evaluation ? "Evaluating…" : "Waiting for reply";
-      controls.propose.textContent = "Waiting for reply";
+      controls.guide.textContent = evaluation ? "평가 중…" : "답변 대기 중";
+      controls.propose.textContent = "답변 대기 중";
     } else {
-      controls.guide.textContent = "Ask Plot";
-      controls.propose.textContent = "Request edit";
+      controls.guide.textContent = "플롯 설계에 질문";
+      controls.propose.textContent = "수정 요청";
     }
     renderWaitingSummary(element("outline-composer-summary"), waiting ? s.progress?.reasoning_summary : "");
     let info = s.error || (waiting ? "" : view?.notice);
@@ -977,7 +977,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           else s.selected.delete(answer.id);
           render(s);
         });
-        label.append(check, answer.text + (answer.applied ? " · Added" : ""));
+        label.append(check, answer.text + (answer.applied ? " · 추가됨" : ""));
         return label;
       });
       answers.replaceChildren(...fields);
@@ -985,7 +985,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (!old || old.deferred?.join() !== view.deferred?.join() ||
         JSON.stringify(old.scope_labels) !== s.labelSignature || old.structured !== view.structured) {
       element("outline-deferred").replaceChildren(...(view.deferred || []).map(section =>
-        button("Resume " + sectionName(s, section), () => perform("defer", { section, deferred: false }), "quiet")
+        button("재개: " + sectionName(s, section), () => perform("defer", { section, deferred: false }), "quiet")
       ));
     }
     render(s);
@@ -1024,9 +1024,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     clearTimeout(s.editTimer);
     if (s.edit) await s.edit;
     if (!live(s) || !s.dirty) return;
-    if (s.composingDraft) throw new Error("Finish composing the outline before continuing.");
+    if (s.composingDraft) throw new Error("계속하기 전에 개요 작성을 마치세요.");
     if (s.loadedRevision !== s.view.revision) {
-      throw new Error("The outline changed. Your newer local text is kept; reopen the current draft before replacing it.");
+      throw new Error("개요가 변경되었습니다. 새로운 로컬 텍스트는 보존됩니다. 교체하기 전에 현재 초안을 다시 여세요.");
     }
     const raw = s.raw;
     const revision = s.loadedRevision;
@@ -1135,18 +1135,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   async function acceptProposal(s, identity) {
-    if (!proposalCurrent(s, identity)) throw new Error("This suggestion is stale. Ask Plot for a new proposal.");
+    if (!proposalCurrent(s, identity)) throw new Error("이 제안은 오래되었습니다. 플롯 설계에 새 제안을 요청하세요.");
     if (!s.view.preview_open) {
       const preset = s.view.proposed_edit.preset || s.view.preset;
       if (s.view.proposed_edit.preset && !s.view.preset && chooser.value !== preset) {
-        throw new Error("Choose the suggestion's preset before applying it.");
+        throw new Error("적용하기 전에 제안의 유형을 선택하세요.");
       }
       if (!await openPreview(s, preset || null)) return;
     }
-    if (!proposalCurrent(s, identity)) throw new Error("The draft changed while opening the preview. Ask Plot for a new proposal.");
+    if (!proposalCurrent(s, identity)) throw new Error("미리보기를 여는 동안 초안이 변경되었습니다. 플롯 설계에 새 제안을 요청하세요.");
     const result = await call("apply-edit", { ...qualified(s), proposal_id: identity });
     if (!live(s) || !snapshot(s, result)) return;
-    s.lastProposalState = "Applied suggestion";
+    s.lastProposalState = "적용된 제안";
     s.comparison = undefined;
     s.reader = "draft";
     s.pane = "draft";
@@ -1156,19 +1156,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   async function compareProposal(s, identity) {
-    if (!proposalCurrent(s, identity)) throw new Error("This suggestion is stale. Ask Plot for a new proposal.");
+    if (!proposalCurrent(s, identity)) throw new Error("이 제안은 오래되었습니다. 플롯 설계에 새 제안을 요청하세요.");
     const basis = qualified(s);
     const digest = s.view.draft_sha256;
     const before = await call("document", { source: "draft" });
     if (!live(s) || before.revision !== basis.revision || before.state_revision !== basis.state_revision) {
-      if (live(s)) throw new Error("The outline changed. Open the current suggestion again.");
+      if (live(s)) throw new Error("개요가 변경되었습니다. 현재 제안을 다시 여세요.");
       return;
     }
     const after = await call("preview-edit", { ...basis, proposal_id: identity });
     if (!live(s)) return;
     if (after.revision !== basis.revision || after.state_revision !== basis.state_revision ||
         after.proposal_id !== identity || !proposalCurrent(s, identity)) {
-      throw new Error("The outline changed. Open the current suggestion again.");
+      throw new Error("개요가 변경되었습니다. 현재 제안을 다시 여세요.");
     }
     s.comparison = { id: identity, digest, before: before.buffer, after: after.buffer, stale: false };
     s.comparisonSide = "after";
@@ -1196,7 +1196,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (action === "interrupt" && !interruptId) return;
     if (conflict(s) && !["resolve-recovery", "close"].includes(action)) return;
     if (s.composingDraft || s.composingReply) {
-      s.error = "Finish composing before continuing.";
+      s.error = "계속하기 전에 작성을 마치세요.";
       render(s);
       return;
     }
@@ -1227,7 +1227,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (chosenTodo) {
         const latest = s.view.todos.find(todo => todo.id === chosenTodo.id);
         if (JSON.stringify(latest) !== JSON.stringify(chosenTodo)) {
-          throw new Error("This TODO changed. Review its current details before choosing an action.");
+          throw new Error("이 할 일이 변경되었습니다. 작업을 선택하기 전에 현재 상세 정보를 확인하세요.");
         }
       }
       if (action === "apply-edit") {
@@ -1239,12 +1239,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         return;
       }
       if (action === "reject-edit" && !proposalCurrent(s, args.proposal_id)) {
-        throw new Error("This suggestion is stale.");
+        throw new Error("이 제안은 오래되었습니다.");
       }
       if (action === "apply" || action === "resolve-recovery") {
         const entry = editorBuffer();
         if (entry.path !== s.entry.path || entry.session !== s.entry.session) {
-          throw new Error("Return to the overall outline before applying this work.");
+          throw new Error("이 작업을 적용하기 전에 전체 개요로 돌아가세요.");
         }
         args = action === "apply" ? { path: entry.path, buffer: entry.buffer } : { ...args, buffer: entry.buffer };
       }
@@ -1259,10 +1259,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }
       }
       if (action === "decide-optional" && sectionState(s, args.section)?.optional_action !== args.action) {
-        throw new Error("This optional target changed. Review its current writing state.");
+        throw new Error("이 선택 대상이 변경되었습니다. 현재 작성 상태를 검토하세요.");
       }
       if (action === "defer" && args.deferred && s.view.structured && !sectionState(s, args.section)) {
-        throw new Error("This target changed. Choose its current writing state.");
+        throw new Error("이 대상이 변경되었습니다. 현재 작성 상태를 선택하세요.");
       }
       const targetSerial = s.targetSerial;
       const prior = s.pending;
@@ -1289,7 +1289,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           }
         }
         if (action === "reject-edit") {
-          s.lastProposalState = "Rejected suggestion";
+          s.lastProposalState = "거절된 제안";
           s.comparison = undefined;
           if (s.reader === "comparison") s.reader = "draft";
         }

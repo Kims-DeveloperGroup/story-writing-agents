@@ -1226,11 +1226,12 @@ class CliTests(unittest.TestCase):
             self.assertEqual((console.returncode, module.returncode), (0, 0), console.stderr + module.stderr)
             self.assertEqual(console.stdout, module.stdout)
             self.assertEqual((console.stderr, module.stderr), ("", ""))
-            self.assertIn("{chat,gui,init,inspect,session,archive}", console.stdout)
-            self.assertIn("--terminal", console.stdout)
+            for label in ("{chat,gui,init,inspect,session,archive}", "--terminal", "사용법:", "이 도움말을 표시하고 종료합니다."):
+                self.assertIn(label, console.stdout)
             archive = _writing_entry(root, "archive", "--help")
             self.assertEqual(archive.returncode, 0, archive.stderr)
             self.assertIn("{list,read,search,export,copy}", archive.stdout)
+            self.assertIn("사용법:", archive.stdout)
             self.assertEqual(tuple(root.iterdir()), ())
 
         repository_root = Path(__file__).resolve().parents[3]
@@ -1275,7 +1276,7 @@ class CliTests(unittest.TestCase):
             for name in ("run", "directive", "storage", "rag", "smoke"):
                 result = _writing_entry(root, name, "--workspace", "missing")
                 self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
-                self.assertIn(f"invalid choice: '{name}'", result.stderr)
+                self.assertIn(f"잘못된 선택: '{name}'", result.stderr)
             self.assertEqual(tuple(root.iterdir()), ())
 
         parser = build_parser()
@@ -1676,7 +1677,7 @@ class CliTests(unittest.TestCase):
                     self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
                     self.assertEqual(
                         result.stderr,
-                        "Story requires an interactive terminal. Run story --help for other commands.\n",
+                        "Story에는 대화형 터미널이 필요합니다. 다른 명령은 story --help로 확인하세요.\n",
                     )
             self.assertEqual(tuple(root.iterdir()), ())
 
@@ -3306,8 +3307,8 @@ class CliTests(unittest.TestCase):
                 choose(lobby, "provider", "codex")
                 choose(lobby, "model", "fixture-story")
                 choose(lobby, "effort", "low")
-                self.assertIn("unsupported", choose(lobby, "provider", "antigravity", ok=False))
-                self.assertIn("supported by", choose(lobby, "effort", "high", ok=False))
+                self.assertEqual(choose(lobby, "provider", "antigravity", ok=False), "지원하지 않는 조언 제공자입니다.")
+                self.assertEqual(choose(lobby, "effort", "high", ok=False), "이 Codex 모델이 지원하는 추론 수준을 선택하세요.")
                 selected = {row["agent"]: row for row in request(lobby)["agents"]}
                 chosen = selected.pop(PLOT_ARCHITECT)
                 self.assertEqual((chosen["provider"], chosen["model"], chosen["effort"]), ("codex", "fixture-story", "low"))
@@ -3348,8 +3349,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(preference.stat().st_mode & 0o777, 0o600)
                 host = lobby._session._commands
                 with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=OSError("Fixture save unavailable")) as replace_file:
-                    self.assertIn("could not be saved", request(lobby, "timeout", value="300", ok=False))
-                    self.assertIn("could not be saved", choose(lobby, "model", "fixture-other", ok=False))
+                    self.assertIn("조언 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", request(lobby, "timeout", value="300", ok=False))
+                    self.assertIn("조언 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", choose(lobby, "model", "fixture-other", ok=False))
                 self.assertEqual([call.args[1] for call in replace_file.call_args_list], [preference.name] * 2)
                 self.assertFalse(list(preference.parent.glob(".story-advice-settings.json-*")))
                 self.assertEqual(request(lobby), saved)
@@ -3413,7 +3414,7 @@ class CliTests(unittest.TestCase):
                 failure = await_snapshot(lobby._catalog)
                 self.assertEqual(failure, ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED))
                 self.assertIs(lobby._catalog.snapshot(), failure)
-                self.assertIn("model list", choose(lobby, "model", "fixture-story", ok=False))
+                self.assertEqual(choose(lobby, "model", "fixture-story", ok=False), "Codex 모델 목록에서 모델을 선택하세요.")
                 failed = request(lobby)
                 self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], saved["agents"]))
                 self.assertEqual(failed["timeoutSeconds"], 137)
@@ -3703,7 +3704,7 @@ class CliTests(unittest.TestCase):
                                   buffer="x" * (desktop._DRAIN_CHUNK + 1024))
                 rejected, following = exchange(oversized, frame("follow", "state"))
             self.assertEqual(rejected, {"id": "oversize", "ok": False,
-                                       "error": "The desktop request exceeds the message limit."})
+                                       "error": "데스크톱 요청이 메시지 크기 제한을 초과했습니다."})
             self.assertEqual((following["id"], following["ok"], following["state"]["session"]), ("follow", True, "proof"))
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
 
@@ -3752,9 +3753,8 @@ class CliTests(unittest.TestCase):
                               if entry["sequence"] is None)
                 historical = request("editor-history-read", record_id=legacy["record_id"])
                 metadata = {row["label"]: row["value"] for row in historical["execution_metadata"]}
-                for label in ("Requested provider (Story)", "Requested model", "Requested reasoning effort",
-                              "Response timeout", "Local elapsed (invocation)"):
-                    self.assertEqual(metadata[label], "Unconfirmed")
+                for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)"):
+                    self.assertEqual(metadata[label], "미확인")
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
 
@@ -3772,14 +3772,13 @@ class CliTests(unittest.TestCase):
             claim.finish(prior, {"text": "Earlier answer", "read_sources": []})
         legacy, = history(conversation_id=conversation)["entries"]
         self.assertEqual((legacy["started_label"], legacy["recording_label"], legacy["has_exchange"]),
-                         ("Time unknown", "Legacy details unavailable", False))
+                         ("시간 알 수 없음", "이전 형식의 세부 정보 없음", False))
         legacy_detail = request("editor-history-read", record_id=legacy["record_id"])
         self.assertFalse(legacy_detail["events"])
         self.assertEqual((legacy_detail["model_exchanges"], legacy_detail["execution_events"]), ([], []))
         legacy_metadata = {row["label"]: row["value"] for row in legacy_detail["execution_metadata"]}
-        for label in ("Requested provider (Story)", "Requested model", "Requested reasoning effort",
-                      "Response timeout", "Local elapsed (invocation)", "Last reported thread model"):
-            self.assertEqual(legacy_metadata[label], "Unconfirmed")
+        for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)", "마지막으로 보고된 스레드 모델"):
+            self.assertEqual(legacy_metadata[label], "미확인")
         no_match = history(conversation_id=conversation, activity="review")
         self.assertEqual((no_match["entries"], no_match["has_records"]), ([], True))
 
@@ -3921,7 +3920,7 @@ class CliTests(unittest.TestCase):
             warning = request("editor-open", mode="core_documents/part_outlines.md", path=None)
             self.assertEqual((warning["status"], warning["history_warnings"][0]["code"]), ("awaiting_decision", "incomplete"))
             lead, = history(activity="workflow_advice")["entries"]
-            self.assertEqual(lead["activity_label"], "Lead warning")
+            self.assertEqual(lead["activity_label"], "총괄 경고")
             self.assertEqual(lead["timeout_seconds"], 173)
             self.assertGreaterEqual(lead["elapsed_seconds"], 0)
             cancelled = request("editor-decide", pending_id=warning["pending_id"], choice="cancel")
@@ -3935,13 +3934,12 @@ class CliTests(unittest.TestCase):
             detail = request("editor-history-read", record_id=entry["record_id"])
             self.assertFalse(detail["model_exchanges"])
             self.assertEqual(detail["execution_events"], detail["events"])
-            self.assertEqual([item["label"] for item in detail["reference_evidence"]], ["Selected reference"])
-            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Not sent", "Not applicable"))
+            self.assertEqual([item["label"] for item in detail["reference_evidence"]], ["선택한 참고 자료"])
+            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("미전송", "해당 없음"))
             missing = {row["label"]: row["value"] for row in detail["execution_metadata"]}
-            self.assertEqual(missing["Requested model"], "Provider default (requested)")
-            self.assertEqual(missing["Last reported thread model"], "Unconfirmed")
-            self.assertEqual(missing["Last reported thread model provider"], "Unconfirmed")
-            self.assertEqual(missing["Last reported thread reasoning effort"], "Unconfirmed")
+            self.assertEqual(missing["요청한 모델"], "제공자 기본값(요청됨)")
+            for label in ("마지막으로 보고된 스레드 모델", "마지막으로 보고된 스레드 모델 제공자", "마지막으로 보고된 스레드 추론 수준"):
+                self.assertEqual(missing[label], "미확인")
             self.assertEqual(ask("Retry this", observed=True, conversation_id=conversation)["status"], "failed")
             pending = request("editor-conversation-read", conversation_id=conversation)["pending"]
             self.assertTrue(pending["request_id"])
@@ -3954,22 +3952,21 @@ class CliTests(unittest.TestCase):
             self.assertEqual(remembered["entry"]["display_title"], entry["display_title"])
             self.assertIn(pending["request_id"], {item["request_id"] for item in remembered["related_entries"]})
             self.assertEqual([item["label"] for item in remembered["reference_evidence"]], [
-                "Selected reference", "Host read snapshot", "Tool return observed · delivery confirmed",
-                "Tool return observed · delivery unconfirmed", "Source delivery confirmed",
+                "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 관찰됨 · 전달 확인",
+                "도구 반환 관찰됨 · 전달 미확인", "자료 전달 확인",
             ])
             events = remembered["events"]
             metadata = {row["label"]: row["value"] for row in remembered["execution_metadata"]}
-            self.assertEqual(metadata["Requested provider (Story)"], "codex")
-            self.assertEqual(metadata["Requested model"], "Provider default (requested)")
-            self.assertEqual(metadata["Requested reasoning effort"], "Provider default (requested)")
-            self.assertEqual(float(metadata["Response timeout"].removesuffix(" s")), 173)
+            self.assertEqual(metadata["요청한 제공자(Story)"], "codex")
+            self.assertEqual((metadata["요청한 모델"], metadata["요청한 추론 수준"]), ("제공자 기본값(요청됨)",) * 2)
+            self.assertEqual(float(metadata["응답 제한 시간"].removesuffix(" s")), 173)
             self.assertGreaterEqual(entry["elapsed_seconds"], 0)
-            self.assertNotEqual(metadata["Local elapsed (invocation)"], "Unconfirmed")
-            self.assertEqual(metadata["Last reported thread model provider"], "reported-provider (thread/start)")
-            self.assertEqual(metadata["Last reported thread model"], "reported-model (thread/start)")
-            self.assertEqual(metadata["Last reported thread reasoning effort"], "Unspecified (reported null, thread/start)")
-            self.assertEqual(metadata["Last reported model reroute"], "reported-model → fallback-model (model/rerouted)")
-            self.assertEqual(metadata["Upstream model and reasoning effort"], "Unconfirmed")
+            self.assertNotEqual(metadata["로컬 소요 시간(호출)"], "미확인")
+            self.assertEqual(metadata["마지막으로 보고된 스레드 모델 제공자"], "reported-provider (thread/start)")
+            self.assertEqual(metadata["마지막으로 보고된 스레드 모델"], "reported-model (thread/start)")
+            self.assertEqual(metadata["마지막으로 보고된 스레드 추론 수준"], "미지정(보고된 null, thread/start)")
+            self.assertEqual(metadata["마지막으로 보고된 모델 전환"], "reported-model → fallback-model (model/rerouted)")
+            self.assertEqual(metadata["상위 모델 및 추론 수준"], "미확인")
             configuration, reroute = [event for event in events if event["kind"] in {"thread_configuration", "model_rerouted"}]
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"],
                                      event_index=configuration["ordinal"])["content"]["model"], "reported-model")
@@ -3980,8 +3977,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(request("editor-history-event", record_id=entry["record_id"], event_index=ordinal)["content"], {"text": raw})
             self._assert_history_response_projection(session, request, entry["record_id"], remembered, prompt, schema,
                                                      completed, fragments, partial_fragments)
-            self.assertEqual(next(item["text"] for item in remembered["transcript"] if item["label"] == "Displayed response"), raw)
-            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("Handed to transport", "Accepted by provider"))
+            transcript = {item["label"]: item["text"] for item in remembered["transcript"]}
+            self.assertEqual(transcript["표시된 응답"], raw)
+            self.assertIn("질문\nRetry this", transcript["제출된 요청"])
+            self.assertEqual((entry["transmission_label"], entry["acceptance_label"]), ("전송 계층에 전달됨", "제공자가 수락함"))
             self.assertEqual(ask("Incomplete", observed=True)["history_warnings"][0]["code"], "incomplete")
             activity, summary, interrupted = exchange(frame("interrupted", "editor-ask", agent_id=PLOT_ARCHITECT,
                                                              question="Interrupt", sources=[path], mode=None))
@@ -3989,13 +3988,13 @@ class CliTests(unittest.TestCase):
                              ("interrupted", "request_progress", "interrupted", "request_progress"))
             self.assertEqual(summary["snapshot"]["reasoning_summary"], "Transient fixture summary")
             self.assertEqual((interrupted["ok"], interrupted["error"], interrupted["history_warnings"][0]["code"]),
-                             (False, "Advice request interrupted.", "incomplete"))
+                             (False, "조언 요청이 중단되었습니다.", "incomplete"))
             self.assertNotIn("progress", interrupted)
             self.assertEqual(ask("Timed out", observed=True)["status"], "failed")
             with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
                 unavailable = ask("Unavailable")
             self.assertEqual((unavailable["status"], unavailable["history_warning"]),
-                             ("completed", "History recording unavailable."))
+                             ("completed", "이력 기록을 사용할 수 없습니다."))
             healthy = ask("Healthy")
             self.assertEqual((healthy["status"], healthy["history_warning"], healthy["history_warnings"]), ("completed", "", []))
             healthy_entry, = history(activity="ask", limit=1)["entries"]
@@ -4015,7 +4014,7 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(json.loads(invalid["text"]), {"user_request": "{invalid"})
                 if event.kind == "outcome" and event.content.get("status") == "failed":
                     failed = next(row for row in projected["events"] if row["ordinal"] == event.ordinal)
-                    self.assertIn("failed", failed["title"].lower())
+                    self.assertIn("실패", failed["title"])
                 if event.content.get("item_id") == "expanded":
                     large = request("editor-history-event", record_id=healthy_record, event_index=event.ordinal)
                     self.assertEqual(large["content"]["text"], deep_array)
@@ -4027,17 +4026,17 @@ class CliTests(unittest.TestCase):
             self.assertEqual(updated["state"]["timeoutSeconds"], 300)
             expired = ask("Deadline", conversation_id=deadline_conversation)
             self.assertEqual((expired["status"], expired["message"], expired["advice"]),
-                             ("failed", "Agent response timed out after 300 seconds.", None))
+                             ("failed", "에이전트 응답 시간 초과 (300초).", None))
             failed, = history(conversation_id=deadline_conversation, limit=1)["entries"]
             pending = request("editor-conversation-read", conversation_id=deadline_conversation)["pending"]
             updated, = exchange(frame("restore-timeout", "timeout", value="173"))
             self.assertEqual(updated["state"]["timeoutSeconds"], 173)
             detail = request("editor-history-read", record_id=failed["record_id"])
-            self.assertIn({"label": "Observed outcome", "text": expired["message"]}, detail["transcript"])
+            self.assertIn({"label": "관찰된 결과", "text": "Agent response timed out after 300 seconds."}, detail["transcript"])
             outcome = next(event for event in detail["events"] if event["kind"] == "outcome")
             self.assertEqual([(event["kind"], event["direction"]) for event in detail["model_exchanges"]], [("prompt", "input")])
             self.assertIn(outcome, detail["execution_events"])
-            self.assertEqual(outcome["label"], "Response timed out")
+            self.assertEqual(outcome["label"], "응답 시간 초과")
             result = request("editor-history-event", record_id=failed["record_id"], event_index=outcome["ordinal"])
             self.assertEqual(result["content"]["timeout_seconds"], 300)
             retry = ask("Deadline", conversation_id=deadline_conversation, retry_of_request_id=pending["request_id"])
@@ -4080,9 +4079,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual((older["entry"]["timeout_seconds"], older["entry"]["elapsed_seconds"]), (None, None))
             self.assertFalse(older["read_issues"])
             older_metadata = {row["label"]: row["value"] for row in older["execution_metadata"]}
-            self.assertEqual(older_metadata["Requested provider (Story)"], "codex")
-            self.assertEqual((older_metadata["Requested model"], older_metadata["Requested reasoning effort"]),
-                             ("Unconfirmed", "Unconfirmed"))
+            self.assertEqual(older_metadata["요청한 제공자(Story)"], "codex")
+            self.assertEqual((older_metadata["요청한 모델"], older_metadata["요청한 추론 수준"]), ("미확인", "미확인"))
         finally:
             header.write_bytes(original)
             outcome_path.write_bytes(outcome_bytes)
@@ -4146,11 +4144,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(tool_detail["text"])["arguments"], [{"action": "read"}])
         snapshot = next(event for event in stored if event.kind == "host_snapshot")
         self.assertIn(snapshot.content["path"].rsplit("/", 1)[-1], inspect(snapshot.ordinal)["title"])
-        for stage, name in (("provider_turn", "Provider turn"), ("turn", "Native turn")):
+        for stage, name in (("provider_turn", "제공자 대화"), ("turn", "네이티브 대화")):
             outcome = next(event for event in stored if event.kind == "outcome" and event.content.get("stage") == stage)
             title = inspect(outcome.ordinal)["title"]
             self.assertIn(name, title)
-            self.assertIn("completed", title.lower())
+            self.assertIn("완료", title)
 
         primary = next(event for event in stored if event.kind == "raw_response" and event.content.get("item_id") == "answer")
         detail = inspect(primary.ordinal)
@@ -4162,7 +4160,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual([inspect(row["ordinal"])["content"]["text"] for row in complete_rows], list(fragments))
         self.assertTrue(all(inspect(row["ordinal"])["message"] is None for row in complete_rows))
 
-        partial = next(row for row in events if row["label"] == "Partial response")
+        partial = next(row for row in events if row["label"] == "부분 응답")
         partial_detail = inspect(partial["ordinal"])
         self.assertIn("Partial fixture title", partial_detail["title"])
         self.assertTrue(partial_detail["message"]["is_json"])
@@ -4657,7 +4655,7 @@ class CliTests(unittest.TestCase):
             reopened = outline("start", path=path, buffer=legacy)["outline"]
             self.assertIsNone(reopened["preset"])
             outline("guide", revision=reopened["revision"], answer="Fixture provider failure", focus=None)
-            failed = settled(error="Plot could not complete the request", warning="History recording incomplete.")
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.", warning="이력 기록이 불완전합니다.")
             self.assertEqual(outline("view")["history_warnings"], [])
             self.assertEqual(outline("discard", revision=failed["revision"]), clean)
 
@@ -4703,7 +4701,7 @@ class CliTests(unittest.TestCase):
                 self.assertIsNone(interrupted["pending"])
                 self.assertFalse(interrupted["evaluating"])
                 self.assertEqual(interrupted["settled_request"]["request_id"], request_id)
-                self.assertIn("interrupted", interrupted["error"])
+                self.assertEqual(interrupted["error"], "플롯 설계 요청이 중단되었습니다.")
                 self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             finally:
                 release.set()
@@ -4751,7 +4749,7 @@ class CliTests(unittest.TestCase):
             updated, = exchange(frame("plot-timeout", "timeout", value="300"))
             self.assertEqual(updated["state"]["timeoutSeconds"], 300)
             outline("reevaluate", **revisions(deferred))
-            expired = settled(error="Agent response timed out after 300 seconds.")
+            expired = settled(error="에이전트 응답 시간 초과 (300초).")
             self.assertFalse(expired["writing"])
             for field in ("evaluation", "evaluated_sha256", "todos", "working_context", "draft_sha256"):
                 self.assertEqual(expired[field], deferred[field], field)
@@ -5014,7 +5012,7 @@ class CliTests(unittest.TestCase):
         v2 = ("--workspace", str(workspace.root))
         rejected = _writing_entry(launch_dir, "init", str(workspace.root))
         self.assertEqual((rejected.returncode, rejected.stdout), (2, ""), rejected.stderr)
-        self.assertIn("schema v3", rejected.stderr)
+        self.assertIn("v3", rejected.stderr)
         self.assertEqual(successful_entry("inspect", *v2, module=True),
                          {"schema_version": 2, "workspace": str(workspace.root), "read_only": True})
         archive = successful_entry("archive", "list", *v2)

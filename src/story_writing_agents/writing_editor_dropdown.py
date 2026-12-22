@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 
 MENU_NAMES = ("File", "Documents", "Tools")
+_MENU_LABELS = ("파일", "문서", "도구")
 _CONTROL_KEYS = ("Ctrl+X", "Ctrl+G", "Ctrl+R")
 _FUNCTION_KEYS = ("F10", "F2", "F8")
 
@@ -26,6 +27,7 @@ class MenuHeading:
     column: int
     face: str
     key: str
+    label: str
 
 
 def menu_has_frame(size: tuple[int, int]) -> bool:
@@ -43,18 +45,18 @@ def menu_headings(columns: int, active: str | None) -> list[MenuHeading]:
     keys = _FUNCTION_KEYS if compact else _CONTROL_KEYS
     column = (2 if compact else 3) if columns >= 37 else 0
     result = []
-    for name, key in zip(MENU_NAMES, keys):
+    for name, label, key in zip(MENU_NAMES, _MENU_LABELS, keys):
         badge = (" " + key if compact else f" <{key}>") if columns >= 34 else ""
-        face = (">" if name == active else " ") + name + badge
-        if column + len(face) <= columns - 1:
-            result.append(MenuHeading(name, column, face, key))
-        column += len(face) + 1
+        face = (">" if name == active else " ") + label + badge
+        if column + _width(face) <= columns - 1:
+            result.append(MenuHeading(name, column, face, key, label))
+        column += _width(face) + 1
     return result
 
 
 def menu_edge(headings: list[MenuHeading], *, top: bool) -> str:
     horizontal = ("┌", "┬", "┐") if top else ("└", "┴", "┘")
-    segments = ["─" * len(item.face) for item in headings]
+    segments = ["─" * _width(item.face) for item in headings]
     return horizontal[0] + horizontal[1].join(segments) + horizontal[2]
 
 
@@ -75,7 +77,7 @@ def _fit(text: str, width: int) -> str:
         used = 0
         for index, character in enumerate(text):
             used += _width(character)
-            if used >= width:
+            if used > width - _width("…"):
                 text = text[:index] + "…"
                 break
     return text + " " * (width - _width(text))
@@ -87,10 +89,10 @@ def _pointer_target(
 ) -> str | None:
     if headings:
         left = headings[0].column - 1
-        right = headings[-1].column + len(headings[-1].face)
+        right = headings[-1].column + _width(headings[-1].face)
         if left <= x <= right:
             if y == heading_row:
-                return next((h.name for h in headings if h.column <= x < h.column + len(h.face)), None)
+                return next((h.name for h in headings if h.column <= x < h.column + _width(h.face)), None)
             if bounds.top > heading_row + 1 and y in (heading_row - 1, heading_row + 1):
                 return None
     if not (bounds.left <= x < bounds.left + bounds.width and bounds.top <= y < bounds.top + bounds.height):
@@ -174,7 +176,7 @@ def read_dropdown(
             line = " " + marker + marked + " " + _fit(label, label_width) + suffix + " "
             rows.append("│" + _fit(line, interior) + "│")
         pages = (count + capacity - 1) // capacity
-        footer = "Esc back" if submenu else "Esc close"
+        footer = "Esc 뒤로" if submenu else "Esc 닫기"
         if pages > 1:
             nav = "/".join(key for key, show in (("PgUp", start > 0), ("PgDn", stop < count)) if show)
             footer = nav + "  " + str(start // capacity + 1) + "/" + str(pages)
@@ -188,7 +190,7 @@ def read_dropdown(
             pressed = None
             if not usable:
                 bounds = MenuBounds(0, min(top, max(0, height - 1)), max(1, columns - 1), 1)
-                rows = [_fit("Esc close", bounds.width)]
+                rows = [_fit("Esc 닫기", bounds.width)]
             if not present(size, bounds, rows, menu):
                 continue
             painted = geometry

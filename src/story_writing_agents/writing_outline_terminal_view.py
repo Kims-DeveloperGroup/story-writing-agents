@@ -10,14 +10,15 @@ from .interactive_terminal import MenuTheme
 from .writing_editor_advice_panel import history_warning_lines, reasoning_summary_lines, split_cells
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineEdit, OutlineView
+from .writing_ui_text import progress_label, status_label as ui_status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
 from .writing_outline_terminal_review import (
     paint_information, paint_todos, section_name, section_summary, status_label, work_label,
 )
 
 
-_TABS = (("draft", "Outline", "F3"), ("guide", "Plot", "F2"), ("todo", "TODO", "F6"),
-         ("original", "Original", "F4"))
+_TABS = (("draft", "개요", "F3"), ("guide", "플롯", "F2"), ("todo", "할 일", "F6"),
+         ("original", "원본", "F4"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,19 +65,19 @@ class OutlinePresentation:
         canvas = EditorCanvas(max(1, columns - 1), rows, theme, color)
         frame = OutlineFrame(canvas, (columns, rows), view)
         if rows < 9 or columns < 34:
-            canvas.put(0, 0, "Outline help")
-            canvas.put(1, 0, "Resize for outline help · Esc to leave")
+            canvas.put(0, 0, "개요 도움말")
+            canvas.put(1, 0, "개요 도움말 표시를 위해 창 확대 · Esc 종료")
             frame.keys["key\tescape"] = "close"
             return frame
         wide = frame.width >= 97 and rows >= 20
         footer = rows - 2
-        canvas.put(0, 1, "Outline help · Global outline", frame.width, ink="accent", bold=True)
+        canvas.put(0, 1, "개요 도움말 · 전체 개요", frame.width, ink="accent", bold=True)
         canvas.put(1, 1, status_label(view), frame.width, bold=True)
         counts = view.counts
-        counts_text = f"Required {counts.required_remaining}  Improve {counts.improvement_remaining}  Held {counts.deferred_remaining}"
+        counts_text = f"필수 {counts.required_remaining}  개선 {counts.improvement_remaining}  보류 {counts.deferred_remaining}"
         if view.structure.structured and view.actual_required_unmet:
-            counts_text = counts_text + " · Required content unmet" if wide else (
-                f"Required {counts.required_remaining} I{counts.improvement_remaining} H{counts.deferred_remaining} · Content unmet"
+            counts_text = counts_text + " · 필수 내용 미충족" if wide else (
+                f"필수 {counts.required_remaining} I{counts.improvement_remaining} H{counts.deferred_remaining} · 내용 미충족"
             )
         canvas.put(2, 1, counts_text, frame.width, ink="muted")
         self._paint_tabs(frame, wide)
@@ -104,7 +105,7 @@ class OutlinePresentation:
     def _paint_tabs(self, frame: OutlineFrame, wide: bool) -> None:
         conflict = frame.view.recovery == "conflict"
         if conflict:
-            tabs = (("recovered", "Recovered", "F3"), ("original", "Current", "F4"))
+            tabs = (("recovered", "복구됨", "F3"), ("original", "현재", "F4"))
         elif wide:
             tabs = _TABS
         else:
@@ -135,7 +136,7 @@ class OutlinePresentation:
         if top < maximum and (wide or view.restored_work or view.recovery != "ready"):
             label = work_label(view, compact=not wide)
             if wide and view.preset is not None:
-                label += f" · Preset · {view.preset.value.title()}"
+                label += f" · 프리셋 · {ui_status_label(view.preset.value)}"
             canvas.put(top, 1, label, width, ink="muted")
             top += 1
         if top < maximum and warnings:
@@ -151,21 +152,21 @@ class OutlinePresentation:
         view = frame.view
         footer = frame.bounds[1] - 2
         compact = not wide
-        left = frame.control(footer, 1, "[Actions]", "actions", "F8", compact_key=compact)
+        left = frame.control(footer, 1, "[동작]", "actions", "F8", compact_key=compact)
         can_apply = view.preview_open and self.mutable
         if wide and self.locked:
-            left = frame.control(footer, left, "[Apply unavailable]", "apply", enabled=False)
+            left = frame.control(footer, left, "[적용 불가]", "apply", enabled=False)
         elif wide:
-            left = frame.control(footer, left, "[Apply to editor]", "apply", "F9", enabled=can_apply)
+            left = frame.control(footer, left, "[편집기에 적용]", "apply", "F9", enabled=can_apply)
         elif can_apply and self.tab == "draft":
-            left = frame.control(footer, left, "[Apply]", "apply", "F9", compact_key=True)
-        frame.control(footer, left, "[Close]", "close", "Esc", compact_key=compact)
+            left = frame.control(footer, left, "[적용]", "apply", "F9", compact_key=True)
+        frame.control(footer, left, "[닫기]", "close", "Esc", compact_key=compact)
         frame.keys.update({"key\tf8": "actions", "key\tescape": "close"})
         if can_apply:
             frame.keys["key\tf9"] = "apply"
         elif self.tab == "guide" and self.mutable and not self.pending:
             frame.keys["key\tf9"] = "send"
-        caption = "Tab / Shift+Tab focus · PgUp / PgDn scroll" if wide else "PgUp/PgDn · Tab to switch focus"
+        caption = "Tab / Shift+Tab 초점 · PgUp / PgDn 스크롤" if wide else "PgUp/PgDn · Tab 초점 전환"
         frame.canvas.put(footer + 1, 1, caption, frame.width, ink="muted")
 
     def _paint_pane(self, frame: OutlineFrame, pane: OutlinePane) -> None:
@@ -185,7 +186,7 @@ class OutlinePresentation:
     def _plot_lines(self, view: OutlineView, width: int) -> list[OutlineLine]:
         lines: list[OutlineLine] = []
         for author, text in self.transcript:
-            lines += wrapped(author, width, ink="accent" if author == "Plot" else "muted")
+            lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")
             lines += wrapped(text, width)
             lines.append(OutlineLine())
         if self.submitted is None and not self.transcript and view.guidance is not None:
@@ -193,32 +194,32 @@ class OutlinePresentation:
             if view.guidance.question:
                 lines += wrapped(view.guidance.question, width)
         elif self.submitted is None and not self.transcript and view.structure.blank:
-            lines += wrapped("Write a line about your idea\nto get started.", width)
-        for suggestion, label in ((view.preset_suggestion, "Suggested preset"), (view.switch_suggestion, "Change preset")):
+            lines += wrapped("아이디어를 한 줄 입력해\n시작하세요.", width)
+        for suggestion, label in ((view.preset_suggestion, "추천 프리셋"), (view.switch_suggestion, "프리셋 변경")):
             if suggestion is not None:
-                lines += wrapped(f"{label} · {suggestion.preset.value.title()}\n{suggestion.reason}", width)
+                lines += wrapped(f"{label} · {ui_status_label(suggestion.preset.value)}\n{suggestion.reason}", width)
         item = view.proposed_edit
         active = item is not None
         if item is None:
             item = self.previous_edit
         if item is not None:
-            heading = "Suggested edit" if active else self.previous_status
-            if not active and heading == "Previous suggestion" and item.basis_sha256 != view.draft_sha256:
-                heading = "Stale suggestion · Request a new proposal"
+            heading = "편집 제안" if active else self.previous_status
+            if not active and heading == "이전 제안" and item.basis_sha256 != view.draft_sha256:
+                heading = "오래된 제안 · 새 제안 요청"
             lines += [OutlineLine()]
             lines += wrapped(f"{heading} · {section_name(item.section, view)}", width, ink="accent" if active else "muted")
             lines += wrapped(item.message, width, ink="muted")
             if item.original:
-                lines += wrapped("Current text", width, ink="muted")
+                lines += wrapped("현재 텍스트", width, ink="muted")
                 lines += wrapped(item.original, width)
-            lines += wrapped("Proposed text", width, ink="muted")
+            lines += wrapped("제안된 텍스트", width, ink="muted")
             lines += wrapped(item.replacement, width)
             if active and self.mutable and not self.pending:
-                lines += [OutlineLine(actions=(("apply_edit", "[Apply suggestion]"), ("preview_edit", "[Preview]"))),
-                          OutlineLine(actions=(("discuss", "[Discuss further]"), ("reject_edit", "[Reject]")))]
+                lines += [OutlineLine(actions=(("apply_edit", "[제안 적용]"), ("preview_edit", "[미리보기]"))),
+                          OutlineLine(actions=(("discuss", "[추가 논의]"), ("reject_edit", "[거절]")))]
         if self.submitted is not None:
             lines.append(OutlineLine())
-            lines += wrapped("You · Sent" if self.accepted else "You · Sending", width, ink="muted")
+            lines += wrapped("나 · 전송됨" if self.accepted else "나 · 전송 중", width, ink="muted")
             lines += wrapped(self.submitted, width)
         return lines
 
@@ -227,13 +228,13 @@ class OutlinePresentation:
         focus = self.target_scope or view.current_section or (
             view.guidance.focus.section if view.guidance and view.guidance.focus else None
         )
-        heading = "Plot" if view.structure.structured or not focus else f"Plot · {section_name(focus, view)}"
+        heading = "플롯" if view.structure.structured or not focus else f"플롯 · {section_name(focus, view)}"
         frame.heading(pane, heading, focused=self.tab == pane.name)
         field_row = pane.bottom - 2
         body_bottom = field_row
         lines = self._plot_lines(view, pane.width)
         if view.structure.structured and focus:
-            lines = wrapped(f"Target · {section_name(focus, view)}", pane.width, ink="accent") + lines
+            lines = wrapped(f"대상 · {section_name(focus, view)}", pane.width, ink="accent") + lines
         if self.pending:
             # The composer keeps the status visible while earlier turns scroll.
             evaluating_in_view = self.evaluating and any(visible.name == "draft" for visible in frame.panes)
@@ -258,21 +259,21 @@ class OutlinePresentation:
             frame.canvas.put(body_bottom, pane.left, indicator + self.pending_label,
                              pane.width, ink="accent", bold=True)
             if rows == 3:
-                frame.canvas.put(body_bottom + 1, pane.left, "Input locked until reply", pane.width, ink="muted")
+                frame.canvas.put(body_bottom + 1, pane.left, "답변까지 입력 잠김", pane.width, ink="muted")
             for row, line in enumerate(summary, body_bottom + rows - 1):
                 frame.canvas.put(row, pane.left, line, pane.width, ink="muted")
-            frame.control(pane.bottom - 1, pane.left, "[Send] Locked", "send", enabled=False, right=pane.right)
+            frame.control(pane.bottom - 1, pane.left, "[보내기] 잠김", "send", enabled=False, right=pane.right)
             return
         if field_row - pane.top >= 5:
             body_bottom -= 1
-            frame.canvas.put(body_bottom, pane.left, "Request edit" if self.request_edit else "Reply to Plot",
+            frame.canvas.put(body_bottom, pane.left, "편집 요청" if self.request_edit else "플롯에 답변",
                              pane.width, ink="muted")
         frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,
                           editable=self.mutable and not self.pending, focused=self.tab == pane.name, surface=True)
-        frame.control(field_row + 1, pane.left, "[Send]", "send", right=pane.right,
+        frame.control(field_row + 1, pane.left, "[보내기]", "send", right=pane.right,
                       enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
 
     def _paint_hidden_evaluation(
@@ -282,32 +283,32 @@ class OutlinePresentation:
         prefix = f"{waiting_spinner(self.motion_step)} {minutes}:{seconds:02d} · "
         title = self.operation_label
         if cells(prefix + title) > pane.width:
-            title = title.replace(" overall", "")
+            title = title.replace(" 전체", "")
         frame.canvas.put(top, pane.left, prefix + title, pane.width, ink="accent", bold=True)
-        status = "Input locked until reply"
+        status = "답변까지 입력 잠김"
         if self.interrupting:
-            status = "Interrupting Plot request…"
+            status = "플롯 요청 중단 중…"
         elif self.submitted is not None and not self.accepted:
-            status = "Sending to Plot"
+            status = "플롯에 전송 중"
         elif self.activity:
-            status = self.activity
+            status = progress_label(self.activity)
         elif self.reasoning_observed:
-            status = "Reasoning observed"
+            status = "추론 확인됨"
         if rows >= 3:
             frame.canvas.put(top + 1, pane.left, status, pane.width, ink="muted")
-        if rows >= 4 and status != "Input locked until reply":
-            frame.canvas.put(top + 2, pane.left, "Input locked until reply", pane.width, ink="muted")
+        if rows >= 4 and status != "답변까지 입력 잠김":
+            frame.canvas.put(top + 2, pane.left, "답변까지 입력 잠김", pane.width, ink="muted")
         for row, line in enumerate(summary, top + rows - 1):
             frame.canvas.put(row, pane.left, line, pane.width, ink="muted")
-        frame.control(pane.bottom - 1, pane.left, "[Send] Locked · Editing locked", "send",
+        frame.control(pane.bottom - 1, pane.left, "[보내기] 잠김 · 편집 잠김", "send",
                       enabled=False, right=pane.right)
 
     def _paint_text(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view
-        names = {"draft": "Working outline", "original": "Starting outline · Read only",
-                 "conversion": "Before conversion · Read only", "before": "Before · Read only",
-                 "after": "After · Read only", "recovered": "Previous temporary draft · Read only"}
-        name = "Current original · Read only" if pane.name == "original" and view.recovery == "conflict" else names[pane.name]
+        names = {"draft": "작업 개요", "original": "시작 개요 · 읽기 전용",
+                 "conversion": "변환 전 · 읽기 전용", "before": "변경 전 · 읽기 전용",
+                 "after": "변경 후 · 읽기 전용", "recovered": "이전 임시 초안 · 읽기 전용"}
+        name = "현재 원본 · 읽기 전용" if pane.name == "original" and view.recovery == "conflict" else names[pane.name]
         compact_draft = pane.name == "draft" and frame.bounds[0] < 100
         if not compact_draft:
             frame.heading(pane, name, focused=self.tab == pane.name)
@@ -330,15 +331,15 @@ class OutlinePresentation:
                 if pane.width >= 39 and top + 1 < pane.bottom:
                     top += 1
         elif pane.name in ("before", "after"):
-            left = frame.control(top, pane.left, "[Before]", "before", selected=pane.name == "before", right=pane.right)
-            frame.control(top, left, "[After]", "after", selected=pane.name == "after", right=pane.right)
+            left = frame.control(top, pane.left, "[이전]", "before", selected=pane.name == "before", right=pane.right)
+            frame.control(top, left, "[이후]", "after", selected=pane.name == "after", right=pane.right)
             top += 1
         if pane.name == "draft" and not view.preview_open:
             if view.can_preview:
-                frame.control(top, pane.left, "[Open draft]", "open_draft", enabled=self.mutable, right=pane.right)
+                frame.control(top, pane.left, "[초안 열기]", "open_draft", enabled=self.mutable, right=pane.right)
                 top += 1
             elif view.structure.blank:
-                frame.canvas.put(top, pane.left, "Start with Plot (F2).", pane.width, ink="muted")
+                frame.canvas.put(top, pane.left, "플롯과 시작하세요(F2).", pane.width, ink="muted")
                 top += 1
         value = self.draft if pane.name == "draft" else self.readers.get(pane.name)
         if value is not None and top < pane.bottom:
@@ -363,8 +364,8 @@ class OutlinePresentation:
         name = "original" if self.tab == "original" else "recovered"
         left = 1
         if wide:
-            for target, label in (("resume", "[Resume previous draft]"), ("current", "[Start latest]"),
-                                  ("cancel", "[Cancel]")):
+            for target, label in (("resume", "[이전 초안 재개]"), ("current", "[최신 버전으로 시작]"),
+                                  ("cancel", "[취소]")):
                 left = frame.control(top, left, label, "recovery:" + target)
             top += 1
         self._paint_pane(frame, OutlinePane(name, 1, top, frame.width, footer))
@@ -400,8 +401,8 @@ def paint_outline_wait(
     y = top + max(0, (height - rows) // 2)
     canvas.fill(x, y, columns, rows, "paper")
     minutes, seconds = divmod(elapsed, 60)
-    content = (f"{waiting_spinner(motion_step)} {title}", f"Editing locked · {minutes}:{seconds:02d}",
-               *((activity,) if activity else ()), *extra)
+    content = (f"{waiting_spinner(motion_step)} {title}", f"편집 잠김 · {minutes}:{seconds:02d}",
+               *((progress_label(activity),) if activity else ()), *extra)
     border = rows >= 4 and columns >= 6
     if border:
         canvas.put(y, x, "┌" + "─" * (columns - 2) + "┐", columns, ink="edge")

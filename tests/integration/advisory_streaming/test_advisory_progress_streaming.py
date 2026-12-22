@@ -1588,21 +1588,17 @@ print(json.dumps([data.hex(), stamps]), flush=True)
         self.assertEqual(snap_err, "Error: something broke")
 
     def test_collapsed_render_includes_status_and_expansion_hint(self) -> None:
-        state = AdvisoryProgressState()
-        state.collapsed = True
-        state.begin((AdvisoryProgressRequest("agent_writer", "op1", "Drafting scene"),))
-        state.observe_stream(
-            ProviderStreamEvent(
-                ProviderStreamEventKind.STATUS,
-                "agent_writer",
-                "Writing paragraph 2",
-                operation_id="op1",
-            )
-        )
-        rendered = state.render(0)
-        self.assertIn("agent_writer", rendered)
-        self.assertIn("Writing paragraph 2", rendered)
-        self.assertIn("(press 't' to expand)", rendered)
+        for agent, operation, role, hint in (
+            ("agent_writer", "op1", "agent_writer", "(press 't' to expand)"),
+            ("plot_architect", "writing-advice", "플롯 및 구성 설계", "t 키로 펼치기"),
+        ):
+            state = AdvisoryProgressState()
+            state.collapsed = True
+            state.begin((AdvisoryProgressRequest(agent, operation, "Drafting scene"),))
+            state.observe_stream(ProviderStreamEvent(ProviderStreamEventKind.STATUS, agent, "Writing paragraph 2", operation_id=operation))
+            rendered = state.render(0)
+            for label in (role, "Writing paragraph 2", hint):
+                self.assertIn(label, rendered)
 
     def test_nested_scroll_view_renders_on_narrow_terminals_without_error(self) -> None:
 

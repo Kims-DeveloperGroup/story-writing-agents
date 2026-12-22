@@ -926,6 +926,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
+        from tests.helpers import workspace_git_identity
         from story_writing_agents import WritingSession, initialize_writing_workspace
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.errors import AdvisoryResponseTimeout
@@ -1064,15 +1065,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 from story_writing_agents.writing_history_presentation import detail_payload
                 reported_record = first.read_history(explicit_entries[-1].record_id)
                 reported = {row["label"]: row["value"] for row in detail_payload(reported_record)["execution_metadata"]}
-                self.assertEqual((reported["Requested model"], reported["Requested reasoning effort"]), ("gpt-example", "medium"))
-                self.assertEqual(reported["Last reported thread model"], "reported-model (thread/start)")
-                self.assertEqual(reported["Last reported thread reasoning effort"], "low (thread/start)")
-                self.assertEqual(reported["Local elapsed (invocation)"], "2.500 s")
+                self.assertEqual((reported["요청한 모델"], reported["요청한 추론 수준"]), ("gpt-example", "medium"))
+                self.assertEqual(reported["마지막으로 보고된 스레드 모델"], "reported-model (thread/start)")
+                self.assertEqual(reported["마지막으로 보고된 스레드 추론 수준"], "low (thread/start)")
+                self.assertEqual(reported["로컬 소요 시간(호출)"], "2.500 s")
                 default_record = first.read_history(explicit_entries[1].record_id)
                 self.assertEqual((default_record.entry.model, default_record.entry.effort), (None, None))
                 defaults = {row["label"]: row["value"] for row in detail_payload(default_record)["execution_metadata"]}
-                self.assertEqual((defaults["Requested model"], defaults["Requested reasoning effort"]),
-                                 ("Provider default (requested)", "Provider default (requested)"))
+                self.assertEqual((defaults["요청한 모델"], defaults["요청한 추론 수준"]),
+                                 ("제공자 기본값(요청됨)", "제공자 기본값(요청됨)"))
 
                 retried = await first.submit_advisory_turn(key, commands.AskSpecialist(PLOT_ARCHITECT, "Lost"),
                                                            request_id="5" * 32, retry_of_request_id=f"{5:032x}")
@@ -1331,10 +1332,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertGreaterEqual(cancelled_entry.elapsed_seconds, 0)
                 cancelled = first.read_history(cancelled_entry.record_id)
                 payload = (cancelled.request, cancelled.response, [event.content for event in cancelled.events])
-                self.assertNotIn("reasoning_activity", repr((cancelled, payload)))
-                self.assertNotIn("reasoning_observed", repr((cancelled, payload)))
-                self.assertNotIn("Public cancelled", repr((cancelled, payload)))
-                self.assertNotIn("reasoning_summary", repr((cancelled, payload)))
+                for private_text in ("reasoning_activity", "reasoning_observed", "Public cancelled", "reasoning_summary"):
+                    self.assertNotIn(private_text, repr((cancelled, payload)))
                 outcome, = (event.content for event in cancelled.events if event.kind == "outcome")
                 self.assertEqual(outcome["elapsed_seconds"], cancelled_entry.elapsed_seconds)
                 nonterminal = [event.content for event in cancelled.events if event.kind != "outcome"]
@@ -1562,7 +1561,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     )
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
-        with TemporaryDirectory() as directory, patch(boundary, NativeAdvice):
+        with TemporaryDirectory() as directory, patch(boundary, NativeAdvice), workspace_git_identity():
             root = Path(directory).resolve() / "advisory"
             initialize_writing_workspace(root)
             asyncio.run(exercise_continuation(root))

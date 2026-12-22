@@ -6,7 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .agents import AGENT_SPECS, ROSTER
+from .agents import ROSTER
+from .writing_ui_text import role_label
 from .config import ConfigManager
 from .errors import ConfigurationError
 from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
@@ -121,15 +122,15 @@ class AdviceSettings:
         """Accept positive seconds representable exactly by the shared UI and runtime."""
         text = value.strip() if type(value) is str else ""
         if not text.isascii() or not text.isdecimal():
-            raise ValueError("Enter positive whole seconds.")
+            raise ValueError("양의 정수 초를 입력하세요.")
         try:
             seconds = int(text)
         except ValueError:
-            raise ValueError("Timeout cannot be represented.") from None
+            raise ValueError("제한 시간을 표현할 수 없습니다.") from None
         if seconds <= 0:
-            raise ValueError("Enter positive whole seconds.")
+            raise ValueError("양의 정수 초를 입력하세요.")
         if seconds > _MAX_TIMEOUT:
-            raise ValueError("Timeout cannot be represented.")
+            raise ValueError("제한 시간을 표현할 수 없습니다.")
         return replace(self, timeout_seconds=seconds)
 
     def _launch_profiles(self) -> dict[str, AgentExecutionProfile] | None:
@@ -173,14 +174,14 @@ class AdviceSettings:
     ) -> AdviceSettings:
         """Validate one dropdown selection and return a revised value."""
         if agent not in ROSTER:
-            raise ValueError("Choose a writing agent.")
+            raise ValueError("집필 에이전트를 선택하세요.")
         self = self.for_catalog(discovery)
         option = self._options(agent)
         catalog = discovery.catalog if discovery is not None else None
         match field:
             case "provider":
                 if value not in (None, "codex"):
-                    raise ValueError("This advice provider is unsupported.")
+                    raise ValueError("지원하지 않는 조언 제공자입니다.")
                 updated = self._with_options(replace(option, provider=value))
                 if updated.profiles(root)[agent].provider != "codex":
                     return self._with_options(_AgentAdviceOptions(agent))
@@ -188,9 +189,9 @@ class AdviceSettings:
             case "model":
                 if value is not None:
                     if self.profiles(root)[agent].provider != "codex":
-                        raise ValueError("Choose a supported advice provider first.")
+                        raise ValueError("먼저 지원되는 조언 제공자를 선택하세요.")
                     if catalog is None or catalog.model_for(value) is None:
-                        raise ValueError("Choose a model from the Codex model list.")
+                        raise ValueError("Codex 모델 목록에서 모델을 선택하세요.")
                 option = replace(option, model=value)
                 updated = self._with_options(option)
                 effective = updated.profiles(root)[agent].model
@@ -204,9 +205,9 @@ class AdviceSettings:
                     return self._with_options(replace(option, effort=None, effort_model=None))
                 profile = self.profiles(root)[agent]
                 if profile.provider != "codex" or not _supports_effort(catalog, profile.model, value):
-                    raise ValueError("Choose a reasoning level supported by this Codex model.")
+                    raise ValueError("이 Codex 모델이 지원하는 추론 수준을 선택하세요.")
                 return self._with_options(replace(option, effort=value, effort_model=profile.model))
-        raise ValueError("Choose an advice setting.")
+        raise ValueError("조언 설정을 선택하세요.")
 
     def agent_choices(self, root: Path) -> tuple[dict[str, str | None], ...]:
         """Project effective values and the saved choices that apply in this workspace."""
@@ -215,7 +216,7 @@ class AdviceSettings:
             option = self._options(agent)
             uses_codex = profile.provider == "codex"
             choices.append({
-                "agent": agent, "label": AGENT_SPECS[agent].display_name, "provider": profile.provider,
+                "agent": agent, "label": role_label(agent), "provider": profile.provider,
                 "model": profile.model, "effort": profile.effort,
                 "providerOverride": option.provider,
                 "modelOverride": option.model if uses_codex else None,
@@ -241,22 +242,22 @@ class AdviceSettings:
             case [] | ["model"] | ["language"]:
                 return self
             case _:
-                raise ValueError("Usage: /settings [model [MODEL|default] | language [LANG|default]]")
+                raise ValueError("사용법: /settings [model [MODEL|default] | language [LANG|default]]")
 
     def lines(self, root: Path, args: list[str]) -> tuple[str, ...]:
         profiles, languages = self._resolve(root)
         codex_models = {
-            agent: profile.model or "provider default"
+            agent: profile.model or "제공자 기본값"
             for agent, profile in profiles.items()
             if profile.provider == "codex"
         }
-        model = _describe("Codex model", codex_models, fallback="Codex is unavailable for the configured agents")
-        language = _describe("Reply language", languages, fallback="workspace default")
+        model = _describe("Codex 모델", codex_models, fallback="설정된 에이전트에서 Codex를 사용할 수 없습니다.")
+        language = _describe("응답 언어", languages, fallback="워크스페이스 기본값")
         if args[:1] == ["model"]:
             return (model,)
         if args[:1] == ["language"]:
             return (language,)
-        return model, language, "Use /settings model MODEL or /settings language LANG. Changes last until Story exits."
+        return model, language, "/settings model MODEL 또는 /settings language LANG을 사용하세요. 변경은 Story 종료까지 적용됩니다."
 
 
 def _stored_model(value: object) -> str | None:
@@ -285,9 +286,9 @@ def _describe(label: str, values: dict[str, str], *, fallback: str) -> str:
 
 def codex_auth_lines(root: Path) -> tuple[str, ...]:
     status = ProviderAuthService(root).probe("codex")
-    lines = (f"Codex authentication · {status.state.value}",)
+    lines = (f"Codex 인증 · {status.state.value}",)
     if status.authenticated:
         return lines
     if status.state.value == "unavailable":
-        return *lines, "Install the Codex CLI, then run codex login in your terminal."
-    return *lines, "Run codex login in your terminal, then retry /auth."
+        return *lines, "Codex CLI를 설치한 다음 터미널에서 codex login을 실행하세요."
+    return *lines, "터미널에서 codex login을 실행한 뒤 /auth를 재시도하세요."

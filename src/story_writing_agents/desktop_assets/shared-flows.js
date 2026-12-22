@@ -1,5 +1,50 @@
 "use strict";
 
+function writingProgressLabel(activity) {
+  return {
+    "Reasoning observed": "추론 확인됨",
+    "Response received": "응답 수신됨",
+    "Source read": "원본 읽기 완료",
+    "Source delivered": "원본 전달됨"
+  }[activity] || activity;
+}
+
+function writingStatusLabel(status) {
+  return {
+    absent: "없음", provisioning: "준비 중", ready: "준비됨",
+    outcome_unknown: "결과 불명", recovery_required: "복구 필요",
+    completed: "완료", needs_input: "입력 필요", awaiting_decision: "결정 대기",
+    cancelled: "취소됨", stale: "유효하지 않음", failed: "실패",
+    cancel: "취소", ignore: "한 번 무시", detach: "연결 해제",
+    blocked: "차단됨", followup_started: "후속 요청 시작됨", reused: "재사용됨",
+    local_completed: "로컬 완료됨", detached: "연결 해제됨",
+    waiting: "대기 중", sending: "전송 중", in_progress: "진행 중",
+    open: "미완료", closed: "닫힘", archived: "보관됨", unavailable: "사용 불가", interrupted: "중단됨", paused: "일시 중지됨", submitted: "제출됨", unsent: "미전송", reserved: "준비 중"
+  }[status] || (status ? "상태: " + status : "상태 알 수 없음");
+}
+
+function writingWarningLabel(code) {
+  return {
+    missing_document: "문서 누락",
+    missing_section: "항목 누락",
+    empty_section: "빈 항목",
+    missing_evidence: "근거 누락",
+    broken_reference: "참조 깨짐"
+  }[code] || "알 수 없는 경고";
+}
+
+// Readiness produces canonical English criterion names, not user headings.
+function writingWarningHeading(heading) {
+  return {
+    "Plot Progression": "줄거리 전개", "Conflict": "갈등", "Ending": "결말",
+    "Required Setup": "필수 설정", "All Units": "전체 구성", "Transitions": "전환",
+    "Late Progression": "후반부 전개", "Roles": "역할", "Relationships": "관계",
+    "Motivation": "동기", "Character Settings": "인물 설정", "Character Change": "인물 변화",
+    "Point Of View": "시점", "Tone": "어조", "Expression": "표현", "Narration": "서술",
+    "Exceptions": "예외", "Evidence": "근거"
+  }[heading] || heading;
+}
+
 // The existing waiting card owns this bounded, noninteractive text projection.
 function renderWaitingSummary(node, text) {
   if (!text) {
@@ -18,7 +63,7 @@ function renderWaitingSummary(node, text) {
   const [label, copy] = node.children;
   if (copy.textContent !== text) copy.textContent = text;
   const omitted = text.startsWith("…") || copy.scrollHeight > copy.clientHeight + 1;
-  label.textContent = omitted ? "Reasoning summary · …" : "Reasoning summary";
+  label.textContent = omitted ? "추론 요약 · …" : "추론 요약";
   copy.scrollTop = copy.scrollHeight;
 }
 
@@ -125,15 +170,15 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
     input.autocomplete = "off";
     input.spellcheck = false;
     input.maxLength = 256;
-    input.placeholder = "Custom locale";
-    input.setAttribute("aria-label", "Custom locale");
+    input.placeholder = "사용자 지정 언어 코드";
+    input.setAttribute("aria-label", "사용자 지정 언어 코드");
     label.append(input);
     const cancel = () => openSettings("language");
     const apply = async value => {
       await request("language", { value });
       cancel();
     };
-    const options = [["Use configured default", () => apply("default")], ["Korean (ko)", () => apply("ko")]];
+    const options = [["설정된 기본값 사용", () => apply("default")], ["한국어 (ko)", () => apply("ko")]];
     const selected = current == null ? 0 : current.toLowerCase() === "ko" ? 1 : -1;
     const applyInput = () => apply(input.value.trim());
     input.addEventListener("keydown", event => {
@@ -145,10 +190,10 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
     });
     show({
       view: "language",
-      heading: "Reply language",
-      intro: "Choose a default or enter a supported locale.",
+      heading: "답변 언어",
+      intro: "기본값을 선택하거나 지원되는 언어 코드를 입력하세요.",
       contents: [choices(options, selected), label],
-      buttons: [["Cancel", cancel, "", "Escape"], ["Use entered locale", applyInput, "primary", "F9"]],
+      buttons: [["취소", cancel, "", "Escape"], ["입력한 언어 코드 사용", applyInput, "primary", "F9"]],
       cancel
     });
     fields.querySelector("button").focus();
@@ -161,14 +206,14 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
     };
     show({
       view: "help",
-      heading: "Help and actions",
-      intro: "Press the key beside a button to run it. Use Tab to leave a text field before pressing a number or letter.",
+      heading: "도움말 및 작업",
+      intro: "버튼 옆에 표시된 키를 눌러 실행하세요. 숫자나 문자를 누르기 전 Tab으로 입력란에서 벗어나세요.",
       contents: [choices([
-        ["Writing and editor", () => { close(); writingHelp(help); }],
-        ["Settings and Codex", () => openSettings()],
-        ["Read-only v2 archive", go("archive")]
+        ["집필 및 편집기", () => { close(); writingHelp(help); }],
+        ["설정 및 Codex", () => openSettings()],
+        ["읽기 전용 v2 보관함", go("archive")]
       ])],
-      buttons: [["Back", close, "", "Escape"]]
+      buttons: [["뒤로", close, "", "Escape"]]
     });
     fields.querySelector("button").focus();
   }
@@ -186,18 +231,18 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
 
   function renderSignIn(status, showSummary = false) {
     const refresh = () => readStatus("auth-refresh");
-    const refreshButton = ["Refresh status", refresh, "", "F8"];
-    const closeButton = ["Close", closeSignIn, "", "Escape"];
+    const refreshButton = ["상태 새로고침", refresh, "", "F8"];
+    const closeButton = ["닫기", closeSignIn, "", "Escape"];
     if (status.status === "signing_in") {
       const cancel = () => readStatus("auth-cancel", { token: status.pending });
       const next = document.createElement("p");
-      next.textContent = "After signing in, return to Story and refresh the status.";
+      next.textContent = "로그인한 후 Story로 돌아와 상태를 새로고침하세요.";
       show({
         view: "auth-pending",
-        heading: "Continue in Codex",
-        intro: "The sign-in action opens the native Codex authentication flow.",
+        heading: "Codex에서 계속",
+        intro: "로그인을 선택하면 Codex 인증 절차를 엽니다.",
         contents: [next],
-        buttons: [["Cancel", cancel, "", "Escape"], ["Refresh status", refresh, "primary", "F8"]],
+        buttons: [["취소", cancel, "", "Escape"], ["상태 새로고침", refresh, "primary", "F8"]],
         cancel
       });
       return;
@@ -205,10 +250,10 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
     if (status.status === "authenticated") {
       show({
         view: "auth-connected",
-        heading: "Codex connected",
-        intro: "Story checked the native Codex sign-in status.",
-        contents: [details("Signed in", "Codex is available for advice.", "success")],
-        buttons: [["Settings", () => openSettings(authFromSettings ? "auth" : undefined)], ["Back to writing", close, "primary", "Escape"]]
+        heading: "Codex 연결됨",
+        intro: "Story에서 Codex 로그인 상태를 확인했습니다.",
+        contents: [details("로그인됨", "Codex 조언을 사용할 수 있습니다.", "success")],
+        buttons: [["설정", () => openSettings(authFromSettings ? "auth" : undefined)], ["집필로 돌아가기", close, "primary", "Escape"]]
       });
       return;
     }
@@ -217,26 +262,26 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
       const cancel = () => renderSignIn(status, true);
       show({
         view: "auth-unavailable",
-        heading: missing ? "Codex is unavailable" : "If Codex is unavailable",
-        intro: missing ? "Story could not find the native Codex CLI." : "Story found the native Codex CLI.",
-        contents: [details("Advice unavailable", "Install Codex CLI to use Ask or Review.", "danger")],
-        buttons: [["Back", cancel, "", "Escape"], ["Continue writing", close, "primary"]],
+        heading: missing ? "Codex를 사용할 수 없습니다" : "Codex를 사용할 수 없는 경우",
+        intro: missing ? "Story에서 네이티브 Codex CLI를 찾지 못했습니다." : "Story에서 네이티브 Codex CLI를 찾았습니다.",
+        contents: [details("조언을 사용할 수 없음", "질문 또는 검토를 사용하려면 Codex CLI를 설치하세요.", "danger")],
+        buttons: [["뒤로", cancel, "", "Escape"], ["집필 계속", close, "primary"]],
         cancel
       });
     }
     if (missing && !showSummary) return unavailable();
     const signedOut = status.status === "unauthenticated";
     const buttons = [closeButton];
-    if (missing || signedOut) buttons.push(["Codex unavailable", unavailable, "quiet"]);
+    if (missing || signedOut) buttons.push(["Codex 사용 불가", unavailable, "quiet"]);
     buttons.push(refreshButton);
-    if (signedOut) buttons.push(["Sign in to Codex", () => readStatus("auth-start"), "primary", "F9"]);
+    if (signedOut) buttons.push(["Codex 로그인", () => readStatus("auth-start"), "primary", "F9"]);
     show({
       view: "auth",
-      heading: "Codex sign-in status",
-      intro: "Local editing, Save and Git operations remain available.",
+      heading: "Codex 로그인 상태",
+      intro: "로컬 편집, 저장 및 Git 작업을 계속 사용할 수 있습니다.",
       contents: [details(
-        signedOut ? "Sign-in required" : "Status could not be checked",
-        signedOut ? "Sign in to use Ask, Review and Lead warning explanations." : "Refresh status to check the native Codex CLI again.",
+        signedOut ? "로그인 필요" : "상태를 확인할 수 없음",
+        signedOut ? "질문, 검토 및 총괄의 경고 설명을 사용하려면 로그인하세요." : "상태를 새로고침하여 네이티브 Codex CLI를 다시 확인하세요.",
         "warning"
       )],
       buttons,
@@ -248,9 +293,9 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
     authFromSettings = settings.open;
     show({
       view: "auth",
-      heading: "Codex sign-in status",
-      intro: "Checking the native Codex CLI.",
-      buttons: [["Close", closeSignIn, "", "Escape"]],
+      heading: "Codex 로그인 상태",
+      intro: "네이티브 Codex CLI를 확인 중입니다.",
+      buttons: [["닫기", closeSignIn, "", "Escape"]],
       cancel: closeSignIn
     });
     run(() => readStatus("auth-refresh"));
@@ -304,10 +349,10 @@ function createAgentSettings({ byId, request, getWorkspace }) {
   }
 
   function setChoices(control, choices, override, effective) {
-    const label = !override && effective ? "Configured default (" + effective + ")" : "Configured default";
+    const label = !override && effective ? "설정된 기본값 (" + effective + ")" : "설정된 기본값";
     const options = [{ value: "", label }, ...choices];
     if (override && !choices.some(choice => choice.value === override)) {
-      options.push({ value: override, label: override + " · Unavailable", disabled: true });
+      options.push({ value: override, label: override + " · 사용 불가", disabled: true });
     }
     setOptions(control, options, override || "");
   }
@@ -318,14 +363,14 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     selected = profile?.agent || selected;
     const hasWorkspace = typeof workspace === "string";
     setOptions(agent, agents.length ? agents.map(item => ({ value: item.agent, label: item.label })) :
-      [{ value: "", label: "Choose an agent" }], profile?.agent || "");
+      [{ value: "", label: "에이전트 선택" }], profile?.agent || "");
     agent.disabled = !hasWorkspace || Boolean(error && !profile);
 
     const codex = profile?.provider === "codex";
     setChoices(fields.provider, [
       { value: "codex", label: "Codex" },
-      { value: "antigravity", label: "AGY · Unsupported", disabled: true }
-    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY · Unsupported"));
+      { value: "antigravity", label: "AGY · 지원하지 않음", disabled: true }
+    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY · 지원하지 않음"));
     fields.provider.disabled = pending || !profile;
 
     const models = snapshot?.models || [];
@@ -340,12 +385,12 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     fields.effort.disabled = pending || !codex || !efforts.length;
 
     const message = error || (
-      !hasWorkspace ? "Open a v3 writing workspace to change agent settings." :
-      profile && !codex ? "Choose Codex to select a model and reasoning level." :
-      !snapshot || snapshot.catalogState === "loading" ? "Loading Codex models…" :
-      snapshot.catalogState !== "ready" ? "Codex model list unavailable." :
-      !model ? "Choose a listed model to see its reasoning levels." :
-      !efforts.length ? "No reasoning levels are listed for this model." : ""
+      !hasWorkspace ? "에이전트 설정을 변경하려면 v3 집필 워크스페이스를 여세요." :
+      profile && !codex ? "모델과 추론 수준을 선택하려면 Codex를 선택하세요." :
+      !snapshot || snapshot.catalogState === "loading" ? "Codex 모델 불러오는 중…" :
+      snapshot.catalogState !== "ready" ? "Codex 모델 목록을 사용할 수 없습니다." :
+      !model ? "목록에서 모델을 선택하여 추론 수준을 확인하세요." :
+      !efforts.length ? "이 모델에는 표시할 추론 수준이 없습니다." : ""
     );
     status.textContent = message;
     status.hidden = !message;

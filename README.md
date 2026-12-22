@@ -13,21 +13,21 @@ python -m pip install --editable .
 story init ./my-story
 ```
 
-Initialization opens the terminal lobby. Choose **+ New session**, and enter a session name. New and reopened sessions put the cursor in **Global outline**. To return later, run `story` from the workspace. On macOS it opens the WebKit window. Use `story --terminal` or `story chat` to work in the terminal.
+Initialization opens the terminal lobby. Choose **+ 새 세션**, and enter a session name. New and reopened sessions put the cursor in **전체 개요**. To return later, run `story` from the workspace. On macOS it opens the WebKit window. Use `story --terminal` or `story chat` to work in the terminal.
 
-The editor's top menu bar contains **File**, **Documents**, and **Tools**. Open **Documents** to switch drafts, or choose **File** to create or manage a manuscript. **File → Review saved changes** lets you select files, inspect the diff, and confirm a local commit. Click a menu or use its shortcut. Use the arrow keys to navigate, Enter to choose an item, and Esc to return to writing.
+The editor's top menu bar contains **파일**, **문서**, and **도구**. Open **문서** to switch drafts, or choose **파일** to create or manage a manuscript. **파일 → 저장된 변경 검토** lets you select files, inspect the diff, and confirm a local commit. Click a menu or use its shortcut. Use the arrow keys to navigate, Enter to choose an item, and Esc to return to writing.
 
-Local editing, Save, and Commit work without signing into a provider. In **Settings**, open the Codex sign-in status before requesting advice.
+Local editing, Save, and Commit work without signing into a provider. In **설정**, open the Codex sign-in status before requesting advice.
 
-In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files and F7 shows or hides the Advice area. **More** (Ctrl+O) opens conversations, history, and Codex sign-in. You can choose references while drafting a question. Esc returns to the question with its text intact. F9 runs the labeled action in an Advice form and saves your buffer when the document has focus. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
+In the editor, F3 selects a specialist, F4 asks a question, and F5 reviews a saved file or line range. F6 selects supporting files and F7 shows or hides the Advice area. **더 보기** (Ctrl+O) opens conversations, history, and Codex sign-in. You can choose references while drafting a question. Esc returns to the question with its text intact. F9 runs the labeled action in an Advice form and saves your buffer when the document has focus. The execution specialist reviews style and pacing. Advice is displayed as text. Any change to the document comes from your own edits.
 
-In the graphical editor or a wide terminal, open **Advice position** from the panel header to move Advice to the left, right, or bottom of the manuscript. In Terminal, Ctrl+P opens that menu while the panel is visible. Drag the divider to resize Advice. In the graphical editor, focus the divider with Tab and use the arrow keys. In Terminal, choose **Resize Advice** in **Tools** and use the arrow keys, then press Enter to apply the size or Esc to cancel.
+In the graphical editor or a wide terminal, open **조언 위치** from the panel header to move Advice to the left, right, or bottom of the manuscript. In Terminal, Ctrl+P opens that menu while the panel is visible. Drag the divider to resize Advice. In the graphical editor, focus the divider with Tab and use the arrow keys. In Terminal, choose **조언 크기 조절** in **도구** and use the arrow keys, then press Enter to apply the size or Esc to cancel.
 
 Story checks an action before running it. When it finds missing criteria or another workflow warning, Lead may provide an explanation. Review the warning before choosing Cancel or a one-time Ignore. Git commits retain their own preview and confirmation. The app displays the files, ranges, and saved revisions verified for each advice response.
 
 ## Existing v2 workspaces
 
-Opening a v2 workspace shows its read-only archive. Choose a conversation to open its transcript, or use **Search records** to find historical text. You can export exact archive bytes to a new file. Historical recommendations, questions, critiques, approvals, and uncertain operations remain readable without granting current write access. Create a separate v3 workspace to continue writing and use the archive copy action to transfer individual Markdown documents.
+Opening a v2 workspace shows its read-only archive. Choose a conversation to open its transcript, or use **기록 검색** to find historical text. You can export exact archive bytes to a new file. Historical recommendations, questions, critiques, approvals, and uncertain operations remain readable without granting current write access. Create a separate v3 workspace to continue writing and use the archive copy action to transfer individual Markdown documents.
 
 ```sh
 story archive list --workspace ./old-story

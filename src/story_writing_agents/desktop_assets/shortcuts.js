@@ -40,8 +40,8 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
       delete button.dataset.storyShortcut;
     }
     if (key?.length === 1) {
-      button.setAttribute("aria-description", `Button shortcut: ${key}.`);
-    } else if (button.getAttribute("aria-description")?.startsWith("Button shortcut: ")) {
+      button.setAttribute("aria-description", `버튼 단축키: ${key}.`);
+    } else if (button.getAttribute("aria-description")?.startsWith("버튼 단축키: ")) {
       button.removeAttribute("aria-description");
     }
   }

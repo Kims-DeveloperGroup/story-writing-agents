@@ -249,12 +249,12 @@ def _pager(
     if pages < 2:
         return
     if not compact:
-        frame.text(row, left, f"{page + 1} of {pages}", "muted")
+        frame.text(row, left, f"{page + 1} / {pages}", "muted")
     buttons = []
     if page:
-        buttons.append(("Prev", "previous", "PgUp"))
+        buttons.append(("이전", "previous", "PgUp"))
     if page + 1 < pages:
-        buttons.append(("Next", "next", "PgDn"))
+        buttons.append(("다음", "next", "PgDn"))
     frame.right_buttons(row, edge, tuple(buttons))
 
 
@@ -276,7 +276,7 @@ def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, 
     frame.text(row + 3, left + 2, session.state, "ready" if session.ready else "warning",
                stop=button_left - 2 if session.ready else edge - 1)
     if session.ready:
-        frame.button(row + 3, button_left, "Open session", "open", session_id=session.identity)
+        frame.button(row + 3, button_left, "세션 열기", "open", session_id=session.identity)
 
 
 def _wide(
@@ -288,39 +288,39 @@ def _wide(
     left, edge = split + 3, width - 3
     for row in (0, 1, height - 2, height - 1):
         frame.fill(row, 0, width, "paper")
-    frame.text(0, 2, "Story  /  Workspace lobby")
+    frame.text(0, 2, "Story / 워크스페이스 로비")
     navigation_row = 0 if width >= 86 else 1
     frame.right_buttons(navigation_row, width - 1, (
-        ("Help", "help", "F1"), ("Settings", "settings", None), ("Quit Story", "quit", None),
+        ("도움말", "help", "F1"), ("설정", "settings", None), ("Story 종료", "quit", None),
     ))
     if notice:
         frame.text(navigation_row + 1, 2, notice, "warning")
     for row in range(2, height - 2):
         frame.fill(row, 0, split, "side")
-    frame.text(3, 1, "LOCAL WORKSPACE", "accent")
+    frame.text(3, 1, "로컬 워크스페이스", "accent")
     frame.text(5 if has_recent else 6, 2, root.name or str(root), stop=split - 1)
     frame.text(6 if has_recent else 9, 2, _workspace_path(root, split - 3), "muted", stop=split - 1)
-    frame.text(7 if has_recent else 11, 2, "Story v3 workspace", "muted")
-    frame.button(9 if has_recent else 14, 2, "Inspect workspace", "inspect", edge=split - 1)
-    frame.text(4, left, "Writing sessions")
-    frame.right_buttons(4 if edge - left >= 42 else 5, edge + 1, (("+ New session", "new", None),))
-    frame.text(6, left, "Open a local session to continue writing.", "muted", stop=edge)
+    frame.text(7 if has_recent else 11, 2, "Story v3 워크스페이스", "muted")
+    frame.button(9 if has_recent else 14, 2, "워크스페이스 검사", "inspect", edge=split - 1)
+    frame.text(4, left, "집필 세션")
+    frame.right_buttons(4 if edge - left >= 42 else 5, edge + 1, (("+ 새 세션", "new", None),))
+    frame.text(6, left, "집필을 계속하려면 로컬 세션을 여세요.", "muted", stop=edge)
     if not sessions:
-        frame.text(10, left + 2, "No writing sessions yet.", "muted", stop=edge)
+        frame.text(10, left + 2, "집필 세션 없음.", "muted", stop=edge)
     for index, session in enumerate(sessions):
         _card(frame, session, 9 + index * 8, left, edge, compact=False)
     _pager(frame, height - 6, left, edge, page, pages, compact=False)
-    frame.button(height - 5, left, "Browse v2 archive", "archive", edge=edge)
+    frame.button(height - 5, left, "v2 보관함 보기", "archive", edge=edge)
     for row, label, action in (
-        (16, "Open workspace", "open-workspace"),
-        (17, "Initialize workspace", "initialize"),
-        (18, "Codex sign-in status", "auth"),
-        (19, "Inspect Commit status", "commit-status"),
+        (16, "워크스페이스 열기", "open-workspace"),
+        (17, "워크스페이스 초기화", "initialize"),
+        (18, "Codex 로그인 상태", "auth"),
+        (19, "커밋 상태 검사", "commit-status"),
     ):
         frame.button(row - 6 if has_recent else row, 2, label, action, edge=split - 1)
-    frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Quit", "muted")
-    frame.text(height - 1, 2, "Local workspaces and sessions", "muted")
-    frame.text(height - 1, max(35, width - 28), "Codex optional", "muted")
+    frame.text(height - 2, 2, "Tab/방향키 초점   Enter 실행   Esc 종료", "muted")
+    frame.text(height - 1, 2, "로컬 워크스페이스 및 세션", "muted")
+    frame.text(height - 1, max(35, width - 28), "Codex 선택 사항", "muted")
 
 
 def _compact(
@@ -328,9 +328,9 @@ def _compact(
     *, has_recent: bool = False,
 ) -> None:
     width, height = frame.width, frame.height
-    frame.text(0, 1, "Story / Workspace lobby")
+    frame.text(0, 1, "Story / 워크스페이스 로비")
     if height < 12 or width < 31:
-        frame.text(2, 1, "Resize window or Esc", "warning")
+        frame.text(2, 1, "창 크기 조절 또는 Esc", "warning")
         return
     frame.text(1, 1, root.name or str(root))
     frame.text(2, 1, _workspace_path(root, width - 2), "muted")
@@ -339,30 +339,30 @@ def _compact(
     if sessions:
         _card(frame, sessions[0], 4, 3, width - 1, compact=True)
     else:
-        frame.text(4, 1, "No writing sessions yet.", "muted")
+        frame.text(4, 1, "집필 세션 없음.", "muted")
     full_labels = width >= 37
     right = 21 if full_labels else 18
     for row, left_button, right_button in (
-        (5, ("+ New session" if full_labels else "+ New", "new", None), ("Help", "help", "F1")),
-        (6, ("Quit Story", "quit", None), ("Settings" if width >= 32 else "Prefs", "settings", None)),
-        (7, ("Open folder" if full_labels else "Open", "open-workspace", None),
-         ("Inspect" if width >= 31 else "Info", "inspect", None)),
-        (8, ("Initialize", "initialize", None), ("Archive" if width >= 31 else "V2", "archive", None)),
-        (9, ("Commit status" if full_labels else "Commit", "commit-status", None), ("Codex", "auth", None)),
+        (5, ("+ 새 세션" if full_labels else "+ 새로 만들기", "new", None), ("도움말", "help", "F1")),
+        (6, ("Story 종료", "quit", None), ("설정", "settings", None)),
+        (7, ("폴더 열기" if full_labels else "열기", "open-workspace", None),
+         ("검사" if width >= 31 else "정보", "inspect", None)),
+        (8, ("초기화", "initialize", None), ("보관함" if width >= 31 else "V2", "archive", None)),
+        (9, ("커밋 상태" if full_labels else "커밋", "commit-status", None), ("Codex", "auth", None)),
     ):
         frame.button(row, 1, *left_button, edge=right - 1)
         frame.button(row, right, *right_button)
     _pager(frame, 10, 1, width, page, pages, compact=True)
     if has_recent:
         if width >= 37:
-            frame.button(0, 25, "Recent", "recent-panel")
+            frame.button(0, 25, "최근", "recent-panel")
         elif notice:
             frame.text(0, 1, " " * (width - 1))
-            frame.text(0, 1, "Workspace lobby")
-            frame.button(0, 17, "Recent", "recent-panel")
+            frame.text(0, 1, "워크스페이스 로비")
+            frame.button(0, 17, "최근", "recent-panel")
         else:
-            frame.button(3, 1, "Recent workspaces", "recent-panel")
-    frame.text(height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
+            frame.button(3, 1, "최근 워크스페이스", "recent-panel")
+    frame.text(height - 1, 1, "Tab/방향키 · Enter · Esc", "muted")
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,7 +406,7 @@ def _recent_rows(
     if wide:
         left, edge = 2, max(31, (frame.width + 1) // 3) - 1
         start, bottom, detail_rows = 16, frame.height - 2, 2
-        frame.text(15, left, "RECENT WORKSPACES", "accent")
+        frame.text(15, left, "최근 워크스페이스", "accent")
     else:
         left, edge = 1, frame.width - 1
         start, bottom, detail_rows = panel_start, frame.height - 1, 3
@@ -419,16 +419,16 @@ def _recent_rows(
     captions = _recent_captions(entries, capacity)
     for row, path in enumerate(entries[first:first + per_page], start):
         if path == root:
-            caption = "Current · "
+            caption = "현재 · "
             frame.text(row, left, caption + _workspace_path(path, edge - left - _cells(caption)), "ready", stop=edge)
         else:
             frame.button(row, left, captions[path], "open-recent", edge=edge, workspace_path=path)
     if pages > 1:
         row = bottom - detail_rows - 1
         if page:
-            frame.button(row, left, "Prev", "recent-previous", None if wide else "PgUp", edge=edge)
+            frame.button(row, left, "이전", "recent-previous", None if wide else "PgUp", edge=edge)
         if page + 1 < pages:
-            frame.button(row, edge - 13, "Next", "recent-next", None if wide else "PgDn", edge=edge)
+            frame.button(row, edge - 13, "다음", "recent-next", None if wide else "PgDn", edge=edge)
     return _RecentPage(first, per_page, bottom - detail_rows, detail_rows, left, edge)
 
 
@@ -437,23 +437,23 @@ def _recent_panel(
     *, unselected: bool = False,
 ) -> tuple[_Frame, _RecentPage | None]:
     frame = _new_frame(size)
-    frame.text(0, 1, "Story / Workspace lobby" if unselected else "Story / Recent workspaces")
+    frame.text(0, 1, "Story / 워크스페이스 로비" if unselected else "Story / 최근 워크스페이스")
     if frame.width < 30 or frame.height < 12:
-        frame.text(2, 1, "Resize window or Esc", "warning")
+        frame.text(2, 1, "창 크기 조절 또는 Esc", "warning")
         return frame, None
     if unselected:
-        frame.button(1, 1, "Open folder" if frame.width >= 32 else "Open", "open-workspace")
-        frame.button(1, 19 if frame.width >= 32 else 16, "Quit", "quit", "Esc")
-        frame.button(2, 1, "Initialize workspace", "initialize")
+        frame.button(1, 1, "폴더 열기" if frame.width >= 32 else "열기", "open-workspace")
+        frame.button(1, 19 if frame.width >= 32 else 16, "종료", "quit", "Esc")
+        frame.button(2, 1, "워크스페이스 초기화", "initialize")
         frame.text(3, 1, notice or _workspace_path(root, frame.width - 2), "warning" if notice else "muted")
-        frame.text(4, 1, "RECENT WORKSPACES", "accent")
+        frame.text(4, 1, "최근 워크스페이스", "accent")
         page = _recent_rows(frame, None, entries, first, wide=False, panel_start=5)
     else:
-        frame.button(1, 1, "Back to sessions", "recent-back", "Esc")
+        frame.button(1, 1, "세션으로 돌아가기", "recent-back", "Esc")
         if notice:
             frame.text(2, 1, notice, "warning")
         page = _recent_rows(frame, root, entries, first, wide=False)
-    frame.text(frame.height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
+    frame.text(frame.height - 1, 1, "Tab/방향키 · Enter · Esc", "muted")
     return frame, page
 
 
@@ -482,7 +482,7 @@ def _recent_detail(frame: _Frame, page: _RecentPage, focus: LobbySelection | Non
     for index, line in enumerate(lines[offset * visible:(offset + 1) * visible]):
         frame.text(page.detail_row + index, page.left, line, "muted", stop=page.edge)
     if pages > 1:
-        frame.text(page.detail_row + visible, page.left, f"←/→ Path {offset + 1}/{pages}", "muted", stop=page.edge)
+        frame.text(page.detail_row + visible, page.left, f"←/→ 경로 {offset + 1}/{pages}", "muted", stop=page.edge)
     return pages
 
 
@@ -514,7 +514,7 @@ class WritingWaitScreen:
             summary: str = "",
         ) -> str:
             frame = _new_frame(size)
-            frame.text(0, 1, "Story / Workspace lobby")
+            frame.text(0, 1, "Story / 워크스페이스 로비")
             if self.workspace:
                 frame.text(2, 1, self.workspace, "muted")
             return _lobby_wait_paint(frame, size, theme, color, title, detail, step, summary)
@@ -536,7 +536,7 @@ def paint_writing_wait(
     if summary.strip() and panel_width >= 20:
         # CJK and emoji may use two cells per glyph; use the native width when
         # selecting a conservative wrap for each paragraph.
-        text_width = max(1, panel_width - 4 - len("Summary: …"))
+        text_width = max(1, panel_width - 4 - editor_display_width("요약: …", joined_emoji=False))
         lines = [
             line for paragraph in summary.strip().split("\n")
             for line in wrap(paragraph, width=max(1, text_width // (
@@ -547,7 +547,7 @@ def paint_writing_wait(
         if available and lines:
             summary_rows = lines[-available:]
             marker = "…" if len(lines) > available and not summary_rows[0].startswith("…") else ""
-            summary_rows[0] = "Summary: " + marker + summary_rows[0]
+            summary_rows[0] = "요약: " + marker + summary_rows[0]
             panel_height += len(summary_rows)
     if panel_width < 20 or height < panel_height:
         cover(0, 0, width, min(height, 2))
@@ -620,7 +620,7 @@ def run_writing_wait_on_host(
     drawn_size: tuple[int, int] | None = None
     drawn_title: str | None = None
     drawn_summary: str | None = None
-    progress = RequestProgress() if title == "Waiting for advice" else None
+    progress = RequestProgress() if title == "조언 대기 중" else None
     present_editor_frame = getattr(host, "present_editor_frame", None)
 
     def draw(step: int | None) -> bool:
@@ -779,21 +779,21 @@ def _read_session_name(
             field_row = top + 3
             if supported:
                 frame.overlay(left, top, width, height)
-                frame.text(top + 1, left + 1, "New session")
-                frame.text(top + 2, left + 1, "Session name")
+                frame.text(top + 1, left + 1, "새 세션")
+                frame.text(top + 2, left + 1, "세션 이름")
                 value = name.render(width - 4, 1).rows[0] if focus == field else name.text
                 frame.text(field_row, left + 1, "[", "accent")
                 frame.text(field_row, left + 2, value, stop=left + width - 2)
                 frame.text(field_row, left + width - 2, "]", "accent")
-                frame.button(top + 5, left + 1, "Cancel", "cancel", "Esc")
+                frame.button(top + 5, left + 1, "취소", "cancel", "Esc")
                 if name.text.strip():
-                    frame.button(top + 5, left + 16, "Create", "create", "F9")
+                    frame.button(top + 5, left + 16, "생성", "create", "F9")
                 else:
-                    frame.text(top + 5, left + 16, ActionShortcuts.caption("Create", "F9"), "muted")
+                    frame.text(top + 5, left + 16, ActionShortcuts.caption("생성", "F9"), "muted")
             else:
                 frame.controls.clear()
                 frame.shortcuts = ActionShortcuts[LobbySelection]()
-                frame.text(1, 1, "New session · Resize or Esc", "warning")
+                frame.text(1, 1, "새 세션 · 크기 조절 또는 Esc", "warning")
             host.present(frame.paint(theme, focus, color=host.color_enabled()))
             if retained is not None and host.terminal_size() == size:
                 retained.remember(partial(_lobby_wait_paint, frame))
@@ -952,17 +952,17 @@ def _display_prefix(value: str, limit: int) -> tuple[str, int]:
 
 
 def _theme_controls(frame: _Frame, row: int, light: int, dark: int, theme: MenuTheme) -> None:
-    for label, column, option in (("Light", light, MenuTheme.LIGHT), ("Dark", dark, MenuTheme.DARK)):
+    for label, column, option in (("밝은", light, MenuTheme.LIGHT), ("어두운", dark, MenuTheme.DARK)):
         marker = "x" if theme is option else " "
         frame.control(row, column, f"[{marker}] {label}", option.value, toggle=True)
 
 
 def _settings_progress(frame: _Frame, row: int, column: int, enabled: bool) -> None:
     marker = "x" if enabled else " "
-    label = "Keep shell advice progress"
+    label = "셸 조언 진행 표시 유지"
     badge = frame.shortcuts.label("Space")
     if column + _cells(f"[{marker}] {label} <{badge}>") > frame.width:
-        label = "Shell advice progress"
+        label = "셸 조언 진행 표시"
     frame.control(row, column, f"[{marker}] {label}", "progress", key="Space", toggle=True)
 
 
@@ -974,53 +974,53 @@ def _settings_panel(
         frame.fill(row, 0, width, "paper")
     for row in range(3, height - 3):
         frame.fill(row, 5, width - 4, "paper")
-    heading = "Appearance dark" if theme is MenuTheme.DARK else "Advice preferences"
+    heading = "어두운 화면" if theme is MenuTheme.DARK else "조언 환경 설정"
     frame.text(0, 2, f"Story  /  {heading}")
-    frame.text(4, 7, "Settings")
+    frame.text(4, 7, "설정")
     if notice:
         frame.text(5, 7, notice, "warning", stop=width - 6)
-    frame.text(6, 7, "Advice overrides apply until Story closes.", "muted")
-    frame.button(8, 7, "Agent settings", "agents", edge=width - 6)
-    frame.text(9, 7, "REPLY LANGUAGE", "muted")
+    frame.text(6, 7, "조언 재정의는 Story를 닫을 때까지 적용됩니다.", "muted")
+    frame.button(8, 7, "에이전트 설정", "agents", edge=width - 6)
+    frame.text(9, 7, "응답 언어", "muted")
     frame.button(10, 7, settings.language, "language", edge=width - 6)
-    frame.button(11, 7, f"Response timeout · {settings.timeout_seconds} s", "timeout", edge=width - 6)
+    frame.button(11, 7, f"응답 제한 시간 · {settings.timeout_seconds} s", "timeout", edge=width - 6)
     _settings_progress(frame, 12, 7, settings.progress)
-    frame.text(13, 7, "The editor always shows progress while it waits for advice.", "muted")
-    frame.text(14, 7, "Appearance")
+    frame.text(13, 7, "편집기는 조언을 기다리는 동안 진행 상황을 표시합니다.", "muted")
+    frame.text(14, 7, "화면 테마")
     _theme_controls(frame, 14, 19, 36, theme)
-    frame.button(15, 7, "Codex sign-in status", "auth")
-    frame.button(15, 39, "Done", "done", "Esc")
-    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
+    frame.button(15, 7, "Codex 로그인 상태", "auth")
+    frame.button(15, 39, "완료", "done", "Esc")
+    frame.text(height - 2, 2, "Tab/방향키 초점  Enter 실행  단축키는 각 동작 옆에 표시", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
 
 
 def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, notice: str | None) -> None:
-    frame.text(0, 1, "Story / Settings")
+    frame.text(0, 1, "Story / 설정")
     if frame.height < 12 or frame.width < 34:
-        frame.text(2, 1, "Resize window or Esc", "warning")
+        frame.text(2, 1, "창 크기 조절 또는 Esc", "warning")
         return
-    frame.text(1, 1, "Advice overrides apply until", "muted")
-    frame.text(2, 1, "Story closes.", "muted")
-    frame.button(3, 1, "Agent settings", "agents", edge=frame.width - 1)
-    frame.text(4, 1, "REPLY LANGUAGE", "muted")
+    frame.text(1, 1, "조언 재정의는", "muted")
+    frame.text(2, 1, "Story 종료까지 적용됩니다.", "muted")
+    frame.button(3, 1, "에이전트 설정", "agents", edge=frame.width - 1)
+    frame.text(4, 1, "응답 언어", "muted")
     frame.button(4, 16, settings.language, "language", edge=frame.width - 1)
-    timeout = f"Response timeout · {settings.timeout_seconds} s"
+    timeout = f"응답 제한 시간 · {settings.timeout_seconds} s"
     badge = frame.shortcuts.label()
     if _cells(ActionShortcuts.caption(timeout, badge)) > frame.width - 2:
-        timeout = f"Timeout · {settings.timeout_seconds} s"
+        timeout = f"제한 시간 · {settings.timeout_seconds} s"
         if _cells(ActionShortcuts.caption(timeout, badge)) > frame.width - 2:
-            timeout = f"Timeout {settings.timeout_seconds} s"
+            timeout = f"제한 시간 {settings.timeout_seconds} s"
     frame.button(5, 1, timeout, "timeout", edge=frame.width - 1)
     _settings_progress(frame, 6, 1, settings.progress)
-    frame.text(7, 1, "Appearance")
+    frame.text(7, 1, "화면 테마")
     _theme_controls(frame, 8, 1, min(20, frame.width - 15), theme)
     done_left = frame.width - 12
-    auth_label = "Codex sign-in" if frame.width >= 37 else "Sign-in"
+    auth_label = "Codex 로그인" if frame.width >= 37 else "로그인"
     frame.button(9, 1, auth_label, "auth", edge=done_left)
-    frame.button(9, done_left, "Done", "done", "Esc")
+    frame.button(9, done_left, "완료", "done", "Esc")
     if notice:
         frame.text(10, 1, notice, "warning")
-    frame.text(frame.height - 1, 1, "Tab/Arrows · Enter · Esc", "muted")
+    frame.text(frame.height - 1, 1, "Tab/방향키 · Enter · Esc", "muted")
 
 
 def run_lobby_settings(
@@ -1075,11 +1075,11 @@ def run_lobby_settings(
 def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
     frame = _new_frame(size)
     width, height = frame.width, frame.height
-    message = "Save any drafts you want to keep before closing the workspace."
+    message = "워크스페이스를 닫기 전에 필요한 초안을 저장하세요."
     wide = width >= 74 and height >= 23
-    frame.text(0, 2 if wide else 1, "Story  /  Quit Story?" if wide else "Quit Story?")
+    frame.text(0, 2 if wide else 1, "Story / Story를 종료할까요?" if wide else "Story를 종료할까요?")
     if width < 23 or height < 9:
-        frame.text(2, 1, "Resize window or Esc", "warning")
+        frame.text(2, 1, "창 크기 조절 또는 Esc", "warning")
         return frame
 
     if not wide:
@@ -1087,8 +1087,8 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
         for row, line in enumerate(lines, 2):
             frame.text(row, 1, line, "muted")
         button_row = max(height - 4, 3 + len(lines))
-        frame.button(button_row, 3 if focus.action == "cancel" else 1, "Cancel", "cancel", "Esc")
-        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Quit Story", "quit")
+        frame.button(button_row, 3 if focus.action == "cancel" else 1, "취소", "cancel", "Esc")
+        frame.button(button_row + 1, 3 if focus.action == "quit" else 1, "Story 종료", "quit")
         return frame
 
     panel_width, panel_height = min(90, width - 9), min(24, height - 6)
@@ -1098,13 +1098,13 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
     for row in range(panel_top, panel_top + panel_height):
         frame.fill(row, panel_left, panel_left + panel_width, "paper")
     left = panel_left + 2
-    frame.text(panel_top + 1, left, "Quit Story?")
+    frame.text(panel_top + 1, left, "Story를 종료할까요?")
     for row, line in enumerate(wrap(message, width=panel_width - 4), panel_top + 4):
         frame.text(row, left, line, "muted")
     button_row = panel_top + panel_height - 10
-    frame.button(button_row, left + 2, "Cancel", "cancel", "Esc")
-    frame.button(button_row, left + 17, "Quit Story", "quit")
-    frame.text(height - 2, 2, "Tab/Arrows  Focus   Enter  Activate   Shortcut shown beside each action", "muted")
+    frame.button(button_row, left + 2, "취소", "cancel", "Esc")
+    frame.button(button_row, left + 17, "Story 종료", "quit")
+    frame.text(height - 2, 2, "Tab/방향키 초점  Enter 실행  단축키는 각 동작 옆에 표시", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
     return frame
 

@@ -3,7 +3,7 @@
 function createStoryArchive({ request, button, report, chooseWorkspace, openWorkspace }) {
   const view = document.getElementById("archive-view");
   const rail = element("aside", undefined, "archive-rail");
-  rail.setAttribute("aria-label", "Archived sessions");
+  rail.setAttribute("aria-label", "보관된 세션");
   const pane = element("section", undefined, "archive-pane");
   pane.setAttribute("aria-labelledby", "archive-heading");
   view.append(rail, pane);
@@ -11,8 +11,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   const footer = element("footer", undefined, "archive-footer");
   footer.hidden = true;
   footer.append(
-    element("span", "Schema v2 · Read-only source"),
-    element("span", "Original event IDs and sequences")
+    element("span", "스키마 v2 · 읽기 전용 원본"),
+    element("span", "원본 이벤트 ID 및 순번")
   );
   view.after(footer);
 
@@ -197,7 +197,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function renderRail() {
     const path = element("p", source, "path");
     const navigation = element("nav", undefined, "archive-session-list");
-    navigation.setAttribute("aria-label", "Sessions");
+    navigation.setAttribute("aria-label", "세션");
     for (const item of sessions) {
       const choice = control(item.id, () => {
         selectSession(item.id);
@@ -206,14 +206,14 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       if (item.id === activeSession) choice.setAttribute("aria-current", "true");
       navigation.append(choice);
     }
-    const back = control("Back to v3 workspace", () => {
+    const back = control("v3 워크스페이스로 돌아가기", () => {
       const target = state.workspace.returnPath;
       return target ? openWorkspace(target) : chooseWorkspace();
     }, "archive-back-workspace");
     rail.replaceChildren(
-      element("p", "Archived workspace", "eyebrow"),
+      element("p", "보관된 워크스페이스", "eyebrow"),
       path,
-      element("p", "Sessions", "eyebrow archive-session-label"),
+      element("p", "세션", "eyebrow archive-session-label"),
       navigation,
       back
     );
@@ -221,14 +221,14 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
 
   function render() {
     renderRail();
-    const heading = element("h2", transcript ? "Conversation transcript" : "Archived conversations");
+    const heading = element("h2", transcript ? "대화 기록" : "보관된 대화");
     heading.id = "archive-heading";
-    const readOnly = element("span", "Read only", "archive-read-only");
+    const readOnly = element("span", "읽기 전용", "archive-read-only");
     const header = element("div", undefined, "archive-heading");
     const utilities = element("div", undefined, "archive-utilities");
 
-    const exportButton = control("Export…", () => showExport(), "archive-export");
-    const copyButton = control("Copy Markdown…", beginCopy, "quiet archive-copy");
+    const exportButton = control("내보내기…", () => showExport(), "archive-export");
+    const copyButton = control("Markdown 복사…", beginCopy, "quiet archive-copy");
     exportButton.disabled = loading;
     copyButton.disabled = loading;
     utilities.append(exportButton, copyButton);
@@ -237,7 +237,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     const summary = transcript ? element(
       "p", `${transcript.session} / ${transcript.id} · ${transcript.subject}`, "archive-description path"
     ) : element(
-      "p", "Browse original v2 records by session, conversation or search term.", "archive-description"
+      "p", "세션, 대화 또는 검색어로 v2 원본 기록을 찾아보세요.", "archive-description"
     );
     pane.classList.toggle("archive-transcript", Boolean(transcript));
     pane.replaceChildren(header, summary);
@@ -248,8 +248,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function renderConversations() {
     const filters = element("div", undefined, "archive-filters");
     const find = control("", () => showFind(false), "archive-find");
-    find.append(element("span", search?.query || filter || "Find a conversation…"));
-    const toggle = control("Include archived", () => {
+    find.append(element("span", search?.query || filter || "대화 찾기…"));
+    const toggle = control("보관 항목 포함", () => {
       includeArchived = !includeArchived;
       render();
       restoreFocus(".archive-inclusion");
@@ -259,14 +259,14 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     const track = element("span", undefined, "switch");
     track.setAttribute("aria-hidden", "true");
     toggle.append(track);
-    filters.append(find, toggle, control("Search records", () => showFind(true)));
+    filters.append(find, toggle, control("기록 검색", () => showFind(true)));
     pane.append(filters);
 
     const list = element("div", undefined, "archive-conversation-list");
     if (search) {
       const count = search.matches.length;
       const matches = element(
-        "p", `${count} ${count === 1 ? "record matches" : "records match"} “${search.query}”`,
+        "p", `“${search.query}” 검색 결과 ${count}건`,
         "archive-match-count"
       );
       matches.setAttribute("role", "status");
@@ -274,9 +274,9 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       for (const hit of search.matches) {
         const subject = conversation(hit.session, hit.conversation)?.subject || hit.conversation;
         list.append(conversationCard(
-          `${subject} · Event #${hit.sequence}`,
-          `${hit.session} / ${hit.conversation} · Match in saved event`,
-          "Read match",
+          `${subject} · 이벤트 #${hit.sequence}`,
+          `${hit.session} / ${hit.conversation} · 저장된 이벤트에서 일치`,
+          "검색 결과 읽기",
           () => readTranscript(hit.session, hit.conversation, "from", hit.sequence)
         ));
       }
@@ -292,22 +292,22 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
         const duplicate = sessions.some(session => session.id !== activeSession
           && session.conversations.some(other => other.id === item.id));
         const count = item.event_count;
-        const detail = archived ? "Archived" : duplicate && selected !== sessions[0]
-          ? "Duplicate ID in another session" : `${count} ${count === 1 ? "event" : "events"}`;
+        const detail = archived ? "보관됨" : duplicate && selected !== sessions[0]
+          ? "다른 세션에 중복 ID 있음" : `이벤트 ${count}개`;
         list.append(conversationCard(
           item.subject || item.id,
           `${identity} · ${detail}`,
-          "Open transcript",
+          "대화 기록 열기",
           () => readTranscript(activeSession, item.id)
         ));
       }
       if (!list.childElementCount) {
-        list.append(element("p", loading ? "Loading archived conversations…" : "No archived conversations match."));
+        list.append(element("p", loading ? "보관된 대화 불러오는 중…" : "조건에 맞는 보관 대화가 없습니다."));
       }
     }
     pane.append(list);
     if (includeArchived && !search) {
-      pane.append(element("p", "Archived conversations appear in this list.", "archive-list-note"));
+      pane.append(element("p", "이 목록에 보관된 대화가 표시됩니다.", "archive-list-note"));
     }
   }
 
@@ -339,19 +339,19 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     const { mode, value, events, status } = transcript;
     const ranges = element("div", undefined, "archive-range-controls");
     const range = selector({
-      all: "All records", from: "Start from sequence", last: "Last N events"
+      all: "모든 기록", from: "순번부터 시작", last: "마지막 N개 이벤트"
     }[mode], showRange);
     range.classList.add("archive-range-control");
-    ranges.append(range, control("Back to conversations", backToConversations));
+    ranges.append(range, control("대화로 돌아가기", backToConversations));
     const list = element("div", undefined, "archive-event-list");
     for (const event of events) list.append(eventCard(event, status));
-    if (!events.length) list.append(element("p", "No archived records in this transcript range."));
+    if (!events.length) list.append(element("p", "이 대화 범위에 보관된 기록이 없습니다."));
     pane.append(ranges, list);
     if (mode !== "all") {
-      const count = `${events.length} ${events.length === 1 ? "event" : "events"}`;
-      let text = `Showing ${count} starting at sequence ${value}.`;
+      const count = `이벤트 ${events.length}개`;
+      let text = `순번 ${value}부터 ${count}개를 표시합니다.`;
       if (mode === "last") text = events.length === 1
-        ? "Showing the last event in the conversation." : `Showing the last ${count} in the conversation.`;
+        ? "대화의 마지막 이벤트를 표시합니다." : `대화의 마지막 ${count}개를 표시합니다.`;
       pane.append(element("p", text, "archive-transcript-note"));
     }
   }
@@ -359,12 +359,36 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function eventCard(event, status) {
     const card = element("article", undefined, "archive-event");
     const details = element("div");
-    const sender = event.sender.agent || event.sender.kind;
-    const kind = event.kind.replaceAll("_", " ");
-    const label = event.requires_inspection ? "Requires inspection" : status === "archived" ? "Archived" : "Recorded";
+    const sender = {
+      user: "사용자", lead: "총괄", specialist: "전문가", runtime: "런타임", artifact: "자료", git: "Git",
+      lead_orchestrator: "총괄", plot_architect: "플롯 및 구성 설계",
+      character_custodian: "인물 및 세계관 관리", execution_specialist: "문체 및 표현 전문가"
+    }[event.sender.agent || event.sender.kind] || event.sender.agent || event.sender.kind;
+    const kind = {
+      lead_task_decision: "총괄 작업 결정", lead_task_transition: "총괄 작업 전환",
+      lead_material_capture: "총괄 자료 수집", lead_discussion: "총괄 논의",
+      lead_public_response: "총괄 공개 응답", lead_exploration_request: "총괄 탐색 요청",
+      lead_exploration_result: "총괄 탐색 결과", exploration_adoption: "탐색 채택",
+      editorial_record: "편집 기록", premise_decision: "전제 결정", premise_selection: "전제 선택",
+      premise_fresh_work_admission: "전제로 새 작업 수락", message: "메시지",
+      assignment_dispatch: "작업 배정", specialist_reply: "전문가 답변",
+      lead_synthesis: "총괄 취합", step_state: "단계 상태", confirmation: "확인",
+      execution_result: "실행 결과", interruption: "중단", terminal_outcome: "최종 결과",
+      provider_call_accounting: "제공자 호출 기록", lead_group_trace: "총괄 그룹 기록",
+      lead_outcome_failure: "총괄 작업 실패", artifact_review_candidate: "자료 검토 후보",
+      artifact_review_synthesis: "자료 검토 취합", artifact_reviewed_proposal: "검토된 자료 제안",
+      artifact_proposal_state: "자료 제안 상태", artifact_review_failure: "자료 검토 실패",
+      artifact_application_request: "자료 적용 요청", artifact_application_decision: "자료 적용 결정",
+      artifact_application_result: "자료 적용 결과", synchronization: "동기화",
+      story_commit_request: "Story 커밋 요청", story_commit_decision: "Story 커밋 결정",
+      story_commit_result: "Story 커밋 결과", artifact_objective: "자료 목표",
+      lead_recommendation_request: "총괄 추천 요청", lead_recommendation_decision: "총괄 추천 결정",
+      lead_recommendation_started: "총괄 추천 시작", lead_recommendation_result: "총괄 추천 결과"
+    }[event.kind] || event.kind;
+    const label = event.requires_inspection ? "검사 필요" : status === "archived" ? "보관됨" : "기록됨";
     details.append(
-      element("h3", `${sender.charAt(0).toUpperCase()}${sender.slice(1)} · ${kind}`),
-      element("p", `Original event ID ${event.event_id} · ${label}`, "archive-event-meta")
+      element("h3", `${sender} · ${kind}`),
+      element("p", `원본 이벤트 ID ${event.event_id} · ${label}`, "archive-event-meta")
     );
     for (const field of event.fields) {
       const line = element("p", field.text, "archive-event-field");
@@ -385,14 +409,14 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function positiveInteger(input, label, max = Number.MAX_SAFE_INTEGER) {
     const number = Number(input.value);
     if (!/^[0-9]+$/.test(input.value) || !Number.isSafeInteger(number) || number < 1 || number > max) {
-      throw new Error(`${label} must be a whole number between 1 and ${max}.`);
+      throw new Error(`${label}은(는) 1부터 ${max} 사이의 정수여야 합니다.`);
     }
     return number;
   }
 
   function showFind(records) {
-    const keyword = field("Search", search?.query || filter, { id: "archive-keyword" });
-    const max = field("Maximum record matches", matchLimit, {
+    const keyword = field("검색", search?.query || filter, { id: "archive-keyword" });
+    const max = field("최대 검색 결과 수", matchLimit, {
       id: "archive-max-matches", type: "number", max: 200
     });
     const hint = element("span", "·  1–200", "archive-limit-hint");
@@ -401,8 +425,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     max.group.append(hint);
     async function submitSearch() {
       const query = keyword.input.value.trim();
-      if (!query) throw new Error("Enter a word or phrase to search saved records.");
-      const limit = positiveInteger(max.input, "Maximum record matches", 200);
+      if (!query) throw new Error("저장된 기록을 검색할 단어나 구문을 입력하세요.");
+      const limit = positiveInteger(max.input, "최대 검색 결과 수", 200);
       const before = version;
       const { matches } = await request("archive-search", { query, limit });
       if (version !== before) return;
@@ -426,13 +450,13 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     });
     showDialog({
       name: "find",
-      heading: "Find in v2 archive",
-      caption: "Search conversation titles or the original record fields.",
+      heading: "v2 보관함에서 찾기",
+      caption: "대화 제목 또는 원본 기록 필드에서 검색하세요.",
       fields: [keyword.group, max.group],
       controls: [
-        { label: "Cancel", run: dismiss },
-        { label: "Find conversations", run: submitFind },
-        { label: "Search records", run: submitSearch, style: "primary" }
+        { label: "취소", run: dismiss },
+        { label: "대화 찾기", run: submitFind },
+        { label: "기록 검색", run: submitSearch, style: "primary" }
       ],
       focus: keyword.input
     });
@@ -441,8 +465,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function showRange() {
     const { session, id, count, start } = transcript;
     const chooseConversation = selector(`${session} / ${id}`, backToConversations);
-    const last = field("Count", count, { id: "archive-count", type: "number" });
-    const from = field("Start at sequence", start, { id: "archive-start", type: "number" });
+    const last = field("개수", count, { id: "archive-count", type: "number" });
+    const from = field("시작 순번", start, { id: "archive-start", type: "number" });
     const columns = element("div", undefined, "archive-range-fields");
     columns.append(last.group, from.group);
     const retain = (input, previous) => input.validity.valid && Number.isSafeInteger(input.valueAsNumber)
@@ -451,50 +475,50 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       count: retain(last.input, count), start: retain(from.input, start)
     });
     const selectLast = () => {
-      const n = positiveInteger(last.input, "Count");
+      const n = positiveInteger(last.input, "개수");
       return readTranscript(session, id, "last", n, { count: n, start: retain(from.input, start) });
     };
     const selectFrom = () => {
-      const seq = positiveInteger(from.input, "Start sequence");
+      const seq = positiveInteger(from.input, "시작 순번");
       return readTranscript(session, id, "from", seq, { count: retain(last.input, count), start: seq });
     };
     showDialog({
       name: "range",
-      heading: "Transcript range",
-      caption: "Use original v2 event sequence numbers.",
+      heading: "대화 범위",
+      caption: "v2 원본 이벤트 순번을 사용하세요.",
       fields: [chooseConversation, columns],
       controls: [
-        { label: "All records", run: all },
-        { label: count === 1 ? "Show last 1 event" : `Show last ${count} events`, run: selectLast },
-        { label: `Read from sequence ${start}`, run: selectFrom, style: "primary" }
+        { label: "모든 기록", run: all },
+        { label: count === 1 ? "마지막 이벤트 1개 표시" : `마지막 이벤트 ${count}개 표시`, run: selectLast },
+        { label: `순번 ${start}부터 읽기`, run: selectFrom, style: "primary" }
       ]
     });
     last.input.addEventListener("input", () => {
       const value = last.input.value;
-      actions.children[1].textContent = value === "1" ? "Show last 1 event" :
-        value ? `Show last ${value} events` : "Show last N events";
+      actions.children[1].textContent = value === "1" ? "마지막 이벤트 1개 표시" :
+        value ? `마지막 이벤트 ${value}개 표시` : "마지막 N개 이벤트 표시";
     });
     from.input.addEventListener("input", () => {
-      actions.children[2].textContent = from.input.value ? `Read from sequence ${from.input.value}` : "Read from sequence";
+      actions.children[2].textContent = from.input.value ? `순번 ${from.input.value}부터 읽기` : "순번부터 읽기";
     });
   }
 
   function showExport(destination) {
-    const choose = control(destination || "Choose a new export file…", async () => {
+    const choose = control(destination || "새 내보내기 파일 선택…", async () => {
       const before = version;
       const result = await request("choose-export", { path: destination || source + ".jsonl" });
       if (version === before && result?.path) showExport(result.path);
     }, "archive-export-path");
     choose.id = "archive-export-destination";
-    const file = labeled("Destination file", choose);
+    const file = labeled("대상 파일", choose);
     showDialog({
       name: "export",
-      heading: "Export v2 archive",
-      caption: "Choose a new file in an existing folder outside the source workspace.",
-      fields: [file.group, element("p", "The exported bytes retain the original archive data.", "archive-guidance")],
+      heading: "v2 보관함 내보내기",
+      caption: "원본 워크스페이스 외부의 기존 폴더에서 새 파일을 선택하세요.",
+      fields: [file.group, element("p", "내보낸 바이트는 보관함 원본 데이터를 보존합니다.", "archive-guidance")],
       controls: [
-        { label: "Cancel", run: dismiss },
-        { label: "Export archive", disabled: !destination, style: "primary", run: async () => {
+        { label: "취소", run: dismiss },
+        { label: "보관함 내보내기", disabled: !destination, style: "primary", run: async () => {
           const before = version;
           const receipt = await request("archive-export", { destination });
           if (version === before) exportReceipt(receipt);
@@ -512,13 +536,13 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function exportReceipt(receipt) {
     showDialog({
       name: "exported",
-      heading: "Archive exported",
+      heading: "보관함 내보내기 완료",
       caption: receipt.path,
       fields: [
-        successBox("Export complete", "The export receipt includes its full SHA-256."),
+        successBox("내보내기 완료", "내보내기 확인 내역에 전체 SHA-256이 포함됩니다."),
         element("p", `SHA-256 ${receipt.sha256}`, "path archive-digest")
       ],
-      controls: [{ label: "Close", run: dismiss }]
+      controls: [{ label: "닫기", run: dismiss }]
     });
   }
 
@@ -561,30 +585,30 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   }
 
   function copyForm() {
-    const path = field("Destination Markdown path", draft.destination, { id: "archive-copy-target" });
-    const sourceChoice = selector(draft.source ? documentName(draft.source) : "Choose saved Markdown", pickSource);
+    const path = field("대상 Markdown 경로", draft.destination, { id: "archive-copy-target" });
+    const sourceChoice = selector(draft.source ? documentName(draft.source) : "저장된 Markdown 선택", pickSource);
     sourceChoice.id = "archive-copy-source";
-    const workspaceChoice = selector(draft.workspace?.name || "Choose a v3 workspace", pickWorkspace);
+    const workspaceChoice = selector(draft.workspace?.name || "v3 워크스페이스 선택", pickWorkspace);
     workspaceChoice.id = "archive-copy-workspace";
-    const sessionChoice = selector(draft.session || "Choose a writing session", pickSession);
+    const sessionChoice = selector(draft.session || "집필 세션 선택", pickSession);
     sessionChoice.id = "archive-copy-session";
     sessionChoice.disabled = !draft.workspace;
     const columns = element("div", undefined, "archive-copy-fields");
-    columns.append(labeled("V3 workspace", workspaceChoice).group, labeled("Destination session", sessionChoice).group);
+    columns.append(labeled("v3 워크스페이스", workspaceChoice).group, labeled("대상 세션", sessionChoice).group);
     const selectable = Boolean(draft.source && draft.workspace && draft.session);
     showDialog({
       name: "copy",
-      heading: "Copy saved Markdown to v3",
-      caption: "Story copies the selected saved text into the destination you choose.",
+      heading: "저장된 Markdown을 v3로 복사",
+      caption: "Story에서 선택한 저장 텍스트를 지정한 대상으로 복사합니다.",
       fields: [
-        labeled("V2 source document", sourceChoice).group,
+        labeled("v2 원본 문서", sourceChoice).group,
         columns,
         path.group,
-        element("p", "Use a new manuscript or an empty core document.", "archive-guidance")
+        element("p", "새 원고 또는 비어 있는 핵심 문서를 사용하세요.", "archive-guidance")
       ],
       controls: [
-        { label: "Cancel", run: cancelCopy },
-        { label: "Review copy", run: reviewCopy, style: "primary", disabled: !selectable || !draft.destination.trim() }
+        { label: "취소", run: cancelCopy },
+        { label: "복사 검토", run: reviewCopy, style: "primary", disabled: !selectable || !draft.destination.trim() }
       ],
       cancel: cancelCopy
     });
@@ -603,19 +627,19 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       if (item.path) choice.title = item.path;
       list.append(choice);
     }
-    if (!choices.length) list.append(element("p", "No choices are available."));
+    if (!choices.length) list.append(element("p", "선택 가능한 항목이 없습니다."));
     showDialog({
       name: "copy-picker",
       heading,
-      caption: "Select a destination or source for this copy.",
+      caption: "복사할 대상 또는 원본을 선택하세요.",
       fields: [list],
-      controls: [{ label: "Cancel", run: copyForm }],
+      controls: [{ label: "취소", run: copyForm }],
       cancel: copyForm
     });
   }
 
   function pickSource() {
-    copyPicker("Select saved v2 Markdown", draft.paths.map(path => ({
+    copyPicker("저장된 v2 Markdown 선택", draft.paths.map(path => ({
       label: documentName(path), path, selected: path === draft.source,
       run: () => {
         if (!draft.destination || draft.destination === draft.source) draft.destination = path;
@@ -635,17 +659,17 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       run: () => setCopyWorkspace(workspace.path)
     }));
     choices.push({
-      label: "Choose another folder…",
+      label: "다른 폴더 선택…",
       run: async () => {
         const result = await request("choose-folder", { path: draft.workspace?.path || state.workspace.returnPath || source });
         if (result?.path) await setCopyWorkspace(result.path);
       }
     });
-    copyPicker("Select a v3 workspace", choices);
+    copyPicker("v3 워크스페이스 선택", choices);
   }
 
   function pickSession() {
-    copyPicker("Select a v3 writing session", draft.workspace.sessions.map(session => ({
+    copyPicker("v3 집필 세션 선택", draft.workspace.sessions.map(session => ({
       label: session.name, selected: session.name === draft.session, disabled: !session.ready,
       run: () => { draft.session = session.name; copyForm(); }
     })));
@@ -669,14 +693,14 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     };
     showDialog({
       name: "copy-check",
-      heading: "Confirm Markdown copy",
+      heading: "Markdown 복사 확인",
       caption: preview.destination.startsWith("manuscript/")
-        ? "The destination is an absent v3 manuscript and is eligible for Save."
-        : "The destination is an empty v3 core document and is eligible for Save.",
-      fields: [paths, element("p", `Destination session · ${preview.session}`, "archive-guidance")],
+        ? "대상은 아직 없는 v3 원고로 저장할 수 있습니다."
+        : "대상은 비어 있는 v3 핵심 문서로 저장할 수 있습니다.",
+      fields: [paths, element("p", `대상 세션 · ${preview.session}`, "archive-guidance")],
       controls: [
-        { label: "Back", run: back },
-        { label: "Confirm copy to v3", style: "primary", shortcut: "F9", run: async () => {
+        { label: "뒤로", run: back },
+        { label: "v3로 복사 확인", style: "primary", shortcut: "F9", run: async () => {
           const result = await request("archive-copy-confirm", { token: preview.token });
           if (draft === pending) receiveCopy(result, preview);
         } }
@@ -694,7 +718,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     } else if (result.status === "canceled" || result.status === "cancelled") {
       copyForm();
     } else {
-      throw new Error(result.message || "Story could not save the archive copy.");
+      throw new Error(result.message || "Story에서 보관함 복사본을 저장할 수 없습니다.");
     }
   }
 
@@ -702,10 +726,10 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     const list = element("div", undefined, "archive-copy-warnings");
     for (const warning of result.warnings) {
       const card = element("div", undefined, "archive-copy-warning");
-      const reason = warning.code.replaceAll("_", " ");
+      const reason = writingWarningLabel(warning.code);
       const location = warning.line == null ? warning.path : `${warning.path}:${warning.line}`;
       card.append(
-        element("strong", [reason, warning.heading].filter(Boolean).join(" · ")),
+        element("strong", [reason, writingWarningHeading(warning.heading)].filter(Boolean).join(" · ")),
         element("p", [location, warning.related_path].filter(Boolean).join(" · "), "path")
       );
       list.append(card);
@@ -727,12 +751,12 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     };
     showDialog({
       name: "copy-warning",
-      heading: "Review this warning",
-      caption: `Ignore once continues this copy to ${preview.target}.`,
+      heading: "이 경고 확인",
+      caption: `한 번 무시하면 ${preview.target}로의 복사를 계속합니다.`,
       fields: [list],
       controls: [
-        { label: "Cancel", run: () => decide("cancel") },
-        { label: "Ignore once", style: "primary", run: () => decide("ignore") }
+        { label: "취소", run: () => decide("cancel") },
+        { label: "한 번 무시", style: "primary", run: () => decide("ignore") }
       ],
       cancel: () => decide("cancel")
     });
@@ -741,12 +765,12 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   function copyReceipt(receipt) {
     showDialog({
       name: "copied",
-      heading: "Markdown copied to v3",
-      caption: "The archive is still available at its original location.",
-      fields: [successBox(`Saved to ${receipt.session}`, receipt.destination)],
+      heading: "Markdown을 v3로 복사함",
+      caption: "보관함은 원래 위치에서 계속 사용할 수 있습니다.",
+      fields: [successBox(`저장한 세션: ${receipt.session}`, receipt.destination)],
       controls: [
-        { label: "Return to archive", run: dismiss },
-        { label: "Open v3 workspace", style: "primary", run: async () => {
+        { label: "보관함으로 돌아가기", run: dismiss },
+        { label: "v3 워크스페이스 열기", style: "primary", run: async () => {
           await openWorkspace(receipt.workspace);
           dismiss();
         } }

@@ -416,7 +416,7 @@ def project_main_suggestion_palette(
         title=(
             _ARTIFACT_REFERENCE_PALETTE_TITLE
             if is_artifact_reference
-            else "Suggestions"
+            else "추천 명령" if position.startswith("writing-command:") else "Suggestions"
         ),
         instruction=(
             _RANGED_ARTIFACT_REFERENCE_PALETTE_INSTRUCTION

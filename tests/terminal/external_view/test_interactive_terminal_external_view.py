@@ -472,13 +472,13 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
         first, last = "Warning line 01", "Warning line 11"
         warnings = "\n".join(f"Warning line {line:02d}" for line in range(1, 12))
         steps = (
-            ("text\ti", "Resize", False, 8),
-            ("text\ti", "Resize", False, 12),
+            ("text\ti", "창을 넓혀 주세요", False, 8),
+            ("text\ti", "창을 넓혀 주세요", False, 12),
             ("text\ti", first, False, 12),
             ("key\tpage_down", first, False, 12),
             ("text\tq", last, True, 12),
             ("text\ti", last, True, 8),
-            ("text\ti", "Resize", False, 12),
+            ("text\ti", "창을 넓혀 주세요", False, 12),
             ("text\ti", first, False, 12),
             ("key\tpage_down", first, False, 12),
             ("text\ti", last, True, 12),
@@ -495,7 +495,8 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             if event.startswith("["):
                 offset = frame.index(event)
                 row = frame.count("\n", 0, offset) + 1
-                column = offset - frame.rfind("\n", 0, offset)
+                column = 1 + sum(2 if ord(char) >= 0xAC00 and ord(char) <= 0xD7A3 else 1
+                                 for char in frame[frame.rfind("\n", 0, offset) + 1:offset])
                 return f"pointer\t0\t{column}\t{row}\tM"
             return event
 
@@ -509,10 +510,10 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
 
             pointer_steps = (
                 ("pointer\t0\t1\t2\tM", first, False, 12),
-                ("[Next]", first, False, 12),
+                ("[다음]", first, False, 12),
                 ("[Ignore once]", last, True, 8),
-                ("pointer\t0\t1\t2\tM", "Resize", False, 12),
-                ("[Next]", first, False, 12),
+                ("pointer\t0\t1\t2\tM", "창을 넓혀 주세요", False, 12),
+                ("[다음]", first, False, 12),
                 ("[Ignore once]", last, True, 12),
             )
             route = iter(pointer_steps)
@@ -525,9 +526,9 @@ class RawExternalViewLifecycleTests(unittest.TestCase):
             )
             route = iter(keyboard_steps)
             self.assertTrue(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
-            route = iter((("[Cancel]", first, False, 12),))
+            route = iter((("[취소]", first, False, 12),))
             self.assertFalse(selected.confirm("Review warnings", warnings, "Ignore once", "i"))
-            route = iter((("key\tenter", ">[Cancel]", True, 12),))
+            route = iter((("key\tenter", ">[취소]", True, 12),))
             self.assertFalse(selected.confirm("Review warnings", first, "Ignore once", "i"))
             self.assertEqual(view.read_event.call_count, len(steps) + len(pointer_steps) + len(keyboard_steps) + 2)
         self.assertEqual(opener.call_args.kwargs, {"transient_only": True, "pointer_events": True})

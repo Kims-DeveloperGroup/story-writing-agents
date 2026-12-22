@@ -54,7 +54,7 @@ def _number(ui: _Terminal, prompt: str, default: int, *, maximum: int = 999_999_
             return default
         if value.isascii() and value.isdigit() and len(value) <= 18 and 1 <= int(value) <= maximum:
             return int(value)
-        ui.show(f"Enter a whole number between 1 and {maximum}.")
+        ui.show(f"1부터 다음 수까지의 정수를 입력하세요: {maximum}.")
     return None
 
 
@@ -72,13 +72,13 @@ def _transcript_lines(
         event = archive_record(record)
         sender = event["sender"]["agent"] or event["sender"]["kind"]
         lines.append(f"#{event['sequence']}  {sender} · {event['kind'].replace('_', ' ')}")
-        status = "Archived" if item.status.value == "archived" else "Recorded"
+        status = "보관됨" if item.status.value == "archived" else "기록됨"
         if event["requires_inspection"]:
-            status = "Requires inspection"
-        lines.append(f"Original event ID {event['event_id']} · {status}")
+            status = "검사 필요"
+        lines.append(f"원본 이벤트 ID {event['event_id']} · {status}")
         lines.extend(field["text"] for field in event["fields"])
         lines.append("")
-    return tuple(lines) or ("No archived records in this transcript range.",)
+    return tuple(lines) or ("이 범위의 보관된 대화 기록 없음.",)
 
 
 def _width(text: str) -> int:
@@ -223,16 +223,16 @@ def _wide_transcript(
         frame.fill(row, 0, width, _SURFACE)
     for row in range(2, height - 2):
         frame.fill(row, 0, 24, _SIDEBAR)
-    frame.text(0, 2, f"Story / {root.name} · v2 archive", width, tone=_SURFACE)
-    frame.text(4, 1, "ARCHIVED WORKSPACE", 24, tone=_ACCENT)
+    frame.text(0, 2, f"Story / {root.name} · v2 보관함", width, tone=_SURFACE)
+    frame.text(4, 1, "보관된 워크스페이스", 24, tone=_ACCENT)
     frame.text(6, 1, str(root), 24, tone=_SIDEBAR)
-    frame.text(8, 1, "SESSIONS", 24, tone=_ACCENT)
+    frame.text(8, 1, "세션", 24, tone=_ACCENT)
     frame.text(9, 1, f"> {session}", 24, tone=_SIDEBAR)
     frame.text(3, 27, title, width)
-    frame.text(3, width - 16, "Read only", width, tone=_ACCENT)
+    frame.text(3, width - 16, "읽기 전용", width, tone=_ACCENT)
     frame.text(7, 27, detail, width)
     range_start = 26
-    back_label = "Back to conversations"
+    back_label = "대화로 돌아가기"
     range_width = 2 + _width(ActionShortcuts.caption(range_label, frame.shortcuts.label()))
     back_width = 2 + _width(ActionShortcuts.caption(back_label, "Esc"))
     range_end = min(width - back_width, max(50, range_start + range_width + 1))
@@ -241,11 +241,11 @@ def _wide_transcript(
     for index, line in enumerate(content[offset:offset + page]):
         frame.text(index + 11, 27, line, width)
     if offset > 0:
-        frame.button(height - 3, 26, 46, "Previous", "PgUp", "previous")
+        frame.button(height - 3, 26, 46, "이전", "PgUp", "previous")
     if offset + page < len(content):
-        frame.button(height - 3, 46, 67, "Next", "PgDn", "next")
-    frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Back", width, tone=_SURFACE)
-    frame.text(height - 1, 2, "Schema v2 · Read-only source · Original event IDs and sequences", width, tone=_SURFACE)
+        frame.button(height - 3, 46, 67, "다음", "PgDn", "next")
+    frame.text(height - 2, 2, "Tab/방향키 초점   Enter 실행   Esc 뒤로", width, tone=_SURFACE)
+    frame.text(height - 1, 2, "스키마 v2 · 읽기 전용 원본 · 원본 이벤트 ID와 순서", width, tone=_SURFACE)
 
 def _show_archive_view(
     ui: _Terminal, theme: MenuTheme, title: str, detail: str, lines: tuple[str, ...], *,
@@ -282,19 +282,19 @@ def _show_archive_view(
                     continue
                 painted = surface.render(theme, color=host.color_enabled())
             else:
-                primary = (("Range", None, "range"),) if range_label else ()
-                back_label = "Back to conversations" if range_label and width >= 36 else "Back"
+                primary = (("범위", None, "range"),) if range_label else ()
+                back_label = "대화로 돌아가기" if range_label and width >= 36 else "뒤로"
                 navigation = (*primary, (back_label, "Esc", "back"))
-                paging = (("Previous", "PgUp", "previous"), ("Next", "PgDn", "next"))
+                paging = (("이전", "PgUp", "previous"), ("다음", "PgDn", "next"))
                 max_buttons, _, _ = _buttons((*navigation, *paging), width, focus)
                 heading = (
-                    *_wrapped(("Story / Archive  [READ ONLY]", title), width),
+                    *_wrapped(("Story / 보관함 [읽기 전용]", title), width),
                     *(_wrapped((range_label,), width) if range_label else ()),
                 )
                 page = height - len(heading) - len(max_buttons) - 1
                 if page < 1:
-                    rows, relative_hits, bindings = _buttons((("Back", "Esc", "back"),), width, "back")
-                    frame = (_wrapped(("Enlarge the window",), width)[0], *rows)[:height]
+                    rows, relative_hits, bindings = _buttons((("뒤로", "Esc", "back"),), width, "back")
+                    frame = (_wrapped(("창을 넓혀 주세요",), width)[0], *rows)[:height]
                     hits = {(row + 1, column): action for (row, column), action in relative_hits.items()
                             if row < height}
                     visible = ("back",) if hits else ()
@@ -373,7 +373,7 @@ def _show_archive_view(
             ui.show(line)
         if range_label:
             return ui.choose(
-                title, (Choice("range", "Transcript range"), Choice("back", "Back")), theme=theme,
+                title, (Choice("range", "대화 기록 범위"), Choice("back", "뒤로")), theme=theme,
             ) or "back"
     return result
 
@@ -427,16 +427,16 @@ class _ArchiveMenu:
             frame.fill(row, 0, width, _SURFACE)
         for row in range(2, height - 2):
             frame.fill(row, 0, 24, _SIDEBAR)
-        frame.text(0, 2, f"Story / {self.root.name} · Archive", 42, tone=_SURFACE)
-        frame.button(0, 42, 55, "Help", "F1", "help")
+        frame.text(0, 2, f"Story / {self.root.name} · 보관함", 42, tone=_SURFACE)
+        frame.button(0, 42, 55, "도움말", "F1", "help")
         if can_settings:
-            frame.button(0, 55, 76, "Settings", None, "settings")
+            frame.button(0, 55, 76, "설정", None, "settings")
         if can_switch:
-            workspace_left = width - 2 - _width(ActionShortcuts.caption("Workspace", frame.shortcuts.label()))
-            frame.button(0 if workspace_left >= 76 else 1, workspace_left, width, "Workspace", None, "workspace")
-        frame.text(3, 1, "ARCHIVED WORKSPACE", 24, tone=_ACCENT)
+            workspace_left = width - 2 - _width(ActionShortcuts.caption("워크스페이스", frame.shortcuts.label()))
+            frame.button(0 if workspace_left >= 76 else 1, workspace_left, width, "워크스페이스", None, "workspace")
+        frame.text(3, 1, "보관된 워크스페이스", 24, tone=_ACCENT)
         frame.text(6, 1, str(self.root), 24, tone=_SIDEBAR)
-        frame.text(10, 2, "Sessions", 24, tone=_SIDEBAR)
+        frame.text(10, 2, "세션", 24, tone=_SIDEBAR)
         session_limit = min(max(1, (height - 16) // 2), ActionShortcuts.capacity // 2)
         active_index = sessions.index(self.session) if self.session in sessions else 0
         session_start = max(0, min(active_index, len(sessions) - session_limit))
@@ -444,16 +444,16 @@ class _ArchiveMenu:
             marker = "> " if identifier == self.session else ""
             frame.button(12 + index * 2, 1, 24, marker + identifier, None, f"session:{identifier}")
         if len(sessions) > session_limit:
-            frame.button(height - 5, 1, 24, "Other session", None, "session")
+            frame.button(height - 5, 1, 24, "다른 세션", None, "session")
 
-        frame.text(4, 27, "Archived conversations   READ ONLY", width)
-        frame.button(6, 26, 46, "Export…", None, "export")
+        frame.text(4, 27, "보관된 대화   읽기 전용", width)
+        frame.button(6, 26, 46, "내보내기…", None, "export")
         if can_copy:
-            frame.button(6, 46, 73, "Copy Markdown…", None, "copy")
-        frame.button(8, 26, 60, self.query or "Find a conversation…", None, "find")
+            frame.button(6, 46, 73, "Markdown 복사…", None, "copy")
+        frame.button(8, 26, 60, self.query or "대화 찾기…", None, "find")
         toggle = "[x]" if self.include_archived else "[ ]"
-        frame.button(8, 60, width, f"{toggle} Include archived", "Space", "include")
-        frame.button(10, 26, 54, "Search records", None, "search")
+        frame.button(8, 60, width, f"{toggle} 보관된 대화 포함", "Space", "include")
+        frame.button(10, 26, 54, "기록 검색", None, "search")
         if self.notice:
             frame.text(12, 27, self.notice, width, tone=_ACCENT)
 
@@ -466,22 +466,22 @@ class _ArchiveMenu:
                 frame.fill(row, 27, width - 3, _SURFACE)
             frame.text(top + 1, 29, item.subject or item.conversation_id, width - 4, tone=_SURFACE)
             total = len(item.events)
-            status = "Archived" if item.status.value == "archived" else f"{total} {'event' if total == 1 else 'events'}"
+            status = "보관됨" if item.status.value == "archived" else f"이벤트 {total}개"
             frame.text(
                 top + 3, 29, f"{item.session_id} / {item.conversation_id}  ·  {status}", width - 4, tone=_SURFACE,
             )
-            frame.button(top + 4, width - 32, width - 3, "Open transcript", None, f"conversation:{_identifier(item)}")
+            frame.button(top + 4, width - 32, width - 3, "대화 기록 열기", None, f"conversation:{_identifier(item)}")
         if not conversations:
-            frame.text(14, 29, "No archived conversations match.", width - 4)
+            frame.text(14, 29, "일치하는 보관된 대화 없음.", width - 4)
         if page > 0:
-            frame.button(height - 6, 26, 48, "Previous", "PgUp", "page-up")
+            frame.button(height - 6, 26, 48, "이전", "PgUp", "page-up")
         if page < final:
-            frame.button(height - 6, 48, 69, "Next", "PgDn", "page-down")
+            frame.button(height - 6, 48, 69, "다음", "PgDn", "page-down")
         if can_switch:
-            frame.button(height - 5, 26, 59, "Back to v3 workspace", "Esc", "workspace")
-        frame.button(height - 5, width - 20, width, "Quit", None, "quit")
-        frame.text(height - 2, 2, "Tab/Arrows  Focus     Enter  Activate     Esc  Back", width, tone=_SURFACE)
-        frame.text(height - 1, 2, "Original v2 records are read only", width, tone=_SURFACE)
+            frame.button(height - 5, 26, 59, "v3 워크스페이스로 돌아가기", "Esc", "workspace")
+        frame.button(height - 5, width - 20, width, "종료", None, "quit")
+        frame.text(height - 2, 2, "Tab/방향키 초점   Enter 실행   Esc 뒤로", width, tone=_SURFACE)
+        frame.text(height - 1, 2, "v2 원본 기록은 읽기 전용입니다.", width, tone=_SURFACE)
         return page
 
     def _compact_archive(
@@ -489,38 +489,38 @@ class _ArchiveMenu:
         can_copy: bool, can_switch: bool, can_settings: bool,
     ) -> None:
         width = frame.width
-        frame.text(0, 1, "Archive · Actions" if more else "Archive · Conversations", width)
+        frame.text(0, 1, "보관함 · 동작" if more else "보관함 · 대화", width)
         if more:
-            frame.button(2, 1, width, "Export…", None, "export")
+            frame.button(2, 1, width, "내보내기…", None, "export")
             if can_copy:
-                frame.button(3, 1, width, "Copy Markdown…", None, "copy")
-            frame.button(4, 1, width, "Other session", None, "session")
+                frame.button(3, 1, width, "Markdown 복사…", None, "copy")
+            frame.button(4, 1, width, "다른 세션", None, "session")
             if can_settings:
-                frame.button(5, 1, width, "Settings", None, "settings")
-            frame.button(6, 1, width, "Help", "F1", "help")
-            frame.button(7, 1, width, "Previous", "PgUp", "previous")
-            frame.button(8, 1, width, "Back", "Esc", "previous")
-            frame.button(9, 1, width, "Quit", None, "quit")
+                frame.button(5, 1, width, "설정", None, "settings")
+            frame.button(6, 1, width, "도움말", "F1", "help")
+            frame.button(7, 1, width, "이전", "PgUp", "previous")
+            frame.button(8, 1, width, "뒤로", "Esc", "previous")
+            frame.button(9, 1, width, "종료", None, "quit")
         else:
             if conversations:
                 item = conversations[0]
                 frame.text(2, 1, _identifier(item), width)
                 action = f"conversation:{_identifier(item)}" if len(conversations) == 1 else "conversations"
-                frame.button(4, 1, width, "Open transcript", None, action)
+                frame.button(4, 1, width, "대화 기록 열기", None, action)
             else:
-                frame.text(4, 1, "No matching conversations.", width)
-            frame.button(5, 1, width, self.query or "Find a conversation…", None, "find")
+                frame.text(4, 1, "일치하는 대화 없음.", width)
+            frame.button(5, 1, width, self.query or "대화 찾기…", None, "find")
             toggle = "[x]" if self.include_archived else "[ ]"
-            frame.button(6, 1, width, f"{toggle} Include archived", "Space", "include")
-            frame.button(7, 1, width, "Search records", None, "search")
-            frame.button(8, 1, width, "More actions", "PgDn", "more")
+            frame.button(6, 1, width, f"{toggle} 보관된 대화 포함", "Space", "include")
+            frame.button(7, 1, width, "기록 검색", None, "search")
+            frame.button(8, 1, width, "동작 더 보기", "PgDn", "more")
             if can_switch:
-                frame.button(9, 1, width, "Back to v3 workspace", "Esc", "workspace")
+                frame.button(9, 1, width, "v3 워크스페이스로 돌아가기", "Esc", "workspace")
             else:
-                frame.button(9, 1, width, "Quit", "Esc", "quit")
+                frame.button(9, 1, width, "종료", "Esc", "quit")
         if self.notice:
             frame.text(10, 1, self.notice, width, tone=_ACCENT)
-        frame.text(frame.height - 1, 1, "READ ONLY · Original v2 records", width)
+        frame.text(frame.height - 1, 1, "읽기 전용 · v2 원본 기록", width)
 
     def home(
         self, sessions: tuple[str, ...], conversations: tuple[ConversationArchiveConversation, ...], *,
@@ -617,8 +617,8 @@ class _ArchiveMenu:
     def select_session(self) -> None:
         sessions = read_v2_archive(self.root).sessions
         replacement = self.choose(
-            "Archived sessions",
-            (*(Choice(f"session:{item.session_id}", item.session_id) for item in sessions), Choice("back", "Back")),
+            "보관된 세션",
+            (*(Choice(f"session:{item.session_id}", item.session_id) for item in sessions), Choice("back", "뒤로")),
             selected=f"session:{self.session}" if any(item.session_id == self.session for item in sessions) else None,
         )
         if replacement and replacement.startswith("session:"):
@@ -630,10 +630,10 @@ class _ArchiveMenu:
         start = from_sequence if from_sequence is not None else (item.events[0].sequence if item.events else 1)
         while True:
             label = {
-                "all": "All records", "from": f"From · {value}", "last": f"Last {value} {'event' if value == 1 else 'events'}",
+                "all": "모든 기록", "from": f"시작 · {value}", "last": f"마지막 이벤트 {value}개",
             }[mode]
             action = _show_archive_view(
-                self.ui, self.theme, "Conversation transcript",
+                self.ui, self.theme, "대화 기록",
                 f"{_identifier(item)} · {item.subject}",
                 _transcript_lines(item, mode, value), range_label=label,
                 archive_root=self.root, session=item.session_id,
@@ -650,14 +650,14 @@ class _ArchiveMenu:
     ) -> tuple[str, int, int] | None:
         while True:
             choice = self.choose(
-                f"Transcript range · {_identifier(item)}",
+                f"대화 기록 범위 · {_identifier(item)}",
                 (
-                    Choice("all", "All records"),
-                    Choice("last", f"Show last {count} {'event' if count == 1 else 'events'}"),
-                    Choice("from", f"Read from sequence {start}"),
-                    Choice("count", f"Count · {count}"),
-                    Choice("start", f"Start at sequence · {start}"),
-                    Choice("back", "Back"),
+                    Choice("all", "모든 기록"),
+                    Choice("last", f"마지막부터 표시 이벤트 {count}개"),
+                    Choice("from", f"다음 순서부터 읽기 {start}"),
+                    Choice("count", f"개수 · {count}"),
+                    Choice("start", f"시작 순서 · {start}"),
+                    Choice("back", "뒤로"),
                 ),
                 shortcuts={"last": "F2", "from": "F3"},
             )
@@ -665,34 +665,34 @@ class _ArchiveMenu:
                 case "all" | "last" | "from":
                     return choice, count, start
                 case "count":
-                    entered = _number(self.ui, "Transcript count", count)
+                    entered = _number(self.ui, "대화 기록 개수", count)
                     if entered is not None:
                         count = entered
                 case "start":
-                    entered = _number(self.ui, "Start at sequence", start)
+                    entered = _number(self.ui, "시작 순서", start)
                     if entered is not None:
                         start = entered
                 case _:
                     return None
 
     def record_search(self) -> None:
-        query = self.ui.ask("Search saved records")
+        query = self.ui.ask("저장된 기록 검색")
         if query is None:
             return
         if not query.strip():
-            raise ValueError("Enter a word or phrase to search saved records.")
-        limit = _number(self.ui, "Maximum record matches (1–200)", self.search_limit, maximum=200)
+            raise ValueError("저장된 기록에서 검색할 단어나 구문을 입력하세요.")
+        limit = _number(self.ui, "최대 검색 결과 수(1–200)", self.search_limit, maximum=200)
         if limit is None:
             return
         matches = search_archive(self.root, query.strip(), limit=limit)
         self.search_limit = limit
         while True:
             choice = self.choose(
-                f"Search records · {len(matches)} matches" if matches else "No archived records match",
+                f"기록 검색 · {len(matches)}개 일치" if matches else "일치하는 보관 기록 없음",
                 (
                     *(Choice(str(index), f"#{record['sequence']} · {record['session']}/{record['conversation']}")
                       for index, record in enumerate(matches)),
-                    Choice("back", "Back to conversations"),
+                    Choice("back", "대화로 돌아가기"),
                 ),
             )
             if choice is None or choice == "back":
@@ -705,36 +705,36 @@ class _ArchiveMenu:
                 None,
             )
             if item is None:
-                raise ValueError("The matched conversation is unavailable.")
+                raise ValueError("일치하는 대화를 사용할 수 없습니다.")
             self.open_transcript(item, from_sequence=match["sequence"])
 
     def export(self) -> None:
-        destination = self.ui.ask("New archive export path")
+        destination = self.ui.ask("새 보관함 내보내기 경로")
         if not destination:
             return
         path = Path(destination)
         if not path.name or path.name in {".", ".."}:
-            raise ValueError("Choose a destination file outside the archived workspace.")
+            raise ValueError("보관된 워크스페이스 외부의 대상 파일을 선택하세요.")
         try:
             path = path.parent.resolve(strict=True) / path.name
         except RuntimeError as error:
-            raise ValueError("Use an existing physical destination directory.") from error
-        details = f"Source archive · {self.root.absolute()}\nDestination · {path}"
-        if self.ui.confirm("Confirm archive export", details, "Export archive", "e", theme=self.theme):
+            raise ValueError("실제로 존재하는 대상 디렉터리를 사용하세요.") from error
+        details = f"원본 보관함 · {self.root.absolute()}\n대상 · {path}"
+        if self.ui.confirm("보관함 내보내기 확인", details, "보관함 내보내기", "e", theme=self.theme):
             receipt = export_archive(self.root, path)
             _show_archive_view(
-                self.ui, self.theme, "Archive exported", str(receipt["path"]),
-                (f"{receipt['bytes']} bytes", f"SHA-256 {receipt['sha256']}"),
+                self.ui, self.theme, "보관함 내보내기 완료", str(receipt["path"]),
+                (f"{receipt['bytes']}바이트", f"SHA-256 {receipt['sha256']}"),
             )
 
     def help(self) -> None:
         _show_archive_view(
-            self.ui, self.theme, "Archive help", "Original v2 records are read only.",
+            self.ui, self.theme, "보관함 도움말", "v2 원본 기록은 읽기 전용입니다.",
             (
-                "Click or use Tab and arrows to select an action. Press Enter to activate.",
-                "Find filters conversation titles. Search records matches the saved event text.",
-                "Open transcript to read original events. Range uses their original sequence numbers.",
-                "Export creates a new file. Copy Markdown opens a separate v3 destination confirmation.",
+                "클릭하거나 Tab과 방향키로 동작을 선택하세요. Enter로 실행합니다.",
+                "대화 찾기는 제목을 검색합니다. 기록 검색은 저장된 이벤트 텍스트를 검색합니다.",
+                "대화 기록을 열어 원본 이벤트를 읽으세요. 범위는 원본 순서 번호를 사용합니다.",
+                "내보내기는 새 파일을 생성합니다. Markdown 복사는 별도 v3 대상 확인 화면을 엽니다.",
             ),
         )
 
@@ -746,11 +746,11 @@ def run_archive_terminal(
     open_settings: Callable[[MenuTheme], MenuTheme] | None = None,
 ) -> int | Path:
     """Run read-only archive controls until exit or a workspace selection."""
-    ui.show("v2 Story archive · Read only")
-    ui.show(f"Workspace: {root}")
+    ui.show("Story v2 보관함 · 읽기 전용")
+    ui.show(f"워크스페이스: {root}")
     menu = _ArchiveMenu(root, ui, theme)
-    workspace = (Choice("workspace", "Back to v3 workspace"),) if open_workspace is not None else ()
-    copy_choice = (Choice("copy", "Copy Markdown…"),) if copy is not None else ()
+    workspace = (Choice("workspace", "v3 워크스페이스로 돌아가기"),) if open_workspace is not None else ()
+    copy_choice = (Choice("copy", "Markdown 복사…"),) if copy is not None else ()
     while True:
         try:
             sessions, conversations = menu.inventory()
@@ -767,17 +767,17 @@ def run_archive_terminal(
                 ui.show(menu.notice)
             toggle = "[x]" if menu.include_archived else "[ ]"
             action = menu.choose(
-                "Archive · Conversations [READ ONLY]",
+                "보관함 · 대화 [읽기 전용]",
                 (
                     *(Choice(key, f"{_identifier(item)} · {item.subject}") for key, item in by_id.items()),
-                    Choice("find", menu.query or "Find a conversation…"),
-                    Choice("include", f"{toggle} Include archived"),
-                    Choice("search", "Search records"),
-                    Choice("actions", "More actions"),
-                    Choice("help", "Help"),
-                    *((Choice("settings", "Settings"),) if open_settings is not None else ()),
+                    Choice("find", menu.query or "대화 찾기…"),
+                    Choice("include", f"{toggle} 보관된 대화 포함"),
+                    Choice("search", "기록 검색"),
+                    Choice("actions", "동작 더 보기"),
+                    Choice("help", "도움말"),
+                    *((Choice("settings", "설정"),) if open_settings is not None else ()),
                     *workspace,
-                    Choice("quit", "Quit"),
+                    Choice("quit", "종료"),
                 ),
                 shortcuts={"help": "F1"}, space_select=True,
             )
@@ -787,20 +787,20 @@ def run_archive_terminal(
         try:
             if action == "actions":
                 action = menu.choose(
-                    "Archive · Actions [READ ONLY]",
-                    (Choice("export", "Export…"), *copy_choice, Choice("session", "Other session"),
-                     Choice("back", "Back")),
+                    "보관함 · 동작 [읽기 전용]",
+                    (Choice("export", "내보내기…"), *copy_choice, Choice("session", "다른 세션"),
+                     Choice("back", "뒤로")),
                 )
             if action == "conversations":
                 action = menu.choose(
-                    f"Archived conversations · {menu.session or 'All sessions'}",
+                    f"보관된 대화 · {menu.session or '모든 세션'}",
                     (*(Choice(key, f"{item.conversation_id} · {item.subject}") for key, item in by_id.items()),
-                     Choice("back", "Back")),
+                     Choice("back", "뒤로")),
                 )
             if action in by_id:
                 menu.open_transcript(by_id[action])
             elif action == "find":
-                value = ui.ask("Find a conversation · blank clears the filter")
+                value = ui.ask("대화 찾기 · 빈 값으로 필터 해제")
                 if value is not None:
                     menu.query = value.strip()
             elif action == "include":

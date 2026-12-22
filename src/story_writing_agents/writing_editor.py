@@ -54,6 +54,7 @@ from .writing_editor_advice_panel import request_active
 from .writing_outline_terminal import OutlineTerminalSession
 from .writing_outline import OutlineError, OutlineHelp
 from .writing_history_presentation import warning_text
+from .writing_ui_text import command_message, role_label, status_label, warning_heading, warning_label
 from .writing_history_terminal import HistoryBrowser, HistoryQuery
 
 if TYPE_CHECKING:
@@ -69,11 +70,11 @@ if TYPE_CHECKING:
 
 
 _MODE_LABELS = {
-    AuthoringTarget.GLOBAL_OUTLINE: "Global outline",
-    AuthoringTarget.PART_OUTLINES: "Part outlines",
-    AuthoringTarget.CHARACTER_SHEETS: "Character sheets",
-    AuthoringTarget.NARRATIVE_RULES: "Narrative rules",
-    AuthoringTarget.MANUSCRIPT: "Manuscript",
+    AuthoringTarget.GLOBAL_OUTLINE: "전체 개요",
+    AuthoringTarget.PART_OUTLINES: "부별 개요",
+    AuthoringTarget.CHARACTER_SHEETS: "인물 설정",
+    AuthoringTarget.NARRATIVE_RULES: "서사 규칙",
+    AuthoringTarget.MANUSCRIPT: "원고",
 }
 _DEFAULT_SPECIALISTS = {
     AuthoringTarget.GLOBAL_OUTLINE: PLOT_ARCHITECT,
@@ -82,12 +83,10 @@ _DEFAULT_SPECIALISTS = {
     AuthoringTarget.NARRATIVE_RULES: EXECUTION_SPECIALIST,
     AuthoringTarget.MANUSCRIPT: EXECUTION_SPECIALIST,
 }
-_SPECIALIST_LABELS = (
-    (PLOT_ARCHITECT, "Plot Architect"),
-    (CHARACTER_CUSTODIAN, "Character Custodian"),
-    (EXECUTION_SPECIALIST, "Execution Specialist"),
-)
-_CONVERSATION_STATUS = {"reserved": "Preparing", "submitted": "In progress", "unsent": "Unsent"}
+_SPECIALIST_LABELS = tuple((agent, role_label(agent)) for agent in (
+    PLOT_ARCHITECT, CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST,
+))
+_CONVERSATION_STATUS = {"reserved": "준비 중", "submitted": "진행 중", "unsent": "미전송"}
 
 
 class WritingEditorWorkspace(Protocol):
@@ -354,14 +353,14 @@ class WritingEditor:
                 request = detail.request or {}
                 author = request.get("answer") or request.get("directive")
                 if isinstance(author, str) and author:
-                    state = "Sent" if entry.acceptance == "accepted" or entry.status == "completed" else "Unconfirmed"
-                    rows.append((f"You · {state}", author))
+                    state = "전송됨" if entry.acceptance == "accepted" or entry.status == "completed" else "미확인"
+                    rows.append((f"나 · {state}", author))
                 response = detail.response or {}
                 text = response.get("text")
                 if not isinstance(text, str):
                     text = response.get("message")
                 if isinstance(text, str) and text:
-                    rows.append(("Plot", text))
+                    rows.append(("플롯", text))
             return tuple(rows)
         except (OSError, RuntimeError, ValueError):
             return ()
@@ -393,7 +392,7 @@ class WritingEditor:
                 or draft.path != initial.document_path
                 or draft.text is not None
             ):
-                raise ValueError("The unsaved manuscript does not match this view.")
+                raise ValueError("저장되지 않은 원고가 현재 화면과 일치하지 않습니다.")
             known = draft.path in self._new_manuscripts
             self._new_manuscripts.add(draft.path)
             if known:
@@ -517,8 +516,8 @@ class WritingEditor:
         def reference_summary() -> str:
             sources = self._state.selected_sources
             if not sources:
-                return "No references selected"
-            return f"{len(sources)} reference{'s' if len(sources) != 1 else ''} selected"
+                return "선택한 참고 자료 없음"
+            return f"{len(sources)}개 참고 자료 선택됨"
 
         def may_close() -> bool:
             self._remember_draft()
@@ -594,14 +593,14 @@ class WritingEditor:
         if not self._dirty_paths:
             return True
         return view.choose(
-            "Leave the editor with unsaved changes?",
-            (("continue", "Keep editing"), ("exit", "Leave editor")),
+            "저장하지 않은 변경이 있는데 편집기를 나갈까요?",
+            (("continue", "편집 계속"), ("exit", "편집기 나가기")),
             highlighted="continue",
         ) == "exit"
 
     def _perform(self, view: WritingEditorView, action: EditorAction) -> None:
         if self._outline_status() is not None and action in (EditorAction.SAVE, EditorAction.EDIT, EditorAction.SOURCE):
-            self._notice("Overall outline evaluation is in progress. Editing is locked.")
+            self._notice("전체 개요 평가 중입니다. 편집이 잠겼습니다.")
             return
         match action:
             case EditorAction.REQUEST_OPEN | EditorAction.REQUEST_RESPONSE | EditorAction.REQUEST_INTERRUPT | EditorAction.REQUEST_DECISION:
@@ -616,10 +615,10 @@ class WritingEditor:
                 if self._editing_source:
                     self._editing_source = False
                 else:
-                    self._editing_source = view.page("Markdown source", self._state.text, confirm="Edit source")
+                    self._editing_source = view.page("Markdown 원본", self._state.text, confirm="원본 편집")
             case EditorAction.PREVIEW:
                 text = "\n".join(line.text for line in project_markdown(self._state.text))
-                view.page(f"Markdown preview · {self._state.document.path}", text)
+                view.page(f"Markdown 미리보기 · {self._state.document.path}", text)
             case EditorAction.OUTLINE_HELP:
                 self._open_outline_help(view)
             case EditorAction.EDIT:
@@ -679,7 +678,7 @@ class WritingEditor:
                     self._set_history_warning(history)
                 notices = getattr(help_, "persistence_notices", None)
                 if callable(notices):
-                    labels = {"checkpoint": "Outline checkpoint", "saved_review": "Saved review", "recovery": "Recovery"}
+                    labels = {"checkpoint": "개요 체크포인트", "saved_review": "저장된 검토", "recovery": "복구"}
                     persistence_warning = " ".join(f"{labels[item.area]}: {item.message}" for item in notices())
         if replacement is None or replacement == buffer.text:
             warning = " ".join(part for part in (failure, persistence_warning) if part)
@@ -694,7 +693,7 @@ class WritingEditor:
         buffer.cursor = min(before.cursor, len(buffer.text))
         history.record(before, _EditSnapshot.capture(buffer), keep_latest=True)
         self._remember_draft()
-        message = "Outline applied. Save to write the file."
+        message = "개요를 적용했습니다. 파일에 반영하려면 저장하세요."
         self._notice(" ".join(part for part in (message, persistence_warning) if part))
 
 
@@ -728,9 +727,9 @@ class WritingEditor:
         if selection is None:
             disabled.update(("indent", "delete"))
         action = view.choose(
-            "Edit manuscript",
-            (("undo", "Undo"), ("redo", "Redo"), ("select", "Select all"),
-             ("indent", "Indent selection"), ("delete", "Delete selected text")),
+            "원고 편집",
+            (("undo", "실행 취소"), ("redo", "다시 실행"), ("select", "모두 선택"),
+             ("indent", "선택한 내용 들여쓰기"), ("delete", "선택한 텍스트 삭제")),
             disabled=frozenset(disabled),
         )
         if action in ("undo", "redo"):
@@ -748,7 +747,7 @@ class WritingEditor:
             history.record(before, _EditSnapshot.capture(buffer))
 
     def _create_manuscript(self, view: WritingEditorView) -> None:
-        value = view.prompt("New manuscript path")
+        value = view.prompt("새 원고 경로")
         if value is None:
             return
         try:
@@ -757,7 +756,7 @@ class WritingEditor:
             self._notice(str(error))
             return
         if path in self._workspace.manuscripts() or path in self._new_manuscripts:
-            self._notice("That manuscript exists. Open it from Documents.")
+            self._notice("이 원고가 이미 있습니다. 문서에서 여세요.")
             return
         self._new_manuscripts.add(path)
         self._dispatch(view, self._api.ChangeMode(AuthoringTarget.MANUSCRIPT.value, path))
@@ -771,10 +770,10 @@ class WritingEditor:
     def _change_manuscript(self, view: WritingEditorView, action: EditorAction) -> None:
         path, revision = self._state.document.path, self._state.revision
         if revision is None or not self._can_manage_files():
-            self._notice("Save the current manuscript before renaming or deleting it.")
+            self._notice("이름을 변경하거나 삭제하기 전에 현재 원고를 저장하세요.")
             return
         if action is EditorAction.RENAME:
-            target = view.prompt("New manuscript path")
+            target = view.prompt("새 원고 경로")
             if target is None:
                 return
             try:
@@ -783,7 +782,7 @@ class WritingEditor:
                 self._notice(str(error))
                 return
         else:
-            if not view.page("Delete manuscript?", f"Manuscript · {path}", confirm="Delete manuscript"):
+            if not view.page("원고를 삭제할까요?", f"원고 · {path}", confirm="원고 삭제"):
                 return
             command = DeleteManuscript(path, revision, True)
 
@@ -795,7 +794,7 @@ class WritingEditor:
             self._receive(event, reply)
             if reply.status is self._api.ReplyStatus.COMPLETED and isinstance(command, DeleteManuscript):
                 warning = self._result_history_warning
-                view.page("Manuscript deleted", f"Manuscript · {command.path}",
+                view.page("원고 삭제됨", f"원고 · {command.path}",
                           **({"history_warning": warning} if warning else {}))
                 self._dispatch(view, self._api.ChangeMode(AuthoringTarget.GLOBAL_OUTLINE.value))
 
@@ -803,16 +802,16 @@ class WritingEditor:
             reply = self._submit(command)
         except KeyboardInterrupt:
             warning = self._drain_history_warning(clear=True)
-            self._notice(_with_warning("Operation interrupted. The editor kept the current draft.", warning))
+            self._notice(_with_warning("작업이 중단되었습니다. 현재 편집 초안을 유지했습니다.", warning))
             return
         except Exception:
             warning = self._drain_history_warning()
-            self._notice(_with_warning("The host operation failed. The editor kept the current draft.", warning))
+            self._notice(_with_warning("호스트 작업 실패. 현재 편집 초안을 유지했습니다.", warning))
             return
         self._deliver(view, reply, receive)
 
     def _choose_document(self, view: WritingEditorView) -> None:
-        mode = view.choose("Writing mode", ((item.value, item.label) for item in self._state.modes),
+        mode = view.choose("집필 모드", ((item.value, item.label) for item in self._state.modes),
                            selected=self._state.document.mode)
         if mode is None:
             return
@@ -823,13 +822,13 @@ class WritingEditor:
             if not options.document_options:
                 self._receive(event, options)
                 return
-            path = view.choose("Choose manuscript", ((item.value, item.label) for item in options.document_options))
+            path = view.choose("원고 선택", ((item.value, item.label) for item in options.document_options))
             if path is None:
                 return
         self._dispatch(view, self._api.ChangeMode(mode, path))
 
     def _choose_specialist(self, view: WritingEditorView) -> None:
-        specialist = view.choose("Specialist", ((item.value, item.label) for item in self._state.specialists),
+        specialist = view.choose("전문가", ((item.value, item.label) for item in self._state.specialists),
                                  selected=self._state.specialist)
         if specialist is not None:
             self._state.specialist = specialist
@@ -845,12 +844,12 @@ class WritingEditor:
         if applied is not None:
             self._state.selected_sources = tuple(source for index, source in enumerate(sources) if str(index) in applied)
             self._state.status = self._api.ReplyStatus.COMPLETED
-            self._state.message = f"{len(applied)} selected sources"
+            self._state.message = f"{len(applied)}개 자료 선택됨"
 
     def _run_command(self, view: WritingEditorView, action: EditorAction) -> None:
         state = self._state
         if not state.document.path:
-            self._notice("Open a writing document first.")
+            self._notice("먼저 집필 문서를 열어 주세요.")
             return
         if action in (EditorAction.ASK, EditorAction.REVIEW):
             lane = self._lane_requests()
@@ -860,14 +859,14 @@ class WritingEditor:
         if action is EditorAction.SAVE:
             event = self._api.Save(state.document.path, state.revision, state.text)
         elif state.specialist is None:
-            self._notice("Choose a specialist first (F3).")
+            self._notice("먼저 전문가를 선택하세요(F3).")
             return
         elif action is EditorAction.ASK:
-            question = view.prompt("Ask a specialist", field="Question", submit="Send", references=True)
+            question = view.prompt("전문가에게 질문", field="질문", submit="보내기", references=True)
             if question is None:
                 return
             if not question.strip():
-                view.page("Ask a specialist", "Enter a question.")
+                view.page("전문가에게 질문", "질문을 입력하세요.")
                 return
             event = self._api.Ask(state.specialist, question, state.selected_sources, state.document.mode)
         else:
@@ -880,7 +879,7 @@ class WritingEditor:
             try:
                 self._requests.start_advice_request(arguments, document_path=state.document.path)
             except (ValueError, RuntimeError, OSError) as error:
-                view.page("Advice unavailable", str(error))
+                view.page("조언을 사용할 수 없음", str(error))
                 return
             self._request_action(view, "request open")
         elif action in (EditorAction.ASK, EditorAction.REVIEW):
@@ -890,7 +889,7 @@ class WritingEditor:
                 self._read_advice(view, state.advice, history_warning=self._warning_for_advice(state.advice))
             elif state.status is not self._api.ReplyStatus.COMPLETED and state.message:
                 warning = self._result_history_warning
-                view.page("Advice", _without_warning(state.message, warning),
+                view.page("조언", _without_warning(state.message, warning),
                           **({"history_warning": warning} if warning else {}))
         else:
             self._dispatch(view, event)
@@ -928,36 +927,36 @@ class WritingEditor:
                         return
                     warning = warning_text(outcome.history_warnings)
                     message = "\n".join(filter(None, (
-                        result.message, *(_warning_text(item) for item in result.warnings),
-                        f"Lead · {result.advisory_text}" if result.advisory_text else None,
+                        command_message(result.message, result.status), *(_warning_text(item) for item in result.warnings),
+                        f"총괄 · {result.advisory_text}" if result.advisory_text else None,
                     )))
-                    ignore = view.page("Review this warning", message, confirm="Ignore once", history_warning=warning)
+                    ignore = view.page("이 경고 검토", message, confirm="한 번 무시", history_warning=warning)
                     requests.decide_advice_request(current.request_id, CommandDecision(
                         result.pending_id, DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL,
                     ))
                 elif action == "request response" and current.state == "completed" and current.outcome is not None:
-                    advice = self._display_advice(current.arguments, current.outcome, current.outcome.result.message)
+                    advice = self._display_advice(current.arguments, current.outcome, command_message(current.outcome.result.message, current.outcome.result.status))
                     if advice is not None:
                         self._read_advice(view, advice, read_only=True, history_warning=warning_text(current.outcome.history_warnings))
                     else:
-                        view.page("Advice response", current.outcome.result.message or "No matching response available.")
+                        view.page("조언 응답", command_message(current.outcome.result.message, current.outcome.result.status) or "일치하는 응답 없음.")
                 else:
                     return
             except (ValueError, RuntimeError, OSError) as error:
-                view.page("Advice unavailable", str(error))
+                view.page("조언을 사용할 수 없음", str(error))
             action = "request open"
 
     def _review_event(self, view: WritingEditorView) -> EditorEvent | None:
         state = self._state
         if state.revision is None:
-            view.page("Review saved revision", "Save this document before requesting a review.")
+            view.page("저장된 버전 검토", "검토하기 전에 문서를 저장해 주세요.")
             return None
         path, revision = state.document.path, state.revision
         scope = self._select_review_scope(view, path, revision, state.buffer.saved)
         if scope is None:
             return None
         if state.document.path != path or state.revision != revision:
-            view.page("Saved revision changed", "Open Review again to select lines from the new saved revision.")
+            view.page("저장된 버전이 변경됨", "검토를 다시 열어 새 저장본에서 줄을 선택하세요.")
             return None
         start, end = scope
         source = self._api.SourceScope(path, start, end, revision=revision)
@@ -977,7 +976,10 @@ class WritingEditor:
                 return False
             return True
 
-        return view.review_scope(path, revision, line_count=line_count, validate_range=valid_range)
+        return view.review_scope(
+            path, revision, line_count=line_count, validate_range=valid_range,
+            source_label=_MODE_LABELS.get(path),
+        )
 
     def _warning_for_advice(self, advice: Advice | None) -> str:
         retained = self._advice_recording_warning
@@ -990,7 +992,7 @@ class WritingEditor:
             lane = self._lane_requests()
             if lane and lane[-1].outcome is not None and lane[-1].state == "completed":
                 outcome = lane[-1].outcome
-                current_advice = self._display_advice(lane[-1].arguments, outcome, outcome.result.message)
+                current_advice = self._display_advice(lane[-1].arguments, outcome, command_message(outcome.result.message, outcome.result.status))
                 current_warning = warning_text(outcome.history_warnings)
                 if current_advice is not None and current_warning:
                     advice, warning = current_advice, current_warning
@@ -1009,11 +1011,11 @@ class WritingEditor:
                 entries.append((entry.kind, entry))
                 seen.add(id(entry))
         if not entries:
-            view.page("Advice history", "No advice yet")
+            view.page("조언 이력", "조언 없음")
             return
         options = tuple((str(i), title) for i, (title, _) in enumerate(entries))
         while True:
-            selected = view.choose("Advice history", options)
+            selected = view.choose("조언 이력", options)
             if selected is None:
                 return
             if self._read_advice(view, entries[int(selected)][1]):
@@ -1024,34 +1026,34 @@ class WritingEditor:
     ) -> bool:
         while True:
             group = view.choose(
-                "Advice response" if advice.kind == "Advice" else advice.kind,
-                (("cited", f"Cited evidence ({len(advice.citations)})"),
-                 ("read", f"Read sources ({len(advice.reads)})")),
+                "조언 응답" if advice.kind in ("Advice", "조언") else advice.kind,
+                (("cited", f"인용 근거 ({len(advice.citations)})"),
+                 ("read", f"읽은 자료 ({len(advice.reads)})")),
                 note="\n".join(filter(None, (advice.specialist, advice.text))),
                 **({"history_warning": history_warning} if history_warning else {}),
             )
             if group is None:
                 return False
             sources = advice.citations if group == "cited" else advice.reads
-            title = "Cited evidence" if group == "cited" else "Read sources"
+            title = "인용 근거" if group == "cited" else "읽은 자료"
             if not sources:
-                view.page(title, "No sources recorded.")
+                view.page(title, "기록된 자료 없음.")
                 continue
             selected = view.choose(title, ((str(i), source.label) for i, source in enumerate(sources)))
             if selected is None:
                 continue
             source = sources[int(selected)]
-            detail = f"{source.label}\nSaved revision · {source.revision or 'Unavailable'}"
-            open_file = view.page(title, detail, confirm=None if read_only else "Open file")
+            detail = f"{source.label}\n저장본 · {source.revision or '사용할 수 없음'}"
+            open_file = view.page(title, detail, confirm=None if read_only else "파일 열기")
             if not read_only and open_file:
                 mode = next((item for item in AuthoringTarget if item.value == source.path), AuthoringTarget.MANUSCRIPT)
                 self._dispatch(view, self._api.ChangeMode(mode.value, source.path))
                 if self._state.document.path == source.path and self._state.status is self._api.ReplyStatus.COMPLETED:
                     if source.revision and self._state.revision != source.revision:
-                        self._notice("The current file differs from the cited saved revision.")
+                        self._notice("현재 파일이 인용된 저장본과 다릅니다.")
                     return True
                 if self._state.message:
-                    view.page("Open file", self._state.message)
+                    view.page("파일 열기", self._state.message)
 
     def _show_conversations(self, view: WritingEditorView) -> None:
         host = self._conversations
@@ -1078,9 +1080,9 @@ class WritingEditor:
                 transcript = self._conversation_history(host, history, pending) if conversation else ""
                 actions = _conversation_actions(conversation, pending, latest_review, busy=busy)
                 if lane:
-                    actions += (("request", "Request status" if busy else "Request history"),)
+                    actions += (("request", "요청 상태" if busy else "요청 이력"),)
                 if history:
-                    actions += (("turns", "Earlier turns"),)
+                    actions += (("turns", "이전 대화"),)
                 history_warning = (self._history_warning if open_history and conversation is not None
                                    and self._history_warning_conversation_id == conversation.conversation_id else "")
                 saved_turn_warning = (history_warning if history and history[-1].request_id == self._history_warning_request_id else "")
@@ -1119,10 +1121,10 @@ class WritingEditor:
                     self._run_conversation_action(view, host, conversation, history, pending, latest_review, choice)
             except ValueError as error:
                 warning = self._drain_history_warning()
-                view.page("Advice / Conversations", str(error), **({"history_warning": warning} if warning else {}))
+                view.page("조언 / 대화", str(error), **({"history_warning": warning} if warning else {}))
             except (OSError, RuntimeError):
                 warning = self._drain_history_warning()
-                view.page("Advice / Conversations", "The conversation could not be opened. Edits kept.",
+                view.page("조언 / 대화", "대화를 열 수 없습니다. 편집 내용을 유지했습니다.",
                           **({"history_warning": warning} if warning else {}))
                 return
             finally:
@@ -1142,16 +1144,16 @@ class WritingEditor:
         self, view: WritingEditorView, conversation: AdvisoryConversation, history: tuple[AdvisoryHistoryTurn, ...],
     ) -> bool:
         turns = tuple(reversed(history))
-        options = tuple((str(i), str(turn.request.get("question") or turn.request.get("target_path") or "Review"))
+        options = tuple((str(i), str(turn.request.get("question") or turn.request.get("target_path") or "검토"))
                         for i, turn in enumerate(turns))
         while turns:
-            selected = view.choose("Earlier turns", options)
+            selected = view.choose("이전 대화", options)
             if selected is None:
                 break
             turn = turns[int(selected)]
             reads, cited = self._recorded_sources(turn)
             advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
-                                      tuple(reads), tuple(cited), "Advice response")
+                                      tuple(reads), tuple(cited), "조언 응답")
             if self._read_advice(view, advice):
                 return True
         return False
@@ -1188,7 +1190,7 @@ class WritingEditor:
             if _review_target(retry) is not None:
                 prior = next((item for item in history if item.request_id == retry.get("prior_review_id")), None)
                 if retry.get("prior_review_id") is not None and prior is None:
-                    raise ValueError("The earlier review for this retry is unavailable.")
+                    raise ValueError("재시도에 필요한 이전 검토를 사용할 수 없습니다.")
                 arguments = self._conversation_review(view, host, conversation, prior, retry=retry)
             else:
                 question = retry.get("question")
@@ -1216,7 +1218,7 @@ class WritingEditor:
         self._history_warning_request_id = None
         self._active_conversation_id = conversation.conversation_id
         try:
-            waiting = ("Waiting for advice", conversation.title)
+            waiting = ("조언 대기 중", conversation.title)
             result = view.wait(
                 *waiting, lambda: host.submit_advisory_turn(
                     conversation.conversation_id, arguments, prior_review_id=prior.request_id if prior else None,
@@ -1230,17 +1232,17 @@ class WritingEditor:
             self._deliver(view, reply, lambda final: self._show_conversation_outcome(view, final), waiting=waiting)
         except KeyboardInterrupt:
             warning = self._drain_history_warning(clear=True)
-            view.page("Advice / Conversations", "Operation interrupted. Edits kept.",
+            view.page("조언 / 대화", "작업 중단. 편집 내용을 유지했습니다.",
                       **({"history_warning": warning} if warning else {}))
 
     def _show_conversation_outcome(self, view: WritingEditorView, reply: EditorReply) -> None:
         warning = self._result_history_warning
         if reply.status is self._api.ReplyStatus.CANCELLED and warning:
-            message = _without_warning(reply.message, warning) or "Operation cancelled. Edits kept."
-            view.page("Advice / Conversations", message, history_warning=warning)
+            message = _without_warning(reply.message, warning) or "작업 취소. 편집 내용을 유지했습니다."
+            view.page("조언 / 대화", message, history_warning=warning)
         elif reply.status not in (self._api.ReplyStatus.COMPLETED, self._api.ReplyStatus.CANCELLED) and reply.message:
             message = _advice_text(reply.advice) if reply.advice is not None else reply.message
-            view.page("Advice / Conversations", _without_warning(message, warning),
+            view.page("조언 / 대화", _without_warning(message, warning),
                       **({"history_warning": warning} if warning else {}))
 
     def _conversation_question(
@@ -1250,14 +1252,14 @@ class WritingEditor:
         question = previous_question
         while True:
             if not retry or not question:
-                question = view.prompt("Follow-up", default=question, field="Question", submit="Continue", references=True)
+                question = view.prompt("후속 질문", default=question, field="질문", submit="계속", references=True)
                 if question is None:
                     return None
                 if not question.strip():
                     continue
             if view.page(
-                "Retry follow-up" if retry else "Send follow-up", f"{conversation.title}\n\n{question}",
-                confirm="Send again" if retry else "Send", references=True,
+                "후속 질문 재시도" if retry else "후속 질문 보내기", f"{conversation.title}\n\n{question}",
+                confirm="다시 보내기" if retry else "보내기", references=True,
             ):
                 return AskSpecialist(
                     conversation.agent_id, question, self._references(self._state.selected_sources),
@@ -1273,13 +1275,13 @@ class WritingEditor:
         saved = _review_target(retry if retry is not None else (prior.request if prior else {}))
         path = saved.path if saved else self._state.document.path
         if not path:
-            raise ValueError("Open a writing document first.")
+            raise ValueError("먼저 집필 문서를 열어 주세요.")
         revision = host.load_document(path)
         if revision.sha256 is None:
-            raise ValueError("Save this document before requesting a review.")
+            raise ValueError("검토하기 전에 문서를 저장해 주세요.")
         if saved is not None:
-            choice = view.choose("Review scope", (
-                ("same", _review_range(saved.line_range)), ("change", "Choose review scope"),
+            choice = view.choose("검토 범위", (
+                ("same", _review_range(saved.line_range)), ("change", "검토 범위 선택"),
             ), selected="same")
             if choice is None:
                 return None
@@ -1295,7 +1297,7 @@ class WritingEditor:
             approved = ArtifactLineRange(start, end) if start is not None and end is not None else None
 
         def summary(label: str, sha: object, bounds: ArtifactLineRange | None) -> str:
-            scope = f"{bounds.start}–{bounds.end}" if bounds else "Whole file"
+            scope = f"{bounds.start}–{bounds.end}" if bounds else "전체 파일"
             return f"{label} {_short_revision(sha)} · {scope}"
 
         comparison = prior.request if prior is not None else retry
@@ -1303,12 +1305,12 @@ class WritingEditor:
         if comparison is not None:
             recorded = _review_target(comparison)
             if recorded is None:
-                raise ValueError("The previous saved review scope is unavailable.")
-            before = summary("Prior", comparison.get("expected_sha256"), recorded.line_range)
-        if not view.review_comparison(path, before, summary("Now", revision.sha256, approved)):
+                raise ValueError("이전 저장본 검토 범위를 사용할 수 없습니다.")
+            before = summary("이전", comparison.get("expected_sha256"), recorded.line_range)
+        if not view.review_comparison(path, before, summary("현재", revision.sha256, approved)):
             return None
         if host.load_document(path).sha256 != revision.sha256:
-            view.page("Saved revision changed", "Open Review again to compare the new saved revision.")
+            view.page("저장된 버전이 변경됨", "새 저장본을 비교하려면 검토를 다시 여세요.")
             return None
         return ReviewDocument(conversation.agent_id, ArtifactReference(path, approved), revision.sha256,
                               self._references(self._state.selected_sources))
@@ -1324,7 +1326,7 @@ class WritingEditor:
             request = turn.request
             target = _review_target(request)
             if target is None:
-                lines = ["Follow-up", str(request.get("question", ""))]
+                lines = ["후속 질문", str(request.get("question", ""))]
             else:
                 if target.path not in revisions:
                     try:
@@ -1334,16 +1336,16 @@ class WritingEditor:
                 previous = request.get("expected_sha256")
                 comparison = request.get("prior_review_id")
                 prior = by_id.get(comparison) if isinstance(comparison, str) else None
-                label = "Current" if revisions[target.path] == previous else "Previous"
+                label = "현재" if revisions[target.path] == previous else "이전"
                 lines = [
-                    "Review revised passage" if prior else "Review saved revision",
+                    "수정한 부분 검토" if prior else "저장된 버전 검토",
                     f"{label}: {_short_revision(previous)}  |  {_review_range(target.line_range)}",
                 ]
                 if prior is not None:
                     old = _review_target(prior.request)
                     if old is not None:
                         lines.append(
-                            f"Compared with {_short_revision(prior.request.get('expected_sha256'))}"
+                            f"비교 대상 {_short_revision(prior.request.get('expected_sha256'))}"
                             f"  |  {_review_range(old.line_range)}"
                         )
             lines.append(str(turn.advice.get("text", "")))
@@ -1352,11 +1354,11 @@ class WritingEditor:
             entries.append("\n".join(lines))
         if pending is not None:
             target = _review_target(pending.request)
-            title = "Review" if target else "Follow-up"
+            title = "검토" if target else "후속 질문"
             request = target.path if target else str(pending.request.get("question", ""))
-            status = _CONVERSATION_STATUS.get(pending.state, pending.state.title())
+            status = _CONVERSATION_STATUS.get(pending.state, status_label(pending.state))
             entries.append(f"[{status}] {title}\n{request}")
-        return "\n\n".join(entries) or "No turns yet."
+        return "\n\n".join(entries) or "대화 기록 없음."
 
     def _recorded_sources(
         self, turn: AdvisoryHistoryTurn
@@ -1365,15 +1367,15 @@ class WritingEditor:
         citations: list[SourceScope] = []
         sources = turn.advice.get("read_sources", [])
         if not isinstance(sources, list):
-            raise ValueError("The advice record has invalid source evidence.")
+            raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
         for item in sources:
             if not isinstance(item, dict):
-                raise ValueError("The advice record has invalid source evidence.")
+                raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
             path, revision, bounds = item.get("path"), item.get("sha256"), item.get("line_range")
             if not isinstance(path, str) or not isinstance(revision, str):
-                raise ValueError("The advice record has invalid source evidence.")
+                raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
             if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 2):
-                raise ValueError("The advice record has invalid source evidence.")
+                raise ValueError("조언 기록의 자료 근거가 유효하지 않습니다.")
             first, last = bounds if bounds is not None else (None, None)
             source = self._api.SourceScope(path, first, last, revision=revision)
             reads.append(source)
@@ -1388,11 +1390,11 @@ class WritingEditor:
     def _dispatch(self, view: WritingEditorView, event: EditorEvent) -> None:
         waiting = None
         if isinstance(event, self._api.ChangeMode):
-            detail = event.path or _MODE_LABELS.get(event.mode, "Document")
-            waiting = ("Opening document…", detail)
+            detail = event.path or _MODE_LABELS.get(event.mode, "문서")
+            waiting = ("문서 여는 중…", detail)
         elif isinstance(event, (self._api.Ask, self._api.Review)):
             detail = dict(_SPECIALIST_LABELS).get(event.specialist, "")
-            waiting = ("Waiting for advice", detail)
+            waiting = ("조언 대기 중", detail)
         reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
         self._deliver(view, reply, lambda result: self._receive(event, result), waiting=waiting)
 
@@ -1406,7 +1408,7 @@ class WritingEditor:
         ignore = False
         try:
             warning = self._result_history_warning
-            ignore = view.page("Review this warning", _without_warning(reply.message, warning), confirm="Ignore once",
+            ignore = view.page("이 경고 검토", _without_warning(reply.message, warning), confirm="한 번 무시",
                                **({"history_warning": warning} if warning else {}))
         finally:
             decision = self._api.Decide(reply.pending_id, ignore)
@@ -1443,10 +1445,10 @@ class WritingEditor:
             return self.handle(event)
         except KeyboardInterrupt:
             warning = self._drain_history_warning(clear=True)
-            return self._api.EditorReply(self._api.ReplyStatus.CANCELLED, _with_warning("Operation interrupted. Edits kept.", warning))
+            return self._api.EditorReply(self._api.ReplyStatus.CANCELLED, _with_warning("작업 중단. 편집 내용을 유지했습니다.", warning))
         except Exception:
             warning = self._drain_history_warning()
-            return self._api.EditorReply(self._api.ReplyStatus.FAILED, _with_warning("The host operation failed. Edits kept.", warning))
+            return self._api.EditorReply(self._api.ReplyStatus.FAILED, _with_warning("호스트 작업 실패. 편집 내용을 유지했습니다.", warning))
 
     def handle(self, event: EditorEvent) -> EditorReply:
         """Implement the editor host with exact scoped Story command submissions."""
@@ -1470,7 +1472,7 @@ class WritingEditor:
             if path is None:
                 if not choices:
                     return self._api.EditorReply(
-                        self._api.ReplyStatus.NEEDS_INPUT, "No saved manuscript is available."
+                        self._api.ReplyStatus.NEEDS_INPUT, "저장된 원고 없음."
                     )
                 options = []
                 for choice in sorted(choices):
@@ -1478,7 +1480,7 @@ class WritingEditor:
                     options.append(self._api.PickerOption(choice, choice))
                 return self._api.EditorReply(document_options=tuple(options))
             if path not in choices:
-                raise ValueError("Choose an available manuscript.")
+                raise ValueError("사용 가능한 원고를 선택하세요.")
             if path not in saved:
                 return self._submit(CreateManuscript(path))
         return self._submit(OpenDocument(mode, path))
@@ -1486,14 +1488,14 @@ class WritingEditor:
     def _editor_arguments(self, event: EditorEvent) -> _EditorCommand:
         document = self._state.document
         if not document.path:
-            raise ValueError("Open a writing document first.")
+            raise ValueError("먼저 집필 문서를 열어 주세요.")
         if isinstance(event, self._api.Save):
             if event.path != document.path or event.expected_revision != self._state.revision:
-                raise ValueError("The Save does not identify the open saved revision.")
+                raise ValueError("저장이 열려 있는 저장본을 식별하지 못했습니다.")
             return SaveDocument(event.path, event.expected_revision, event.buffer)
         if isinstance(event, self._api.Ask):
             if event.mode != document.mode:
-                raise ValueError("The Ask does not identify the open writing mode.")
+                raise ValueError("질문이 현재 집필 모드를 식별하지 못했습니다.")
             return AskSpecialist(
                 event.specialist, event.question, self._references(event.sources), AuthoringTarget(event.mode)
             )
@@ -1503,14 +1505,14 @@ class WritingEditor:
                 or event.scope.revision != event.expected_revision
                 or event.expected_revision != self._state.revision
             ):
-                raise ValueError("The Review does not identify the open saved revision.")
+                raise ValueError("검토가 열려 있는 저장본을 식별하지 못했습니다.")
             return ReviewDocument(
                 event.specialist,
                 self._artifact_reference(event.scope),
                 event.expected_revision,
                 self._references(event.sources),
             )
-        raise ValueError("Unsupported editor event.")
+        raise ValueError("지원하지 않는 편집기 이벤트입니다.")
 
     def _source_scope(self, reference: ArtifactReference) -> SourceScope:
         line_range = reference.line_range
@@ -1526,7 +1528,7 @@ class WritingEditor:
     def _references(self, sources: tuple[SourceScope, ...]) -> tuple[ArtifactReference, ...]:
         references = tuple(self._artifact_reference(scope) for scope in sources)
         if references and not set(references).issubset(self._workspace.available_references()):
-            raise ValueError("Choose references offered for this writing session.")
+            raise ValueError("이 집필 세션에서 제공된 참고 자료를 선택하세요.")
         return references
 
     def _submit(self, arguments: _EditorCommand) -> EditorReply:
@@ -1534,9 +1536,9 @@ class WritingEditor:
 
     def _decide(self, pending_id: str, ignore: bool) -> EditorReply:
         if self._pending is None or self._pending[0] != pending_id:
-            return self._api.EditorReply(self._api.ReplyStatus.STALE, "This editor decision is no longer current.")
+            return self._api.EditorReply(self._api.ReplyStatus.STALE, "이 편집기 결정은 더 이상 유효하지 않습니다.")
         if type(ignore) is not bool:
-            raise TypeError("Choose Ignore or Cancel.")
+            raise TypeError("무시 또는 취소를 선택하세요.")
         _, arguments = self._pending
         self._pending = None
         decision = DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL
@@ -1550,9 +1552,9 @@ class WritingEditor:
         else:
             native, result = None, outcome
         status = self._api.ReplyStatus(result.status.value)
-        lead_explanation = f"Lead · {result.advisory_text}" if result.advisory_text else None
+        lead_explanation = f"총괄 · {result.advisory_text}" if result.advisory_text else None
         message = "\n".join(filter(None, (
-            result.message, *(_warning_text(warning) for warning in result.warnings), lead_explanation,
+            command_message(result.message, result.status), *(_warning_text(warning) for warning in result.warnings), lead_explanation,
         ))) or None
         advice = self._display_advice(arguments, native, message) if native is not None else None
         history_warning = self._capture_history_warning(native) if native is not None else ""
@@ -1564,7 +1566,7 @@ class WritingEditor:
             self._pending = (result.pending_id, arguments)
             return self._api.EditorReply(status, message, pending_id=result.pending_id, advice=advice)
         if result.status is not CommandStatus.COMPLETED:
-            footer = _with_warning("Advice unavailable · F7", history_warning) if advice is not None else message
+            footer = _with_warning("조언 사용 불가 · F7", history_warning) if advice is not None else message
             return self._api.EditorReply(status, footer, advice=advice)
         if result.request_id is None:
             return self._missing_projection()
@@ -1581,12 +1583,12 @@ class WritingEditor:
             if revision.sha256 != arguments.expected_sha256:
                 return self._missing_projection()
             document = self._editor_document(AuthoringTarget.MANUSCRIPT, revision)
-            return self._api.EditorReply(status, message or "Manuscript renamed.", document=document)
+            return self._api.EditorReply(status, message or "원고 이름을 변경했습니다.", document=document)
         if isinstance(arguments, DeleteManuscript):
             document = self._api.EditorDocument(
                 "", _MODE_LABELS[AuthoringTarget.MANUSCRIPT], AuthoringTarget.MANUSCRIPT.value, "", None,
             )
-            return self._api.EditorReply(status, message or "Manuscript deleted.", document=document)
+            return self._api.EditorReply(status, message or "원고를 삭제했습니다.", document=document)
         if isinstance(arguments, OpenDocument):
             document = self._workspace.opened_document(result.request_id)
             if not isinstance(document, DocumentRevision) or document.path != arguments.document_path:
@@ -1596,12 +1598,12 @@ class WritingEditor:
             if advice is None:
                 return self._api.EditorReply(
                     self._api.ReplyStatus.FAILED,
-                    _with_warning("Advice unavailable · F7", history_warning),
+                    _with_warning("조언 사용 불가 · F7", history_warning),
                     advice=self._api.Advice(
-                        "No matching advice was returned for this request.", kind="Advice unavailable"
+                        "이 요청에 해당하는 조언이 반환되지 않았습니다.", kind="조언을 사용할 수 없음"
                     ),
                 )
-            return self._api.EditorReply(status, _with_warning("Advice available · F7", history_warning), advice=advice)
+            return self._api.EditorReply(status, _with_warning("조언 있음 · F7", history_warning), advice=advice)
         advice = self._workspace.advice_for(result.request_id)
         if not isinstance(advice, self._api.Advice):
             return self._missing_projection()
@@ -1618,14 +1620,14 @@ class WritingEditor:
                 and advice.purpose is AdvicePurpose.WORKFLOW_ADVICE
                 and outcome.result.advisory_text == advice.response_text
             ):
-                return self._api.Advice(advice.response_text, kind="Lead workflow advice")
-            return self._api.Advice(message, kind="Workflow warning") if message else None
+                return self._api.Advice(advice.response_text, kind="총괄 작업 조언")
+            return self._api.Advice(message, kind="작업 경고") if message else None
         if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
             return None
         specialist = dict(_SPECIALIST_LABELS).get(arguments.agent_id)
         if status in (CommandStatus.FAILED, CommandStatus.STALE, CommandStatus.RECOVERY_REQUIRED):
             return self._api.Advice(
-                message or "The advice request could not be completed.", specialist, kind="Advice unavailable"
+                message or "조언 요청을 완료하지 못했습니다.", specialist, kind="조언을 사용할 수 없음"
             )
         expected = (
             AdvicePurpose.SPECIALIST_ANSWER if isinstance(arguments, AskSpecialist)
@@ -1637,9 +1639,9 @@ class WritingEditor:
             or outcome.result.message != advice.response_text
         ):
             return None
-        kind = "Review" if expected is AdvicePurpose.SPECIALIST_REVIEW else "Advice"
+        kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "조언"
         if advice.previous_revision:
-            kind += " · previous saved revision"
+            kind += " · 이전 저장본"
         return self._api.Advice(
             advice.response_text,
             specialist,
@@ -1663,7 +1665,7 @@ class WritingEditor:
 
     def _missing_projection(self) -> EditorReply:
         return self._api.EditorReply(
-            self._api.ReplyStatus.FAILED, "No matching result is available for the completed writing command."
+            self._api.ReplyStatus.FAILED, "완료된 집필 명령에 해당하는 결과가 없습니다."
         )
 
 
@@ -1686,11 +1688,11 @@ def _review_target(request: dict[str, object]) -> ArtifactReference | None:
     path = request.get("target_path")
     bounds = request.get("target_range")
     if not isinstance(path, str):
-        raise ValueError("The recorded review path is unavailable.")
+        raise ValueError("기록된 검토 경로를 사용할 수 없습니다.")
     lines = None
     if bounds is not None:
         if not isinstance(bounds, list) or len(bounds) != 2 or any(type(item) is not int for item in bounds):
-            raise ValueError("The recorded review range is unavailable.")
+            raise ValueError("기록된 검토 범위를 사용할 수 없습니다.")
         lines = ArtifactLineRange(bounds[0], bounds[1])
     return ArtifactReference(path, lines)
 
@@ -1703,11 +1705,11 @@ def _reference_label(source: SourceScope) -> str:
 
 
 def _review_range(lines: ArtifactLineRange | None) -> str:
-    return "Whole saved file" if lines is None else f"Lines {lines.start}–{lines.end}"
+    return "전체 저장본" if lines is None else f"줄 {lines.start}–{lines.end}"
 
 
 def _short_revision(sha256: object) -> str:
-    return sha256[:7] if isinstance(sha256, str) else "Unavailable"
+    return sha256[:7] if isinstance(sha256, str) else "사용할 수 없음"
 
 
 def _conversation_actions(
@@ -1716,18 +1718,18 @@ def _conversation_actions(
 ) -> tuple[tuple[str, str], ...]:
     if conversation is None or busy:
         return ()
-    actions = (("review", "Review revised passage" if latest_review else "Review saved revision"), ("ask", "Follow-up"))
+    actions = (("review", "수정한 부분 검토" if latest_review else "저장된 버전 검토"), ("ask", "후속 질문"))
     if pending is not None and pending.state in {"interrupted", "failed", "unsent"}:
-        return (("retry", "Retry"), *actions)
+        return (("retry", "재시도"), *actions)
     return actions
 
 
 def _warning_text(warning: WritingWarning) -> str:
-    label = warning.code.value.replace("_", " ").capitalize()
+    label = warning_label(warning.code.value)
     location = f"{warning.path}:{warning.line}" if warning.line is not None else warning.path
     parts = [f"{label}: {location}"]
     if warning.heading:
-        parts.append(warning.heading)
+        parts.append(warning_heading(warning.heading))
     if warning.related_path:
         parts.append(warning.related_path)
     return " · ".join(parts)
@@ -1742,7 +1744,7 @@ def _advice_evidence_lines(
     reads: Sequence[SourceScope], citations: Sequence[SourceScope],
 ) -> list[str]:
     lines: list[str] = []
-    for label, sources in (("Read sources", reads), ("Cited evidence", citations)):
+    for label, sources in (("읽은 자료", reads), ("인용 근거", citations)):
         if sources:
             lines.append(label)
             for source in sources:

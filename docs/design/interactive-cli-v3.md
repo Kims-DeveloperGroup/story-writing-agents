@@ -23,6 +23,19 @@ defines revision and work page management.
 [Issue #1250](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1250)
 tracks the move from typed commands to visible controls across the application.
 
+## Korean user interface
+
+The [Korean interface requirements](../requirements/korean-ui-localization.md)
+apply to both current renderers and the human-readable CLI. The rendered
+labels, state and error explanations, tooltips and accessibility text use the
+same Korean terminology. Keep machine identities, shortcut tokens, document
+paths, provider responses, user text, and stored history separate from rendered
+labels. Menu selection and action dispatch continue using their existing
+identities. Terminal layout, alignment, frame and pointer targets use display
+cells for the translated text. The WebKit document declares Korean as its
+interface language. The existing desktop/terminal controls, themes, and narrow
+viewport behavior provide the comparison contract.
+
 ## Recent workspaces
 
 [Recent-workspace requirements](../requirements/recent-workspaces.md) define the

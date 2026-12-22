@@ -10,6 +10,8 @@ from time import monotonic
 from typing import TypedDict
 from unicodedata import category
 
+from .writing_ui_text import progress_label
+
 _MAX_SUMMARY = 2048
 
 
@@ -176,10 +178,10 @@ class RequestProgress:
         with self._guard:
             return self._snapshot()
 
-    def label(self, waiting: str, *, observed: str = "Reasoning observed") -> str:
+    def label(self, waiting: str, *, observed: str = "추론 확인됨") -> str:
         progress = self.snapshot()
         minutes, seconds = divmod(progress["elapsed_seconds"], 60)
-        status = progress["activity"] or (observed if progress["reasoning_observed"] else waiting)
+        status = progress_label(progress["activity"]) or (observed if progress["reasoning_observed"] else waiting)
         return f"{minutes}:{seconds:02d} · {status}"
 
 

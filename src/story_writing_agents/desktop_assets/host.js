@@ -56,11 +56,11 @@ function rejectRequest(id, detail) {
 function choosePath(id, action, data) {
     if (!data || Object.keys(data).length !== 1 || (data.path !== null &&
         (typeof data.path !== "string" || !data.path.startsWith("/") || data.path.length > 4096 || data.path.includes("\0")))) {
-        rejectRequest(id, "Choose an absolute path for the native file picker.");
+        rejectRequest(id, "파일 선택기에 절대 경로를 지정하세요.");
         return;
     }
     if (nativePanel !== null) {
-        rejectRequest(id, "Complete the open file picker first.");
+        rejectRequest(id, "열려 있는 파일 선택을 먼저 완료하세요.");
         return;
     }
     const folder = action === "choose-folder";
@@ -74,12 +74,12 @@ function choosePath(id, action, data) {
             panel.allowsMultipleSelection = false;
             panel.resolvesAliases = false;
         } else {
-            panel.nameFieldStringValue = $(newFolder ? "New Story workspace" : "story-archive.json");
+            panel.nameFieldStringValue = $(newFolder ? "새 Story 워크스페이스" : "story-archive.json");
             panel.extensionHidden = false;
             if (newFolder) {
-                panel.title = $("Choose a new workspace folder");
-                panel.prompt = $("Choose Folder");
-                panel.nameFieldLabel = $("Folder name:");
+                panel.title = $("새 워크스페이스 폴더 선택");
+                panel.prompt = $("폴더 선택");
+                panel.nameFieldLabel = $("폴더 이름:");
             }
         }
         if (data.path !== null) {
@@ -101,15 +101,15 @@ function choosePath(id, action, data) {
             }
             const url = panel.URL;
             if (response !== $.NSModalResponseOK || !url || url.isNil() || !url.isFileURL) {
-                rejectRequest(id, "The native file picker did not return a local path.");
+                rejectRequest(id, "파일 선택기가 로컬 경로를 반환하지 않았습니다.");
                 return;
             }
             const path = ObjC.unwrap(url.path);
             if (!folder) {
                 const entry = $.NSFileManager.defaultManager.attributesOfItemAtPathError($(path), null);
                 if (entry && !entry.isNil()) {
-                    rejectRequest(id, newFolder ? "Choose a folder name that does not exist yet." :
-                        "The archive destination already exists. Choose a new file.");
+                    rejectRequest(id, newFolder ? "아직 존재하지 않는 폴더 이름을 선택하세요." :
+                        "보관함 내보내기 대상이 이미 존재합니다. 새 파일을 선택하세요.");
                     return;
                 }
             }
@@ -117,7 +117,7 @@ function choosePath(id, action, data) {
         });
     } catch (_error) {
         nativePanel = null;
-        rejectRequest(id, "The native file picker is unavailable.");
+        rejectRequest(id, "파일 선택기를 사용할 수 없습니다.");
     }
 }
 
@@ -140,7 +140,7 @@ function requestWindowClose() {
 function resolveWindowClose(id, data) {
     if (!data || Object.keys(data).length !== 2 || closeToken === null
         || data.token !== closeToken || typeof data.approved !== "boolean") {
-        rejectRequest(id, "This window close request is no longer current.");
+        rejectRequest(id, "이 창 닫기 요청은 더 이상 유효하지 않습니다.");
         return;
     }
     const approved = data.approved;
@@ -163,7 +163,7 @@ function emitRequest(message) {
     if (!value || !validRequestID(value.id)) return;
     if (Object.keys(value).length !== 3 || typeof value.action !== "string" ||
         !value.data || typeof value.data !== "object" || Array.isArray(value.data)) {
-        rejectRequest(value.id, "Unknown desktop action or invalid fields.");
+        rejectRequest(value.id, "알 수 없는 데스크톱 작업이거나 필드가 잘못되었습니다.");
         return;
     }
     if (value.action === "window-close-decision") {
@@ -176,7 +176,7 @@ function emitRequest(message) {
     }
     if (value.action === "quit-window") {
         if (Object.keys(value.data).length !== 0) {
-            rejectRequest(value.id, "Quit requires no fields.");
+            rejectRequest(value.id, "종료 요청에는 필드가 필요하지 않습니다.");
             return;
         }
         writeNativeReply({id: value.id, ok: true, result: {}});
@@ -188,11 +188,11 @@ function emitRequest(message) {
     const packet = $(line + "\n").dataUsingEncoding($.NSUTF8StringEncoding);
     const bytes = Number(packet.length);
     if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > requestLimit) {
-        rejectRequest(value.id, "The desktop request exceeds the message limit.");
+        rejectRequest(value.id, "데스크톱 요청이 메시지 크기 제한을 초과했습니다.");
         return;
     }
     if (queued.length >= 16 || queuedBytes + bytes > requestLimit) {
-        rejectRequest(value.id, "The desktop is busy. Try this action again.");
+        rejectRequest(value.id, "데스크톱에서 작업 중입니다. 다시 시도하세요.");
         return;
     }
     queued.push({id: value.id, packet, bytes});
@@ -229,7 +229,7 @@ function completeReply(line) {
     }
     function finish(_result, error) {
         if (error && !error.isNil()) {
-            rejectRequest(active.id, "The desktop could not display the response.");
+            rejectRequest(active.id, "데스크톱에서 응답을 표시할 수 없습니다.");
         }
         active = null;
         writeNextRequest();
@@ -382,12 +382,12 @@ function loadRules(entry, directory, storePath) {
     while (!finished && Date.now() < deadline) {
         loop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
     }
-    if (!compiled || compiled.isNil()) throw Error("Story could not apply its local content policy.");
+    if (!compiled || compiled.isNil()) throw Error("Story에서 로컬 콘텐츠 정책을 적용할 수 없습니다.");
     return compiled;
 }
 
 function run(args) {
-    if (parent <= 1) throw Error("The Story window has no backend process.");
+    if (parent <= 1) throw Error("Story 창의 백엔드 프로세스가 없습니다.");
     const entry = $.NSURL.fileURLWithPath(args[0]);
     const directory = $.NSURL.fileURLWithPathIsDirectory(ObjC.unwrap(entry.URLByDeletingLastPathComponent.path), true);
     sourceURL = ObjC.unwrap(entry.absoluteString);
@@ -403,7 +403,7 @@ function run(args) {
 
     app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
     const screen = $.NSScreen.mainScreen;
-    if (!screen || screen.isNil()) throw Error("No macOS display supports the Story window.");
+    if (!screen || screen.isNil()) throw Error("Story 창을 표시할 macOS 화면이 없습니다.");
     const visible = screen.visibleFrame.size;
     const width = Math.max(1, Math.min(1360, visible.width - 16));
     const height = Math.max(1, Math.min(860, visible.height - 44));
@@ -423,7 +423,7 @@ function run(args) {
     const mainMenu = $.NSMenu.alloc.init;
     const appItem = $.NSMenuItem.alloc.init;
     const storyMenu = $.NSMenu.alloc.initWithTitle("Story");
-    const quit = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent("Quit Story", "storyQuit:", "q");
+    const quit = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent("Story 종료", "storyQuit:", "q");
     quit.target = bridge;
     storyMenu.addItem(quit);
     appItem.submenu = storyMenu;

@@ -90,7 +90,7 @@ class DesktopCodexAuth:
             if job is not None and job.token is not None and token == job.token:
                 job.stop.set()
             elif self._finished_token is None or token != self._finished_token:
-                raise ValueError("This Codex sign-in attempt is no longer current.")
+                raise ValueError("이 Codex 로그인 시도는 더 이상 유효하지 않습니다.")
         elif scope is not None:
             self._schedule(scope, action, job)
         return self._projection()
@@ -115,10 +115,16 @@ class DesktopCodexAuth:
         if job is not None:
             token = None if job.stop.is_set() else job.token
             if token is not None:
-                return {"status": "signing_in", "lines": ["Waiting for Codex sign-in…"], "pending": token}
-            return {"status": "checking", "lines": ["Checking Codex authentication…"], "pending": None}
+                return {"status": "signing_in", "lines": ["Codex 로그인 대기 중…"], "pending": token}
+            return {"status": "checking", "lines": ["Codex 인증 확인 중…"], "pending": None}
         state = self._status.value
-        return {"status": state, "lines": [f"Codex authentication · {state}"], "pending": None}
+        labels = {
+            ProviderAuthState.AUTHENTICATED: "인증됨",
+            ProviderAuthState.UNAUTHENTICATED: "로그인 필요",
+            ProviderAuthState.UNAVAILABLE: "사용 불가",
+            ProviderAuthState.INDETERMINATE: "상태 알 수 없음",
+        }
+        return {"status": state, "lines": [f"Codex 인증 · {labels[self._status]}"], "pending": None}
 
 
 def _auth_worker(

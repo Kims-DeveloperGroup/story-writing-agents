@@ -14,7 +14,7 @@ from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
 
 from .advisory_native_read import NativeReadReceipt
-from .agents import AGENT_SPECS, SPECIALIST_IDS
+from .agents import SPECIALIST_IDS
 from .errors import StoryWritingAgentsError
 from .git.selected_story_commits import SelectedCommitError, SelectedCommitPathSummary
 from .git.session_contracts import GitSessionResourceError
@@ -46,6 +46,7 @@ from .writing_history_presentation import (
     ACTIVITY_LABELS, AGENT_LABELS, detail_payload, event_payload, page_payload, warning_payload, warning_text,
 )
 from .writing_session import WritingSession
+from .writing_ui_text import command_message, role_label
 
 PREVIEW_ACTION = "editor-render"
 _PREVIEW_HTML_BYTES = 48 * 1024 * 1024
@@ -152,7 +153,7 @@ class DesktopEditor:
                 expected = _optional_text(data["expected_sha256"])
                 buffer = _text(data["buffer"])
                 if len(buffer) > MAX_VIEWER_UTF8_BYTES or len(buffer.encode("utf-8")) > MAX_VIEWER_UTF8_BYTES:
-                    raise ValueError("This document exceeds the supported size for Save.")
+                    raise ValueError("이 문서는 지원되는 저장 크기를 초과합니다.")
                 return self._submit(SaveDocument(path, expected, buffer))
             case "editor-new":
                 return self._submit(CreateManuscript(_text(data["path"])))
@@ -168,14 +169,14 @@ class DesktopEditor:
                 return {
                     "paths": [reference.path for reference in self._session.available_references()],
                     "specialists": [
-                        {"id": agent, "label": AGENT_SPECS[agent].display_name}
+                        {"id": agent, "label": role_label(agent)}
                         for agent in SPECIALIST_IDS
                     ],
                 }
             case "editor-history-list":
                 limit = data["limit"]
                 if type(limit) is not int:
-                    raise ValueError("Choose a history page size.")
+                    raise ValueError("이력 페이지 크기를 선택하세요.")
                 page = self._session.list_history(
                     conversation_id=_optional_text(data["conversation_id"]),
                     agent_id=_optional_text(data["agent_id"]), activity=_optional_text(data["activity"]),
@@ -191,7 +192,7 @@ class DesktopEditor:
             case "editor-history-event":
                 ordinal = data["event_index"]
                 if type(ordinal) is not int or ordinal < 0:
-                    raise ValueError("Choose a recorded exchange event.")
+                    raise ValueError("기록된 통신 이벤트를 선택하세요.")
                 return event_payload(self._session.read_history(_text(data["record_id"])), ordinal)
             case "editor-conversations":
                 return {"conversations": [_conversation(item) for item in self._session.list_advisory_conversations()]}
@@ -263,7 +264,7 @@ class DesktopEditor:
                     return self._commit_status(_text(data["session_id"]))
                 except GitSessionResourceError as error:
                     raise ValueError(str(error)) from error
-        raise ValueError("Unknown desktop editor action.")
+        raise ValueError("알 수 없는 데스크톱 편집기 작업입니다.")
 
     def _commit_status(self, session_id: str) -> dict[str, object]:
         outcome = self._session.inspect_commit(self._session.root, session_id)
@@ -280,7 +281,7 @@ class DesktopEditor:
                 or (raw.keys() != EDITOR_ACTION_FIELDS[action] and not (
                     action in RETRY_ACTIONS and raw.keys() == EDITOR_ACTION_FIELDS[action] - {"retry_of_request_id"}
                 ))):
-            raise ValueError("Unknown advisory request or invalid fields.")
+            raise ValueError("알 수 없는 조언 요청이거나 필드가 잘못되었습니다.")
         references = self._references(raw["sources"])
         if action.endswith("ask"):
             mode = raw["mode"]
@@ -370,7 +371,7 @@ class DesktopEditor:
             # outcomes already carry their own command-scoped warnings.
             warnings = self._session.take_history_warnings(command_id=command_id, group_id=group_id)
             if warnings or isinstance(error, CancelledError):
-                message = "Advice request interrupted." if isinstance(error, CancelledError) else str(error)
+                message = "조언 요청이 중단되었습니다." if isinstance(error, CancelledError) else str(error)
                 raise DesktopAdviceError(message, warnings) from error
             raise
 
@@ -432,20 +433,20 @@ class DesktopEditor:
     def _references(self, value: object) -> tuple[ArtifactReference, ...]:
         references = tuple(ArtifactReference(path) for path in _paths(value))
         if references and not set(references).issubset(self._session.available_references()):
-            raise ValueError("Choose currently saved references in this session.")
+            raise ValueError("이 세션에서 현재 저장된 참고 자료를 선택하세요.")
         return references
 
 
 def _render_preview(text: str) -> str:
     if len(text) > MAX_VIEWER_UTF8_BYTES or len(text.encode("utf-8")) > MAX_VIEWER_UTF8_BYTES:
-        raise ValueError("This manuscript exceeds the size supported by Markdown Preview.")
+        raise ValueError("이 원고는 Markdown 미리보기 지원 크기를 초과합니다.")
     parser = MarkdownIt("commonmark", {"html": False})
     parser.add_render_rule("link_open", _inert_link)
     parser.add_render_rule("link_close", _inert_link)
     parser.add_render_rule("image", _image_label)
     rendered = parser.render(text)
     if len(rendered.encode("utf-8")) > _PREVIEW_HTML_BYTES:
-        raise ValueError("The rendered Markdown exceeds the Preview size limit.")
+        raise ValueError("렌더링한 Markdown이 미리보기 크기 제한을 초과했습니다.")
     return rendered
 
 
@@ -473,7 +474,7 @@ def _alternate_text(tokens: Sequence[Token]) -> Iterator[str]:
 
 def _text(value: object) -> str:
     if type(value) is not str:
-        raise ValueError("This desktop action requires text.")
+        raise ValueError("이 데스크톱 작업에는 텍스트가 필요합니다.")
     return value
 
 
@@ -483,10 +484,10 @@ def _optional_text(value: object) -> str | None:
 
 def _paths(value: object) -> tuple[str, ...]:
     if type(value) is not list:
-        raise ValueError("Select a list of saved paths.")
+        raise ValueError("저장된 경로 목록을 선택하세요.")
     paths = tuple(_text(path) for path in value)
     if len(set(paths)) != len(paths):
-        raise ValueError("Choose distinct saved paths.")
+        raise ValueError("서로 다른 저장 경로를 선택하세요.")
     return paths
 
 
@@ -504,10 +505,10 @@ def _line_range(value: object) -> ArtifactLineRange | None:
     if value is None:
         return None
     if type(value) is not dict or value.keys() != {"start", "end"}:
-        raise ValueError("Choose a whole saved document or one inclusive line range.")
+        raise ValueError("저장 문서 전체 또는 시작과 끝을 포함한 줄 범위 하나를 선택하세요.")
     start, end = value["start"], value["end"]
     if type(start) is not int or type(end) is not int:
-        raise ValueError("Choose whole numbers for line bounds.")
+        raise ValueError("줄 범위에는 정수를 선택하세요.")
     return ArtifactLineRange(start, end)
 
 
@@ -520,7 +521,7 @@ def _saved_line_count(value: str | None) -> int:
 def _conversation(item: AdvisoryConversation) -> dict[str, str]:
     return {
         "id": item.conversation_id, "title": item.title, "agent_id": item.agent_id,
-        "specialist": AGENT_SPECS[item.agent_id].display_name,
+        "specialist": role_label(item.agent_id),
     }
 
 
@@ -528,7 +529,7 @@ def _recorded_range(value: object) -> dict[str, int] | None:
     if value is None:
         return None
     if type(value) is not list or len(value) != 2 or any(type(part) is not int for part in value):
-        raise ValueError("The advice record has an invalid saved range.")
+        raise ValueError("조언 기록의 저장 범위가 잘못되었습니다.")
     span = ArtifactLineRange(*value)
     return {"start": span.start, "end": span.end}
 
@@ -536,7 +537,7 @@ def _recorded_range(value: object) -> dict[str, int] | None:
 def _conversation_request(request: dict[str, object]) -> dict[str, object]:
     purpose = AdvicePurpose(_text(request.get("purpose")))
     if purpose not in (AdvicePurpose.SPECIALIST_ANSWER, AdvicePurpose.SPECIALIST_REVIEW):
-        raise ValueError("The advice record has an invalid request type.")
+        raise ValueError("조언 기록의 요청 유형이 잘못되었습니다.")
     return {
         "purpose": purpose.value,
         "question": _text(request.get("question")) if purpose is AdvicePurpose.SPECIALIST_ANSWER else None,
@@ -551,12 +552,12 @@ def _conversation_request(request: dict[str, object]) -> dict[str, object]:
 def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
     sources = turn.advice.get("read_sources")
     if type(sources) is not list:
-        raise ValueError("The advice record has invalid source evidence.")
+        raise ValueError("조언 기록의 원본 근거가 잘못되었습니다.")
     read_sources = []
     cited_sources = []
     for item in sources:
         if type(item) is not dict:
-            raise ValueError("The advice record has invalid source evidence.")
+            raise ValueError("조언 기록의 원본 근거가 잘못되었습니다.")
         receipt = {
             "path": _text(item.get("path")),
             "line_range": _recorded_range(item.get("line_range")),
@@ -605,7 +606,7 @@ def _command(
             "related_path": warning.related_path,
         } for warning in result.warnings],
         "advisory_text": result.advisory_text,
-        "message": result.message,
+        "message": command_message(result.message, result.status.value) if result.message is not None else None,
         "document": document,
         "advice": None if advice is None else {
             "agent_id": advice.agent_id,

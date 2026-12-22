@@ -1484,6 +1484,7 @@ class CompletionDriverTests(unittest.TestCase):
 
         first = main.read_commands(writing_completion, session_id="draft")
         self.assertEqual(first.text, "/session list")
+        self.assertIn("추천 명령", "".join(output.records))
         self.assertEqual(observed_sources, [baseline] + [english] * (len(slash_command) - 1))
         self.assertEqual(adapter.current_source(), baseline)
 
