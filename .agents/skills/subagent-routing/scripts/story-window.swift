@@ -82,10 +82,15 @@ if args[2] == "click", args.count == 5, let x = Double(args[3]), let y = Double(
         guard let flag = modifiers[name] else { stop("Unknown modifier") }
         flags.insert(flag)
     }
+    let source = CGEventSource(stateID: .hidSystemState)
     for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { stop("Key event unavailable") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == host else {
+            stop("Story host lost focus before key delivery")
+        }
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { stop("Key event unavailable") }
         event.flags = flags
-        event.postToPid(host)
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.05)
     }
 } else {
     stop("Invalid action. Click coordinates are fractions of the captured window.")
