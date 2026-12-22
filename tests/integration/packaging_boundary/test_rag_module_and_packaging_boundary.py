@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 536)
-        self.assertEqual(len(edges), 3362)
+        self.assertEqual(len(modules), 537)
+        self.assertEqual(len(edges), 3365)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2604,6 +2604,9 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('errors', 'workspace.initialization', 'workspace.root_contracts', 'workspace.root_filesystem'),
                 ('writing_cli_settings',),
             ),
+            'writing_recent_workspaces': (
+                ('writing_cli_appearance',), ('writing_cli_terminal', 'writing_desktop'),
+            ),
             'writing_cli_settings': (
                 ('agents', 'config', 'errors', 'provider_adapter', 'provider_auth', 'provider_catalog',
                  'workspace.writing_workspace', 'writing_advice_preferences', 'writing_session'),
@@ -3956,6 +3959,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                   for module in ("advice_view", "advice_panel", "canvas", "documents", "dropdown")),
                 "story_writing_agents/writing_history_presentation.py",
                 "story_writing_agents/writing_history_terminal.py",
+                "story_writing_agents/writing_recent_workspaces.py",
                 "story_writing_agents/writing_advice_requests.py",
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",

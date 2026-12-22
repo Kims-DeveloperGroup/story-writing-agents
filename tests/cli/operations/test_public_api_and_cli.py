@@ -3457,6 +3457,150 @@ class CliTests(unittest.TestCase):
                     preference.write_bytes(cleared)
                 self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
 
+    def _assert_recent_workspaces(self, root: Path, archive: Path) -> None:
+        from story_writing_agents import writing_desktop as desktop, writing_desktop_workspace
+        from story_writing_agents.writing_recent_workspaces import RecentWorkspaces, recent_workspaces_path
+        from story_writing_agents.workspace.session_resources import require_ready_session_resources
+
+        config = root.parent / "recent-desktop-config"
+        other = root.parent / "another-story" / root.name
+        other.parent.mkdir()
+        unopened = root.parent / "recent-unselected"
+        worktree = require_ready_session_resources(root, "proof").identity.worktree_root
+
+        def invoke(lobby, action="state", *, ok=True, **data):
+            reply = lobby.receive(json.dumps({"id": action, "action": action, "data": data}).encode())
+            self.assertEqual((reply["id"], reply["ok"]), (action, ok), reply)
+            if not ok:
+                self.assertTrue(reply["error"])
+            return reply["state"]
+
+        def assert_recent(state, paths, *, current):
+            self.assertEqual(state["workspace"]["recentWorkspaces"], [
+                {"path": str(path), "name": path.name, "current": path == current} for path in paths
+            ])
+
+        with (
+            mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}),
+            mock.patch("story_writing_agents.writing_advice_catalog.find_story_codex", return_value=None),
+            mock.patch("story_writing_agents.writing_desktop_auth._find_codex", return_value=None),
+            workspace_git_identity(),
+        ):
+            history_file = recent_workspaces_path()
+            self.assertEqual(history_file, config / "story-writing-agents" / "recent-workspaces.json")
+            with contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby:
+                assert_recent(invoke(lobby), (), current=None)
+                self.assertFalse(history_file.exists())
+                assert_recent(invoke(lobby, "workspace-probe", path=str(root)), (), current=None)
+                assert_recent(invoke(lobby, "workspace-open", ok=False, path=str(unopened)), (), current=None)
+                invoke(lobby, "workspace-probe", path=str(other))
+                initialized = invoke(lobby, "workspace-initialize", path=str(other))
+                assert_recent(initialized, (other,), current=other)
+                self.assertIsNone(initialized["session"])
+                self.assertEqual(initialized["sessions"], [])
+                before = history_file.read_bytes()
+                assert_recent(invoke(lobby, "workspace-open-recent", path=str(other)), (other,), current=other)
+                self.assertEqual(history_file.read_bytes(), before)
+                opened = invoke(lobby, "workspace-open", path=str(root))
+                assert_recent(opened, (root, other), current=root)
+                self.assertCountEqual([session["name"] for session in opened["sessions"]], ["proof", "timeout-proof"])
+                self.assertIsNone(opened["session"])
+                before = history_file.read_bytes()
+                before_archive = workspace_snapshot(archive)
+                self.assertFalse((root / history_file.name).exists())
+                self.assertFalse((other / history_file.name).exists())
+                invoke(lobby, "workspace-probe", path=str(worktree))
+                invoke(lobby, "workspace-probe", path=str(archive))
+                archived = invoke(lobby, "workspace-open", path=str(archive))
+                assert_recent(archived, (root, other), current=None)
+                invoke(lobby, "archive-copy-sessions", path=str(other))
+                self.assertEqual(workspace_snapshot(archive), before_archive)
+                self.assertEqual(history_file.read_bytes(), before)
+                self.assertEqual(_writing_entry(unopened.parent, "inspect", "--workspace", str(other)).returncode, 0)
+                self.assertEqual(history_file.read_bytes(), before)
+
+            for name in ("proof", "timeout-proof"):
+                session_root = require_ready_session_resources(root, name).identity.worktree_root
+                with contextlib.closing(desktop._DesktopLobby(session_root, None)) as direct:
+                    entered = invoke(direct)
+                    self.assertEqual(entered["session"], name)
+                    assert_recent(entered, (root, other), current=root)
+                    invoke(direct, "back")
+                    self.assertEqual(history_file.read_bytes(), before)
+
+            moved = other.with_name("previous-workspace")
+            other.rename(moved)
+            try:
+                with contextlib.closing(desktop._DesktopLobby(root, None)) as lobby:
+                    assert_recent(invoke(lobby), (root, other), current=root)
+                    for empty in (False, True):
+                        if empty:
+                            other.mkdir()
+                        failed = invoke(lobby, "workspace-open-recent", ok=False, path=str(other))
+                        self.assertEqual(lobby.root, root)
+                        self.assertIsNone(failed["session"])
+                        assert_recent(failed, (root, other), current=root)
+                        self.assertEqual(history_file.read_bytes(), before)
+                    other.rmdir()
+                    moved.rename(other)
+                    returned = invoke(lobby, "workspace-open-recent", path=str(other))
+                    self.assertEqual(lobby.root, other)
+                    self.assertIsNone(returned["session"])
+                    assert_recent(returned, (other, root), current=other)
+            finally:
+                if moved.exists():
+                    if other.exists():
+                        other.rmdir()
+                    moved.rename(other)
+
+            with contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby:
+                assert_recent(invoke(lobby), (other, root), current=None)
+                reopened = invoke(lobby, "workspace-open-recent", path=str(root))
+                assert_recent(reopened, (root, other), current=root)
+                self.assertIsNone(reopened["session"])
+                self.assertCountEqual([session["name"] for session in reopened["sessions"]], ["proof", "timeout-proof"])
+
+            history = RecentWorkspaces(history_file)
+            history.record(archive)
+            history.record(worktree)
+            invalid_targets = (worktree, archive, root, other)
+            with contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby:
+                assert_recent(invoke(lobby), invalid_targets, current=None)
+                for target in (worktree, archive):
+                    assert_recent(invoke(lobby, "workspace-open-recent", ok=False, path=str(target)),
+                                  invalid_targets, current=None)
+                    self.assertEqual(lobby.root, unopened)
+            paths = tuple(root.parent / f"record-{index}" for index in range(11))
+            for path in paths:
+                history.record(path)
+            self.assertEqual(history.entries, tuple(reversed(paths[1:])))
+            history.record(paths[1])
+            expected = (paths[1], *reversed(paths[2:]))
+            self.assertEqual(RecentWorkspaces(history_file).entries, expected)
+            self.assertEqual(json.loads(history_file.read_bytes()), {"version": 1, "paths": list(map(str, expected))})
+            self.assertEqual(history_file.stat().st_mode & 0o777, 0o600)
+            with (
+                mock.patch.object(writing_desktop_workspace, "inspect_location",
+                                  wraps=writing_desktop_workspace.inspect_location) as probe,
+                contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby,
+            ):
+                assert_recent(invoke(lobby), expected, current=None)
+                probe.assert_called_once_with(unopened)
+            history_file.write_text(json.dumps({"version": 1, "paths": [None, "relative", str(root), str(root), str(other)]}))
+            self.assertEqual(RecentWorkspaces(history_file).entries, (root, other))
+            history_file.write_bytes(b"malformed")
+            with contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby:
+                assert_recent(invoke(lobby), (), current=None)
+                assert_recent(invoke(lobby, "workspace-open", path=str(root)), (root,), current=root)
+            history_file.unlink()
+            history_file.mkdir()
+            with contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby:
+                assert_recent(invoke(lobby), (), current=None)
+                admitted = invoke(lobby, "workspace-open", path=str(root))
+                self.assertEqual(lobby.root, root)
+                self.assertCountEqual([session["name"] for session in admitted["sessions"]], ["proof", "timeout-proof"])
+                self.assertEqual(invoke(lobby, "open-session", name="proof")["session"], "proof")
+
     def _assert_graphical_editor_bridge(self, root: Path) -> None:
         from story_writing_agents import writing_advice, writing_desktop as desktop
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
@@ -3505,6 +3649,8 @@ class CliTests(unittest.TestCase):
             self.assertTrue(invalid["error"])
             self.assertFalse(unopened.exists())
             request("workspace-open", path=str(root))
+            recent_file = root.parent / "desktop-config" / "story-writing-agents" / "recent-workspaces.json"
+            recent_before = recent_file.read_bytes()
             self.assertEqual(request("auth")["status"], "indeterminate")
             self.assertEqual(request("advice-settings")["timeoutSeconds"], 60)
             self.assertEqual(exchange(frame("workspace-timeout", "timeout", value="137"))[0]["state"]["timeoutSeconds"], 137)
@@ -3526,6 +3672,7 @@ class CliTests(unittest.TestCase):
             self.assertGreater(len(save), 4096)
             saved, = exchange(save)
             self.assertEqual((saved["id"], saved["ok"], saved["result"]["status"]), ("long-save", True, "completed"))
+            self.assertEqual(recent_file.read_bytes(), recent_before)
             reopened = request("editor-open", mode=path, path=None)
             exact_document = {"mode": path, "path": path, "text": content, "sha256": saved_sha}
             self.assertEqual((saved["result"]["document"], reopened["document"]), (exact_document,) * 2)
@@ -4857,6 +5004,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(successful_entry("session", "list", *active)["sessions"], [{"id": "proof", "state": "ready"}])
         self.assertEqual(successful_entry("session", "commit-status", "proof", *active)["state"], "no_pending_commit")
         self._assert_graphical_editor_bridge(current)
+        self._assert_recent_workspaces(current, workspace.root)
 
         payload = representative_archive()
         adapter = compose_filesystem_conversation_archive(workspace)
