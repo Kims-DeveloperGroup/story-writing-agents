@@ -34,11 +34,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     background: "배경", analysis: "분석", implications: "시사점"
   };
   const writingLabels = {
-    evaluation_needed: "Evaluation needed", in_progress: "In progress",
-    required_deferred: "Required work held", required_met: "Requirements met · Improvements possible",
-    complete: "Complete"
+    unwritten: "미작성", evaluation_needed: "평가 필요", in_progress: "작성 중",
+    required_deferred: "필수 작업 보류 중", required_met: "필수 충족 · 개선 가능",
+    complete: "완료"
   };
-  const needLabels = { required: "Required", conditional: "Conditionally required", optional: "Optional" };
+  const compactWritingLabels = { required_deferred: "필수 보류", required_met: "개선 가능" };
+  const needLabels = { required: "필수", conditional: "조건부 필수", optional: "선택" };
+  const compactNeedLabels = { conditional: "조건부" };
   const todoLabels = { open: "Open", deferred: "Held", completed: "Completed", excluded: "Excluded", withdrawn: "Withdrawn" };
   const actionLabels = { start: "Start", complete: "Complete", defer: "Hold", exclude: "Exclude", reopen: "Reopen",
     keep_detail: "Keep detail", omit_optional: "Omit optional" };
@@ -94,10 +96,33 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       proposal.basis_revision === s.view.revision && proposal.basis_sha256 === s.view.draft_sha256);
   }
 
-  function countsText(counts, small = false) {
-    const labels = small ? ["R", "I", "Held"] : ["Required", "Improvements", "Held"];
-    const values = [counts.required_remaining, counts.improvement_remaining, counts.deferred_remaining];
-    return values.map((count, i) => count ? labels[i] + " " + count : "").filter(Boolean).join(" · ");
+  function countsText(counts, { compact = false, includeZero = false, related } = {}) {
+    const values = [["필수", counts.required_remaining], ["개선", counts.improvement_remaining],
+      ["보류", counts.deferred_remaining]];
+    if (related !== undefined) values.push(["관련", related]);
+    return values.filter(([, count]) => includeZero || count)
+      .map(([label, count]) => label + " " + count + (compact ? "" : "건")).join(" · ");
+  }
+
+  function sectionStatus(s, item, currentEvaluation) {
+    const state = item.content_status !== "present" ? "unwritten" :
+      currentEvaluation ? item.status : "evaluation_needed";
+    const legacyNeed = item.required === true ? "required" : item.required === false ? "optional" : undefined;
+    const need = item.need || legacyNeed;
+    const fullState = writingLabels[state] || writingLabels.evaluation_needed;
+    const parts = [
+      needLabels[need] && [compactNeedLabels[need] || needLabels[need], needLabels[need]],
+      [compactWritingLabels[state] || fullState, fullState],
+      item.deferred && state !== "required_deferred" && ["보류", "작성 보류"],
+      item.actual_required_unmet && ["필수 미충족", "필수 내용 미충족"],
+      item.local_incomplete && ["기록 미완", "선택 기록 세부 내용 미완료"],
+      item.optional_action === "reopen" && ["의도적 생략", "의도적 작성 생략"]
+    ].filter(Boolean);
+    const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo)).length;
+    return {
+      compact: [...parts.map(([label]) => label), countsText(item.counts, { compact: true, related })].filter(Boolean).join(" · "),
+      full: [...parts.map(([, label]) => label), countsText(item.counts, { related })].filter(Boolean).join(" · ")
+    };
   }
 
   function visibleTodos(s) {
@@ -333,19 +358,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     row.toggleAttribute("data-unwritten", unwritten);
     row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
     row.tabIndex = -1;
-    const label = unwritten ? "Unwritten" : currentEvaluation ? writingLabels[item.status] : "Evaluation needed";
-    const state = s.view.structured ? [
-      needLabels[item.need], label, item.deferred && item.status !== "required_deferred" ? "Held" : "",
-      item.actual_required_unmet ? "Required content unmet" : "",
-      item.local_incomplete ? "Record incomplete" : "",
-      item.optional_action === "reopen" ? "Intentionally omitted" : ""
-    ].filter(Boolean).join(" · ") : label;
-    const counts = countsText(item.counts, true);
-    const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo));
-    const links = related.length ? " · Related " + related.length : "";
-    const statusText = state + (counts ? " · " + counts : "") + links;
-    row.setAttribute("aria-label", sectionName(s, item.section) + " · " + statusText);
-    row.append(node("span", ownSectionName(s, item, Boolean(membership))), node("span", statusText));
+    const labels = sectionStatus(s, item, currentEvaluation);
+    row.setAttribute("aria-label", sectionName(s, item.section) + " · " + labels.full);
+    row.append(node("span", ownSectionName(s, item, Boolean(membership)), "outline-section-name"),
+      node("span", labels.compact, "outline-section-state"));
     return row;
   }
 
@@ -440,23 +456,27 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const hadFocus = detail.contains(document.activeElement);
       s.assessmentSection = s.selectedSection;
       const children = [];
+      if (selected) {
+        children.push(node("strong", sectionName(s, selected.section)),
+          node("p", sectionStatus(s, selected, currentEvaluation).full, "outline-section-detail-status"));
+      }
       if (s.view?.structured && selected?.rule) {
-        children.push(node("strong", sectionName(s, selected.section) + " · " + needLabels[selected.need]));
         if (!assessment?.reason?.startsWith(selected.rule)) children.push(node("p", selected.rule));
-        if (selected.actual_required_unmet) children.push(node("p", "Required content is still unmet."));
-        if (selected.local_incomplete) children.push(node("p", "The optional record still has incomplete internal information."));
+        if (selected.actual_required_unmet) children.push(node("p", "필수 내용이 아직 충족되지 않았습니다."));
+        if (selected.local_incomplete) children.push(node("p", "선택 기록의 세부 내용이 아직 완성되지 않았습니다."));
         if (selected.optional_action) {
           const omitted = selected.optional_action === "reopen";
-          const control = button(omitted ? "Reopen optional writing" : "Omit optional writing", () =>
+          const control = button(omitted ? "선택 항목 작성 다시 시작" : "선택 항목 작성 생략", () =>
             perform("decide-optional", { section: selected.section, action: selected.optional_action }), "quiet");
           control.dataset.outlineOptionalAction = selected.optional_action;
           children.push(control);
         }
       }
       if (assessment) {
-        children.push(node("strong", sectionName(s, assessment.section) + (currentEvaluation ? " · Assessment" : " · Previous assessment")));
+        const heading = currentEvaluation ? "평가" : "이전 평가";
+        children.push(node("strong", selected ? heading : sectionName(s, assessment.section) + " · " + heading));
         children.push(node("p", assessment.reason));
-        if (assessment.evidence) children.push(node("p", "Evidence: " + assessment.evidence));
+        if (assessment.evidence) children.push(node("p", "근거: " + assessment.evidence));
       }
       for (const todo of related) {
         const scope = sectionName(s, todo.scope) + (todo.scope === "overall" ? " TODO" : "");
@@ -468,7 +488,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         children.push(link);
       }
       if (s.view?.evaluation?.overall_observation) {
-        children.push(node("strong", currentEvaluation ? "Overall review" : "Previous overall review"));
+        children.push(node("strong", currentEvaluation ? "전체 개요 검토" : "이전 전체 개요 검토"));
         children.push(node("p", s.view.evaluation.overall_observation));
       }
       detail.replaceChildren(...children);
@@ -660,14 +680,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     dialog.dataset.todos = s.todosOpen ? "open" : "closed";
     dialog.dataset.recovery = view?.recovery || "ready";
     dialog.toggleAttribute("data-intro", intro);
-    put("outline-writing-status", recovering ? "Recovery needed" :
-      view?.structured && view.evaluation_state === "insufficient" ? "Evaluation incomplete · Evaluation needed" :
-      writingLabels[currentStatus] || "Evaluation needed");
+    put("outline-writing-status", recovering ? "복구 필요" :
+      view?.structured && view.evaluation_state === "insufficient" ? "평가 미완료 · 평가 필요" :
+      writingLabels[currentStatus] || writingLabels.evaluation_needed);
     if (view) {
-      const count = "Required " + view.required_remaining + " · Improvements " +
-        view.improvement_remaining + " · Held " + view.deferred_remaining +
-        (view.structured && view.actual_required_unmet ? " · Required content unmet" : "");
-      put("outline-counts", count + (!fresh && view.evaluation ? " · Previous review" : ""));
+      const count = countsText(view, { includeZero: true }) +
+        (view.structured && view.actual_required_unmet ? " · 필수 내용 미충족" : "");
+      put("outline-counts", count + (!fresh && view.evaluation ? " · 이전 검토" : ""));
     } else put("outline-counts", "");
     controls["toggle-todo"].textContent = s.todosOpen ? "Hide TODO" : "Show TODO";
     controls["toggle-todo"].setAttribute("aria-expanded", String(s.todosOpen));

@@ -1124,6 +1124,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
   background: var(--paper);
 }
 #outline-section-states { grid-auto-rows: max-content; }
+#outline-help :is(.outline-section-row, .outline-section-group-toggle) { min-height: 30px; }
 .outline-section-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1141,9 +1142,13 @@ pre.advice-copy { margin: 0; min-width: 0; }
 }
 .outline-section-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 8px;
-  align-items: baseline;
+  /* The shortcut chip is one character (19px). Budget its width and both
+     6px column gaps before capping the state at 60% of the remaining space. */
+  --outline-section-chip-width: 0px;
+  grid-template-columns: minmax(0, 1fr)
+    fit-content(max(0px, calc((100% - 12px - var(--outline-section-chip-width)) * .6))) auto;
+  gap: 0 6px;
+  align-items: center;
   min-width: 0;
   padding: 3px 8px;
   padding-inline-start: calc(8px + var(--outline-section-depth, 0) * 12px);
@@ -1151,10 +1156,24 @@ pre.advice-copy { margin: 0; min-width: 0; }
   font: 600 13px / 18px Inter, system-ui, sans-serif;
   white-space: normal;
 }
-.outline-section-row span { grid-column: 1; overflow-wrap: anywhere; }
-.outline-section-row[data-story-shortcut]::after {
+.outline-section-name, .outline-section-state {
+  grid-row: 1;
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.outline-section-name { grid-column: 1; }
+.outline-section-state {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  text-align: end;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
+}
+.outline-section-row[data-story-shortcut] { --outline-section-chip-width: 19px; }
+.outline-section-row[data-story-shortcut]::after {
+  grid-column: 3;
+  grid-row: 1;
   justify-self: end;
   align-self: center;
   margin-inline-start: 0;
@@ -1165,10 +1184,10 @@ pre.advice-copy { margin: 0; min-width: 0; }
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-.outline-section-row span:last-child { font-weight: 400; color: var(--muted); font-size: 12px; }
-.outline-section-row[data-unwritten] span:last-child,
-.outline-section-row[data-state="required_deferred"] span:last-child,
-.outline-section-row[data-state="evaluation_needed"] span:last-child { color: var(--warning); }
+.outline-section-row[data-unwritten] .outline-section-state,
+.outline-section-row[data-state="required_deferred"] .outline-section-state,
+.outline-section-row[data-state="evaluation_needed"] .outline-section-state { color: var(--warning); }
+.outline-section-detail-status { color: var(--muted); }
 #outline-assessment-detail {
   grid-auto-rows: max-content;
   gap: 4px;

@@ -97,16 +97,23 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func groupedSectionStates() -> [[String:Any]] {
         groupedRows.map { row in
             let long = row.key == groupedLongKey
-            let held = row.key == firstRecord + "/f:role"
+            let postponed = row.key == firstRecord + "/f:role"
+            let held = row.key == firstRecord + "/f:change"
             let omitted = row.key == firstRecord + "/f:additional_traits"
             let missing = row.key == firstRecord + "/f:identity"
+            let needsEvaluation = row.key == firstRecord + "/f:goal"
+            let writing = row.key == firstRecord + "/f:motivation"
+            let complete = row.key == firstRecord + "/f:name" || omitted || row.key.hasPrefix(secondRecord+"/f:") && !long
+            let status = long || writing ? "in_progress" : postponed ? "required_deferred" :
+                         needsEvaluation ? "evaluation_needed" : complete ? "complete" : "required_met"
+            let need = long || postponed ? "conditional" : needsEvaluation || row.key == firstRecord+"/f:name" ? "required" : "optional"
             return [
                 "section":row.key, "parent":row.parent as Any? ?? NSNull(), "label":row.label,
-                "status":long ? "in_progress" : held ? "required_deferred" : "required_met",
-                "content_status":missing ? "missing" : "present", "need":long ? "conditional" : "optional",
-                "counts":["required_remaining":long ? 1 : 0,"improvement_remaining":0,"deferred_remaining":held ? 1 : 0],
+                "status":status, "content_status":missing ? "missing" : "present", "need":need,
+                "counts":["required_remaining":long ? 1 : 0,"improvement_remaining":long ? 2 : 0,
+                          "deferred_remaining":long || postponed ? 1 : 0],
                 "rule":long ? String(repeating:"Describe why the keeper chooses loyalty. ",count:18) : "Rule for " + row.label,
-                "actual_required_unmet":long, "local_incomplete":long, "deferred":held,
+                "actual_required_unmet":long, "local_incomplete":long, "deferred":held || postponed || long,
                 "optional_action":long ? "omit_optional" as Any : omitted ? "reopen" as Any : NSNull(),
                 "related_todo_ids":long ? ["fixture-todo"] : [],
             ]
@@ -139,10 +146,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "label": legacyNamesFixture ? (number == 1 ? "Intent" : "Characters") :
                     long ? "Character forty · Motivation and the unusually long unresolved decision about the safety of the whole harbour community" : "Character \(number) · Motivation",
                 "status": long ? "in_progress" : "required_met",
-                "content_status": "present", "need": long ? "conditional" : "optional",
-                "counts": ["required_remaining": long ? 1 : 0, "improvement_remaining": 0, "deferred_remaining": 0],
+                "content_status": "present", "required": legacyNamesFixture ? number == 1 : false,
+                "need": legacyNamesFixture ? NSNull() as Any : long ? "conditional" : "optional",
+                "counts": ["required_remaining": long ? 1 : 0, "improvement_remaining": long ? 2 : 0, "deferred_remaining": long ? 1 : 0],
                 "rule": long ? String(repeating:"Describe why the keeper chooses between safety and loyalty. ",count:12) : "Describe the motivation.",
-                "actual_required_unmet": long, "local_incomplete": long, "deferred": false,
+                "actual_required_unmet": long, "local_incomplete": long, "deferred": long,
                 "optional_action": long ? "omit_optional" as Any : NSNull(),
                 "related_todo_ids": long ? ["fixture-todo"] : [],
             ]
@@ -250,9 +258,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             "error": phase == "failed" ? "Fixture evaluation timed out" : NSNull() as Any,
             "outline": [
                 "state_revision": stateRevision, "draft_sha256": String(repeating: "1", count: 64),
-                "status": finished && phase != "failed" ? "in_progress" : "evaluation_needed", "evaluation_state": finished && phase != "failed" ? "current" : "missing",
-                "evaluated_sha256": NSNull(), "evaluation": NSNull(), "evaluation_needs_refresh": true,
-                "required_remaining": todos().count, "improvement_remaining": 0, "deferred_remaining": 0,
+                "status": finished && phase != "failed" ? "in_progress" : "evaluation_needed",
+                "evaluation_state": scenario == "outline-sections-unopened" && !preview ? "insufficient" :
+                    finished && phase != "failed" ? "current" : "missing",
+                "evaluated_sha256": NSNull(), "evaluation": groupedFixture ? ["overall_observation":""] as Any : NSNull(), "evaluation_needs_refresh": true,
+                "required_remaining": todos().count, "improvement_remaining": groupedFixture ? 2 : 0, "deferred_remaining": groupedFixture ? 1 : 0,
                 "section_states": sectionStates(), "assessment": assessment(), "complete": false, "todos": todos(),
                 "structured": sectionFixture && !legacyNamesFixture, "scope_labels": [:], "actual_required_unmet": !todos().isEmpty,
                 "current_todo_id": NSNull(), "current_section": NSNull(), "recommended_todo_id": NSNull(),
@@ -535,6 +545,60 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     assert(pane.scrollHeight<=pane.clientHeight+1,'Draft requires outer scroll: '+JSON.stringify(measures[name]));
                 }
             }
+            const englishStatus=/(?:Required|Conditionally required|Optional|Unwritten|Evaluation needed|In progress|Required work held|Requirements met|Improvements possible|Complete|Record incomplete|Intentionally omitted|Held|Related [0-9])/i;
+            function containsStatus(text,fragments,label) {
+                assert(!englishStatus.test(text),'English system status in '+label+': '+text);
+                for(const fragment of fragments) assert(text.includes(fragment),'Missing '+fragment+' in '+label+': '+text);
+            }
+            function measureRow(control,ordinary=false) {
+                const name=control.querySelector('.outline-section-name'), state=control.querySelector('.outline-section-state');
+                assert(name&&state,'Name/status cells missing '+control.dataset.outlineSection);
+                const rr=control.getBoundingClientRect(), nr=name.getBoundingClientRect(), sr=state.getBoundingClientRect();
+                const nameLine=parseFloat(getComputedStyle(name).lineHeight), stateLine=parseFloat(getComputedStyle(state).lineHeight);
+                assert(nr.right<=sr.left+1&&nr.left>=rr.left-1&&sr.right<=rr.right+1&&
+                    nr.top>=rr.top-1&&sr.top>=rr.top-1&&nr.bottom<=rr.bottom+1&&sr.bottom<=rr.bottom+1,
+                    'Name and state overlap or exceed row '+control.dataset.outlineSection);
+                assert(control.scrollWidth<=control.clientWidth+1&&name.scrollWidth<=name.clientWidth+1&&state.scrollWidth<=state.clientWidth+1&&list.scrollWidth<=list.clientWidth+1,
+                    'Horizontal overflow clips status '+control.dataset.outlineSection);
+                assert(!control.querySelector('button,a,input,select,textarea,[tabindex]:not([tabindex="-1"])'),
+                    'Status metadata creates extra focusable target');
+                if(ordinary) {
+                    assert(rr.height>=27&&rr.height<=31,'Ordinary row no longer near 28–30px '+control.dataset.outlineSection+': '+rr.height);
+                    assert(nr.height<=nameLine+1&&sr.height<=stateLine+1&&intersection(nr,sr)>=Math.min(nr.height,sr.height)-3,
+                        'Ordinary name/status are not on one line '+control.dataset.outlineSection);
+                }
+                const shortcut=getComputedStyle(control,'::after');
+                if(control.dataset.storyShortcut) {
+                    assert(shortcut.display!=='none'&&shortcut.content!=='none'&&shortcut.content!=='normal','Visible shortcut hidden');
+                    const width=parseFloat(shortcut.width);
+                    if(Number.isFinite(width)) assert(sr.right+width<=rr.right+1,'Status overlaps shortcut');
+                }
+                const canvas=document.createElement('canvas').getContext('2d');
+                const textWidth=element=>{
+                    const style=getComputedStyle(element);
+                    canvas.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+                    return canvas.measureText(element.textContent).width;
+                };
+                const nameTextWidth=textWidth(name),stateTextWidth=textWidth(state);
+                return {height:rr.height,nameHeight:nr.height,stateHeight:sr.height,nameLine,stateLine,
+                    nameWidth:nr.width,stateWidth:sr.width,nameTextWidth,stateTextWidth,
+                    combinedFits:nameTextWidth+stateTextWidth<=nr.width+sr.width+1,shortcut:control.dataset.storyShortcut||null};
+            }
+            function checkHeader(counts,fragments=[]) {
+                const text=q('#outline-counts').textContent;
+                containsStatus(text,[counts,...fragments],'header counts');
+                containsStatus(q('#outline-writing-status').textContent,['작성 중'],'header writing state');
+            }
+            function checkRowStatus(control,compact,full) {
+                containsStatus(control.querySelector('.outline-section-state').textContent,compact,'status '+control.dataset.outlineSection);
+                containsStatus(control.getAttribute('aria-label')||'',full,'accessible '+control.dataset.outlineSection);
+            }
+            function checkDetailStatus(full) {
+                const status=detail.querySelector('.outline-section-detail-status');
+                assert(status,'Missing separate selected detailed status');
+                containsStatus(status.textContent,full,'selected full status');
+                assert(!status.querySelector('button,a,input,select,textarea,[tabindex]:not([tabindex="-1"])'),'Detail status creates extra focusable target');
+            }
             async function openHelp() {
                 q('#editor-tools').click();
                 const menu=await waitFor(()=>Array.from(document.querySelectorAll('#editor-dropdown button')).find(b=>b.textContent.includes('Get outline help')));
@@ -619,6 +683,17 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     'Standalone rows gained a fake disclosure');
                 await capture('groups-collapsed');
                 bounds('groups-collapsed');
+                checkHeader('필수 1건 · 개선 2건 · 보류 1건',['필수 내용 미충족']);
+                list.scrollTop=0;
+                await nextFrame();
+                measures.ordinaryRows=rows().map(control=>measureRow(control,true));
+                const fullVisible=rows().filter(control=>intersection(control.getBoundingClientRect(),list.getBoundingClientRect())>=control.getBoundingClientRect().height-1);
+                const desired=innerWidth===1360?5:3;
+                assert(fullVisible.length>=desired,'Normal collapsed list shows only '+fullVisible.length+' full rows instead of '+desired);
+                await waitFor(()=>fullVisible.some(control=>control.dataset.storyShortcut));
+                assert(fullVisible.some(control=>getComputedStyle(control,'::after').content!=='none'),'No visible shortcut on ordinary rows');
+                measures.ordinaryRows=rows().map(control=>measureRow(control,true));
+                measures.ordinaryFullRows=fullVisible.length;
                 // A root selection and its disclosure are separate actions.
                 toggle.focus();
                 await key(48,String.fromCharCode(9));
@@ -630,6 +705,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(!expanded('work'),'Native selecting root expanded it');
                 await clickInList(row('work'));
                 assert(!expanded('work')&&selected()===row('work'),'Pointer selecting root expanded it');
+                await nextFrame();
+                measures.splitRootRow=measureRow(row('work'));
+                await capture('split-root');
                 draft.focus();
                 draft.setSelectionRange(2,7);
                 const preserved=captureDraft();
@@ -667,6 +745,36 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(accessibleName(first+'/f:goal').includes('가 › 나')&&accessibleName(second+'/f:goal').includes('다/~라'),
                     'Duplicate field accessible names lost record identity');
                 assert(!group(repeated)&&!group(first)&&!group(second),'Nested controls added for all descendants');
+                // All meaningful status variants carry the app-provided Korean
+                // compact and full terms. Authored rule text is deliberately not
+                // subject to this check.
+                const variants=[
+                    ['name',['필수','완료'],['필수','완료']],
+                    ['role',['조건부','필수 보류'],['조건부 필수','필수 작업 보류 중']],
+                    ['goal',['필수','평가 필요'],['필수','평가 필요']],
+                    ['motivation',['선택','작성 중'],['선택','작성 중']],
+                    ['relationship',['선택','개선 가능'],['선택','필수 충족 · 개선 가능']],
+                    ['identity',['선택','미작성'],['선택','미작성']],
+                    ['change',['선택','개선 가능','보류'],['선택','필수 충족 · 개선 가능','작성 보류']],
+                    ['additional_traits',['선택','완료','의도적 생략'],['선택','완료','의도적 작성 생략']]
+                ];
+                for(const [field,compact,full] of variants) {
+                    const control=row(first+'/f:'+field);
+                    checkRowStatus(control,compact,full);
+                    await clickInList(control);
+                    checkDetailStatus(full);
+                    if(field==='additional_traits') assert(detail.querySelector('[data-outline-optional-action=reopen]').textContent==='선택 항목 작성 다시 시작',
+                        'Optional restart action is not Korean');
+                }
+                const combinedCompact=['조건부','작성 중','보류','필수 미충족','기록 미완','필수 1','개선 2','보류 1','관련 1'];
+                const combinedFull=['조건부 필수','작성 중','작성 보류','필수 내용 미충족','선택 기록 세부 내용 미완료','필수 1건','개선 2건','보류 1건','관련 1건'];
+                checkRowStatus(row(longKey),combinedCompact,combinedFull);
+                // Select a regular repeat field in the two-column list/detail
+                // state: compact ordinary rows remain one line even when split.
+                await clickInList(row(second+'/f:name'));
+                const splitRows=fieldNames.slice(0,-1).map(([field])=>measureRow(row(second+'/f:'+field),true));
+                measures.splitOrdinaryRows=splitRows;
+                checks.push('Korean independent need/status/flags/counts and ordinary 28–30px single-line row sizing');
                 // Select a missing field: no source range means focus stays in the
                 // list, and no draft caret movement or automatic expansion occurs.
                 draft.focus();
@@ -679,8 +787,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>active()===draft&&selected()===row(longKey));
                 assert(draft.selectionStart===initial.indexOf('- 보조 특징: B fixture'),'Last repeated field moved to wrong draft position');
                 assert(detail.textContent.includes('다/~라')&&detail.textContent.includes('Clarify the final choice')&&
-                    detail.textContent.includes('Omit optional writing'),'Long detail identity or related actions unavailable');
+                    detail.querySelector('[data-outline-optional-action=omit_optional]'),'Long detail identity or related actions unavailable');
                 assert(list.scrollHeight>list.clientHeight&&detail.scrollHeight>detail.clientHeight,'Both long panes need local scrolling');
+                checkDetailStatus(combinedFull);
+                assert(detail.querySelector('[data-outline-optional-action=omit_optional]').textContent==='선택 항목 작성 생략',
+                    'Optional omit action is not Korean');
+                assert(!englishStatus.test(detail.querySelector('.outline-section-detail-status').textContent),'English status leaked into selected detail');
+                const combined=measureRow(row(longKey));
+                assert(combined.stateHeight>combined.stateLine+1&&combined.height>31,'Exceptional status did not wrap naturally');
+                measures.combinedStatusRow=combined;
                 bounds('groups-expanded');
                 await capture('groups-expanded');
                 // Exercise normal group collapse while a descendant owns focus.
@@ -773,6 +888,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     draft.value+='Fixture update '+stage+String.fromCharCode(10);
                     draft.setSelectionRange(caret,caret);
                     draft.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'Fixture update '+stage}));
+                    assert(q('#outline-writing-status').textContent==='평가 필요'&&q('#outline-counts').textContent.includes('이전 검토'),
+                        'Dirty draft header did not identify previous review in Korean');
                 }
                 updateDraft(1,workCaret);
                 row('work/f:title_status').focus();
@@ -793,6 +910,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     'Refresh stole editor focus or opened new group');
                 expectCollapsedCount('intent',1);
                 expectLocal(third,'Blue /~',2);
+                row('intent').scrollIntoView({block:'nearest'});
+                await nextFrame();
+                const splitLongRoot=measureRow(row('intent'));
+                measures.splitLongRootRow=splitLongRoot;
+                assert(!splitLongRoot.combinedFits||splitLongRoot.height<=31&&splitLongRoot.nameHeight<=splitLongRoot.nameLine+1&&splitLongRoot.stateHeight<=splitLongRoot.stateLine+1,
+                    'Avoidable normal root wrap while combined title/status fit: '+JSON.stringify(splitLongRoot));
+                await capture('split-long-root');
                 expectTotal(total-4+2+recordRows(third).length);
                 updateDraft(3,stableCaret);
                 await waitFor(()=>!!group('work'));
@@ -835,6 +959,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if(scenario==='outline-sections-recovery') {
                 await waitFor(()=>visible(q('#outline-recovery')) && q('#outline-original').value.length>0);
                 assert(!visible(review)&&!visible(draft)&&q('#outline-original').readOnly,'Review leaked into recovery');
+                assert(q('#outline-writing-status').textContent==='복구 필요','Recovery status is not Korean');
                 q('[data-outline-recovery-source=current]').click();
                 await waitFor(()=>q('#outline-original').value.length>0);
                 q('[data-outline-recovery-choice=resume]').click();
@@ -846,6 +971,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             if(scenario==='outline-sections-unopened') {
                 await waitFor(()=>visible(q('#outline-draft-prompt'))&&!visible(draft)&&visible(action('preview')));
+                assert(q('#outline-writing-status').textContent==='평가 미완료 · 평가 필요','Incomplete evaluation header is not Korean');
                 assertCollapsed();
                 action('preview').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
@@ -884,10 +1010,21 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(list.querySelectorAll('[data-outline-group-toggle]').length===0,'Flat status gained a fake group toggle');
             if(scenario==='outline-sections-short') {
                 assert(rows().length===2&&list.scrollHeight<=list.clientHeight+1,'Short status list forced to scroll');
+                checkHeader('필수 0건 · 개선 0건 · 보류 0건');
                 assert(rows()[0].querySelector('span').textContent==='주제 및 기획 의도'&&
                     rows()[1].querySelector('span').textContent==='주요 인물','Legacy item names are not canonical Korean');
                 assert(rows()[0].getAttribute('aria-label').includes('주제 및 기획 의도')&&
                     rows()[1].getAttribute('aria-label').includes('주요 인물'),'Legacy accessibility item names are not Korean');
+                for(const [index,control] of rows().entries()) {
+                    const need=index===0?'필수':'선택';
+                    measureRow(control,true);
+                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족 · 개선 가능']);
+                }
+                const legacy=rows()[0];
+                legacy.click();
+                assert(visible(detail),'Legacy selection has no detailed status');
+                checkDetailStatus(['필수','필수 충족 · 개선 가능']);
+                await nextFrame();
                 assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
                 await capture('expanded');
                 return {scenario,measures,checks:[...checks,'short list natural sizing']};
@@ -912,8 +1049,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await key(36,String.fromCharCode(13));
             await waitFor(()=>selected()?.dataset.outlineSection===last.dataset.outlineSection&&active()===draft);
             assert(draft.selectionStart===buffer.indexOf('## Character record 40'),'Valid last row did not move caret');
-            assert(detail.textContent.includes('Clarify the final choice')&&detail.textContent.includes('Omit optional writing'),'Missing related TODO or optional action');
+            assert(detail.textContent.includes('Clarify the final choice')&&detail.querySelector('[data-outline-optional-action=omit_optional]'),'Missing related TODO or optional action');
             assert(detail.scrollHeight>detail.clientHeight,'Long detail did not require local scrolling');
+            const longCells=measureRow(selected());
+            assert(longCells.nameHeight>longCells.nameLine+1&&longCells.stateHeight>longCells.stateLine+1,
+                'Long title and combined count status did not wrap in their own cells');
+            measures.longCells=longCells;
             bounds('long-detail');
             await capture('expanded');
             toggle.focus();
