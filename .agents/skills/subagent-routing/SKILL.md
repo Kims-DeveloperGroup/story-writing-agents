@@ -72,13 +72,13 @@ writes and resume the same thread after a safe interruption.
 ## WebKit client handoff
 
 Call `webkit_client_tester` when the user explicitly requests client testing or
-an accepted criterion needs the real product window (for example focus after
-Cancel, native close, or saving through the host bridge). Select only the named
+an accepted criterion needs the actual product WKWebView DOM and bridge
+(for example opening or saving a document). Select only the named
 or affected scenarios. Keep canonical tests and independent design QA under
-their existing owners. Default to DOM actions in the real product WKWebView. Use native Quartz
-input only when the criterion depends on actual input (including IME, focus
-restoration, pointer reachability and native window controls). Promote stable
-repeated regressions to osascript only when repetition justifies maintenance.
+their existing owners. Use only background DOM actions in the real product
+WKWebView. Record actual OS input, native picker, IME and native focus criteria
+as outside this client tester's coverage. Stable scripted scenarios must use
+the same background DOM interface.
 
 In the existing packet, give the pinned specification and SC/FR/AC IDs, start
 state, exact user actions and input method, expected observations, PNG checkpoint,
@@ -93,30 +93,23 @@ evidence to the criterion and routes a mismatch to its owner. Missing capture or
 host access leaves the criterion unverified. Keep verified artifact links
 reachable after cleanup.
 
-**Default DOM execution.** Prepare a private `mktemp -d` run directory with a
+**Background DOM execution.** Prepare a private `mktemp -d` run directory with a
 ready synthetic Story workspace at `workspace`. Verify it can be opened before
 launch. From the worktree use its absolute Python and
 [scripts/story-dom.py](scripts/story-dom.py) with RUN as the first argument.
 `RUN launch` executes the candidate CLI using a temporary copy of the host
 with local DOM instrumentation. Product HTML, JS, styles, the Python bridge,
-and the production host file stay intact. The launch isolates HOME, XDG config
-and executable lookup. Use `RUN eval 'EXPRESSION'` to inspect rendered state
+and the production host file stay intact. Only the temporary host uses
+accessory activation, an un-ordered window and an explicit unsupported native
+picker response. The launch isolates HOME, XDG config and executable lookup. Use `RUN eval 'EXPRESSION'` to inspect rendered state
 or operate an observed, visible, enabled element using its DOM handler. Wait for
 the resulting state; take a snapshot with `RUN eval 'OBSERVATION' --capture`.
-The response identifies the actual WKWebView PNG. Copy it outside the run.
-A DOM click establishes the handler and resulting state, while native hit
-testing, keyboard dispatch and IME require actual input evidence.
-
-**Actual input execution.** Use the candidate executable directly with
-`gui --workspace` and the disposable environment. Compile the
-[Quartz window adapter](scripts/story-window.swift) with `swiftc` into the run
-directory. Supply the verified launcher PID and its osascript child PID for
-each invocation. Use `capture NEW.png`, inspect the window image, then choose
-one `click X_FRACTION Y_FRACTION` or `key MAC_KEYCODE [modifier ...]` at a time.
-Fractions start at the top left. Re-observe after transitions. The adapter
-checks window ownership, foreground and target occlusion. Treat unavailable
-permissions or an ambiguous target as blocked. Use only on the assigned test
-window and for an actual-input criterion under the user's Quartz authorization.
+The response identifies the actual WKWebView PNG and native host state
+(`active`, `key`, `visible` must all be false). Copy the PNG outside the run.
+Treat `unsupportedNativeAction` or unexpected host state as blocked. Never
+activate or raise the window, synthesize global input, or open a native picker.
+A DOM click establishes the handler and resulting state; it cannot certify
+OS hit testing, keyboard dispatch, native focus or IME.
 
 ## Accepted specification handoff
 

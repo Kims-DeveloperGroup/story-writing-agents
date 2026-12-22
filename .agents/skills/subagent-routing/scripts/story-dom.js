@@ -2,8 +2,23 @@
 const storyTestRoot = TEST_CONTROL_PATH;
 let storyTestLast = "";
 let storyTestBusy = false;
+let storyTestUnsupportedNativeAction = null;
+
+function storyTestRejectNativePicker(id, action) {
+    storyTestUnsupportedNativeAction = action;
+    rejectRequest(id, "Native file pickers are outside background DOM client verification.");
+}
 
 function storyTestReply(reply) {
+    reply.host = {
+        pid: $.NSProcessInfo.processInfo.processIdentifier,
+        active: app.isActive,
+        key: window.isKeyWindow,
+        visible: window.isVisible
+    };
+    if (storyTestUnsupportedNativeAction !== null) {
+        reply.unsupportedNativeAction = storyTestUnsupportedNativeAction;
+    }
     $(JSON.stringify(reply)).writeToFileAtomicallyEncodingError(
         $(storyTestRoot + "/response.json"), true, $.NSUTF8StringEncoding, null
     );

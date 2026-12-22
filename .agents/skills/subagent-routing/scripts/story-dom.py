@@ -32,6 +32,12 @@ def launch(run: Path) -> int:
         "TEST_CONTROL_PATH", json.dumps(str(control))
     )
     replacements = {
+        "app.setActivationPolicy($.NSApplicationActivationPolicyRegular);":
+            "app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);",
+        "window.makeKeyAndOrderFront(null);\n                    app.activateIgnoringOtherApps(true);":
+            "window.orderOut(null);",
+        "choosePath(value.id, value.action, value.data);":
+            "storyTestRejectNativePicker(value.id, value.action);",
         "ObjC.registerSubclass({": injection + "\nObjC.registerSubclass({",
         '        "storyParentWatch:": {': '''        "storyTestControl:": {
             types: ["void", ["id"]],
@@ -92,7 +98,9 @@ def evaluate(run: Path, expression: str, capture: bool) -> None:
                 continue
             if response.get("id") == identifier:
                 print(json.dumps(response, ensure_ascii=False))
-                if "error" in response:
+                host = response.get("host", {})
+                if ("error" in response or response.get("unsupportedNativeAction")
+                        or any(host.get(key) is not False for key in ("active", "key", "visible"))):
                     raise SystemExit(1)
                 return
             time.sleep(0.1)
