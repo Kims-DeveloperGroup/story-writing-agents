@@ -2689,7 +2689,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline', 'writing_outline._help'),
             ),
             'writing_outline._references': (
-                ('writing_outline._catalog', 'writing_outline._document'),
+                ('writing_artifacts', 'writing_outline._catalog', 'writing_outline._document'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline._plot', 'writing_outline._review', 'writing_outline.codex'),
             ),
             'writing_outline._work': (

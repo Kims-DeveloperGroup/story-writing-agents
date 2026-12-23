@@ -51,7 +51,7 @@ from story_writing_agents.workspace.writing_workspace import initialize_writing_
 from tests.collaboration_contract_fixture import contract_batches
 from tests.conversation_archive_fixture import representative_archive, workspace_snapshot
 from tests.helpers import pristine_initialized_workspace, workspace_git_identity
-from tests.plot_fixture import plot_fixture_payload, plot_fixture_reply, plot_fixture_source, plot_fixture_result
+from tests.plot_fixture import plot_fixture_json, plot_fixture_payload, plot_fixture_reply, plot_fixture_source, plot_fixture_result
 
 try:
     import fcntl
@@ -2455,7 +2455,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         )
 
         transition_source = _WRITING_WAIT_GATE + "\n".join(inspect.getsource(function) for function in (
-            plot_fixture_source, plot_fixture_payload, plot_fixture_reply, plot_fixture_result
+            plot_fixture_source, plot_fixture_json, plot_fixture_payload, plot_fixture_reply, plot_fixture_result
         )) + """
 import asyncio
 from story_writing_agents import writing_session as writing_session_module
