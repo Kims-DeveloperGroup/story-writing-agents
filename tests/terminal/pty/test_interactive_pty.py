@@ -3429,6 +3429,14 @@ raise SystemExit(main())
 
         return process.wait_for_text(expected, after=after, readiness=ready)
 
+    def _wait_outline_feedback_idle_pty(self, process: PtyCliProcess, rows) -> None:
+        def idle():
+            screen = "\n".join(rows())
+            return (_cell_text("[보내기]") in screen and not any(_cell_text(label) in screen for label in (
+                "[보내기] 잠김", "답변까지 입력 잠김", "플롯 대기 중", "플롯에 전송 중", "편집 잠김",
+            )))
+        process.wait_for_text("", readiness=idle)
+
     def _exercise_outline_help_pty(self, process: PtyCliProcess, document: Path, gate: Path) -> None:
         """Drive Outline Help through the existing editor, including one Undo."""
         original = document.read_bytes()
@@ -3533,6 +3541,8 @@ raise SystemExit(main())
         self._choose_outline_action_pty("제안 적용", "제안 유형 선택", wait=wait, select=select, rows=rows)
         click("사용: 에세이", "임시 초안에 제안을 적용했습니다.")
         self._wait_pty_pane(process, outline_text, "Direct sentence.")
+        self._wait_outline_feedback_idle_pty(process, rows)
+        self.assertEqual(outline_text().count("Direct sentence."), 1)
         select(tools, "개요 작업")
         click("임시 작업 폐기", "임시 작업을 폐기할까요?")
         select(b"\x1b[B", "> 임시 작업 폐기")
@@ -3565,7 +3575,7 @@ raise SystemExit(main())
         def settled():
             process.wait_for_text("[동작] <F8>", readiness=lambda: _cell_text("[동작] <F8>") in rows()[-2] and not any(
                 any(_cell_text(label) in row for label in ("편집 준비 중", "개요 변환 중", "플롯 대기 중",
-                                               "전체 개요 평가 중", "편집 잠김"))
+                    "전체 개요 평가 중", "편집 잠김", "플롯에 전송 중", "답변까지 입력 잠김", "[보내기] 잠김"))
                 for row in rows()
             ))
 
@@ -3842,11 +3852,13 @@ raise SystemExit(main())
         select(b" More.", "Current edit. More.")
         open_help()
         click("[최신 버전으로 시작]", "Current edit. More.")
-        wait("편집 제안")
         settled()
         self._wait_pty_pane(process, outline_text, "Current edit. More.", absent="Warm bread.")
         self.assertNotIn("Warm bread.", outline_text())
+        self.assertNotIn(_cell_text("[제안 적용]"), plot_text())
+        answer("Suggest the observation wording in this current draft.", "편집 제안")
         click("[제안 적용]", "평가 필요")
+        settled()
         wait("[개요]")
         self._wait_pty_pane(process, outline_text, "Warm bread.")
         self.assertIn("Warm bread.", outline_text())
@@ -3900,12 +3912,23 @@ raise SystemExit(main())
         select(b"Suggest an intention.\r", "편집 제안")
         process.wait_for_text("[제안 적용]", readiness=lambda: all(_cell_text(label) in "\n".join(row[63:] for row in rows()) for label in ("Reflect on the walk.", "[제안 적용]")))
         self._choose_outline_action_pty("제안 거절", "제안 거절됨", wait=wait, select=select, rows=rows)
+        self._wait_outline_feedback_idle_pty(process, rows)
         click("항목과 할 일", "[할 일]")
         select(b"\r", "할 일 작업")
+        mark = process.output_mark()
         click("시작", "[플롯]")
-        wait("편집 제안")
-        self._wait_pty_pane(process, lambda: "\n".join(row[63:] for row in rows()), "Reflect on the walk.")
+        def plot_text():
+            return "\n".join(row[63:] for row in rows())
+
+        process.wait_for_text("Develop the intention.", after=mark, readiness=lambda:
+                              "Develop the intention." in plot_text()
+                              and _cell_text("[보내기]") in plot_text()
+                              and _cell_text("답변까지 입력 잠김") not in plot_text())
+        self.assertNotIn(_cell_text("[제안 적용]"), plot_text())
+        select(b"Reconsider the earlier intention wording.\r", "편집 제안")
+        self._wait_pty_pane(process, plot_text, "Reflect on the walk.")
         click("[제안 적용]", "평가 필요")
+        self._wait_outline_feedback_idle_pty(process, rows)
         self.assertEqual(document.read_text(), original)
         select(b"\x1b[19~", "개요 작업")
         gate.with_suffix(".started").unlink(missing_ok=True)
