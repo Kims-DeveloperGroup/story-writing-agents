@@ -34,7 +34,8 @@ from ._document import (
     within_scope,
 )
 from ._references import (
-    OutlineProviderResult, OutlineReference, OutlineReferenceIndex, build_reference_index, relevant_scopes,
+    OutlineProviderResult, OutlineReference, OutlineReferenceIndex, build_reference_index,
+    history_reference_json, reference_json, relevant_scopes,
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
@@ -139,8 +140,9 @@ _SUPPORT = {
         "sections, return disposition corrected with the revised task, importance, related_sections, "
         "reason and evidence under its existing ID. Keep its issue key and scope. If the assumption "
         "behind the problem was mistaken and the issue does not exist, return withdrawn with reason "
-        "and evidence (or null for absence). Use resolved when actual outline changes addressed the "
-        "problem. In previous_review, an absent withdrawn flag means false. Keep a withdrawn judgment "
+        "and evidence (or null for absence). Resolve writing tasks when actual outline changes address "
+        "the problem. Resolve a creative decision task only when a verified explicit author decision establishes its outcome; "
+        "an unresolved writing task remains separate. In previous_review, an absent withdrawn flag means false. Keep a withdrawn judgment "
         "withdrawn while the problem is absent; use continuing "
         "or corrected under the same ID if it recurs. For any explicit author completed, deferred or "
         "excluded decision, use reconsider to suggest changing the decision, never corrected or "
@@ -285,8 +287,9 @@ _SUPPORT = {
         "In structured mode do not send dispositions for structure:* TODOs, versioned scope_excess. or "
         "optional_omission. tasks, or historical retired scope tasks (these keys are absent from the response schema). Keep all other "
         "dispositions and author decisions; resolve author-protected tasks when actual need has ceased while "
-        "preserving the prior decision. Never resolve a previously open material issue solely from an author "
+        "preserving the prior decision. Never resolve a previously open writing issue solely from an author "
         "answer or a new interpretation of unchanged text; withdraw or correct a mistaken judgment instead. "
+        "An open decision task may resolve from an explicitly verified author decision, without treating required writing as complete. "
         "If a legacy span has been fully classified, propose replacing it with "
         "an appropriate concise residue or empty string only after explaining the preserved facts and original "
         "source; the author will inspect and accept this exact source change. Never discard source material "
@@ -357,7 +360,9 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "Discuss one important creative issue before drafting when needed; give a reason, an opinion and one question. "
             "Do not repeat Start. For discuss with no topic, identify a useful issue yourself. If author_input gives a topic, "
             "give it priority. For applied or rejected feedback, the author action has already succeeded. Read the exact "
-            "proposal from outline/history and the current draft and rule ranges for each action.required_scopes target. "
+            "proposal at reference_catalog.proposal_ranges[action.proposal_id] in outline/history, and the current draft and "
+            "rule ranges for each action.required_scopes target. For an explicitly selected past proposal, read that exact range first. "
+            "Read other related history only as needed; the entire history is not a required feedback source. "
             "For applied feedback, return a fresh scope_assessments judgment for every required scope with exact evidence; "
             "explain any unread scope and leave it pending. For rejected feedback, acknowledge the rejected wording and current "
             "scope without applying another change. Only reject the specific wording unless author explicitly rejects the idea. "
@@ -377,7 +382,10 @@ def plot_instructions(phase: OutlinePhase) -> str:
     return " ".join((_BASE_INSTRUCTIONS, common, (
         "The request contains reference_catalog with logical paths, SHA-256 and inclusive line ranges. "
         "Read necessary draft and rule ranges via the supplied reader before relying on them; a listed source is not proof. "
-        "Read in small inclusive line ranges if a large result may be truncated; whole evaluation needs every applicable range. "
+        "Read draft, rules, history and review in small inclusive line ranges if a large result may be truncated; "
+        "whole evaluation needs every applicable range. History and prior review are JSON formatted across physical lines; "
+        "long serialized lines may continue on the next line. Join physical lines without LF to reconstruct the JSON; "
+        "newlines inside original string values are escaped. "
         "Do not claim complete when delivery is incomplete. The app validates delivery independently. Current author's words and explicitly supplied metadata are direct input. "
         "For each scope_assessments record cite the exact own-target quote for satisfied and include related_evidence "
         "for every other source on which the finding rests. Scope assignments and rule version come from host metadata. "
@@ -733,7 +741,8 @@ def _guide_schema(
                     **{**definitions[name]["properties"], "evidence": scoped_evidence},
                 )
         suffix = scoped_suffixes[evidence_key]
-        locked = same_draft and todo.importance == "required" and not todo.resolved and not todo.withdrawn
+        locked = (same_draft and todo.work_type == "writing" and todo.importance == "required"
+                  and not todo.resolved and not todo.withdrawn)
         continuing_name = "todoDisposition" + suffix
         if locked:
             name = "unresolvedTodoDisposition" + suffix
@@ -997,10 +1006,9 @@ def guide_request(
                 "author_decision", "work_type", "prerequisite_issue_keys"
             ) if key in todo) for todo in summary["todos"]],
         }
-    historical = {
-        "dialogue": [entry for entry in answers if entry.get("id") != answer_id],
-        "proposals": proposal_history,
-    }
+    history, proposal_ranges = history_reference_json(
+        [entry for entry in answers if answer_id is None or entry.get("id") != answer_id], proposal_history,
+    )
     review_context = review_payload(review)
     if review_context is not None and not reevaluate:
         review_context = {**review_context, "todos": [todo for todo in review_context["todos"] if
@@ -1017,8 +1025,8 @@ def guide_request(
 
     index = build_reference_index(
         structure, text, allowed, full=reevaluate, foreign_sections=foreign_sections,
-        history=json.dumps(historical, ensure_ascii=False, separators=(",", ":")) + "\n" if any(historical.values()) else "",
-        review=json.dumps(review_context, ensure_ascii=False, separators=(",", ":")) + "\n" if review_context else "",
+        history=history, proposal_ranges=proposal_ranges,
+        review=reference_json(review_context) if review_context else "",
     )
     payload = {
         "draft_sha256": sha256(text.encode("utf-8")).hexdigest(), "preset": structure.preset,

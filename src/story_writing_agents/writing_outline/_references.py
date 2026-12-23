@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from typing import Iterable
 
+from ..writing_artifacts import MAX_REFERENCE_UTF8_BYTES
+
 from ._catalog import FIELD_POLICIES, FIELD_SPEC_REVISION, FIXED_GROUPS, SECTIONS, rules_for
 from ._document import ALL_SECTION_TITLES, OutlineStructure, field_rule_for_scope, within_scope
 
@@ -81,6 +83,7 @@ class OutlineReferenceIndex:
     existing_scopes: frozenset[str] = frozenset()
     draft_origin_ranges: dict[str, OutlineRange] = field(default_factory=dict)
     required_rule_scopes: frozenset[str] = frozenset()
+    proposal_ranges: dict[str, OutlineRange] = field(default_factory=dict)
 
     def describe(self) -> dict[str, object]:
         return {
@@ -91,6 +94,7 @@ class OutlineReferenceIndex:
             "draft_scopes": {key: asdict(value) for key, value in self.draft_ranges.items()},
             "rule_scopes": {key: asdict(value) for key, value in self.rule_ranges.items()},
             "draft_origin_scopes": {key: asdict(value) for key, value in self.draft_origin_ranges.items()},
+            "proposal_ranges": {key: asdict(value) for key, value in self.proposal_ranges.items()},
         }
 
     def coverage(self, delivered: tuple[OutlineDeliveredRange, ...]) -> "ReferenceCoverage":
@@ -146,6 +150,10 @@ class ReferenceCoverage:
 
     def rule(self, identity: str) -> bool:
         span = self.index.rule_ranges.get(identity)
+        return span is not None and self.contains(span)
+
+    def proposal(self, identity: str) -> bool:
+        span = self.index.proposal_ranges.get(identity)
         return span is not None and self.contains(span)
 
     def path(self, path: str) -> bool:
@@ -245,9 +253,49 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def reference_json(value: object) -> str:
+    """Format JSON for bounded native line-range reads without losing text."""
+    # Limit even a single escaped/Unicode string to comfortably below the
+    # native read budget, including the tool's JSON response envelope.
+    limit = MAX_REFERENCE_UTF8_BYTES // 16
+    serialized = json.dumps(value, ensure_ascii=False, indent=2)
+    for separator in ("\u0085", "\u2028", "\u2029"):
+        serialized = serialized.replace(separator, f"\\u{ord(separator):04x}")
+    # JSON string newlines are already escaped. Removing the physical LF
+    # formatting (including wraps) therefore reconstructs the exact value.
+    chunks = (line[start:start + limit] for line in serialized.split("\n")
+              for start in range(0, len(line), limit))
+    return "\n".join(chunks) + "\n"
+
+
+def history_reference_json(
+    dialogue: list[dict[str, str]], proposals: tuple[dict[str, object], ...],
+) -> tuple[str, dict[str, OutlineRange]]:
+    if not dialogue and not proposals:
+        return "", {}
+    # Preserve the same lossless JSON object and give each proposal its own
+    # independently readable range, including the exact wording and action.
+    parts = ["{\n", '"dialogue": ', reference_json(dialogue), ',\n"proposals": [\n']
+    offset = sum(part.count("\n") for part in parts)
+    ranges = {}
+    for index, proposal in enumerate(proposals):
+        if index:
+            parts.append(",\n")
+            offset += 1
+        identity = proposal["edit"]["id"]
+        text = reference_json(proposal)
+        last = offset + line_count(text)
+        ranges[identity] = OutlineRange(HISTORY, offset + 1, last)
+        parts.append(text)
+        offset = last
+    parts.append("]\n}\n")
+    return "".join(parts), ranges
+
+
 def build_reference_index(
     structure: OutlineStructure, draft: str, allowed: frozenset[str], *, full: bool,
     history: str = "", review: str = "", foreign_sections: tuple[str, ...] = (),
+    proposal_ranges: dict[str, OutlineRange] | None = None,
 ) -> OutlineReferenceIndex:
     refs: list[OutlineReference] = []
     existing_scopes: frozenset[str] = frozenset()
@@ -329,4 +377,5 @@ def build_reference_index(
         refs.append(OutlineReference(HISTORY, history))
     if review:
         refs.append(OutlineReference(REVIEW, review))
-    return OutlineReferenceIndex(tuple(refs), ranges, rule_spans, full, allowed, existing_scopes, origins, required_rule_scopes)
+    return OutlineReferenceIndex(tuple(refs), ranges, rule_spans, full, allowed, existing_scopes, origins,
+                                 required_rule_scopes, proposal_ranges or {})

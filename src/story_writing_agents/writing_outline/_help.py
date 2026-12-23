@@ -18,7 +18,7 @@ from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
 if TYPE_CHECKING:
     from ..writing_history import HistoryWarning
 from ._catalog import FIELD_SPEC_REVISION
-from ._references import HISTORY, OutlineProviderResult, ReferenceCoverage, text_digest
+from ._references import OutlineProviderResult, ReferenceCoverage, text_digest
 from ._work import OutlineEdit, OutlineFeedback, OutlineProposalRecord
 from ._assembly import (
     SourceUnit,
@@ -323,9 +323,14 @@ class OutlineHelp:
         pending_feedback = frame.pending_feedback or ((frame.feedback,) if frame.feedback is not None else ())
         self._pending_feedback = {record.proposal_id: record for record in pending_feedback}
         self._work_paused = frame.work_paused
-        self._initial_evaluation_started = frame.initial_evaluation_started or bool(
-            frame.review is not None and (frame.review.evaluation is not None or frame.review.evaluation_needs_refresh)
-        )
+        if frame.initial_evaluation_started is None:
+            # Legacy checkpoints lack this flag. Only a recorded evaluation,
+            # observed failure or actual evaluation History admission proves it.
+            self._initial_evaluation_started = bool(
+                frame.review is not None and (frame.review.evaluation is not None or frame.review.evaluation_failed)
+            ) or any(ref.work_key == "evaluation" for ref in frame.history_refs)
+        else:
+            self._initial_evaluation_started = frame.initial_evaluation_started
         self._activate_proposal()
         by_record = {turn.ref.record_id: turn for turn in self._restored_history}
         recent = {ref.record_id for ref in frame.history_refs[-_RECENT_DIALOGUE:]}
@@ -1541,7 +1546,7 @@ class OutlineHelp:
             elif edit.section is not None and not changed and self._structure.scope_text(edit.section):
                 checked = checked and coverage.scope(edit.section)
             if action is not None and action.get("kind") in ("discuss", "rejected") and action.get("proposal_id"):
-                checked = checked and coverage.path(HISTORY)
+                checked = checked and coverage.proposal(action["proposal_id"])
             dependencies = {edit.section or "overall", *(target.key for target in changed)}
             active = next((todo for todo in previous.todos if todo.id == previous.current_todo_id), None)
             if active is not None:
@@ -1604,9 +1609,9 @@ class OutlineHelp:
         if feedback is not None and action["kind"] == feedback.action:
             expected = self._feedback_scopes(feedback)
             if feedback.action == "rejected":
-                self._last_local_verified = coverage.path(HISTORY) and all(coverage.scope(scope) for scope in expected) and not skipped
+                self._last_local_verified = coverage.proposal(feedback.proposal_id) and all(coverage.scope(scope) for scope in expected) and not skipped
             else:
-                self._last_local_verified = coverage.path(HISTORY) and bool(expected) and all(scope in tested for scope in expected) and not any(
+                self._last_local_verified = coverage.proposal(feedback.proposal_id) and bool(expected) and all(scope in tested for scope in expected) and not any(
                     within_scope(scope, issue) or within_scope(issue, scope) for scope in expected for issue in skipped
                 )
         self._expire_proposals()

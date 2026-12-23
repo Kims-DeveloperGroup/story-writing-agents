@@ -87,7 +87,7 @@ class OutlineCheckpointFrame:
     proposal_history: tuple[OutlineProposalRecord, ...] = ()
     feedback: OutlineFeedback | None = None
     work_paused: bool = False
-    initial_evaluation_started: bool = False
+    initial_evaluation_started: bool | None = None
     pending_feedback: tuple[OutlineFeedback, ...] = ()
     provider_work_id: str | None = None
 
@@ -423,7 +423,7 @@ def _review(value: object) -> OutlineReviewState | None:
                               current, recommended, _bool(item["evaluation_needs_refresh"]), section, scope_reviews,
                               _optional_text(item.get("recommendation_reason")), _optional_text(item.get("review_recommendation")),
                               _number(item.get("last_scope_revision", 0)),
-                              _bool(item.get("evaluation_failed", item["evaluation_needs_refresh"])))
+                              _bool(item.get("evaluation_failed", False)))
 
 
 def _declined(value: object) -> OutlineDeclinedPreset:
@@ -481,6 +481,8 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     # asdict preserves tuples and enums. JSON round-trip canonicalizes both
     # into ordinary JSON values and checks every persisted field on the way.
     value = asdict(frame)
+    if frame.initial_evaluation_started is None:
+        del value["initial_evaluation_started"]
     for key in ("original_utf8", "draft_utf8", "conversion_original_utf8"):
         if value[key] is not None:
             value[key] = value[key].decode("utf-8")
@@ -525,7 +527,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         _review(item["review"]), declined, _id(item["history_group_id"]), refs,
         tuple(_proposal(row) for row in _list(item.get("proposal_history", []))),
         legacy_feedback, _bool(item.get("work_paused", False)),
-        _bool(item.get("initial_evaluation_started", False)), pending_feedback,
+        None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
         None if item.get("provider_work_id") is None else _id(item["provider_work_id"]),
     )
     proposals = {record.edit.id: record for record in frame.proposal_history}

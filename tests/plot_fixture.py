@@ -6,17 +6,22 @@ def plot_fixture_source(turn, path):
                    for item in turn.references if item.path == path)
 
 
-def plot_fixture_payload(turn):
+def plot_fixture_json(turn, path):
     import json
+    source = plot_fixture_source(turn, path)
+    return json.loads(source.replace("\n", "")) if source else None
+
+
+def plot_fixture_payload(turn):
     payload = dict(turn.payload)
     payload["draft"] = plot_fixture_source(turn, "outline/draft")
-    history = plot_fixture_source(turn, "outline/history")
-    payload["answers"] = json.loads(history)["dialogue"] if history else []
+    history = plot_fixture_json(turn, "outline/history")
+    payload["answers"] = history["dialogue"] if history else []
     if payload.get("author_input") is not None:
         payload["answers"].append({"text": payload["author_input"]})
-    review = plot_fixture_source(turn, "outline/review")
+    review = plot_fixture_json(turn, "outline/review")
     if review:
-        payload["previous_review"] = json.loads(review)
+        payload["previous_review"] = review
     return payload
 
 

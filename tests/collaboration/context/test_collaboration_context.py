@@ -3,7 +3,7 @@
 from __future__ import annotations
 from story_writing_agents import editorial_scope as scopes
 from tests.collaboration.editorial_fixture import scoped_editorial_history
-from tests.plot_fixture import plot_fixture_payload, plot_fixture_reply, plot_fixture_source, plot_fixture_result
+from tests.plot_fixture import plot_fixture_json, plot_fixture_payload, plot_fixture_reply, plot_fixture_source, plot_fixture_result
 
 import json
 from story_writing_agents.conversations import project_editorial_state, encode_collaboration_event
@@ -2473,10 +2473,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(responses)
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_TOTAL_BYTES, MAX_REFERENCE_UTF8_BYTES
         from story_writing_agents.writing_outline import (
             OutlineHelp, OutlineRestore, OutlineStale, OutlineUnavailable, decode_checkpoint, encode_checkpoint,
         )
-        from story_writing_agents.writing_outline._references import OutlineProviderResult
+        from story_writing_agents.writing_outline._references import OutlineDeliveredRange, OutlineProviderResult
 
         original = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                     "## 주제 및 기획 의도\n\nListen carefully.\n\n"
@@ -2486,6 +2488,30 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             ("intent", "Listen carefully."), ("experience", "The bakery opens."),
             ("reflection", "The neighborhood changes."),
         )}
+        unopened = OutlineHelp(original, provider)
+        self.assertTrue(unopened.view().needs_initial_evaluation)
+        view = unopened.open_preview(unopened.view().revision)
+        changed = original.replace("The bakery opens.", "The bakery opens early.")
+        unopened.edit(view.revision, changed)
+        checkpoint = decode_checkpoint(encode_checkpoint(unopened._frame()))
+        self.assertIs(checkpoint.initial_evaluation_started, False)
+        self.assertTrue(checkpoint.review.evaluation_needs_refresh)
+        before = len(calls)
+        unopened.close()
+        restored = OutlineRestore(None, None, checkpoint, checkpoint.history_group_id, (), ())
+        unopened = OutlineHelp(changed, provider, restore=restored)
+        self.assertTrue(unopened.view().restored_work)
+        self.assertTrue(unopened.view().needs_initial_evaluation)
+        self.assertEqual((unopened.view().text, len(calls)), (changed, before))
+        unopened.discard(unopened.view().revision)
+        legacy_checkpoint = encode_checkpoint(checkpoint)
+        del legacy_checkpoint["initial_evaluation_started"]
+        legacy = decode_checkpoint(legacy_checkpoint)
+        self.assertIsNone(legacy.initial_evaluation_started)
+        reopened = OutlineHelp(changed, provider, restore=replace(restored, checkpoint=legacy))
+        self.assertTrue(reopened.view().needs_initial_evaluation)
+        reopened.discard(reopened.view().revision)
+
         def task(key, scope, work_type, importance, related, prerequisites=()):
             return {"issue_key": key, "scope": scope, "work_type": work_type, "importance": importance,
                     "related_sections": related, "prerequisite_issue_keys": list(prerequisites),
@@ -2495,7 +2521,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = helper.open_preview(helper.view().revision)
         responses.append(guide(assessment, new_todos=[
             task("writing", "experience", "writing", "required", ["experience", "reflection"], ["direction"]),
-            task("direction", "experience", "decision", "improvement", ["experience"]),
+            task("direction", "experience", "decision", "improvement", ["experience"], ["relationship"]),
+            task("relationship", "experience", "decision", "improvement", ["experience"]),
             task("intent-work", "intent", "writing", "required", ["intent"]),
         ]))
         await helper.reevaluate(view.revision, view.state_revision)
@@ -2504,6 +2531,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotIn("proposal", calls[-1].output_schema["properties"])
         self.assertEqual(view.evaluation_state, "current")
         todos = {todo.issue_key: todo for todo in view.todos}
+        self.assertEqual(view.recommended_todo_id, todos["relationship"].id)
+        view = helper.decide_todo(view.revision, view.state_revision, todos["relationship"].id,
+                                  "completed", "Focus on the visitor and baker.")
         self.assertEqual(view.recommended_todo_id, todos["direction"].id)
         original_review = view.review.evaluation
         intent_record = next(row for row in view.section_states if row.section == "intent")
@@ -2583,7 +2613,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         # The original action has aged out of the bounded recent history, but is
         # still explicitly retryable. Synthetic processed cards avoid extra calls.
         later_actions = tuple(replace(earlier_action, edit=replace(earlier_action.edit,
-            id=f"{index + 1:032x}", replacement=f"Later rejected wording {index + 1}.")) for index in range(25))
+            id=f"{index + 1:032x}", replacement=f"Later rejected wording {index + 1}. " + "산책." * 1800)) for index in range(25))
         frame = replace(frame, proposal_history=(*frame.proposal_history, *later_actions))
         self.assertNotIn(second.id, [record.id for record in frame.proposal_history[-24:]])
         encoded = encode_checkpoint(frame)
@@ -2600,12 +2630,47 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(len(calls), before)
         self.assertEqual(view.feedback.proposal_id, independent.id)
         self.assertEqual(view.pending_feedback, checkpoint.pending_feedback)
-        responses.append(guide(focus="experience", question="How could trust be observed without a gift?"))
+
+        async def read_feedback(request, identity):
+            history, = (ref for ref in request.references if ref.path == "outline/history")
+            self.assertGreater(len(history.text.encode()), MAX_REFERENCE_TOTAL_BYTES)
+            span = request.reference_index.proposal_ranges[identity]
+            self.assertEqual(request.payload["reference_catalog"]["proposal_ranges"][identity], dataclasses.asdict(span))
+            with NativeReadInvocation.capture_virtual(
+                (NativeVirtualSnapshot(history.path, history.text.encode()),), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+            ) as invocation:
+                source, = invocation.approved_sources
+                selected = ArtifactLineRange(span.start_line, span.end_line)
+                body = invocation.serve(NativeReadRequest(invocation.read_ids[0], source.source_id, selected)).split("\n", 1)[1]
+            card = json.loads(body.replace("\n", ""))
+            self.assertEqual(card["edit"]["id"], identity)
+            if identity == second.id:
+                self.assertEqual(card["edit"]["replacement"], earlier_action.edit.replacement)
+                self.assertEqual(card["reason"], earlier_action.reason)
+            dispositions = dict.fromkeys(request.output_schema["properties"]["todo_dispositions"]["properties"])
+            result = plot_fixture_result(request, guide(focus="experience", todo_dispositions=dispositions,
+                question="How could trust be observed without a gift?"))
+            delivered = tuple(row for row in result.delivered if row.path != history.path) + (
+                OutlineDeliveredRange(history.path, history.sha256, span.start_line, span.end_line, "fixture-card-read"),
+            )
+            coverage = request.reference_index.coverage(delivered)
+            self.assertFalse(coverage.path(history.path))
+            self.assertEqual(coverage.proposal(second.id), identity == second.id)
+            return OutlineProviderResult(result.response, delivered)
+
+        responses.append(lambda request: read_feedback(request, later_actions[-1].id))
         await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
         view = helper.view()
-        self.assertEqual(len(calls), before + 1)
-        admitted_history = json.loads(plot_fixture_source(calls[-1], "outline/history"))
-        self.assertIn(second.id, [record["edit"]["id"] for record in admitted_history["proposals"]])
+        self.assertEqual(view.feedback.state, "failed")
+        self.assertEqual({item.proposal_id for item in view.pending_feedback}, {second.id, independent.id})
+        responses.append(lambda request: read_feedback(request, second.id))
+        await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
+        view = helper.view()
+        self.assertEqual(len(calls), before + 2)
+        admitted_history = plot_fixture_json(calls[-1], "outline/history")
+        selected, = (record for record in admitted_history["proposals"] if record["edit"]["id"] == second.id)
+        self.assertEqual(selected, {"edit": json.loads(json.dumps(dataclasses.asdict(earlier_action.edit))),
+                                   "status": earlier_action.status, "reason": earlier_action.reason, "work_key": earlier_action.work_key})
         self.assertEqual(view.current_todo_id, todos["writing"].id)
         self.assertFalse(view.feedback_pending)
         self.assertEqual(tuple(item.proposal_id for item in view.pending_feedback), (independent.id,))
@@ -3218,6 +3283,29 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(view.complete)
         self.assertFalse(view.actual_required_unmet)
         essay_help.discard(essay_help.view().revision)
+
+        decision_help = OutlineHelp(essay, provider)
+        decision_scope = "intent/f:intention"
+        decision_evidence = [{"section": decision_scope, "quote": "일상을 돌아본다."}]
+        queue(essay_evidence, new_todos=[{
+            "issue_key": "creative-purpose", "scope": decision_scope, "related_sections": [decision_scope],
+            "task": "Choose the creative purpose.", "importance": "required", "work_type": "decision",
+            "reason": "Confirm the existing stated purpose.", "evidence": decision_evidence,
+        }])
+        view = decision_help.view()
+        await decision_help.reevaluate(view.revision, view.state_revision)
+        view = decision_help.view()
+        decision, = view.todos
+        self.assertEqual((decision.work_type, decision.resolved), ("decision", False))
+        queue(essay_evidence, todo_dispositions={decision.id: {
+            "disposition": "resolved", "reason": "The purpose is already explicit.", "evidence": decision_evidence,
+        }})
+        await decision_help.reevaluate(view.revision, view.state_revision)
+        view = decision_help.view()
+        self.assertEqual(view.text, essay)
+        self.assertTrue(view.todos[0].resolved)
+        self.assertTrue(view.complete)
+        decision_help.discard(view.revision)
 
         await self._exercise_field_policy(session, provider, queue, reject_wire, essay, essay_evidence)
 
@@ -4438,6 +4526,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(decode_checkpoint(encoded), frame)
         restarted_frame = replace(frame, provider_work_id="8" * 32)
         self.assertEqual(decode_checkpoint(encode_checkpoint(restarted_frame)), restarted_frame)
+        review_instructions = _plot.plot_instructions(_plot.OutlinePhase.REVIEW)
+        self.assertIn("Never resolve a previously open writing issue", review_instructions)
+        self.assertIn("An open decision task may resolve from an explicitly verified author decision", review_instructions)
         legacy_todo = {key: value for key, value in encoded["review"]["todos"][0].items()
                        if key not in ("withdrawn", "policy_version", "decision_history")}
         legacy_evaluation = {key: value for key, value in encoded["review"]["evaluation"].items() if key != "rule_version"}
@@ -4507,6 +4598,30 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         ) for ref in full_index.references)
         self.assertTrue(full_index.coverage(full_delivery).full())
         self.assertFalse(full_index.coverage(tuple(row for row in full_delivery if row.path != DRAFT)).full())
+
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_UTF8_BYTES
+
+        dialogue = tuple({"id": f"a{number}", "role": "author",
+                          "text": f"History marker {number}\n\u0085\u2028\u2029\"\\" + "산책." * 3000}
+                         for number in range(1, 9))
+        dialogue += ({"role": "plot", "text": "What did the visitor notice?"},)
+        request = _plot.guide_request(structure, source, dialogue, "experience", ())
+        history, = (ref for ref in request.references if ref.path == "outline/history")
+        self.assertGreater(len(history.text.encode()), MAX_REFERENCE_UTF8_BYTES)
+        self.assertNotIn("History marker", json.dumps(request.payload))
+        midpoint = history.last_line // 2
+        self.assertGreater(midpoint, 0)
+        with NativeReadInvocation.capture_virtual(
+            (NativeVirtualSnapshot(history.path, history.text.encode()),), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+        ) as invocation:
+            native_source, = invocation.approved_sources
+            bodies = [invocation.serve(NativeReadRequest(read_id, native_source.source_id, selection)).split("\n", 1)[1]
+                      for read_id, selection in zip(invocation.read_ids, (
+                          ArtifactLineRange(1, midpoint), ArtifactLineRange(midpoint + 1, history.last_line),
+                      ))]
+        self.assertEqual("".join(bodies), history.text)
+        self.assertEqual(plot_fixture_payload(request)["answers"], list(dialogue))
 
         # Existing ideas are now object keys. Exercise the actual Guide
         # recommendation enum and isolate the total enum guard separately.

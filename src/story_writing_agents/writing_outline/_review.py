@@ -1190,13 +1190,14 @@ def recommended_todo(review: OutlineReviewState, structure: OutlineStructure) ->
     eligible = _eligible_work(review, structure)
     if any(todo.id == review.current_todo_id for todo in eligible):
         return review.current_todo_id
-    open_keys = {_normalize(todo.issue_key): todo for todo in review.todos if
-                 todo_status(todo, structure) is OutlineTodoStatus.OPEN and todo.work_type == "decision"}
+    unresolved_keys = {_normalize(todo.issue_key) for todo in review.todos if todo.work_type == "decision"
+                       and todo_status(todo, structure) in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)}
+    actionable = tuple(todo for todo in eligible if not any(_normalize(key) in unresolved_keys
+                       for key in todo.prerequisite_issue_keys))
     prerequisite_keys = {_normalize(key) for todo in eligible for key in todo.prerequisite_issue_keys}
-    blockers = tuple(todo for key, todo in open_keys.items() if key in prerequisite_keys)
+    blockers = tuple(todo for todo in actionable if todo.work_type == "decision" and _normalize(todo.issue_key) in prerequisite_keys)
     if blockers:
         return next((todo.id for todo in blockers if todo.id == review.recommended_todo_id), blockers[0].id)
-    actionable = tuple(todo for todo in eligible if not any(_normalize(key) in open_keys for key in todo.prerequisite_issue_keys))
     required = tuple(todo for todo in actionable if todo.importance == "required")
     general = required or actionable
     if any(todo.id == review.recommended_todo_id for todo in general):
