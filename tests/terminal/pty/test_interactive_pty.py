@@ -3778,7 +3778,7 @@ raise SystemExit(main())
         settled()
         # A direct edit invalidates the outstanding proposal even if the
         # author removes that edit before requesting a fresh proposal.
-        wait("[개요]")
+        select(draft, "[개요]")
         select(b" ", "오래된 제안 · 새 제안 요청")
         self._wait_pty_pane(process, plot_text, "오래된 제안 · 새 제안 요청", absent="[제안 적용]")
         self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
