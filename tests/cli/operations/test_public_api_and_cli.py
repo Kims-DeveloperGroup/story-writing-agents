@@ -4541,6 +4541,8 @@ class CliTests(unittest.TestCase):
                     raise TimeoutError("The outline placement gate was not released.")
                 return {"placements": {selected: {"section": "experience", "detail": None}}}
             if turn.phase == "edit":
+                if turn.payload["directive"] == "지금 문안을 유지해 주세요.":
+                    return {"message": "현재 문안을 유지합니다.", "edit": None}
                 placement_observer()
                 ready.set()
                 if not await asyncio.to_thread(release.wait, 10):
@@ -4635,9 +4637,20 @@ class CliTests(unittest.TestCase):
             draft = outline("document", source="draft")["buffer"]
             self.assertEqual(draft.count(answer), 1)
             self.assertTrue(placed["answers"][0]["applied"])
+            group = outline("view")["history_group_id"]
+            outline("propose", revision=placed["revision"], request="지금 문안을 유지해 주세요.")
+            explained = settled()
+            self.assertIsNone(explained["proposed_edit"])
+            self.assertEqual(explained["guidance"]["message"], "현재 문안을 유지합니다.")
+            self.assertEqual(outline("document", source="draft")["buffer"], draft)
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            explanation, = [turn for turn in turns if turn["text"] == "지금 문안을 유지해 주세요."]
+            self.assertEqual((explanation["phase"], explanation["message"], explanation["plot_accepted"],
+                              explanation["proposal_id"], explanation["state"]),
+                             ("outline_edit", "현재 문안을 유지합니다.", True, None, "completed"))
             ready.clear()
             release.clear()
-            outline("propose", revision=placed["revision"], request="더 구체적으로 고쳐 주세요.")
+            outline("propose", revision=explained["revision"], request="더 구체적으로 고쳐 주세요.")
             try:
                 self.assertTrue(ready.wait(5), "The provider did not reach the edit gate.")
                 waiting = outline("view")
@@ -4667,6 +4680,8 @@ class CliTests(unittest.TestCase):
             resumed = outline("start", path=path, buffer=direct)["outline"]
             self.assertTrue(resumed["restored_work"])
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
+            restored_turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            self.assertEqual(next(turn for turn in restored_turns if turn["id"] == explanation["id"]), explanation)
             outline("discard", revision=resumed["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]

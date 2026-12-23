@@ -1137,11 +1137,27 @@ class OutlineHelp:
                 units = source_units(self._text, sentences=False)
                 proposal_request = edit_request(units, request)
                 original = self._text
+
+            def admitted(record_id: str | None) -> None:
+                nonlocal captured
+                with self._guard:
+                    self._check(revision, state_revision=captured)
+                    if record_id is not None:
+                        self._admit_history(record_id, None, work_key=self._work_key())
+                    captured = self._state_revision
+                    frame = self._frame()
+                self._checkpoint(frame)
+
             try:
-                async with self._receive(proposal_request) as result:
+                async with self._receive(proposal_request, admitted=admitted) as result:
                     with self._guard:
                         self._check(revision, state_revision=captured)
                         self._record_edit(original, units, result.response, history_record_id=result.record_id)
+                        if result.record_id is not None:
+                            self._history_refs = [
+                                replace(ref, plot_accepted=True) if ref.record_id == result.record_id else ref
+                                for ref in self._history_refs
+                            ]
                         self._state_revision += 1
                         result.displayed = self._guidance
             except OutlineUnavailable as error:
