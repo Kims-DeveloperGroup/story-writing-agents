@@ -491,7 +491,8 @@ class OutlineHelp:
 
     def _history_for_request(self, answer: str | None, action: dict[str, object] | None) -> tuple[tuple[dict[str, str], ...], tuple[dict[str, object], ...]]:
         key = self._work_key()
-        chosen = {str(action["proposal_id"])} if action and action.get("proposal_id") else set()
+        action_id = str(action["proposal_id"]) if action and action.get("proposal_id") else None
+        chosen = {action_id} if action_id is not None else set()
         if answer:
             # Explicit exact identifier permits cross-task comparison. Other
             # task histories remain inaccessible until a clear author selection.
@@ -501,8 +502,16 @@ class OutlineHelp:
         if feedback is not None and action["kind"] == feedback.action:
             related_work.add(feedback.work_key)
         records = [record for record in self._proposal_history if record.work_key in related_work or record.id in chosen]
+        if action_id is not None and not any(record.id == action_id for record in records):
+            raise OutlineStale("선택한 이전 제안을 확인할 수 없습니다.")
+        # Pin the exact action and other explicitly selected cards before recent
+        # related history. Keep the same admission bound and chronological order.
+        priority_ids = [action_id] if action_id is not None else []
+        priority_ids.extend(record.id for record in reversed(records) if record.id in chosen and record.id != action_id)
+        priority_ids.extend(record.id for record in reversed(records) if record.id not in chosen)
+        admitted_ids = set(priority_ids[:_RECENT_DIALOGUE])
         proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
-                           "work_key": record.work_key} for record in records[-_RECENT_DIALOGUE:])
+                           "work_key": record.work_key} for record in records if record.id in admitted_ids)
         dialogue = tuple(entry for entry in self._dialogue if entry.get("work_key") in related_work)
         return dialogue, proposals
 
