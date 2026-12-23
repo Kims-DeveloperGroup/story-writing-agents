@@ -62,7 +62,10 @@ other major components and tradeoffs that matter to the reader.}}
 ## Verification
 
 <!-- Root records Candidate head: FULL_SHA and adds a checkbox for every required Issue
-criterion with the same bold ID. Checked items link GitHub evidence. Use
+criterion with the same bold ID, independently stating the observed result and evidence.
+For long lists, repeat the details/summary group below using meaningful labels and
+unindented checkboxes. Keep Candidate head, design QA, review fields and section headings
+outside groups. Unwrap the group for short lists. Checked items link GitHub evidence. Use
 Prior evidence: URL for an already integrated criterion and Owner: @login Next: action
 for an open partial-delivery item. See GITHUB_WORKFLOW.md#acceptance-gate. -->
 
@@ -74,7 +77,18 @@ affected items when inputs change. For other required design work, link the appl
 structural and visual evidence.
 See docs/design/figma-workflow.md. -->
 
-{{Results mapped to the applicable specification and criterion IDs, with exact runtime IDs or named static checks.}}
+Candidate head: {{FULL_SHA}}
+
+<details>
+
+<summary>{{Feature or scenario group}}</summary>
+
+- [ ] **AC-1** {{Individual Issue criterion result, exact test/scenario or static check, GitHub evidence or remaining owner/action.}}
+- [ ] **AC-2** {{Individual Issue criterion result, exact test/scenario or static check, GitHub evidence or remaining owner/action.}}
+
+</details>
+
+{{Results mapped to applicable specification and criterion IDs, with exact runtime IDs or named static checks. Keep material gaps visible outside the groups.}}
 
 **Review selection:** codex (matching `review:codex` label).
 

@@ -116,9 +116,10 @@ OS hit testing, keyboard dispatch, native focus or IME.
 Root reads the owning Issue's accepted baseline and the applicable requirements
 before planning or assigning dependent work. Use the pinned feature document or
 accepted Issue snapshot and its linked sources. Identify the exact revision and
-the relevant requirement IDs or sections, scenarios, and mapped Issue acceptance
-criteria. The specification revision is separate from the source revision in
-`identity`. Preserve the scope of the owning Issue when a specification covers
+the relevant requirement IDs or sections, scenarios, and exact source AC IDs or sections
+mapped to individual Issue acceptance criteria. Preserve distinct input methods, expected
+outcomes and independent judgments in each assigned criterion and its evidence. The
+specification revision is separate from the source revision in `identity`. Preserve the scope of the owning Issue when a specification covers
 other work.
 
 For an assigned `runtime_implementer`, `test_engineer`, `webkit_client_tester`, or `designer`, include

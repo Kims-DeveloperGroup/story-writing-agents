@@ -91,6 +91,10 @@ apply the delivery-unit and target rules in docs/design/figma-workflow.md. -->
 ## Acceptance criteria
 
 <!-- Give each required checkbox a stable bold ID and use it in PR Verification.
+Map each applicable approved source AC individually, preserving the actual input/condition,
+expected result and verification method. For long lists, repeat the details/summary group
+below with meaningful feature labels and unindented checkboxes. Keep the section heading
+and machine-readable fields outside the groups. For a short list, unwrap the group.
 Leave unmet criteria open and check only after the evidence supports completion.
 See GITHUB_WORKFLOW.md#acceptance-gate for completion evidence. -->
 
@@ -98,10 +102,16 @@ See GITHUB_WORKFLOW.md#acceptance-gate for completion evidence. -->
 Record component/state, accepted Figma node and revision, expected value, and comparison
 environment. Use the same IDs in the design/UI PR and Evidence. -->
 
-- [ ] **AC-1** {{A named scenario has the stated observable result, with a clear way to verify it.}}
-- [ ] **AC-2** {{A separate, relevant failure, recovery, compatibility, or preserved-boundary condition has the stated observable result. Remove this item if it adds no independent completion judgment.}}
+<details>
 
-{{Add criteria for the actual delivery as needed. Common CI, review, and integration requirements remain applicable, but do not substitute them for issue-specific criteria. Use stable criterion labels when they help connect a substantial plan and its evidence.}}
+<summary>{{Feature or scenario group}}</summary>
+
+- [ ] **AC-1** {{A source AC or named scenario states the starting condition, action/input method and observable result.}}
+- [ ] **AC-2** {{A separate input method, condition, failure, recovery, compatibility, or preserved-boundary result has its own observable criterion.}}
+
+</details>
+
+{{Add criteria for the actual delivery as needed. Common CI, review, and integration requirements remain applicable, but do not substitute them for issue-specific criteria. Use stable IDs for every required checkbox; connect each to its planned verification.}}
 
 ## Boundaries and dependencies
 

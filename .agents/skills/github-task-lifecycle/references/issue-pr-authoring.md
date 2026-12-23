@@ -73,8 +73,13 @@ which responsibility is being changed, which existing behavior must remain stabl
 what maintenance or verification work the separation enables. Do not invent a historical
 failure or performance result to make the example concrete.
 
-Acceptance criteria describe independent completion judgments for this Issue. Include the
-relevant success, failure, recovery, compatibility, or preserved-boundary results.
+Acceptance criteria describe independent completion judgments for this Issue. Compare the
+approved specification ACs with the delivery scope. Keep a separate checkbox for every
+applicable independently verifiable behavior, including distinct entry conditions, input
+methods, success, failure, recovery, compatibility, and preserved boundaries. Retain
+its source AC ID/section, observable expected outcome, and verification method. When
+several Issues deliver the feature, identify the owning Issue for each applicable AC.
+Resolve any uncovered required detail against the accepted baseline before readiness.
 Common CI, review, merge, and cleanup obligations do not replace them. Use stable criterion
 labels when a substantial plan needs explicit references; do not force a numbered matrix
 onto a simple change.
@@ -108,7 +113,14 @@ evidence under AC-1. The case is illustrative.
 Use one mapping per line, such as `Specification mapping: SPEC-1 AC-1`. Give each
 required AC a mapping and add multiple pairs when a criterion covers multiple specs.
 Copy that full set to the PR, including any criteria left open for partial delivery.
-Use Verification for existing acceptance checkboxes and evidence. Record accepted
+Use Verification for each existing Issue acceptance checkbox with the same ID, its
+specific observed result, and applicable evidence. Keep independent criteria separate,
+including when their evidence link is shared. When a list is long, group it within the
+existing Acceptance criteria or Verification section using native Markdown `<details>`
+with a plain-text `<summary>`, blank lines before the list and before `</details>`, and
+unindented task-list items. Preserve all IDs and checkboxes. Keep machine-readable
+fields, main headings, and material limitations outside the collapsed groups. Small flat
+lists are valid. Record accepted
 deviations and document updates in Design conformance. For a mechanical change with
 no material design decision, omit both design subsections with a brief rationale in
 the existing scope or limits section.

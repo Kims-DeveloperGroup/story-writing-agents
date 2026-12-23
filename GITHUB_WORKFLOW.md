@@ -265,7 +265,15 @@ cases. UI design adds interaction and presentation references under the
    process. A placeholder or proposed path alone supplies no baseline.
 2. Derive the Issue's acceptance criteria and the detailed implementation plan from
    that baseline. Record stable local specification IDs, link them to source sections,
-   and map the required Issue criteria and verification. When a bounded change
+   and map the required Issue criteria and verification. Compare every applicable approved
+   specification AC with the delivery scope and give each independent judgment its own
+   Issue checkbox, exact source AC ID/section and verification method. Preserve the
+   conditions, input methods and observable outcomes. If delivery is split, account for
+   the applicable ACs in their owning Issues. Resolve missing or overly broad criteria in
+   an existing specification against its accepted behavior before readiness, preserving
+   existing ID history. Multiple source references may support the same judgment; keep
+   independently failing judgments separately checkable. Apply this before the planning
+   gate passes, including direct implementation preparation. When a bounded change
    preserves an existing contract, a small specification or existing reference is
    enough. For a mechanical change with no material behavior, contract, or design
    decision, explain the omission in Issue boundaries and the PR limitations.
@@ -704,8 +712,14 @@ request, or review round.
 Root owns the Issue and PR checkboxes and verifies each check against its evidence.
 Give each required Issue criterion a stable bold ID in the existing Acceptance criteria
 section, for example `- [ ] **AC-1** Description`. The PR Verification section uses the
-same IDs and records `Candidate head: FULL_SHA`. Each checked PR item needs a GitHub
-evidence link. Cite previously integrated evidence with a description beginning
+same IDs and preserves each independently verifiable judgment, including separate input
+paths and exceptional cases, with its observed result. For long lists, group checkboxes
+inside the existing Acceptance criteria or Verification section using `<details>` and a
+plain-text `<summary>` with blank lines around the Markdown list. Preserve every checkbox,
+ID, and evidence link at normal Markdown indentation. Keep the section headings and
+machine-readable fields outside groups; keep material gaps and blockers visible. Small
+flat lists remain valid. The PR records `Candidate head: FULL_SHA`. Each checked PR item
+needs a GitHub evidence link. Cite previously integrated evidence with a description beginning
 `Prior evidence:`. Apply the [design QA requirements](docs/design/figma-workflow.md#independent-design-qa-and-pr-checklist)
 when design impact is required, and record `Independent design QA: URL`.
 
