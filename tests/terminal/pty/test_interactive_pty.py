@@ -3993,7 +3993,7 @@ raise SystemExit(main())
                     and not any(_cell_text("전체 개요 재평가 중") in row or _cell_text("편집 잠김") in row for row in frame))
 
         process.wait_for_text("필수 1  개선 0  보류 0", after=mark, readiness=evaluation_ready)
-        click("Retain or", "> R Retain or")
+        click("R Retain or", "> R Retain or")
         self._choose_outline_action_pty("세부 내용 유지", "세부 내용 유지 할 일", wait=wait, select=select, rows=rows, event=b"\r", menu="할 일 작업")
         select(b"Keep the detail.\r", "완료")
         self.assertEqual(document.read_text(), original)
