@@ -2800,7 +2800,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(decode_checkpoint(encode_checkpoint(decision_help._frame())).review.working_context.ideas, (idea,))
 
             async def dependent_review(request):
-                result = plot_fixture_result(request, guide(assessment))
+                result = plot_fixture_result(request, guide(assessment, todo_dispositions={}))
                 result.response["evaluation"]["scope_assessments"]["reflection"]["related_evidence"] = [
                     {"section": "experience", "quote": assessment["experience"]["evidence"]}]
                 return result
