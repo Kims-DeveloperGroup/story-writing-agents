@@ -6,7 +6,7 @@ from .writing_outline import (
     OutlineSectionState, OutlineTodo, OutlineTodoEvidence, OutlineTodoStatus, OutlineView, OutlineWritingStatus,
     scope_label,
 )
-from .writing_ui_text import display_notice, status_label as ui_status_label
+from .writing_ui_text import display_notice, idea_author_evidence, status_label as ui_status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, wrapped
 
 
@@ -227,13 +227,13 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
                 lines += wrapped(f"대상 · {section_name(idea.source_scope, view)}", pane.width)
             lines += wrapped(f"사유: {idea.reason}", pane.width)
             if idea.author_evidence:
-                lines += wrapped(f"작성자 근거: {idea.author_evidence}", pane.width)
+                lines += wrapped(f"작성자 근거: {idea_author_evidence(idea.author_evidence, idea.id)}", pane.width)
             if idea.history:
                 lines += wrapped("이전 결정", pane.width, ink="muted")
                 for prior in idea.history:
                     lines += wrapped(f"{_IDEA_LABELS[prior.status]} · {prior.text}\n{prior.reason}", pane.width)
                     if prior.author_evidence:
-                        lines += wrapped(prior.author_evidence, pane.width, ink="muted")
+                        lines += wrapped(idea_author_evidence(prior.author_evidence, idea.id), pane.width, ink="muted")
             if mutable:
                 lines.append(OutlineLine(actions=((f"idea:{idea.id}", "[아이디어 결정]"),)))
             lines.append(OutlineLine())

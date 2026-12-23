@@ -4829,6 +4829,8 @@ class CliTests(unittest.TestCase):
                 rejected = outline("decide-idea", **revisions(rejected), idea_id=idea["id"], action=action, reason=None)["outline"]
                 actual, = rejected["working_context"]["ideas"]
                 self.assertEqual((actual["id"], actual["status"], actual["source_scope"]), (idea["id"], status, idea["source_scope"]))
+                self.assertEqual(actual["author_evidence"], f"{action}: {idea['id']}")
+                self.assertNotIn(idea["id"], actual["display_author_evidence"])
             self.assertEqual(len(outline_phases), before)
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             outline("reevaluate", **revisions(rejected))
@@ -4853,6 +4855,8 @@ class CliTests(unittest.TestCase):
             outline("reevaluate", **revisions(expired))
             active = settled()
             self.assertEqual(active["todos"][0]["status"], "deferred")
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            self.assertIn("에이전트 응답 시간 초과 (300초).", [turn["error"] for turn in turns])
             outline("close", **revisions(active))
             changed = semantic_text + "\nIndependent editor change.\n"
             conflict = outline("start", path=path, buffer=changed)["outline"]

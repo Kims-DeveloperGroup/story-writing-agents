@@ -570,7 +570,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           item.append(node("p", idea.text));
           if (idea.source_scope) item.append(node("small", sectionName(s, idea.source_scope)));
           if (idea.reason) item.append(node("small", idea.reason));
-          if (idea.author_evidence) item.append(node("p", "작가 근거: " + idea.author_evidence, "outline-context-evidence"));
+          if (idea.author_evidence) item.append(node("p", "작가 근거: " + idea.display_author_evidence, "outline-context-evidence"));
           if (idea.history?.length) {
             const history = node("details");
             history.open = Boolean(s.ideaHistoryOpen?.has(idea.id));
@@ -580,15 +580,22 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
               else s.ideaHistoryOpen.delete(idea.id);
             });
             for (const version of idea.history) history.append(node("p", [ideaLabels[version.status], version.text,
-              version.reason, version.author_evidence].filter(Boolean).join(" · ")));
+              version.reason, version.display_author_evidence].filter(Boolean).join(" · ")));
             item.append(history);
           }
           const actions = state === "pending" || state === "focused" ? [
             ...(state === "pending" ? [["focus", "집중 논의"]] : []), ["confirm", "확정"], ["defer", "보류"], ["reject", "거절"]
           ] : [["reopen", state === "confirmed" ? "확정 해제" : "다시 탐색"]];
           const row = node("div", undefined, "outline-actions");
+          const reason = node("input");
+          reason.type = "text";
+          reason.maxLength = 32768;
+          reason.placeholder = "결정 이유 (선택)";
+          reason.setAttribute("aria-label", "결정 이유 (선택)");
+          reason.dataset.outlineIdeaControl = idea.id + ":reason";
+          item.append(reason);
           for (const [action, label] of actions) {
-            const control = button(label, () => perform("decide-idea", { idea_id: idea.id, action, reason: null }), "quiet");
+            const control = button(label, () => perform("decide-idea", { idea_id: idea.id, action, reason: reason.value.trim() || null }), "quiet");
             control.dataset.outlineIdeaControl = idea.id + ":" + action;
             row.append(control);
           }

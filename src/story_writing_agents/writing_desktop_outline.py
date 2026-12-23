@@ -16,7 +16,7 @@ from .writing_outline import (
     OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
-from .writing_ui_text import display_notice
+from .writing_ui_text import display_notice, idea_author_evidence
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -427,7 +427,7 @@ class DesktopOutline:
                 "current_todo_id": view.current_todo_id,
                 "current_section": view.current_section,
                 "recommended_todo_id": view.recommended_todo_id,
-                "working_context": asdict(view.working_context),
+                "working_context": _working_context_payload(view),
                 "recovery": view.recovery,
                 "restored_work": view.restored_work,
                 "needs_initial_evaluation": view.needs_initial_evaluation and not evaluating,
@@ -499,6 +499,14 @@ def _scope_labels(view: OutlineView) -> dict[str, str]:
     labels = {key: scope_label(key, structured=view.structure.structured or "/" in key) for key in sorted(scopes)}
     labels.update({item.section: item.label for item in view.section_states if item.label})
     return labels
+
+
+def _working_context_payload(view: OutlineView) -> dict[str, object]:
+    context = asdict(view.working_context)
+    for idea in context["ideas"]:
+        for version in (idea, *idea["history"]):
+            version["display_author_evidence"] = idea_author_evidence(version["author_evidence"], idea["id"])
+    return context
 
 
 def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus, actions: tuple[str, ...]) -> dict[str, object]:

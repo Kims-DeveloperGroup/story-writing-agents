@@ -282,6 +282,8 @@ class OutlinePresentation:
                 lines += self._proposal_lines(view, width, record.edit, record.status, reason=record.reason, linked=True)
             if turn.get("state") in ("failed", "cancelled", "interrupted"):
                 lines += wrapped("플롯 · 요청 " + ui_status_label(str(turn["state"])), width, ink="warning")
+                if isinstance(turn.get("error"), str):
+                    lines += wrapped(turn["error"], width, ink="warning")
             lines.append(OutlineLine())
         for author, message in self.transcript:
             lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")

@@ -1342,6 +1342,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 #outline-context-content h4 { margin: 0; font: 600 14px / 20px Inter, system-ui, sans-serif; }
 #outline-context-content small { color: var(--muted); }
 .outline-idea { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.outline-idea input { min-width: 0; width: 100%; box-sizing: border-box; }
 .outline-idea details { color: var(--muted); font-size: 13px; line-height: 19px; }
 .outline-idea details p { margin-block: 6px; }
 #outline-queued-review { color: var(--muted); font-size: 13px; line-height: 19px; }

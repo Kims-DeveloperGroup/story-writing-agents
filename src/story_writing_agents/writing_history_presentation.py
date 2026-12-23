@@ -9,7 +9,7 @@ from datetime import datetime
 from io import StringIO
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
-from .writing_ui_text import role_label
+from .writing_ui_text import display_notice, role_label
 from .writing_history import HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning
 
 
@@ -621,11 +621,14 @@ def outline_dialogue_turn(
     action = request.get("action")
     action_kind = action.get("kind") if isinstance(action, dict) else None
     action_proposal = action.get("proposal_id") if isinstance(action, dict) else None
+    timeout = next((event.content.get("message") for event in reversed(detail.events)
+                    if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
     return {
         "id": detail.entry.record_id, "work_key": work_key,
         "text": author if isinstance(author, str) else None,
         "response": "\n".join(filter(None, (message, question))) or None,
         "message": message, "question": question,
+        "error": display_notice(timeout) if isinstance(timeout, str) else None,
         "accepted": detail.entry.acceptance == "accepted" or plot_accepted is True,
         "plot_accepted": plot_accepted, "state": detail.entry.status,
         "phase": detail.entry.activity,

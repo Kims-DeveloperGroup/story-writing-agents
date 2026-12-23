@@ -1190,7 +1190,7 @@ class OutlineTerminalSession:
                 # answer in the transcript without prompting a duplicate.
                 self.reply = TextInput(job.sent, multiline=False)
         if failed and not history_advanced:
-            self.transcript.append(("플롯 · 요청 종료", self.notice or "요청 실패."))
+            self.transcript.append(("플롯 · 요청 실패", self.notice or "요청 실패."))
         elif not failed and not history_advanced and not self.help.closed and job.action != "placement":
             guidance = self._guidance_text(self.help.view())
             if guidance:
