@@ -235,8 +235,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-todo-reconsideration", reconsider ?
       ["재검토: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");
     const decision = selected.author_decision;
-    controls["todo-reason"].textContent = "작가 결정: " + (decision ?
-      (actionLabels[decision.action] || todoLabels[decision.action] || decision.action) + (decision.reason ? " · " + decision.reason : "") : "없음");
+    const decisionText = item => (actionLabels[item.action] || todoLabels[item.action] || item.action) + (item.reason ? " · " + item.reason : "");
+    controls["todo-reason"].textContent = "작가 결정: " + (decision ? decisionText(decision) : "없음");
+    put("outline-todo-decision-history", selected.decision_history?.length ?
+      ["이전 결정", ...selected.decision_history.map(decisionText)].join("\n") : "");
     controls["todo-reason"].setAttribute("aria-expanded", String(s.reasonOpen));
     controls["todo-reason"].title = "다음 결정의 이유 추가 (선택)";
     controls["todo-reason"].disabled = busy(s) || conflict(s);

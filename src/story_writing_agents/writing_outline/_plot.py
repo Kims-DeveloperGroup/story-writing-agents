@@ -356,7 +356,7 @@ def plot_instructions(phase: OutlinePhase) -> str:
         start, end = common.index("After a complete evaluation"), common.index("Every meaningful remaining task")
         common = common[:start] + common[end:]
         common = common.replace("For each ID offered in todo_dispositions explicitly account for the same issue;",
-                                "For each changed local TODO in todo_dispositions account for the same issue; use null otherwise;")
+                                "For each changed local TODO in todo_dispositions account for the same issue; use null for unchanged ordinary dispositions where the schema permits it;")
         common = common.replace("Use insufficient coverage if the exact excess text cannot be identified.",
                                 "If the exact excess text cannot be identified, state the unresolved source and never fabricate an excerpt.")
         common = common.replace("Evaluate EVERY actual field and parent ", "Review only the relevant field and its direct context ")
@@ -416,6 +416,9 @@ def plot_instructions(phase: OutlinePhase) -> str:
     return " ".join((_BASE_INSTRUCTIONS, common, (
         "The request contains reference_catalog with logical paths, SHA-256 and inclusive line ranges. "
         "Read necessary draft and rule ranges via the supplied reader before relying on them; a listed source is not proof. "
+        "For a proposal or task judgment, confirm the common rule, applicable target rules and current target text when present, "
+        "and the available draft and applicable rule ranges of every related or cited scope in a TODO disposition. "
+        "For an unchanged local ordinary TODO disposition where the schema permits null, use null rather than introducing an unverified finding. "
         "Read draft, rules, history and review in small inclusive line ranges if a large result may be truncated; "
         "whole evaluation needs every applicable range. History and prior review are JSON formatted across physical lines; "
         "long serialized lines may continue on the next line. Join physical lines without LF to reconstruct the JSON; "

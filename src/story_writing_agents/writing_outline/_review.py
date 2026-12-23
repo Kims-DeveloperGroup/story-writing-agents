@@ -642,7 +642,7 @@ def available_todo_actions(
 
 def _decision_history(todo: OutlineTodo) -> tuple[OutlineTodoDecision, ...]:
     previous = todo.author_decision
-    if previous is not None and (previous.action in ("keep_detail", "omit_optional") or todo.decision_history):
+    if previous is not None:
         return (*todo.decision_history, previous)
     return todo.decision_history
 

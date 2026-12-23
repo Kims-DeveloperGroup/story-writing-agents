@@ -4884,6 +4884,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(restored_card["history_record_id"], card["history_record_id"])
             reopened = outline("decide-todo", **revisions(restored), todo_id=todo["id"],
                                action="reopen", reason="Consider again.")["outline"]
+            self.assertEqual(list(reopened["todos"][0]["decision_history"]), [{"action": "deferred", "reason": "Later."}])
             outline("reevaluate", **revisions(reopened))
             corrected = settled()
             updated, = corrected["todos"]

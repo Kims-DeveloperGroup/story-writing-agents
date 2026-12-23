@@ -200,6 +200,10 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
             decision = todo.author_decision
             lines += wrapped("작성자: " + (f"{ui_status_label(decision.action)} · {decision.reason or '사유 없음'}"
                                             if decision else "결정 없음"), pane.width)
+            if todo.decision_history:
+                lines += wrapped("이전 결정", pane.width, ink="muted")
+                for prior in todo.decision_history:
+                    lines += wrapped(f"{ui_status_label(prior.action)} · {prior.reason or '사유 없음'}", pane.width, ink="muted")
             if todo.reopen_suggestion:
                 lines += wrapped(f"재검토: {todo.reopen_suggestion.reason}", pane.width, ink="warning")
                 lines += _evidence_lines(view, todo.reopen_suggestion.evidence, pane.width)

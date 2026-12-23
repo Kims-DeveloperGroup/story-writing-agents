@@ -4251,6 +4251,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(view.todos[0].author_decision, last_review.todos[0].author_decision)
             self.assertIsNotNone(view.todos[0].reopen_suggestion)
             decide(req.id, "reopen", "Reconsider the connection.")
+            history = next(todo for todo in checkpoint_review().todos if todo.id == req.id).decision_history
+            self.assertEqual([(item.action, item.reason) for item in history], [("deferred", "Focus on the observation."), ("excluded", "Leave the reflection open.")])
             responses.append(guide(assessment))
             view = help_.view()
             await help_.reevaluate(view.revision, view.state_revision)
