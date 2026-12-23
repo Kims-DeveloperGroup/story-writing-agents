@@ -1877,8 +1877,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 if reply["todo_dispositions"] is None:
                     expected = request.output_schema["properties"]["todo_dispositions"]["properties"]
                     reply["todo_dispositions"] = {
-                        todo["id"]: {"disposition": "continuing", "reason": "Retain the existing work.", "evidence": None}
-                        for todo in previous_review.get("todos", ()) if todo["id"] in expected
+                        identity: None if request.phase == "guide" and {"type": "null"} in schema.get("anyOf", ())
+                        else {"disposition": "continuing", "reason": "Retain the existing work.", "evidence": None}
+                        for identity, schema in expected.items()
                     }
                 updates = reply["context_updates"]
                 reply["context_updates"] = {
@@ -2731,7 +2732,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         def header(preset):
             return f"# 전체 개요\n\n- 기본 조합: {preset}\n- 개요 형식: 구조화 1\n"
 
-        def queue(evidence=None, **kwargs):
+        def queue(evidence=None, *, expected_dispositions=None, **kwargs):
             async def reply(request):
                 if request.payload.get("structured_format"):
                     self.assertFalse(any(row.get("text") for row in request.payload["required"].values()))
@@ -2753,6 +2754,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     common, *rules = rules
                     self.assertEqual(common, {"revision": _catalog.FIELD_SPEC_REVISION, "policies": source["policies"]})
                     provider_dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
+                    if expected_dispositions is not None:
+                        self.assertEqual(set(provider_dispositions), set(expected_dispositions))
                     previous = plot_fixture_payload(request)["previous_review"] or {}
                     for todo in previous.get("todos", ()):
                         if todo.get("policy_version") and todo["issue_key"].startswith(("scope_excess.", "optional_omission.")):
@@ -3271,12 +3274,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             commentary_help.decide_todo(view.revision, view.state_revision, task.id, "excluded", "Review choice.")
         self.assertEqual(commentary_help.view().required_remaining, 0)
         self.assertFalse(commentary_help.view().complete)
-        queue(commentary_evidence, focus=missing_keys[0], proposal={
+        before = commentary_help.view()
+        queue(commentary_evidence, focus=missing_keys[0], expected_dispositions=dispositions, todo_dispositions=dispositions, proposal={
             "operation": "set_field", "target": missing_keys[0], "value": "작가가 제공한 도서관 이용 조사.",
             "reason": "Record the specified source.",
         })
-        await commentary_help.guide(commentary_help.view().revision, focus=missing_keys[0])
+        await commentary_help.guide(before.revision, focus=missing_keys[0])
         view = commentary_help.open_preview(commentary_help.view().revision)
+        self.assertEqual(view.todos, before.todos)
+        self.assertIsNotNone(view.proposed_edit, view.notice)
         commentary_help.apply_edit(view.revision, view.proposed_edit.id)
         queue(commentary_evidence, todo_dispositions={
             **dispositions, source_task.id: {**dispositions[source_task.id], "disposition": "resolved",
