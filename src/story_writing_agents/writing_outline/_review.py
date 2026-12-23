@@ -147,6 +147,7 @@ class OutlineIdea:
     reason: str
     author_evidence: str | None
     history: tuple[OutlineIdeaVersion, ...] = ()
+    source_scope: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +402,26 @@ def invalidate_scope_reviews(
     return tuple(replace(item, invalidated_reason=reason) if item.assessment.section not in checked and any(
         within_scope(key, scope) or within_scope(scope, key) for key, _ in item.source_versions
     ) else item for item in records)
+
+
+_UNSCOPED_DECISION_IMPACT = "작성 대상이 확인되지 않은 창작 결정의 영향 범위를 검토해야 합니다."
+
+
+def invalidate_context_reviews(
+    records: tuple[OutlineScopeReview, ...], previous: OutlineWorkingContext, context: OutlineWorkingContext,
+    *, intent_scope: str | None = None, checked: frozenset[str] = frozenset(),
+) -> tuple[tuple[OutlineScopeReview, ...], OutlineWorkingContext, bool]:
+    before = {idea.id: (idea.text, idea.source_scope) for idea in previous.ideas if idea.status == "confirmed"}
+    after = {idea.id: (idea.text, idea.source_scope) for idea in context.ideas if idea.status == "confirmed"}
+    scopes = {entry[1] for identity in before.keys() | after.keys() if before.get(identity) != after.get(identity)
+              for entry in (before.get(identity), after.get(identity)) if entry is not None}
+    if previous.intent != context.intent:
+        scopes.add(intent_scope)
+    if None in scopes or "overall" in scopes:
+        context = replace(context, open_questions=tuple(dict.fromkeys((*context.open_questions, _UNSCOPED_DECISION_IMPACT))))
+    for scope in scopes:
+        records = invalidate_scope_reviews(records, scope, "작가가 창작 결정을 변경했습니다.", checked=checked)
+    return records, context, bool(scopes)
 
 
 def _scope_review_status(review: OutlineReviewState, structure: OutlineStructure, key: str, *, current: bool, draft_sha256: str | None = None):
@@ -661,11 +682,15 @@ def decide_todo(
         resolved=False if action == "reopen" else True if action == "keep_detail" else found.resolved,
         withdrawn=False, reopen_suggestion=None, decision_history=_decision_history(found),
     )
-    return replace(
+    selected = replace(
         review, todos=tuple(changed if todo.id == todo_id else todo for todo in review.todos),
         current_todo_id=None if action != "reopen" and review.current_todo_id == todo_id else review.current_todo_id,
         recommended_todo_id=None if action != "reopen" and review.recommended_todo_id == todo_id else review.recommended_todo_id,
     )
+    if structure is not None:
+        recommendation, rationale = recommended_work(selected, structure)
+        selected = replace(selected, recommended_todo_id=recommendation, recommendation_reason=rationale)
+    return selected
 
 
 def optional_scope_action(
@@ -872,6 +897,22 @@ def _new_todo(item: dict[str, object], structure: OutlineStructure, draft: str) 
                        decision_origin=work_type == "decision")
 
 
+def _assessment_covered_by_todo(todo: OutlineTodo, assessment: OutlineAssessment) -> bool:
+    if within_scope(todo.scope, assessment.section):
+        return True
+    # A linked cross-section finding can account for a root judgment when
+    # both cite the same evidence there. A related target alone may have an
+    # independent omission or a different unresolved problem.
+    if assessment.evidence is None or not any(
+        within_scope(key, assessment.section) for key in todo.related_sections
+    ):
+        return False
+    if isinstance(todo.evidence, tuple):
+        return any(within_scope(item.section, assessment.section) and item.quote == assessment.evidence
+                   for item in todo.evidence)
+    return todo.evidence == assessment.evidence
+
+
 def _structural_todos(
     structure: OutlineStructure, assessments: tuple[OutlineAssessment, ...],
     semantic: tuple[OutlineTodo, ...],
@@ -891,7 +932,8 @@ def _structural_todos(
         section = structure.section(key)
         status = structure.structural_status(key)
         semantic_task = any(
-            todo.scope == key and todo.importance == "required" and not todo.resolved and not todo.withdrawn
+            todo.importance == "required" and not todo.resolved and not todo.withdrawn
+            and _assessment_covered_by_todo(todo, assessment)
             for todo in semantic
         )
         if section is None or not section.has_content or (not assessment.satisfied and not semantic_task):
@@ -949,7 +991,7 @@ def _structured_todos(
     for assessment in assessments:
         if assessment.section not in required_sections(structure) or assessment.satisfied:
             continue
-        if any(within_scope(todo.scope, assessment.section) and todo.importance == "required"
+        if any(todo.importance == "required" and _assessment_covered_by_todo(todo, assessment)
                for todo in (*tasks, *actual)):
             continue
         tasks.append(OutlineTodo(
@@ -1126,7 +1168,7 @@ def _explicit_author_evidence(evidence: str, author_text: str) -> bool:
 
 
 def _update_context(
-    previous: OutlineWorkingContext, updates: dict[str, object], author_text: str | None,
+    previous: OutlineWorkingContext, updates: dict[str, object], author_text: str | None, source_scope: str | None,
 ) -> OutlineWorkingContext:
     ideas = {idea.id: idea for idea in previous.ideas}
     existing = updates["existing_ideas"]
@@ -1169,7 +1211,8 @@ def _update_context(
         ):
             history += (OutlineIdeaVersion(previous_idea.text, previous_idea.status, previous_idea.reason,
                                           previous_idea.author_evidence),)
-        ideas[identity] = OutlineIdea(identity, item["text"], status, item["reason"], evidence, history)
+        ideas[identity] = OutlineIdea(identity, item["text"], status, item["reason"], evidence, history,
+                                      previous_idea.source_scope if previous_idea is not None else source_scope)
     questions = tuple(dict.fromkeys(updates["open_questions"]))
     if author_text is None:
         questions = tuple(dict.fromkeys((*previous.open_questions, *questions)))
@@ -1186,37 +1229,43 @@ def _eligible_work(review: OutlineReviewState, structure: OutlineStructure) -> t
     return tuple(todo for todo in review.todos if todo_status(todo, structure, omitted=omitted) is OutlineTodoStatus.OPEN)
 
 
-def recommended_todo(review: OutlineReviewState, structure: OutlineStructure) -> str | None:
+def recommended_work(review: OutlineReviewState, structure: OutlineStructure) -> tuple[str | None, str | None]:
     eligible = _eligible_work(review, structure)
-    if any(todo.id == review.current_todo_id for todo in eligible):
-        return review.current_todo_id
-    unresolved_keys = {_normalize(todo.issue_key) for todo in review.todos if todo.work_type == "decision"
-                       and todo_status(todo, structure) in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)}
-    actionable = tuple(todo for todo in eligible if not any(_normalize(key) in unresolved_keys
-                       for key in todo.prerequisite_issue_keys))
-    prerequisite_keys = {_normalize(key) for todo in eligible for key in todo.prerequisite_issue_keys}
-    blockers = tuple(todo for todo in actionable if todo.work_type == "decision" and _normalize(todo.issue_key) in prerequisite_keys)
-    if blockers:
-        return next((todo.id for todo in blockers if todo.id == review.recommended_todo_id), blockers[0].id)
-    required = tuple(todo for todo in actionable if todo.importance == "required")
-    general = required or actionable
-    if any(todo.id == review.recommended_todo_id for todo in general):
-        return review.recommended_todo_id
-    return general[0].id if general else None
+    current = next((todo for todo in eligible if todo.id == review.current_todo_id), None)
+    if current is not None:
+        choices = (current,)
+        priority = "선택한 현재 작업을 이어갑니다."
+    else:
+        unresolved_keys = {_normalize(todo.issue_key) for todo in review.todos if todo.work_type == "decision"
+                           and todo_status(todo, structure) in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)}
+        actionable = tuple(todo for todo in eligible if not any(_normalize(key) in unresolved_keys
+                           for key in todo.prerequisite_issue_keys))
+        prerequisite_keys = {_normalize(key) for todo in eligible for key in todo.prerequisite_issue_keys}
+        blockers = tuple(todo for todo in actionable if todo.work_type == "decision" and _normalize(todo.issue_key) in prerequisite_keys)
+        required = tuple(todo for todo in actionable if todo.importance == "required")
+        choices = blockers or required or actionable
+        priority = ("진행에 필요한 선행 결정을 검토합니다." if blockers else "필수 작업을 검토합니다." if required
+                    else "선택 가능한 개선 작업을 검토합니다.")
+    if not choices:
+        return None, None
+    chosen = next((todo for todo in choices if todo.id == review.recommended_todo_id), choices[0])
+    reason = review.recommendation_reason if chosen.id == review.recommended_todo_id else None
+    return chosen.id, reason or f"{priority} {chosen.reason}"
 
 
 def navigate_work(
     review: OutlineReviewState, structure: OutlineStructure, requested_section: str | None,
-    recommended: str | None,
+    recommended: str | None, reason: str | None = None,
 ) -> OutlineReviewState:
     section = review.current_section if requested_section is None else requested_section
     if structure.structured and section is not None and not is_current_scope(section, structure):
         section = None
-    selected = replace(review, current_section=section, recommended_todo_id=recommended)
+    selected = replace(review, current_section=section, recommended_todo_id=recommended, recommendation_reason=reason)
     eligible = _eligible_work(selected, structure)
     if not any(todo.id == selected.current_todo_id and (section is None or within_scope(todo.scope, section)) for todo in eligible):
         selected = replace(selected, current_todo_id=None)
-    return replace(selected, recommended_todo_id=recommended_todo(selected, structure))
+    recommendation, rationale = recommended_work(selected, structure)
+    return replace(selected, recommended_todo_id=recommendation, recommendation_reason=rationale)
 
 
 def _validate_prerequisites(todos: tuple[OutlineTodo, ...]) -> None:
@@ -1305,9 +1354,10 @@ def _scope_entries(
 def _new_tasks(
     rows: list[dict[str, object]], structure: OutlineStructure, draft: str, coverage: ReferenceCoverage,
     *, partial: bool,
-) -> tuple[tuple[OutlineTodo, ...], tuple[str, ...]]:
+) -> tuple[tuple[OutlineTodo, ...], tuple[str, ...], dict[str, list[str]]]:
     accepted: list[OutlineTodo] = []
     skipped: list[str] = []
+    targets: dict[str, list[str]] = {}
     for row in rows:
         scope = row["scope"]
         if not is_current_scope(scope, structure) or any(key not in scope_keys(structure) for key in row["related_sections"]):
@@ -1325,7 +1375,28 @@ def _new_tasks(
             skipped.append(scope)
             continue
         accepted.append(todo)
-    return tuple(accepted), tuple(skipped)
+        targets.setdefault(_normalize(row["issue_key"]), []).append(todo.id)
+    return tuple(accepted), tuple(skipped), targets
+
+
+def _resolve_recommendation(
+    recommendation: dict[str, str] | None, previous: OutlineReviewState, todos: tuple[OutlineTodo, ...],
+    new_targets: dict[str, list[str]], structure: OutlineStructure,
+) -> tuple[str | None, str | None]:
+    if recommendation is None:
+        return None, None
+    kind, _, identity = recommendation["target_key"].partition(":")
+    prior_ids = {todo.id for todo in previous.todos}
+    actual_ids = {todo.id for todo in todos}
+    if kind == "todo":
+        structural_scope = structural_todo_scope(identity)
+        valid = identity in prior_ids or structural_scope is not None and is_current_scope(structural_scope, structure)
+        candidates = (identity,) if valid and identity in actual_ids else ()
+    else:
+        candidates_for_key = new_targets.get(_normalize(identity)) if kind == "issue" else None
+        candidates = tuple(dict.fromkeys(item for item in candidates_for_key or ()
+                                         if item in actual_ids and item not in prior_ids))
+    return (candidates[0], recommendation["reason"]) if len(candidates) == 1 else (None, None)
 
 
 def refresh_structure(review: OutlineReviewState, structure: OutlineStructure) -> OutlineReviewState:
@@ -1341,14 +1412,16 @@ def refresh_structure(review: OutlineReviewState, structure: OutlineStructure) -
     return replace(review, todos=tasks)
 
 
+def _impact_question(scope: str) -> str:
+    return f"{scope_label(scope)} ({scope})에 미친 영향: 확인에 필요한 원문 근거를 검토해야 합니다."
+
+
 def update_review(
     previous: OutlineReviewState, structure: OutlineStructure, draft: str,
     reply: dict[str, object], author_text: str | None, *, requested_focus: str | None = None,
     coverage: ReferenceCoverage, full: bool = False, revision: int = 0,
 ) -> tuple[OutlineReviewState, tuple[str, ...]]:
     """Validate a full evaluation atomically or reconcile independent local findings."""
-    if (reply["recommended_todo_id"] is None) != (reply["recommendation_reason"] is None):
-        raise ValueError("A recommended task requires a reason tied to its identity.")
     previous = refresh_optional_omissions(previous, structure)
     if full:
         evaluation = reply["evaluation"]
@@ -1361,7 +1434,7 @@ def update_review(
                            and (target := structure.target(item.assessment.section)) is not None and target.required}
         assessments = tuple(replace(item, satisfied=False) if item.satisfied and any(
             within_scope(key, item.section) for key in mandatory_unmet) else item for item in assessments)
-        new, _ = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=False)
+        new, _, new_targets = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=False)
         if structure.structured and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft):
             for todo in previous.todos:
                 disposition = reply["todo_dispositions"].get(todo.id)
@@ -1370,12 +1443,18 @@ def update_review(
                     raise ValueError("An unresolved required issue cannot be resolved without a draft change.")
         todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
         _validate_prerequisites(todos)
+        recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
+                                                          structure)
+        checked_questions = {_impact_question(item.assessment.section) for item in scoped} | {_UNSCOPED_DECISION_IMPACT}
+        context = replace(previous.working_context, open_questions=tuple(
+            question for question in previous.working_context.open_questions if question not in checked_questions
+        ))
         result = replace(previous, evaluation=OutlineEvaluation(text_digest(draft), structure.preset, assessments,
                          evaluation["overall_observation"], FIELD_SPEC_REVISION if structure.structured else None),
                          todos=todos, evaluation_needs_refresh=False, evaluation_failed=False, scope_reviews=scoped,
-                         recommendation_reason=reply["recommendation_reason"], review_recommendation=None, last_scope_revision=revision)
-        return navigate_work(result, structure, requested_focus, reply["recommended_todo_id"]), skipped
-    context = _update_context(previous.working_context, reply["context_updates"], author_text)
+                         working_context=context,
+                         review_recommendation=None, last_scope_revision=revision)
+        return navigate_work(result, structure, requested_focus, recommended, rationale), skipped
     requested_section = requested_focus
     # A recommendation or suggested focus cannot silently replace selected
     # work. Explicit author transitions are handled by the work owner; explicit
@@ -1383,9 +1462,18 @@ def update_review(
     if (requested_section is None and author_text is not None and previous.current_todo_id is None
             and previous.current_section is None and reply["work_transition"] is None):
         requested_section = reply["focus"]
+    source_scope = requested_section or previous.current_section
+    if reply["work_transition"] is not None:
+        kind, _, identity = reply["work_transition"]["work_key"].partition(":")
+        source_scope = identity if kind == "scope" else next(
+            (todo.scope for todo in _eligible_work(previous, structure) if todo.id == identity), None
+        )
+    if source_scope is not None and not is_current_scope(source_scope, structure):
+        source_scope = None
+    context = _update_context(previous.working_context, reply["context_updates"], author_text, source_scope)
     scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft, coverage,
                                     partial=True, revision=revision)
-    new, skipped_tasks = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=True)
+    new, skipped_tasks, new_targets = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=True)
     insufficient = [*skipped, *skipped_tasks]
     assessed = {item.assessment.section: item for item in scoped}
     def depends_on_skipped(keys: Iterable[str]) -> bool:
@@ -1430,6 +1518,7 @@ def update_review(
             continue
         accepted_dispositions[identity] = judgment
     impact: dict[str, str] = {}
+    unconfirmed_impact: set[str] = set()
     for item in reply["affected_scopes"]:
         scope = item["section"]
         if scope not in scope_keys(structure) or scope in impact or any(
@@ -1445,10 +1534,20 @@ def update_review(
             _todo_evidence(evidence, structure, draft, None)
         except ValueError:
             insufficient.append(scope)
+            unconfirmed_impact.add(scope)
             continue
         impact[scope] = item["reason"]
     if set(assessed).intersection(impact):
         raise ValueError("An assessed current target cannot also be invalidated in the same response.")
+    checked_questions = {_impact_question(key) for key in (*assessed, *impact)}
+    prior_impact_questions = {_impact_question(key) for key in scope_keys(structure)} | {_UNSCOPED_DECISION_IMPACT}
+    pending_questions = tuple(question for question in previous.working_context.open_questions
+                              if question in prior_impact_questions)
+    context = replace(context, open_questions=tuple(dict.fromkeys(
+        question for question in (*context.open_questions, *pending_questions,
+                                  *map(_impact_question, sorted(unconfirmed_impact)))
+        if question not in checked_questions
+    )))
     prior = {item.assessment.section: item for item in previous.scope_reviews}
     for key, reason in impact.items():
         if key in prior:
@@ -1457,15 +1556,14 @@ def update_review(
     sections = tuple(item.assessment for item in scoped if item.assessment.section in evaluation_keys(structure))
     todos = _reconcile(previous.todos, accepted_dispositions, new, structure, sections, draft, partial=True)
     _validate_prerequisites(todos)
-    material_context_change = tuple((idea.id, idea.status, idea.text) for idea in context.ideas if idea.status == "confirmed") != tuple(
-        (idea.id, idea.status, idea.text) for idea in previous.working_context.ideas if idea.status == "confirmed")
-    if author_text is not None and (material_context_change or context.intent != previous.working_context.intent):
-        # Newly confirmed facts affect the whole judgment and actual reviewed
-        # dependencies of the active work, preserving unrelated scopes.
-        previous = replace(previous, evaluation_needs_refresh=True)
-        prior = {item.assessment.section: item for item in invalidate_scope_reviews(
-            tuple(prior.values()), requested_section or previous.current_section, "작가가 현재 작업의 방향을 변경했습니다.",
-            checked=frozenset(assessed))}
+    recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
+                                                      structure)
+    if author_text is not None:
+        records, context, material = invalidate_context_reviews(
+            tuple(prior.values()), previous.working_context, context, intent_scope=source_scope,
+            checked=frozenset(assessed))
+        previous = replace(previous, evaluation_needs_refresh=previous.evaluation_needs_refresh or material)
+        prior = {item.assessment.section: item for item in records}
     changed_findings = bool(new or impact or any(judgment["disposition"] != "continuing" for judgment in accepted_dispositions.values())
         or any(item.assessment.satisfied != prior_item.assessment.satisfied for item in scoped
                for prior_item in previous.scope_reviews if prior_item.assessment.section == item.assessment.section)
@@ -1475,6 +1573,6 @@ def update_review(
     result = replace(previous, working_context=context, todos=todos,
                      scope_reviews=tuple(prior.values()),
                      evaluation_needs_refresh=previous.evaluation_needs_refresh or changed_findings,
-                     recommendation_reason=reply["recommendation_reason"], review_recommendation=reply["review_recommendation"],
+                     review_recommendation=reply["review_recommendation"],
                      last_scope_revision=revision if scoped else previous.last_scope_revision)
-    return navigate_work(result, structure, requested_section, reply["recommended_todo_id"]), tuple(dict.fromkeys(insufficient))
+    return navigate_work(result, structure, requested_section, recommended, rationale), tuple(dict.fromkeys(insufficient))

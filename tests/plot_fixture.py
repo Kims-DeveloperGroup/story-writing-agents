@@ -31,7 +31,7 @@ def plot_fixture_reply(turn, reply):
     result = deepcopy(reply)
     todo_id = result.pop("recommended_todo_id", None)
     reason = result.pop("recommendation_reason", "Prioritize the current work.")
-    result.setdefault("recommendation", {"todo_id": todo_id, "reason": reason} if todo_id is not None else None)
+    result.setdefault("recommendation", {"target_key": f"todo:{todo_id}", "reason": reason} if todo_id is not None else None)
     for todo in result["new_todos"]:
         if isinstance(todo.get("issue_key"), str) and not todo["issue_key"].startswith(("scope_excess.", "optional_omission.")):
             todo.setdefault("work_type", "writing")

@@ -31,6 +31,7 @@ from ._document import (
     fixed_group_scope,
     inspect_outline,
     record_scope,
+    required_sections,
     within_scope,
 )
 from ._references import (
@@ -40,7 +41,7 @@ from ._references import (
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
     OutlineReviewState, OutlineTodoStatus, evaluation_keys, is_current_scope, omitted_optional_scopes,
-    optional_scope_blank, review_payload, scope_is_omitted, scope_keys, todo_status,
+    optional_scope_blank, review_payload, scope_is_omitted, scope_keys, todo_status, _structural_todos,
 )
 
 
@@ -423,7 +424,11 @@ def plot_instructions(phase: OutlinePhase) -> str:
         "new stable issue keys of decisions necessary before this work can proceed. Do not invent prerequisites. "
         "Keep prerequisite arrays empty when independently actionable. Use corrected to evolve a task from decision to writing "
         "under its existing identity. Mark required only if the deficiency matters. "
-        "Return recommendation with todo_id and a specific reason, or null when there is no useful recommendation."
+        "Return recommendation with target_key and a specific reason, or null when there is no useful recommendation. "
+        "Use todo:<exact existing TODO ID> for existing work, issue:<exact issue_key in new_todos> for newly proposed work, "
+        "or todo:structure:<exact missing field or section scope> for an app-owned structural task. "
+        "The recommended new issue_key must be unique in new_todos. Recommend actionable work under the stated priority order, "
+        "including new work in the first whole review."
     )))
 
 
@@ -888,12 +893,20 @@ def _guide_schema(
         definitions["reviewScopeAssessment"] = scope_assessment
         definitions["reviewScopeAssessments"] = _object(**{key: {"$ref": "#/$defs/reviewScopeAssessment"} for key in assessment_scopes})
         scope_assessments = {"$ref": "#/$defs/reviewScopeAssessments"}
+    recommendation_ids = tuple(dict.fromkeys((
+        *(f"todo:{todo.id}" for todo in todos),
+        *(f"todo:{todo.id}" for todo in _structural_todos(structure, (), ())
+          if not local or todo.scope in relevant),
+        *(f"todo:structure:{key}" for key in required_sections(structure) if not local or key in relevant),
+    )))
+    new_recommendation = {**_text(166), "pattern": "^issue:" + ISSUE_KEY_PATTERN[1:]}
+    recommendation_target = {"anyOf": [_enum(recommendation_ids), new_recommendation]} if recommendation_ids else new_recommendation
     common = dict(
         message=_guide_text(),
         todo_dispositions=_object(**dispositions),
         new_todos=_array(_new_todo_schema(structure, scope_schema, sections, evidence, definitions), 64),
         **({"scope_assessments": scope_assessments} if local else {}),
-        recommendation=_nullable(_object(todo_id=_enum(todo.id for todo in todos), reason=_guide_text())) if todos else _NULL,
+        recommendation=_nullable(_object(target_key=recommendation_target, reason=_guide_text())),
     )
     if local:
         no_evaluation_request = _object(kind=_enum(("none",)), author_evidence={"type": "string", "maxLength": 0})

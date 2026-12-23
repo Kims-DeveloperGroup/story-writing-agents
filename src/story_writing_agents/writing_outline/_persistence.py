@@ -357,11 +357,13 @@ def _idea_version(value: object) -> OutlineIdeaVersion:
 
 
 def _idea(value: object) -> OutlineIdea:
-    optional = ("history",) if type(value) is dict and "history" in value else ()
+    optional = tuple(key for key in ("history", "source_scope") if type(value) is dict and key in value)
     item = _object(value, "id", "text", "status", "reason", "author_evidence", *optional)
     current = _idea_version({key: item[key] for key in ("text", "status", "reason", "author_evidence")})
+    source_scope = item.get("source_scope")
     return OutlineIdea(_id(item["id"]), current.text, current.status, current.reason, current.author_evidence,
-                       tuple(_idea_version(row) for row in _list(item.get("history", []))))
+                       tuple(_idea_version(row) for row in _list(item.get("history", []))),
+                       None if source_scope is None else _scope(source_scope, overall=True))
 
 
 def _context(value: object) -> OutlineWorkingContext:

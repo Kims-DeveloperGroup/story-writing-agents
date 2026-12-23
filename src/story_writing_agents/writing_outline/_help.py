@@ -53,8 +53,8 @@ from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
     OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, available_todo_actions,
     decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current,
-    invalidate_scope_reviews, is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
-    projected_assessments, recommended_todo, refresh_optional_omissions, refresh_structure, review_status,
+    invalidate_context_reviews, is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
+    projected_assessments, recommended_work, refresh_optional_omissions, refresh_structure, review_status,
     scope_excess_current, scope_is_omitted, section_states, todo_status, update_review,
 )
 from ._plot import (
@@ -196,6 +196,7 @@ class OutlineView:
 _WRITE_MESSAGE = "Plot is updating the outline. You can continue editing when it finishes."
 _EVALUATION_MESSAGE = "Plot is evaluating the outline. You can continue editing when it finishes."
 _FIRST_MESSAGE = "Write a line about your idea to get started."
+_MANUAL_REVIEW_MESSAGE = "전체 개요 재평가를 직접 선택하거나 대화에서 요청할 수 있습니다."
 _MAX_TURN_INPUT = 32_768
 _RECENT_DIALOGUE = 24
 
@@ -578,7 +579,7 @@ class OutlineHelp:
                 item.actual_required_unmet for item in sections
             ):
                 status = OutlineWritingStatus.IN_PROGRESS
-            recommendation = None if self._recovery is not None else recommended_todo(review, structure)
+            recommendation, rationale = (None, None) if self._recovery is not None else recommended_work(review, structure)
             feedback = self._feedback_for_current()
             return OutlineView(
                 self._revision, text, self._original, self._conversion_original, structure,
@@ -604,7 +605,7 @@ class OutlineHelp:
                 ),
                 tuple(self._persistence_notices.values()), review, self._restored_work, self._evaluating,
                 tuple(self._proposal_history), feedback is not None and not self._work_paused,
-                feedback, self._work_paused, review.review_recommendation, review.recommendation_reason, self._evaluation_attempt,
+                feedback, self._work_paused, review.review_recommendation, rationale, self._evaluation_attempt,
                 tuple(self._pending_feedback.values()),
             )
 
@@ -689,7 +690,8 @@ class OutlineHelp:
                     return
                 review = self._review or OutlineReviewState()
                 if focus is not None:
-                    review = navigate_work(review, self._structure, focus, review.recommended_todo_id)
+                    review = navigate_work(review, self._structure, focus, review.recommended_todo_id,
+                                           review.recommendation_reason)
                 if not reevaluate:
                     self._work_paused = False
                 else:
@@ -752,13 +754,13 @@ class OutlineHelp:
             raise
         except OutlineUnavailable as error:
             self._retire_provider()
-            self._record_evaluation_failure(revision, captured, str(error))
+            self._record_evaluation_failure(revision, captured, str(error), action=action)
             raise
         except ValueError as error:
             if captured is None:
                 raise
             self._retire_provider()
-            self._record_evaluation_failure(revision, captured, str(error))
+            self._record_evaluation_failure(revision, captured, str(error), action=action)
             raise OutlineError(str(error)) from None
         finally:
             self._checkpoint()
@@ -773,7 +775,8 @@ class OutlineHelp:
         omitted = omitted_optional_scopes(review.todos, self._structure)
         if todo is None or todo_status(todo, self._structure, omitted=omitted) is not OutlineTodoStatus.OPEN:
             raise OutlineError("Choose an open outline TODO.")
-        self._review = replace(review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope)
+        self._review = replace(review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
+                               recommendation_reason=review.recommendation_reason if todo_id == review.recommended_todo_id else None)
         self._state_revision += 1
         self._work_paused = False
         self._activate_proposal()
@@ -876,10 +879,9 @@ class OutlineHelp:
                               author_evidence=f"{action}: {idea.id}" + (f" — {reason}" if reason else ""),
                               history=(*idea.history, OutlineIdeaVersion(idea.text, idea.status, idea.reason, idea.author_evidence)))
             context = replace(review.working_context, ideas=tuple(changed if item.id == idea_id else item for item in review.working_context.ideas))
-            material = idea.status == "confirmed" or new_status == "confirmed"
+            records, context, material = invalidate_context_reviews(review.scope_reviews, review.working_context, context)
             self._review = replace(review, working_context=context, evaluation_needs_refresh=review.evaluation_needs_refresh or material,
-                scope_reviews=invalidate_scope_reviews(review.scope_reviews, review.current_section, "작가가 현재 작업의 방향을 변경했습니다.")
-                if material else review.scope_reviews)
+                                   scope_reviews=records)
             self._state_revision += 1
             self._expire_proposals()
         self._checkpoint()
@@ -918,6 +920,8 @@ class OutlineHelp:
                     else:
                         self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
                         self._notice = "현재 작업에 필요한 근거가 확인되지 않았습니다. 검토를 다시 요청할 수 있습니다."
+                        if feedback.action == "applied" and feedback.required_before == 1:
+                            self._notice += " " + _MANUAL_REVIEW_MESSAGE
                     self._state_revision += 1
             self._checkpoint()
             if feedback.action == "applied":
@@ -944,6 +948,12 @@ class OutlineHelp:
                 # in one combined with unrelated verification in the other.
                 resolved_last = (requested.resolved_last_required if requested is not None else
                                  self._last_local_verified and before == 1)
+                if before == 1 and current.required_remaining == 0 and (
+                    not resolved_last or current.actual_required_unmet
+                ) and self._evaluation_state() != "current":
+                    reason = ("실제 필수 작성 조건이 남아 있습니다." if current.actual_required_unmet
+                              else "마지막 필수 작업의 해결 근거가 확인되지 않았습니다.")
+                    self._notice = " ".join(filter(None, (self._notice, reason, _MANUAL_REVIEW_MESSAGE)))
                 if (not resolved_last or current.required_remaining != 0 or current.actual_required_unmet
                         or self._evaluation_state() == "current"):
                     return
@@ -972,6 +982,7 @@ class OutlineHelp:
             if reason is not None:
                 _validate_turn_input(reason)
             action = {"complete": "completed", "defer": "deferred", "exclude": "excluded"}.get(action, action)
+            before = self.view()
             try:
                 self._review = decide_todo(
                     self._review or OutlineReviewState(), todo_id, action, reason, structure=self._structure,
@@ -980,6 +991,18 @@ class OutlineHelp:
                 raise OutlineError(str(error)) from None
             self._state_revision += 1
             self._expire_proposals()
+            current = self.view()
+            if action == "reopen" and self._notice is not None and self._notice.startswith((
+                "작가의 작업 결정만으로", "필수 작업이 보류되어",
+            )):
+                self._notice = None
+            if before.required_remaining == 1 and any(
+                todo.id == todo_id and todo.importance == "required" for todo in before.todos
+            ):
+                if action in ("completed", "excluded") and current.required_remaining == 0:
+                    self._notice = "작가의 작업 결정만으로 실제 필수 작성 조건의 해결을 확인할 수 없습니다. " + _MANUAL_REVIEW_MESSAGE
+                elif action == "deferred" and current.required_remaining == 1:
+                    self._notice = "필수 작업이 보류되어 자동 평가를 실행하지 않습니다. " + _MANUAL_REVIEW_MESSAGE
         self._checkpoint()
         return self.view()
 
@@ -1481,9 +1504,6 @@ class OutlineHelp:
                 if request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW):
                     wire_response = response
                     response = dict(response)
-                    recommendation = response.pop("recommendation")
-                    response["recommended_todo_id"] = None if recommendation is None else recommendation["todo_id"]
-                    response["recommendation_reason"] = None if recommendation is None else recommendation["reason"]
                     if request.phase is OutlinePhase.REVIEW:
                         evaluation = dict(response["evaluation"])
                         assessments = evaluation.pop("scope_assessments")
@@ -1497,12 +1517,17 @@ class OutlineHelp:
         except AdvisoryResponseTimeout as error:
             raise OutlineUnavailable(str(error)) from error
 
-    def _record_evaluation_failure(self, revision: int, state: int | None, message: str) -> None:
+    def _record_evaluation_failure(
+        self, revision: int, state: int | None, message: str, *, action: dict[str, object] | None,
+    ) -> None:
         with self._guard:
             if not self._closed and revision == self._revision and state == self._state_revision:
                 # Admission already made the evaluation pending. A later
                 # author decision must not be overwritten by this failure.
                 self._notice = message
+                feedback = self._pending_feedback.get(action.get("proposal_id")) if action is not None and action.get("kind") == "applied" else None
+                if feedback is not None and feedback.required_before == 1 and not self._work_paused:
+                    self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
                 if self._evaluating and self._review is not None:
                     self._review = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
 
