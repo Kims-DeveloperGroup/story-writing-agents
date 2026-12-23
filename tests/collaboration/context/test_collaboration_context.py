@@ -2599,6 +2599,182 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(routing.view().text, latest + "An independent change.\n")
         routing.discard(routing.view().revision)
 
+        switching = OutlineHelp(original, provider)
+        view = switching.open_preview(switching.view().revision)
+        responses.append(guide(assessment, new_todos=[
+            task("first-work", "experience", "writing", "required", ["experience"]),
+            task("second-work", "experience", "writing", "improvement", ["experience"]),
+            task("purpose-work", "intent", "writing", "required", ["intent"]),
+        ]))
+        await switching.reevaluate(view.revision, view.state_revision)
+        first_work, second_work, purpose_work = switching.view().todos
+        intent_source = next(row["id"] for row in calls[-1].payload["editable_sources"] if row["section"] == "intent" and row["kind"] != "heading")
+
+        def switch_proposal(target, wording):
+            return {"operation": "append", "section": target.scope, "detail": None, "replacement": wording,
+                    "reason": "Develop the selected issue."}
+
+        view = switching.view()
+        responses.append(guide(focus="experience", proposal=switch_proposal(first_work, "The baker waves.")))
+        await switching.start_todo(view.revision, view.state_revision, first_work.id)
+        view = switching.view()
+        first_card = view.proposed_edit
+        before = len(calls)
+        responses.append(guide(focus="experience", recommendation={"todo_id": second_work.id, "reason": "Explore the basket."},
+                               question="What would that detail show?"))
+        await switching.discuss(view.revision, view.state_revision, "Why would the second task be useful?")
+        view = switching.view()
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
+        self.assertEqual((view.current_todo_id, view.proposed_edit.id, view.text), (first_work.id, first_card.id, original))
+
+        async def switch_to(target, topic, wording=None, evaluate=False):
+            before = len(calls)
+            updates = {"work_transition": {"work_key": f"todo:{target.id}", "author_evidence": topic}}
+            if evaluate:
+                updates["evaluation_request"] = evaluation_request("reevaluate", topic)
+            responses.append(guide(**updates))
+
+            async def continuation(request):
+                self.assertEqual(request.payload["previous_review"]["current_todo_id"], target.id)
+                self.assertEqual(request.payload["focus_requested"], target.scope)
+                self.assertIsNone(request.payload["author_input"])
+                self.assertEqual(request.payload["action"]["todo_id"], target.id)
+                self.assertEqual((request.payload["action"]["source"], request.payload["action"]["work_key"]), ("author_transition", f"todo:{target.id}"))
+                history = plot_fixture_json(request, "outline/history")
+                author, = (record for record in history["dialogue"] if record.get("id") == request.payload["action"]["transition_answer_id"])
+                self.assertEqual((author["role"], author["text"]), ("author", topic))
+                self.assertEqual(request.output_schema["properties"]["work_transition"], {"type": "null"})
+                if target.scope == "intent":
+                    self.assertIn("Listen carefully.", plot_fixture_source(request, "outline/draft"))
+                    self.assertNotIn("The bakery opens.", plot_fixture_source(request, "outline/draft"))
+                return guide(focus=target.scope, question="What is the next creative choice?",
+                             proposal=switch_proposal(target, wording) if wording else None)
+
+            responses.append(continuation)
+            if evaluate:
+                responses.append(guide(assessment))
+            current = switching.view()
+            await switching.discuss(current.revision, current.state_revision, topic)
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"] + (["review"] if evaluate else []))
+            current = switching.view()
+            self.assertEqual((current.current_todo_id, current.current_section, current.text), (target.id, target.scope, original))
+            return current
+
+        view = await switch_to(second_work, "Switch to the second task now.", "The baker labels the basket.")
+        second_card = view.proposed_edit
+        self.assertNotEqual(second_card.id, first_card.id)
+        with self.assertRaises(OutlineStale):
+            switching.apply_edit(view.revision, first_card.id, state_revision=view.state_revision)
+        before = len(calls)
+        for topic, identity, quote in ((None, first_work.id, "Switch to the first task."),
+                                        ("What would the first task achieve?", first_work.id, "the first task"),
+                                        ("Switch to the first task.", "f" * 32, "Switch to the first task.")):
+            responses.append(guide(work_transition={"work_key": f"todo:{identity}", "author_evidence": quote}))
+            view = switching.view()
+            with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                await switching.discuss(view.revision, view.state_revision, topic)
+            self.assertEqual(switching.view().current_todo_id, second_work.id)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"] * 3)
+        view = await switch_to(purpose_work, "Switch to the purpose task now.", "Listen with patience.")
+        self.assertEqual(view.proposed_edit.section, "intent")
+        self.assertEqual({record.id: record.status for record in view.proposal_history}[first_card.id], "pending")
+        view = await switch_to(first_work, "Return to the first task.")
+        self.assertEqual(view.proposed_edit.id, first_card.id)
+        view = await switch_to(second_work, "Switch to the second task and reevaluate the whole outline now.", evaluate=True)
+        self.assertEqual(view.evaluation_state, "current")
+        self.assertEqual(calls[-1].payload["action"], {"kind": "reevaluate", "source": "author"})
+        self.assertNotIn("work_transition", calls[-1].output_schema["properties"])
+
+        async def scope_attempt(scope, raw_proposal, accepted=False):
+            topic = f"Switch to the {scope} scope now."
+            responses.append(guide(work_transition={"work_key": f"scope:{scope}", "author_evidence": topic}))
+
+            async def continuation(request):
+                self.assertEqual(request.payload["focus_requested"], scope)
+                self.assertEqual(request.payload["action"]["work_key"], f"scope:{scope}")
+                if accepted:
+                    branches = request.output_schema["properties"]["proposal"]["anyOf"]
+                    replace_branch, = (branch for branch in branches if branch.get("properties", {}).get("operation", {}).get("enum") == ["replace"])
+                    self.assertIn(intent_source, replace_branch["properties"]["source_id"]["enum"])
+                return guide(focus=scope, proposal=raw_proposal)
+
+            responses.append(continuation)
+            current = switching.view()
+            before = len(calls)
+            if accepted:
+                await switching.discuss(current.revision, current.state_revision, topic)
+            else:
+                with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                    await switching.discuss(current.revision, current.state_revision, topic)
+            current = switching.view()
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"])
+            self.assertEqual((current.current_section, current.current_todo_id, current.text), (scope, None, original))
+            return current
+
+        absent_append = {"operation": "append", "section": "world", "detail": None, "replacement": "A distant country.", "reason": "Add world detail."}
+        foreign_replace = {"operation": "replace", "source_id": intent_source, "replacement": "Watch carefully.", "reason": "Change the intention."}
+        self.assertIsNone((await scope_attempt("intent", absent_append)).proposed_edit)
+        self.assertIsNone((await scope_attempt("reflection", foreign_replace)).proposed_edit)
+        view = await scope_attempt("overall", absent_append, accepted=True)
+        self.assertEqual(view.proposed_edit.section, "world")
+        self.assertIn(absent_append["replacement"], switching.preview_edit(view.revision, view.state_revision, view.proposed_edit.id))
+        view = await switch_to(second_work, "Return to the second task.")
+        started, released = asyncio.Event(), asyncio.Event()
+
+        async def delayed_switch(_request):
+            started.set()
+            await released.wait()
+            return guide(work_transition={"work_key": f"todo:{first_work.id}", "author_evidence": "Switch to the first task."})
+
+        before = len(calls)
+        responses.append(delayed_switch)
+        pending = asyncio.create_task(switching.discuss(view.revision, view.state_revision, "Switch to the first task."))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            switching.edit(switching.view().revision, original + "\nA concurrent edit.\n")
+        finally:
+            released.set()
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(pending, timeout=5)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
+        self.assertEqual(switching.view().current_todo_id, second_work.id)
+        switching.discard(switching.view().revision)
+
+        # The automatic completion condition belongs to the actual verified
+        # 1→0 transition, regardless of what an independent continuation does.
+        for verified in (True, False):
+            completion_help = OutlineHelp(original, provider)
+            view = completion_help.open_preview(completion_help.view().revision)
+            responses.append(guide(assessment, new_todos=[
+                {**task("creative-choice", "experience", "decision", "required", ["experience"]), "scope": "overall"},
+                task("optional-detail", "intent", "writing", "improvement", ["intent"]),
+            ]))
+            await completion_help.reevaluate(view.revision, view.state_revision)
+            view = completion_help.view()
+            choice, optional_work = view.todos
+            responses.append(guide(question="Which observation matters?"))
+            await completion_help.start_todo(view.revision, view.state_revision, choice.id)
+            view = completion_help.view()
+            view = completion_help.edit(view.revision, original + "\nA delivery arrives.\n")
+            self.assertEqual((view.required_remaining, view.evaluation_state), (1, "stale"))
+            topic = "Choose the baker and move to the optional detail task."
+            resolution = {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}
+            dispositions = {choice.id: resolution, optional_work.id: None}
+            uncertain = [dict(judgment("Invented invalid evidence."), section="reflection", related_evidence=[])]
+            responses.append(guide(todo_dispositions=dispositions, scope_assessments=[] if verified else uncertain,
+                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": topic}))
+            responses.append(guide({} if verified else {"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
+            if verified:
+                responses.append(guide(assessment, todo_dispositions={choice.id: resolution,
+                    optional_work.id: {"disposition": "continuing", "reason": "Retain optional work.", "evidence": None}}))
+            before = len(calls)
+            await completion_help.discuss(view.revision, view.state_revision, topic)
+            view = completion_help.view()
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"] + (["review"] if verified else []))
+            self.assertEqual((view.required_remaining, view.current_todo_id), (0, optional_work.id))
+            self.assertEqual(view.evaluation_state, "current" if verified else "stale")
+            completion_help.discard(view.revision)
+
         helper = OutlineHelp(original, provider)
         view = helper.open_preview(helper.view().revision)
         responses.append(guide(assessment, new_todos=[
@@ -3997,9 +4173,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             await help_.start_todo(view.revision, view.state_revision, req.id)
             view = help_.view()
             self.assertEqual(view.current_todo_id, req.id)
+            scope_request = "I want to work on the experience now."
+            responses.append(guide(context_updates=corrected_context,
+                                   work_transition={"work_key": "scope:experience", "author_evidence": scope_request}))
             responses.append(guide(assessment, focus="experience", context_updates=corrected_context))
-            await help_.guide(view.revision, "I want to work on the experience now.")
+            before = len(calls)
+            await help_.guide(view.revision, scope_request)
             view = help_.view()
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"])
+            self.assertEqual((calls[-1].payload["action"]["source"], calls[-1].payload["action"]["work_key"]), ("author_transition", "scope:experience"))
+            self.assertIsNone(calls[-1].payload["author_input"])
             self.assertEqual(view.current_section, "experience")
             self.assertEqual(view.guidance.focus.section, "experience")
             self.assertIsNone(view.current_todo_id)

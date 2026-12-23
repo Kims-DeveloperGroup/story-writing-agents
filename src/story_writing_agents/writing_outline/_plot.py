@@ -39,7 +39,8 @@ from ._references import (
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
-    OutlineReviewState, evaluation_keys, is_current_scope, optional_scope_blank, review_payload, scope_keys,
+    OutlineReviewState, OutlineTodoStatus, evaluation_keys, is_current_scope, omitted_optional_scopes,
+    optional_scope_blank, review_payload, scope_is_omitted, scope_keys, todo_status,
 )
 
 
@@ -345,7 +346,10 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "Evaluate only the current creative task and directly related targets when evidence is needed. "
             "Return scope_assessments only for independently checked scopes and exact quotes from their own values. "
             "Return affected_scopes for actual material changes that invalidate earlier judgments, with the reason "
-            "and exact supporting related_evidence. No overall completion judgment is permitted in creative dialogue. "
+            "and exact supporting related_evidence. scope_assessments and affected_scopes must be disjoint: if a target "
+            "has been freshly checked, return its current satisfied or unsatisfied assessment; if only a prior premise "
+            "changed and no fresh verification exists, return it in affected_scopes only. No overall completion judgment "
+            "is permitted in creative dialogue. "
             "If a related source was not delivered, leave the judgment unresolved and explain the missing scope. "
         ) + common[end:]
         start, end = common.index("After a complete evaluation"), common.index("Every meaningful remaining task")
@@ -369,7 +373,19 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "scope without applying another change. Only reject the specific wording unless author explicitly rejects the idea. "
             "Do not repeat rejected exact wording. Inspect previous proposal history when requested. Preserve earlier "
             "unprocessed proposal if no new proposal is provided. Switch work only for a clear explicit author direction, "
-            "not a question about recommendation. State why a recommendation helps. "
+            "not a question about recommendation. State why a recommendation helps. Return work_transition only when "
+            "the current author clearly chooses another known open TODO or directly chooses a valid outline scope. Use its "
+            "actual work_key (todo:<ID> for a specific task, scope:<key> for direct scope work) and exact current author's "
+            "direct-request statement as author_evidence. Choose a scope without arbitrarily selecting a TODO when the author "
+            "asks to work on that scope generally. Use null for hypothetical, negated or merely quoted choices, "
+            "questions about recommendation, unclear directions, prior dialogue or your own recommendation. Keep the "
+            "current work and its proposal while answering such questions. If the requested work is closed, withdrawn, "
+            "deferred or otherwise unavailable, explain why and what the writer can select. Never claim that work switched "
+            "without a non-null work_transition. If switching, acknowledge the selected work "
+            "without proposing unrelated changes; the app starts its continuation with the selected scope and references. "
+            "On an author_transition start, the writer already selected the work; continue directly, without asking them "
+            "to Start or repeating the transition. Use the relevant history and the recorded transition answer as context. "
+            "On that continuation, propose only within the selected scope, including a legacy section whose content is still absent. "
             "Classify the current author's own explicit request in evaluation_request. Use reevaluate only when the author "
             "directly requests whole-outline evaluation now, confirm_completion only when the author explicitly asks to "
             "check whether the whole outline is complete now, and none otherwise. Use the entire containing statement as "
@@ -653,6 +669,7 @@ def _guide_schema(
     author_input: str | None, focus: str | None = None, draft_sha256: str | None = None,
     foreign_sections: tuple[str, ...] = (), *, local: bool = False,
     allowed: frozenset[str] | None = None, author_sections: tuple[str, ...] = (),
+    author_transition: bool = False,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -805,12 +822,13 @@ def _guide_schema(
             existing_ideas[idea.id] = _NULL
         else:
             existing_ideas[idea.id] = {"$ref": "#/$defs/protectedIdeaUpdate"}
+    scoped_continuation = author_transition and not structure.structured and focus not in (None, "overall")
     selectable = tuple(
         unit.id for unit in units if unit.section is not None and unit.kind != "heading"
-        and (not structure.structured or focus is None or within_scope(unit.section, focus))
+        and (not (structure.structured or scoped_continuation) or focus is None or within_scope(unit.section, focus))
     )
     append = _object(
-        operation=_enum(("append",)), section=_enum(SECTION_TITLES), detail=_detail(),
+        operation=_enum(("append",)), section=_enum((focus,) if scoped_continuation else SECTION_TITLES), detail=_detail(),
         replacement=_guide_text(8192), reason=_guide_text(),
     )
     if structure.preset is None and structure.blank:
@@ -884,6 +902,19 @@ def _guide_schema(
             _object(kind=_enum(("reevaluate", "confirm_completion")),
                     author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)),
         ]}
+        omitted = omitted_optional_scopes(todos, structure)
+        current_work = ("todo:" + review.current_todo_id if review and review.current_todo_id else
+                        "scope:" + (review.current_section if review and review.current_section else "overall"))
+        transition_keys = (
+            *("todo:" + todo.id for todo in todos if todo_status(todo, structure, omitted=omitted) is OutlineTodoStatus.OPEN),
+            *("scope:" + scope for scope in ("overall", *scopes) if not structure.is_deferred(scope)
+              and not scope_is_omitted(scope, omitted)),
+        )
+        transition_keys = tuple(key for key in dict.fromkeys(transition_keys) if key != current_work)
+        work_transition = _NULL
+        if author_input is not None and transition_keys:
+            work_transition = _nullable(_object(work_key=_enum(transition_keys),
+                                                author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)))
         body = _object(
             **common, question=_nullable(_guide_text()), focus=_nullable(scope_schema), detail=_detail(),
             suggested_preset=suggested_preset, switch=_NULL if structure.preset is None else _nullable(switch),
@@ -896,6 +927,7 @@ def _guide_schema(
                                            related_evidence={**related_evidence, "minItems": 1}), len(assessment_scopes)),
             review_recommendation=_nullable(_guide_text()),
             evaluation_request=evaluation_request,
+            work_transition=work_transition,
         )
     else:
         insufficient = _object(coverage=_enum(("insufficient",)), reason=_guide_text(),
@@ -1072,6 +1104,7 @@ def guide_request(
     request = _request(phase, payload, _guide_schema(
         structure, review, units, answer, current_focus, sha256(text.encode("utf-8")).hexdigest(), foreign_sections,
         local=not reevaluate, allowed=None if reevaluate else allowed, author_sections=author_sections,
+        author_transition=not reevaluate and action is not None and action.get("source") == "author_transition",
     ), task)
     return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
                           index.references, index)
@@ -1201,10 +1234,7 @@ def _valid_guide_text(value: object) -> bool:
     return True
 
 
-def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -> bool:
-    evidence = value["author_evidence"]
-    if value["kind"] == "none":
-        return evidence == ""
+def _valid_current_author_quote(evidence: str, author_input: str | None) -> bool:
     if author_input is None or not evidence.strip():
         return False
     # A complete statement may be unpunctuated or part of a longer author
@@ -1229,15 +1259,23 @@ def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -
     return False
 
 
+def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -> bool:
+    if value["kind"] == "none":
+        return value["author_evidence"] == ""
+    return _valid_current_author_quote(value["author_evidence"], author_input)
+
+
 def validate_response(request: OutlineRequest, response: object) -> None:
     if (type(response) is not dict
             or (request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW) and not _valid_guide_text(response))
             or diagnose_value(response, request.output_schema)):
         raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
-    if request.phase is OutlinePhase.GUIDE and not _valid_evaluation_request(
-        response["evaluation_request"], request.payload["author_input"],
-    ):
-        raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
+    if request.phase is OutlinePhase.GUIDE:
+        author_input = request.payload["author_input"]
+        transition = response["work_transition"]
+        if (not _valid_evaluation_request(response["evaluation_request"], author_input)
+                or transition is not None and not _valid_current_author_quote(transition["author_evidence"], author_input)):
+            raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
 
 
 def destination(value: Mapping[str, object]) -> Destination:

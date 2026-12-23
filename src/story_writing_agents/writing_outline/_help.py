@@ -229,6 +229,15 @@ class _OutlineResult:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _GuideDirection:
+    evaluation_kind: str
+    state_revision: int
+    transition_work_key: str | None = None
+    answer_id: str | None = None
+    resolved_last_required: bool = False
+
+
 class OutlineHelp:
     """One writer-owned draft and review. Plot proposes, the writer applies."""
 
@@ -517,7 +526,10 @@ class OutlineHelp:
         admitted_ids = set(priority_ids[:_RECENT_DIALOGUE])
         proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
                            "work_key": record.work_key} for record in records if record.id in admitted_ids)
-        dialogue = tuple(entry for entry in self._dialogue if entry.get("work_key") in related_work)
+        transition_answer_id = action.get("transition_answer_id") if action and action.get("source") == "author_transition" else None
+        dialogue = tuple(entry for entry in self._dialogue if entry.get("work_key") in related_work or (
+            transition_answer_id is not None and entry.get("role") == "author" and entry.get("id") == transition_answer_id
+        ))
         return dialogue, proposals
 
     def _evaluation_state(self) -> str:
@@ -652,6 +664,8 @@ class OutlineHelp:
             directed = await self._guide(revision, answer, focus=focus, state_revision=state_revision,
                                          reevaluate=_reevaluate, action=_action)
             if not _reevaluate:
+                if directed is not None and directed.transition_work_key is not None:
+                    directed = await self._continue_author_transition(revision, directed)
                 await self._maybe_complete(revision, before, requested=directed)
         return self.view()
 
@@ -659,13 +673,14 @@ class OutlineHelp:
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, reevaluate: bool = False,
         action: dict[str, object] | None = None,
-    ) -> tuple[str, int] | None:
+    ) -> _GuideDirection | None:
         """Run a Plot turn under the caller's existing operation lease."""
         captured = None
         directed = None
         try:
             with self._guard:
                 self._check(revision, state_revision=state_revision)
+                required_before = self.view().required_remaining
                 if focus is not None and not is_current_scope(focus, self._structure):
                     raise OutlineError("Choose a known outline target.")
                 if answer is not None:
@@ -726,7 +741,12 @@ class OutlineHelp:
                     self._state_revision += 1
                     result.displayed = self._guidance
                     if not reevaluate:
-                        directed = (result.response["evaluation_request"]["kind"], self._state_revision)
+                        transition = result.response["work_transition"]
+                        directed = _GuideDirection(
+                            result.response["evaluation_request"]["kind"], self._state_revision,
+                            None if transition is None else transition["work_key"], answer_id,
+                            self._last_local_verified and required_before == 1 and self.view().required_remaining == 0,
+                        )
         except OutlineStale:
             self._retire_provider()
             raise
@@ -747,26 +767,60 @@ class OutlineHelp:
     async def reevaluate(self, revision: int, state_revision: int) -> OutlineView:
         return await self.guide(revision, state_revision=state_revision, _reevaluate=True)
 
+    def _select_todo_work(self, todo_id: str) -> str:
+        review = self._review or OutlineReviewState()
+        todo = next((item for item in review.todos if item.id == todo_id), None)
+        omitted = omitted_optional_scopes(review.todos, self._structure)
+        if todo is None or todo_status(todo, self._structure, omitted=omitted) is not OutlineTodoStatus.OPEN:
+            raise OutlineError("Choose an open outline TODO.")
+        self._review = replace(review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope)
+        self._state_revision += 1
+        self._work_paused = False
+        self._activate_proposal()
+        return todo.scope
+
+    def _select_scope_work(self, scope: str) -> str:
+        review = self._review or OutlineReviewState()
+        omitted = omitted_optional_scopes(review.todos, self._structure)
+        if not is_current_scope(scope, self._structure) or self._structure.is_deferred(scope) or scope_is_omitted(scope, omitted):
+            raise OutlineError("현재 작성할 수 있는 개요 대상을 선택하세요.")
+        self._review = replace(review, current_todo_id=None, current_section=scope)
+        self._state_revision += 1
+        self._work_paused = False
+        self._activate_proposal()
+        return scope
+
+    async def _continue_author_transition(self, revision: int, directed: _GuideDirection) -> _GuideDirection | None:
+        work_key = directed.transition_work_key
+        kind, _, identity = work_key.partition(":")
+        action = {"kind": "start", "source": "author_transition", "work_key": work_key,
+                  "transition_answer_id": directed.answer_id}
+        with self._guard:
+            self._check(revision, state_revision=directed.state_revision)
+            if kind == "todo":
+                focus = self._select_todo_work(identity)
+                action["todo_id"] = identity
+            else:
+                focus = self._select_scope_work(identity)
+                action["scope"] = identity
+            selected_state = self._state_revision
+        self._checkpoint()
+        continued = await self._guide(revision, focus=focus, state_revision=selected_state, action=action)
+        if continued is None:
+            return None
+        return replace(continued, evaluation_kind=directed.evaluation_kind,
+                       resolved_last_required=directed.resolved_last_required or continued.resolved_last_required)
+
     async def start_todo(self, revision: int, state_revision: int, todo_id: str) -> OutlineView:
         with self._read(revision, state_revision=state_revision):
             before = self.view().required_remaining
             with self._guard:
-                review = self._review or OutlineReviewState()
-                todo = next((item for item in review.todos if item.id == todo_id), None)
-                omitted = omitted_optional_scopes(review.todos, self._structure)
-                if todo is None or todo_status(todo, self._structure, omitted=omitted) is not OutlineTodoStatus.OPEN:
-                    raise OutlineError("Choose an open outline TODO.")
-                self._review = replace(
-                    review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
-                )
-                self._state_revision += 1
-                self._work_paused = False
-                self._activate_proposal()
+                focus = self._select_todo_work(todo_id)
                 selected_state = self._state_revision
-                focus = todo.scope
             self._checkpoint()
-            await self._guide(revision, focus=focus, state_revision=selected_state, action={"kind":"start", "todo_id": todo_id})
-            await self._maybe_complete(revision, before)
+            directed = await self._guide(revision, focus=focus, state_revision=selected_state,
+                                         action={"kind": "start", "todo_id": todo_id})
+            await self._maybe_complete(revision, before, requested=directed)
         return self.view()
 
     async def discuss(
@@ -871,22 +925,27 @@ class OutlineHelp:
         return self.view()
 
     async def _maybe_complete(
-        self, revision: int, before: int, *, requested: tuple[str, int] | None = None,
+        self, revision: int, before: int, *, requested: _GuideDirection | None = None,
     ) -> None:
         with self._guard:
             if self._closed or self._revision != revision or self._work_paused:
                 return
-            if requested is not None and requested[1] != self._state_revision:
+            if requested is not None and requested.state_revision != self._state_revision:
                 return
-            kind = requested[0] if requested is not None else "none"
+            kind = requested.evaluation_kind if requested is not None else "none"
             current = self.view()
             if kind == "confirm_completion" and self._evaluation_state() == "current":
                 self._notice = ("현재 전체 개요 평가에서 필수 작성 조건의 충족을 확인했습니다." if current.complete
                                 else "현재 유효한 전체 개요 평가에서 아직 해결해야 할 작성 조건을 확인했습니다.")
                 return
             if kind == "none":
-                if (not self._last_local_verified or before != 1 or current.required_remaining != 0
-                        or current.actual_required_unmet or self._evaluation_state() == "current"):
+                # A transition can have two independently assessed turns. Only
+                # a genuine 1→0 event in one turn qualifies, never a count drop
+                # in one combined with unrelated verification in the other.
+                resolved_last = (requested.resolved_last_required if requested is not None else
+                                 self._last_local_verified and before == 1)
+                if (not resolved_last or current.required_remaining != 0 or current.actual_required_unmet
+                        or self._evaluation_state() == "current"):
                     return
                 action = {"kind": "completion"}
             else:
@@ -1546,7 +1605,9 @@ class OutlineHelp:
                 if focus in ALL_SECTION_TITLES else None
             )
         try:
-            proposal = self._guide_proposal(reply, units)
+            # A transition acknowledgment still has the former work's read
+            # authority. Its continuation can propose for the newly selected work.
+            proposal = None if reply["work_transition"] is not None else self._guide_proposal(reply, units)
         except (OutlineError, ValueError, StopIteration):
             # The envelope is already validated. Unusable candidate wording
             # cannot consume independent, source-verified findings.
@@ -1565,6 +1626,9 @@ class OutlineHelp:
                 checked = checked and coverage.scope(existing_target.key)
             elif edit.section is not None and not changed and self._structure.scope_text(edit.section):
                 checked = checked and coverage.scope(edit.section)
+            if action is not None and action.get("source") == "author_transition" and not self._structure.structured:
+                if edit.section is not None:
+                    checked = checked and coverage.scope(edit.section)
             if action is not None and action.get("kind") in ("discuss", "rejected") and action.get("proposal_id"):
                 checked = checked and coverage.proposal(action["proposal_id"])
             dependencies = {edit.section or "overall", *(target.key for target in changed)}
@@ -1578,7 +1642,8 @@ class OutlineHelp:
                 proposal = None
         if (
             requested_focus is not None and proposal is not None
-            and (self._structure.structured or proposal[0].kind in (
+            and (self._structure.structured or (action is not None and action.get("source") == "author_transition")
+                 or proposal[0].kind in (
                 "create_section", "create_group", "create_record", "set_field", "upgrade_structure",
             ))
             and not within_scope(proposal[0].section or "overall", requested_focus)

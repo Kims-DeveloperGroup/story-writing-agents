@@ -1377,7 +1377,11 @@ def update_review(
         return navigate_work(result, structure, requested_focus, reply["recommended_todo_id"]), skipped
     context = _update_context(previous.working_context, reply["context_updates"], author_text)
     requested_section = requested_focus
-    if requested_section is None and author_text is not None:
+    # A recommendation or suggested focus cannot silently replace selected
+    # work. Explicit author transitions are handled by the work owner; explicit
+    # UI scope selection and initial guidance without a selection still work.
+    if (requested_section is None and author_text is not None and previous.current_todo_id is None
+            and previous.current_section is None and reply["work_transition"] is None):
         requested_section = reply["focus"]
     scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft, coverage,
                                     partial=True, revision=revision)
