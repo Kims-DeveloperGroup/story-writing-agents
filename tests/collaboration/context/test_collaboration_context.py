@@ -4148,6 +4148,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(help_.view().todos[0], excluded)
             self.assertEqual(len(help_.view().todos), 2)
             self.assertEqual(help_.view().counts.required_remaining, 0)
+            self.assertTrue(checkpoint_review().evaluation_failed)
+            self.assertFalse(help_.view().persistence_notices)
             # A quote from a tentative current statement is not a confirmed choice.
             pending_idea = next(idea for idea in view.working_context.ideas if idea.status == "pending")
             responses.append(guide(assessment, context_updates={**context, "existing_ideas": {pending_idea.id: {

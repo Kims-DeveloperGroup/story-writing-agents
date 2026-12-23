@@ -4849,6 +4849,7 @@ class CliTests(unittest.TestCase):
             outline("reevaluate", **revisions(deferred))
             expired = settled(error="에이전트 응답 시간 초과 (300초).")
             self.assertFalse(expired["writing"])
+            self.assertFalse(outline("view")["persistence_notices"])
             for field in ("evaluation", "evaluated_sha256", "todos", "working_context", "draft_sha256"):
                 self.assertEqual(expired[field], deferred[field], field)
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)

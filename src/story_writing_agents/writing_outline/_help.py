@@ -1533,7 +1533,10 @@ class OutlineHelp:
                 if feedback is not None and feedback.required_before == 1 and not self._work_paused:
                     self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
                 if self._evaluating and self._review is not None:
-                    self._review = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
+                    failed = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
+                    if failed != self._review:
+                        self._review = failed
+                        self._state_revision += 1
 
     def _record_rejection(self, revision: int, error: ValueError) -> NoReturn:
         with self._guard:
