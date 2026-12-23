@@ -4271,7 +4271,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         from story_writing_agents import WritingSession
         from story_writing_agents.writing_commands import AuthoringTarget
-        from story_writing_agents.writing_outline import OutlineStale
+        from story_writing_agents.writing_outline import OutlineStale, decode_checkpoint
 
         saved = session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value)
         original = saved.text
@@ -4345,10 +4345,26 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = conflict.view()
             self.assertEqual(view.recovery, "conflict")
             self.assertEqual(view.recovered_text, draft)
+            prior = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
             conflict.resolve_recovery(view.revision, view.state_revision, "current", newer)
             self.assertEqual(conflict.view().text, newer)
             self.assertFalse(conflict.view().restored_work)
-            conflict.discard(conflict.view().revision)
+            self.assertEqual(conflict.view().recovery, "ready")
+            self.assertNotIn("checkpoint_changed", {notice.code for notice in conflict.view().persistence_notices})
+            restarted = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
+            self.assertEqual((restarted.work_id, restarted.history_group_id), (prior.work_id, prior.history_group_id))
+            self.assertEqual((restarted.original_utf8, restarted.draft_utf8), (newer.encode(), newer.encode()))
+            self.assertIsNotNone(restarted.provider_work_id)
+            self.assertNotEqual(restarted.provider_work_id, prior.provider_work_id or prior.work_id)
+            conflict.close()
+            current = reopened.open_outline_help(newer)
+            self.assertTrue(current.view().restored_work)
+            self.assertEqual((current.view().recovery, current.view().text), ("ready", newer))
+            current.close()
+            reentered = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
+            self.assertEqual(reentered.provider_work_id, restarted.provider_work_id)
+            current = reopened.open_outline_help(newer)
+            current.discard(current.view().revision)
             fresh = reopened.open_outline_help(original)
             self.assertFalse(fresh.view().restored_work)
             self.assertEqual(fresh.view().text, original)
@@ -4420,6 +4436,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         encoded = encode_checkpoint(frame)
         self.assertEqual(decode_checkpoint(encoded), frame)
+        restarted_frame = replace(frame, provider_work_id="8" * 32)
+        self.assertEqual(decode_checkpoint(encode_checkpoint(restarted_frame)), restarted_frame)
         legacy_todo = {key: value for key, value in encoded["review"]["todos"][0].items()
                        if key not in ("withdrawn", "policy_version", "decision_history")}
         legacy_evaluation = {key: value for key, value in encoded["review"]["evaluation"].items() if key != "rule_version"}
@@ -4432,7 +4450,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         legacy_history_refs = [{"record_id": "7" * 32, "answer_id": "a1", "plot_accepted": True, "applied": True}]
         self.assertEqual(encoded["history_refs"], [{**legacy_history_refs[0], "work_key": None}])
         legacy_checkpoint = {key: value for key, value in encoded.items() if key not in (
-            "proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback",
+            "proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id",
         )}
         self.assertEqual(decode_checkpoint({**legacy_checkpoint, "review": legacy_review,
                                           "history_refs": legacy_history_refs}), frame)
@@ -4441,6 +4459,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             {**encoded, "draft_sha256": "0" * 64},
             {**encoded, "state_revision": 0},
             {**encoded, "history_refs": encoded["history_refs"] * 2},
+            {**encoded, "provider_work_id": "invalid"},
             {**encoded, "dialogue": ["Raw transcript does not belong here."]},
         ):
             with self.assertRaises(ValueError):

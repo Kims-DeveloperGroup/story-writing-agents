@@ -297,7 +297,7 @@ class OutlineHelp:
         if frame is None:
             return
         self._work_id = frame.work_id
-        self._provider_work_id = frame.work_id
+        self._provider_work_id = frame.provider_work_id or frame.work_id
         self._history_group_id = frame.history_group_id
         self._revision, self._state_revision = frame.draft_revision, frame.state_revision
         self._restored_history = restore.history
@@ -599,7 +599,7 @@ class OutlineHelp:
             self._review, tuple(self._declined.values()), self._history_group_id,
             tuple(replace(ref, applied=ref.answer_id in self._applied) for ref in self._history_refs),
             tuple(self._proposal_history), None, self._work_paused, self._initial_evaluation_started,
-            tuple(self._pending_feedback.values()),
+            tuple(self._pending_feedback.values()), self._provider_work_id,
         )
 
     def _checkpoint(self, frame: OutlineCheckpointFrame | None = None) -> None:
@@ -1196,8 +1196,9 @@ class OutlineHelp:
                 self._guidance = None
                 self._work_paused = False
                 self._initial_evaluation_started = False
+                # Replace the provider work, retaining the checkpoint owner's
+                # leased History group for durable compare-and-swap.
                 self._provider_work_id = uuid4().hex
-                self._history_group_id = uuid4().hex
                 self._retire_provider()
                 self._state_revision += 1
                 self._revision += 1

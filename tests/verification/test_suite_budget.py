@@ -76,7 +76,7 @@ class SuiteBudgetTests(unittest.TestCase):
                 )
 
     def test_new_id_increased_subtests_and_relaxed_time_are_rejected(self) -> None:
-        for previous_limit, next_limit in ((170881, 171129), (171011, 171260), (171129, 171260), (171260, 171689), (171260, 171730), (171689, 171730), (171260, 171787), (171730, 171787), (171260, 171797), (171787, 171797), (171260, 171819), (171797, 171819), (171260, 171825), (171819, 171825), (171260, 171830), (171825, 171830), (171260, 171851), (171830, 171851), (171260, 171864), (171851, 171864)):
+        for previous_limit, next_limit in ((170881, 171129), (171011, 171260), (171129, 171260), (171260, 171689), (171260, 171730), (171689, 171730), (171260, 171787), (171730, 171787), (171260, 171797), (171787, 171797), (171260, 171819), (171797, 171819), (171260, 171825), (171819, 171825), (171260, 171830), (171825, 171830), (171260, 171851), (171830, 171851), (171260, 171864), (171851, 171864), (171260, 171883), (171864, 171883)):
             recent_workspace_budget = dict(suite_budget.load_budget(), max_test_source_lines=previous_limit)
             recent_workspace_candidate = dict(recent_workspace_budget, max_test_source_lines=next_limit)
             self.assertIsNone(suite_budget.check_monotonic(recent_workspace_candidate, recent_workspace_budget))

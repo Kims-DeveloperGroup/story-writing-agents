@@ -89,6 +89,7 @@ class OutlineCheckpointFrame:
     work_paused: bool = False
     initial_evaluation_started: bool = False
     pending_feedback: tuple[OutlineFeedback, ...] = ()
+    provider_work_id: str | None = None
 
     @property
     def original_sha256(self) -> str:
@@ -493,7 +494,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     item = _object(value, "schema_version", "work_id", "original_utf8", "draft_utf8", "saved_source_sha256",
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
                    "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
-                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback")
+                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id")
                      if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
@@ -525,6 +526,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         tuple(_proposal(row) for row in _list(item.get("proposal_history", []))),
         legacy_feedback, _bool(item.get("work_paused", False)),
         _bool(item.get("initial_evaluation_started", False)), pending_feedback,
+        None if item.get("provider_work_id") is None else _id(item["provider_work_id"]),
     )
     proposals = {record.edit.id: record for record in frame.proposal_history}
     pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")
