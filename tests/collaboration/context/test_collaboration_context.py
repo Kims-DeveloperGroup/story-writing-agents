@@ -3023,25 +3023,25 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotEqual(states["intent"].review_state, "stale")
 
         responses.append(guide(affected_scopes=[{
-            "section": "intent", "reason": "Possible impact.",
-            "related_evidence": [{"section": "experience", "quote": "An invented observation."}],
+            "section": "reflection", "reason": "Possible impact.",
+            "related_evidence": [{"section": "reflection", "quote": "An invented observation."}],
         }]))
         before = len(calls)
-        await helper.discuss(view.revision, view.state_revision, "Could the purpose also change?")
+        await helper.guide(view.revision, "Could the reflection also change?", focus="reflection", state_revision=view.state_revision)
         view = helper.view()
         self.assertEqual(len(calls), before + 1)
         question, = view.working_context.open_questions
-        self.assertIn("(intent)", question)
+        self.assertIn("(reflection)", question)
         checkpoint = decode_checkpoint(encode_checkpoint(helper._frame()))
         self.assertEqual(checkpoint.review.working_context.open_questions, (question,))
-        self.assertEqual(next(row for row in view.section_states if row.section == "intent").reviewed_sha256,
-                         intent_record.reviewed_sha256)
+        self.assertEqual(next(row for row in view.section_states if row.section == "reflection").reviewed_sha256,
+                         states["reflection"].reviewed_sha256)
         responses.append(guide())
         await helper.discuss(view.revision, view.state_revision, "Let's discuss something else.")
         view = helper.view()
         self.assertEqual(view.working_context.open_questions, (question,))
-        responses.append(guide(scope_assessments=[dict(assessment["intent"], section="intent", related_evidence=[])]))
-        await helper.guide(view.revision, focus="intent")
+        responses.append(guide(scope_assessments=[dict(assessment["reflection"], section="reflection", related_evidence=[])]))
+        await helper.guide(view.revision, focus="reflection")
         view = helper.view()
         self.assertFalse(view.working_context.open_questions)
 
