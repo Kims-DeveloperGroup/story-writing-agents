@@ -482,9 +482,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const detail = sectionDetail;
     const relatedIds = selected?.related_todo_ids || [];
     const related = (s.view?.todos || []).filter(todo => remaining(todo) &&
-      (relatedIds.includes(todo.id) || (s.view.structured && todo.scope === s.selectedSection)));
+      (relatedIds.includes(todo.id) || todo.scope === s.selectedSection));
     const assessmentKey = JSON.stringify([selected, assessment, currentEvaluation, Boolean(s.dirty || s.edit),
-      s.view?.evaluation?.overall_observation, related]);
+      s.view?.evaluation_state, s.view?.evaluated_sha256, s.view?.evaluation?.overall_observation, related]);
     if (assessmentKey !== s.assessmentKey) {
       s.assessmentKey = assessmentKey;
       const sameSection = s.assessmentSection === s.selectedSection;
@@ -529,9 +529,20 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }, "quiet");
         children.push(link);
       }
-      if (s.selectedSection === "overall" && s.view?.evaluation?.overall_observation) {
-        children.push(node("strong", currentEvaluation ? "전체 개요 검토" : "이전 전체 개요 검토"));
-        children.push(node("p", s.view.evaluation.overall_observation));
+      if (s.selectedSection === "overall" && s.view) {
+        const state = s.dirty || s.edit ? "stale" : s.view.evaluation_state;
+        const reasons = {
+          missing: "아직 전체 평가를 실행하지 않았습니다.",
+          stale: "현재 원문 또는 검토 조건이 변경되어 전체 평가 갱신이 필요합니다.",
+          insufficient: "전체 평가가 완료되지 않았습니다. 이전 정상 평가가 있는 경우 그 결과를 보존합니다."
+        };
+        children.push(node("strong", wholeReviewLabels[state]));
+        if (reasons[state]) children.push(node("p", reasons[state]));
+        if (s.view.evaluated_sha256) children.push(node("p", "평가 자료: " + s.view.evaluated_sha256.slice(0, 12), "outline-task-meta"));
+        if (s.view.evaluation?.overall_observation) {
+          children.push(node("strong", currentEvaluation ? "전체 개요 검토" : "이전 전체 개요 검토"));
+          children.push(node("p", s.view.evaluation.overall_observation));
+        }
       }
       detail.replaceChildren(...children);
       detail.hidden = !s.selectedSection || !detail.childElementCount;
