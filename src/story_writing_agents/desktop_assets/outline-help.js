@@ -181,8 +181,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const count = countsText({
           required_remaining: required, improvement_remaining: improvements, deferred_remaining: held
         });
-        group.append(node("h4", sectionName(s, scope) + (scope !== "overall" && count ? " · " + count : "")));
-        if (scope === "overall" && count) {
+        group.append(node("h4", sectionName(s, scope)));
+        if (count) {
           const summary = node("p", count);
           summary.toggleAttribute("data-held", held > 0);
           group.append(summary);
@@ -389,7 +389,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     row.dataset.outlineDepth = String(membership?.depth || 0);
     row.style.setProperty("--outline-section-depth", row.dataset.outlineDepth);
     if (membership) row.dataset.outlineGroup = membership.root;
-    row.dataset.state = currentEvaluation ? item.status : "evaluation_needed";
+    row.dataset.state = ["current", "previous"].includes(freshness(s, item, currentEvaluation)) ? item.status : "evaluation_needed";
     const unwritten = item.content_status !== "present";
     row.toggleAttribute("data-unwritten", unwritten);
     row.setAttribute("aria-pressed", String(item.section === s.selectedSection));

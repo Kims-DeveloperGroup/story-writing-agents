@@ -1044,6 +1044,7 @@ class OutlineTerminalSession:
             raise OutlineError("제안이 변경되었습니다. 새 제안을 요청하세요.")
         applied = self.help.apply_edit(view.revision, proposal.id, **_expected(view))
         self.previous_status = "적용된 제안"
+        self.document_tab = "draft"
         self._start_feedback(applied, proposal.id)
         self.notice = "임시 초안에 제안을 적용했습니다."
 

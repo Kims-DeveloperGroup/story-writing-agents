@@ -4413,6 +4413,8 @@ class CliTests(unittest.TestCase):
                     if observer is not None:
                         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
                     raise RuntimeError("Fixture provider failure")
+                idea_ids = (turn.output_schema["properties"]["context_updates"]["properties"]["existing_ideas"]["properties"]
+                            if turn.phase == "guide" else {})
                 reply = {
                     "message": "하나의 단서를 살펴봅니다.",
                     "question": "다음에는 어떤 장면을 보았나요?",
@@ -4440,7 +4442,7 @@ class CliTests(unittest.TestCase):
                     "context_updates": {
                         "intent": None, "ideas": [], "open_questions": [], "next_direction": None,
                         "existing_ideas": {
-                            idea["id"]: None for idea in (payload["previous_review"] or {}).get("working_context", {}).get("ideas", ())
+                            identity: None for identity in idea_ids
                         },
                     },
                 }

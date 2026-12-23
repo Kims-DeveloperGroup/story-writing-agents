@@ -1232,6 +1232,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-todo-group > p[data-held] { color: var(--warning); }
 .outline-todo-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px;
   align-content: start;
   min-height: 48px;
@@ -1240,8 +1241,9 @@ pre.advice-copy { margin: 0; min-width: 0; }
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.outline-todo-task { color: var(--ink); font: 500 14px / 20px Inter, system-ui, sans-serif; }
-.outline-task-meta { color: var(--muted); font: 400 12px / 16px Inter, system-ui, sans-serif; white-space: normal; }
+.outline-todo-task { grid-column: 1 / -1; min-width: 0; color: var(--ink); font: 500 14px / 20px Inter, system-ui, sans-serif; }
+.outline-task-meta { grid-column: 1; grid-row: 2; min-width: 0; color: var(--muted); font: 400 12px / 16px Inter, system-ui, sans-serif; white-space: normal; }
+.outline-todo-row[data-story-shortcut]::after { grid-column: 2; grid-row: 2; justify-self: end; align-self: end; margin: 0; }
 .outline-todo-row[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .outline-todo-row[data-held] .outline-task-meta { color: var(--warning); }
 .outline-todo > #outline-todo-details {
@@ -1273,7 +1275,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 }
 .outline-todo-actions { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .outline-todo-actions button { min-width: 0; padding-inline: 6px; font-size: 13px; white-space: normal; }
-#outline-help textarea, #outline-help select, #outline-todo-decision-reason {
+#outline-help textarea, #outline-help select, #outline-todo-decision-reason, .outline-idea input {
   width: 100%;
   min-width: 0;
   padding: 9px 12px;
@@ -1283,7 +1285,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
   border-radius: 8px;
 }
 #outline-help textarea { resize: none; }
-#outline-help textarea:focus-visible, #outline-help select:focus-visible {
+#outline-help textarea:focus-visible, #outline-help select:focus-visible, .outline-idea input:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -1px;
 }
