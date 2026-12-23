@@ -2607,14 +2607,15 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                 } if correction else None for idea in ideas
             }
             return {
-                "message": "Connect purpose and experience.", "question": None,
+                "message": "Connect purpose and experience.",
+                "question": "Which observation matters?" if payload["action"]["kind"] == "discuss" else None,
                 "focus": "experience", "detail": None, "assessment": assessment,
                 "suggested_preset": None,
                 "switch": {
                     "preset": "commentary", "reason": "Changed writing purpose.", "evidence": "Argue city policy.",
                     "purpose_changed": True, "current_unsuitable": True, "alternative_better": True,
                 } if payload["author_input"] == "Argue city policy." else None,
-                "proposal": None if "Warm bread." in payload["draft"] or payload["action"]["kind"] in ("applied", "rejected") else {
+                "proposal": None if "Warm bread." in payload["draft"] or payload["action"]["kind"] in ("applied", "rejected", "discuss") else {
                     "operation": "append", "section": "experience", "detail": None,
                     "replacement": "Warm bread.", "reason": "Clarify the observation.",
                 },
@@ -3769,7 +3770,14 @@ raise SystemExit(main())
         select(draft, "작업 개요")
         self._wait_pty_pane(process, outline_text, "Bread scent.", absent="Warm bread.")
         self.assertNotIn("Warm bread.", outline_text())
-        click("[거절]", "제안 거절됨")
+        click("[추가 논의]", "추가 논의")
+        wait("주제 없이 시작")
+        select(b"\r", "Which observation matters?")
+        settled()
+        self._wait_pty_pane(process, outline_text, "Bread scent.", absent="Warm bread.")
+        click("[거절]", "제안 거절 사유")
+        wait("사유 없이 거절")
+        select(b"\r", "제안 거절됨")
         self._wait_pty_pane(process, plot_text, "제안 거절됨", absent="[제안 적용]")
         self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
         settled()
@@ -3816,11 +3824,15 @@ raise SystemExit(main())
         wait("작성자: 완료")
 
         action("작업 맥락", "A walking essay")
-        wait("미확정: Keep the walk")
+        wait("탐색 중 · Keep the walk")
+        click("[아이디어 결정]", "아이디어 결정")
+        wait("집중 논의")
+        select(b"\r", "사유(선택)")
+        select(b"\r", "집중 논의 중 · Keep the walk")
         click("[플롯으로 수정]", "[플롯]")
         answer("Keep the walk.", "평가 필요")
         action("재평가", "완료")
-        action("작업 맥락", "확정됨: Keep the walk")
+        action("작업 맥락", "확정 · Keep the walk")
         wait("작성자 근거: Keep the walk.")
         answer("Partial assessment", "완료")
         counts(0, 0, 0)
@@ -3937,7 +3949,9 @@ raise SystemExit(main())
         select(b"\r", "[플롯]")
         select(b"Suggest an intention.\r", "편집 제안")
         process.wait_for_text("[제안 적용]", readiness=lambda: all(_cell_text(label) in "\n".join(row[63:] for row in rows()) for label in ("Reflect on the walk.", "[제안 적용]")))
-        self._choose_outline_action_pty("제안 거절", "제안 거절됨", wait=wait, select=select, rows=rows)
+        self._choose_outline_action_pty("제안 거절", "제안 거절 사유", wait=wait, select=select, rows=rows)
+        wait("사유 없이 거절")
+        select(b"\r", "제안 거절됨")
         self._wait_outline_feedback_idle_pty(process, rows)
         click("항목과 할 일", "[할 일]")
         select(b"\r", "할 일 작업")

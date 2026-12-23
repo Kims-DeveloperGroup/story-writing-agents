@@ -1120,7 +1120,7 @@ def _reconcile(
                 raise ValueError("Plot corrected an outline TODO into a duplicate identity.")
             result.append(changed)
             continue
-        if partial and todo.scope not in checked_sections:
+        if partial and todo.scope not in checked_sections and todo.id != "structure:overall":
             result.append(todo)
             continue
         if judgment is None:

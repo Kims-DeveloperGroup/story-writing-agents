@@ -604,6 +604,37 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
     return [{"label": label, "value": _literal(value)} for label, value in rows]
 
 
+def outline_dialogue_turn(
+    detail: HistoryDetail, *, work_key: str | None = None,
+    plot_accepted: bool | None = None, proposal_id: str | None = None,
+) -> dict[str, object]:
+    """Project one exact recorded outline turn without inferring proposal identity."""
+    request, response = detail.request or {}, detail.response or {}
+    author = request.get("answer") or request.get("directive")
+    displayed = response.get("displayed")
+    message = displayed.get("message") if isinstance(displayed, dict) else response.get("text")
+    question = displayed.get("question") if isinstance(displayed, dict) else None
+    if not isinstance(message, str):
+        message = None
+    if not isinstance(question, str):
+        question = None
+    action = request.get("action")
+    action_kind = action.get("kind") if isinstance(action, dict) else None
+    action_proposal = action.get("proposal_id") if isinstance(action, dict) else None
+    return {
+        "id": detail.entry.record_id, "work_key": work_key,
+        "text": author if isinstance(author, str) else None,
+        "response": "\n".join(filter(None, (message, question))) or None,
+        "message": message, "question": question,
+        "accepted": detail.entry.acceptance == "accepted" or plot_accepted is True,
+        "plot_accepted": plot_accepted, "state": detail.entry.status,
+        "phase": detail.entry.activity,
+        "action": action_kind if isinstance(action_kind, str) else None,
+        "action_proposal_id": action_proposal if isinstance(action_proposal, str) else None,
+        "proposal_id": proposal_id,
+    }
+
+
 def detail_payload(detail: HistoryDetail) -> dict[str, object]:
     """Describe the stored transcript and list exchange sections without copying their bodies."""
     transcript = [{"label": "제출된 요청", "text": _record_text(detail.request, transcript=True)

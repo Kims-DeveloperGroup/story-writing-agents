@@ -3190,6 +3190,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             responses.append(guide(suggested_preset={"preset": preset.value, "reason": "Chosen form.", "proposal": None}))
             await blank.guide(blank.view().revision, "글의 중심 생각부터 정하자.")
             self.assertEqual(blank.view().text, "")
+            responses.append(guide(suggested_preset={"preset": preset.value, "reason": "Confirmed form.", "proposal": None}))
+            await blank.guide(blank.view().revision, "그 글 유형으로 진행하자.")
+            self.assertEqual([todo.id for todo in blank.view().todos], ["structure:overall"])
             view = blank.open_preview(blank.view().revision, preset)
             self.assertIn("- 개요 형식: 구조화 1", view.text)
             states = {state.section: state for state in view.section_states}
@@ -4080,6 +4083,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             original_proposal = view.proposed_edit
             assert original_proposal is not None
+            card = next(item for item in view.proposal_history if item.id == original_proposal.id)
+            self.assertEqual(card.history_record_id, raw.record_id)
+            self.assertTrue(next(ref for ref in view.history_refs if ref.record_id == raw.record_id).plot_accepted)
+            from story_writing_agents.writing_outline import encode_checkpoint
+            legacy_frame = encode_checkpoint(help_._frame())
+            for item in legacy_frame["proposal_history"]:
+                item.pop("history_record_id")
+            decoded = decode_checkpoint(legacy_frame)
+            self.assertIsNone(next(item for item in decoded.proposal_history if item.id == card.id).history_record_id)
             preview = help_.preview_edit(view.revision, view.state_revision, original_proposal.id)
             self.assertIn(proposal["replacement"], preview)
             self.assertEqual(help_.view().text, text)

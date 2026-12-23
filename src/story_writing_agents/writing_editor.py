@@ -53,7 +53,7 @@ from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorV
 from .writing_editor_advice_panel import request_active
 from .writing_outline_terminal import OutlineTerminalSession
 from .writing_outline import OutlineError, OutlineHelp
-from .writing_history_presentation import warning_text
+from .writing_history_presentation import outline_dialogue_turn, warning_text
 from .writing_ui_text import command_message, role_label, status_label, warning_heading, warning_label
 from .writing_history_terminal import HistoryBrowser, HistoryQuery
 
@@ -335,35 +335,38 @@ class WritingEditor:
             return None
         return screen.status()
 
-    def _outline_transcript(self, help_: OutlineHelp) -> tuple[tuple[str, str], ...]:
+    def _outline_transcript(self, help_: OutlineHelp) -> tuple[dict[str, object], ...]:
         if not isinstance(self._commands, HistoryQuery):
+            return ()
+        view = help_.view()
+        refs = {ref.record_id: ref for ref in view.history_refs}
+        proposals = {record.history_record_id: record for record in view.proposal_history if record.history_record_id}
+        identities = refs.keys() | proposals.keys()
+        if not identities:
             return ()
         entries = []
         cursor = None
         try:
             while True:
                 page = self._commands.list_history(conversation_id=help_.history_group_id, limit=100, before=cursor)
-                entries.extend(page.entries)
+                entries.extend(entry for entry in page.entries if entry.record_id in identities)
                 cursor = page.next_cursor
-                if cursor is None:
+                if cursor is None or len(entries) == len(identities):
                     break
-            rows: list[tuple[str, str]] = []
-            for entry in reversed(entries):
-                detail = self._commands.read_history(entry.record_id)
-                request = detail.request or {}
-                author = request.get("answer") or request.get("directive")
-                if isinstance(author, str) and author:
-                    state = "전송됨" if entry.acceptance == "accepted" or entry.status == "completed" else "미확인"
-                    rows.append((f"나 · {state}", author))
-                response = detail.response or {}
-                text = response.get("text")
-                if not isinstance(text, str):
-                    text = response.get("message")
-                if isinstance(text, str) and text:
-                    rows.append(("플롯", text))
-            return tuple(rows)
         except (OSError, RuntimeError, ValueError):
             return ()
+        rows: list[dict[str, object]] = []
+        for entry in reversed(entries):
+            try:
+                detail = self._commands.read_history(entry.record_id)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            ref, proposal = refs.get(entry.record_id), proposals.get(entry.record_id)
+            rows.append(outline_dialogue_turn(
+                detail, work_key=ref.work_key if ref else proposal.work_key if proposal else None,
+                plot_accepted=ref.plot_accepted if ref else None, proposal_id=proposal.id if proposal else None,
+            ))
+        return tuple(rows)
 
     def _lane_requests(self, conversation_id: str | None = None) -> tuple[AdviceRequestSnapshot, ...]:
         if self._requests is None:
@@ -658,7 +661,7 @@ class WritingEditor:
                 help_ = self._outline.open_outline_help(buffer.text, path=path)
                 screen = OutlineTerminalSession(
                     help_, lambda: self._state.buffer.text, self._set_history_warning,
-                    transcript=self._outline_transcript(help_),
+                    history_reader=lambda: self._outline_transcript(help_),
                 )
                 self._outline_screen = screen
             else:
