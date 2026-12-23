@@ -858,9 +858,10 @@ class OutlineTerminalSession:
             self.readers["before"], self.readers["after"] = TextInput(view.text), TextInput(after)
             self._set_pane("before")
         elif choice == "reject_edit" and self.job is None and view.proposed_edit is not None:
-            rejected = self.help.reject_edit(*_revisions(view), view.proposed_edit.id)
+            proposal_id = view.proposed_edit.id
+            rejected = self.help.reject_edit(*_revisions(view), proposal_id)
             self.previous_status = "제안 거절됨"
-            self._start_feedback(rejected)
+            self._start_feedback(rejected, proposal_id)
             self.notice = "제안을 거절했습니다. 초안을 유지했습니다."
         elif choice in ("switch", "decline") and view.switch_suggestion is not None:
             suggestion = view.switch_suggestion
@@ -914,14 +915,17 @@ class OutlineTerminalSession:
             raise OutlineError("제안이 변경되었습니다. 새 제안을 요청하세요.")
         applied = self.help.apply_edit(view.revision, proposal.id, **_expected(view))
         self.previous_status = "적용된 제안"
-        self._start_feedback(applied)
+        self._start_feedback(applied, proposal.id)
         self.notice = "임시 초안에 제안을 적용했습니다."
         self._set_pane("draft")
 
-    def _start_feedback(self, view: OutlineView) -> None:
-        if view.feedback_pending:
+    def _start_feedback(self, view: OutlineView, proposal_id: str | None = None) -> None:
+        if (view.feedback_pending if proposal_id is None else
+                any(record.proposal_id == proposal_id for record in view.pending_feedback)):
             self._set_pane("guide")
-            self._launch("follow_up", view, lambda: self.help.follow_up(*_revisions(view)))
+            self._launch("follow_up", view, lambda: self.help.follow_up(
+                *_revisions(view), proposal_id=proposal_id,
+            ))
 
     def _todo_action(self, choice: str, view: OutlineView) -> None:
         todo = selected_todo(view, self.selected_todo)

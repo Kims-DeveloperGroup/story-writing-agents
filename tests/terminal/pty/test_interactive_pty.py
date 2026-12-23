@@ -2652,7 +2652,8 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                 key: {"satisfied": False, "evidence": None, "reason": "Write more."}
                 for key in turn.payload["required"]
             },
-            "suggested_preset": {"preset": "essay", "reason": "An observation.", "proposal": None}, "switch": None,
+            "suggested_preset": {"preset": "essay", "reason": "An observation.", "proposal": None} if payload["preset"] is None else None,
+            "switch": None,
             "proposal": None,
             "evaluation": {
                 "coverage": "complete" if turn.payload["preset"] else "insufficient",
@@ -2661,6 +2662,7 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
             "todo_dispositions": {
                 todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                 for todo in (turn.payload["previous_review"] or {}).get("todos", ())
+                if todo["id"] in turn.output_schema["properties"]["todo_dispositions"]["properties"]
             },
             "new_todos": [], "recommended_todo_id": None,
             "context_updates": {

@@ -52,8 +52,9 @@ def plot_fixture_reply(turn, reply):
             for key in scopes:
                 if key not in assessments:
                     source = structure.scope_text(key) or ""
-                    quote = next((line.strip() for line in source.splitlines() if line.strip()
-                                  and substantive_evidence(source, line.strip())), None)
+                    quote = next((candidate for line in source.splitlines()
+                                  for candidate in (line.strip(), line.strip().removeprefix("- "))
+                                  if candidate and substantive_evidence(source, candidate)), None)
                     satisfied = structure.structural_status(key) == "present" and quote is not None
                     assessments[key] = {"satisfied": satisfied,
                                         "evidence": quote if satisfied else None,

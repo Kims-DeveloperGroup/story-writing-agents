@@ -4396,6 +4396,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(timeout_seconds, 173)
             if turn.phase in ("guide", "review"):
                 payload = plot_fixture_payload(turn)
+                if payload["author_input"] == "Fixture cancelled local guidance":
+                    ready.set()
+                    while not release.is_set():
+                        await asyncio.sleep(0.01)
                 if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):
                     reasoning_activity_observer()()
                     if observer is not None:
@@ -4716,6 +4720,26 @@ class CliTests(unittest.TestCase):
             active = settled()
             self.assertFalse(active["needs_initial_evaluation"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            ready.clear()
+            release.clear()
+            local = outline("guide", **revisions(active), answer="Fixture cancelled local guidance", focus=None)
+            try:
+                self.assertTrue(ready.wait(5), "The local guide did not reach the cancellation gate.")
+                waiting = outline("view")
+                self.assertEqual(waiting["request_id"], local["request_id"])
+                self.assertFalse(waiting["evaluating"])
+                queued = outline("reevaluate", **revisions(waiting["outline"]))
+                self.assertEqual(queued["queued_review"], "reevaluate")
+                self.assertEqual(queued["pending"], "guide")
+                cancelled = outline("interrupt", **revisions(queued["outline"]), request_id=local["request_id"])
+                self.assertIsNone(cancelled["pending"])
+                self.assertIsNone(cancelled["queued_review"])
+                self.assertEqual(cancelled["settled_request"]["request_id"], local["request_id"])
+                self.assertEqual(cancelled["error"], "플롯 설계 요청이 중단되었습니다.")
+                self.assertIsNone(outline("view")["pending"])
+                active = cancelled["outline"]
+            finally:
+                release.set()
             outline("guide", **revisions(active), answer=semantic_answer, focus=None)
             active = settled()
             self.assertNotEqual(active["evaluation_state"], "current")

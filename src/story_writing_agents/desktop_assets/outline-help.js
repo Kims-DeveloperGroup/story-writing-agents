@@ -1077,11 +1077,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function observe(s) {
     if (!live(s) || !s.pending) return;
-    if (s.edit || s.action) {
+    if (s.edit || s.action || (s.queuedReview && s.composingDraft)) {
       schedulePoll(s);
       return;
     }
     try {
+      if (s.queuedReview && s.dirty && !protectedDraft(s)) await flushDraft(s);
       await refresh(s);
     } catch (error) {
       if (live(s)) {
@@ -1199,6 +1200,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (s?.view && action === "reevaluate" && s.pending && !protectedDraft(s) && !s.action && !s.queuedReview) {
       s.action = "queue-review";
       try {
+        if (s.composingDraft || s.composingReply) throw new Error("계속하기 전에 작성을 마치세요.");
+        await flushDraft(s);
+        if (!live(s)) return;
         await refresh(s);
         if (!live(s)) return;
         if (!s.pending) beginTurn(s, action, args);

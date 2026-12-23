@@ -1450,6 +1450,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         asyncio.run(consecutive_turns())
 
         async def virtual_thread_scope():
+            from tempfile import TemporaryDirectory
             from story_writing_agents.advisory_native_read import _codex_app_server as native_server
             process = mock.Mock(returncode=None, wait=mock.AsyncMock(return_value=0))
             transport = mock.Mock()
@@ -1465,6 +1466,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     "timeout_seconds": 30}
             with (
                 mock.patch.object(native_server, "_validate_launch", return_value=args["executable"]),
+                mock.patch.object(native_server, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
                 mock.patch.object(native_server, "_launch_thread_process", new=mock.AsyncMock(return_value=(process, transport))) as launch,
                 mock.patch.object(native_server, "_AppServer", return_value=connection),
                 mock.patch.object(CodexReadExecutor, "listen", return_value=listener),

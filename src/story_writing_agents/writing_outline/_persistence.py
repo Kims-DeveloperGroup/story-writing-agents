@@ -88,6 +88,7 @@ class OutlineCheckpointFrame:
     feedback: OutlineFeedback | None = None
     work_paused: bool = False
     initial_evaluation_started: bool = False
+    pending_feedback: tuple[OutlineFeedback, ...] = ()
 
     @property
     def original_sha256(self) -> str:
@@ -492,7 +493,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     item = _object(value, "schema_version", "work_id", "original_utf8", "draft_utf8", "saved_source_sha256",
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
                    "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
-                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started")
+                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback")
                      if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
@@ -506,6 +507,15 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
             or len({entry.preset for entry in declined}) != len(declined)):
         raise ValueError("Duplicate outline checkpoint identity.")
     saved = item["saved_source_sha256"]
+    legacy_feedback = _feedback(item.get("feedback"))
+    pending_feedback = tuple(_feedback(row) for row in _list(item.get("pending_feedback", [])))
+    if any(row is None for row in pending_feedback):
+        raise ValueError("Invalid pending outline feedback.")
+    if legacy_feedback is not None:
+        if not pending_feedback:
+            pending_feedback = (legacy_feedback,)
+        elif legacy_feedback not in pending_feedback:
+            raise ValueError("Conflicting outline feedback history.")
     frame = OutlineCheckpointFrame(
         _id(item["work_id"]), original, draft, None if saved is None else _digest(saved),
         _number(item["draft_revision"]), _number(item["state_revision"]),
@@ -513,14 +523,17 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         None if converted is None else _text(converted, empty=True).encode("utf-8"),
         _review(item["review"]), declined, _id(item["history_group_id"]), refs,
         tuple(_proposal(row) for row in _list(item.get("proposal_history", []))),
-        _feedback(item.get("feedback")), _bool(item.get("work_paused", False)),
-        _bool(item.get("initial_evaluation_started", False)),
+        legacy_feedback, _bool(item.get("work_paused", False)),
+        _bool(item.get("initial_evaluation_started", False)), pending_feedback,
     )
-    ids = {item.edit.id for item in frame.proposal_history}
+    proposals = {record.edit.id: record for record in frame.proposal_history}
     pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")
-    if len(ids) != len(frame.proposal_history) or len(pending) != len(set(pending)) or (
-        frame.feedback is not None and frame.feedback.proposal_id not in ids
-    ):
+    feedback_ids = {record.proposal_id for record in frame.pending_feedback}
+    if (len(proposals) != len(frame.proposal_history) or len(pending) != len(set(pending))
+            or len(feedback_ids) != len(frame.pending_feedback) or any(
+                record.proposal_id not in proposals or proposals[record.proposal_id].status != record.action
+                or proposals[record.proposal_id].work_key != record.work_key for record in frame.pending_feedback
+            )):
         raise ValueError("Invalid outline proposal or feedback identity.")
     if (
         frame.draft_revision > frame.state_revision

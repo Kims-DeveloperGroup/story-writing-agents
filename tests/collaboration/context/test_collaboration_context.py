@@ -2209,16 +2209,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 await empty.guide(previous)
             prior_text = empty.view().text
             revised_text = prior_text + "\n최신 문장을 보존해야 합니다.\n"
-            with self.assertRaises(OutlineBusy):
-                empty.edit(previous, revised_text)
-            with self.assertRaises(OutlineBusy):
-                empty.defer(previous, "intent")
-            self.assertEqual(empty.view().text, prior_text)
+            empty.edit(previous, revised_text)
+            self.assertEqual(empty.view().text, revised_text)
         finally:
             delayed_release.set()
-            await asyncio.wait_for(delayed, timeout=5)
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(delayed, timeout=5)
         self.assertFalse(empty.view().evaluating)
-        empty.edit(empty.view().revision, revised_text)
         self.assertEqual(empty.view().text, revised_text)
         delayed_started.clear()
         delayed_release.clear()
@@ -2226,6 +2223,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         interrupted = asyncio.create_task(empty.reevaluate(empty.view().revision, empty.view().state_revision))
         await asyncio.wait_for(delayed_started.wait(), timeout=5)
         self.assertTrue(empty.view().evaluating)
+        with self.assertRaises(OutlineBusy):
+            empty.edit(empty.view().revision, revised_text + "\nCompeting evaluation edit.")
+        with self.assertRaises(OutlineBusy):
+            empty.defer(empty.view().revision, "intent")
+        self.assertEqual(empty.view().text, revised_text)
         interrupted.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await interrupted
@@ -2470,7 +2472,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(responses)
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
-        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, OutlineUnavailable
+        from story_writing_agents.writing_outline import (
+            OutlineHelp, OutlineRestore, OutlineStale, OutlineUnavailable, decode_checkpoint, encode_checkpoint,
+        )
         from story_writing_agents.writing_outline._references import OutlineProviderResult
 
         original = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
@@ -2562,12 +2566,38 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(view.feedback.state, "failed")
         self.assertEqual(view.text, original)
         self.assertEqual({row.id: row.status for row in view.proposal_history}[second.id], "rejected")
-        responses.append(guide(focus="experience", question="How could trust be observed without a gift?"))
+        # The failed action belongs to this TODO; temporarily working on another
+        # TODO must retain it independently, even when that work also has feedback.
+        responses.append(guide(focus="intent", proposal={**proposal("Listen with patience."), "section": "intent"}))
+        await helper.start_todo(view.revision, view.state_revision, todos["intent-work"].id)
+        view = helper.view()
+        self.assertFalse(view.feedback_pending)
+        self.assertEqual({item.proposal_id: item.state for item in view.pending_feedback}, {second.id: "failed"})
+        independent = view.proposed_edit
+        view = helper.reject_edit(view.revision, view.state_revision, independent.id, reason="Discuss purpose later.")
+        self.assertEqual(view.feedback.proposal_id, independent.id)
+        self.assertEqual({item.proposal_id for item in view.pending_feedback}, {second.id, independent.id})
+        encoded = encode_checkpoint(helper._frame())
+        checkpoint = decode_checkpoint(encoded)
+        self.assertEqual(checkpoint.pending_feedback, view.pending_feedback)
+        legacy = {**encoded, "feedback": encoded["pending_feedback"][0]}
+        del legacy["pending_feedback"]
+        self.assertEqual(decode_checkpoint(legacy).pending_feedback, (checkpoint.pending_feedback[0],))
         before = len(calls)
-        await helper.follow_up(view.revision, view.state_revision)
+        helper.close()
+        restored = OutlineRestore(None, None, checkpoint, checkpoint.history_group_id, (), ())
+        helper = OutlineHelp(original, provider, restore=restored)
+        view = helper.view()
+        self.assertEqual(len(calls), before)
+        self.assertEqual(view.feedback.proposal_id, independent.id)
+        self.assertEqual(view.pending_feedback, checkpoint.pending_feedback)
+        responses.append(guide(focus="experience", question="How could trust be observed without a gift?"))
+        await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
         view = helper.view()
         self.assertEqual(len(calls), before + 1)
+        self.assertEqual(view.current_todo_id, todos["writing"].id)
         self.assertFalse(view.feedback_pending)
+        self.assertEqual(tuple(item.proposal_id for item in view.pending_feedback), (independent.id,))
         self.assertEqual(view.text, original)
 
         replacement = "The baker remembers the visitor's name."

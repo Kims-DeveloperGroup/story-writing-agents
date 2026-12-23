@@ -141,6 +141,7 @@ class OutlineView:
     review_recommendation: str | None = None
     recommendation_reason: str | None = None
     evaluation_attempt: int = 0
+    pending_feedback: tuple[OutlineFeedback, ...] = ()
 
     def actions_for_todo(self, todo_id: str) -> tuple[str, ...]:
         todo = next((item for item in self.todos if item.id == todo_id), None)
@@ -264,7 +265,7 @@ class OutlineHelp:
         self._declined: dict[OutlinePreset, OutlineDeclinedPreset] = {}
         self._proposal: tuple[OutlineEdit, str] | None = None
         self._proposal_history: list[OutlineProposalRecord] = []
-        self._feedback: OutlineFeedback | None = None
+        self._pending_feedback: dict[str, OutlineFeedback] = {}
         self._work_paused = False
         self._initial_evaluation_started = False
         self._evaluation_attempt = 0
@@ -319,7 +320,8 @@ class OutlineHelp:
         self._declined = {item.preset: item for item in frame.declined_presets}
         self._history_refs = list(frame.history_refs)
         self._proposal_history = list(frame.proposal_history)
-        self._feedback = frame.feedback
+        pending_feedback = frame.pending_feedback or ((frame.feedback,) if frame.feedback is not None else ())
+        self._pending_feedback = {record.proposal_id: record for record in pending_feedback}
         self._work_paused = frame.work_paused
         self._initial_evaluation_started = frame.initial_evaluation_started or bool(
             frame.review is not None and (frame.review.evaluation is not None or frame.review.evaluation_needs_refresh)
@@ -393,14 +395,43 @@ class OutlineHelp:
             (idea.id, idea.status, idea.text) for idea in context.ideas if idea.status in ("confirmed", "rejected")
         ]}, ensure_ascii=False, separators=(",", ":")))
 
-    def _feedback_current(self) -> bool:
-        feedback = self._feedback
-        if feedback is None or self._work_paused:
-            return False
+    def _feedback_for_current(self) -> OutlineFeedback | None:
+        key = self._work_key()
+        records = tuple(reversed(self._pending_feedback.values()))
+        # Newest matching action is reviewed first. Completing it reveals any
+        # older pending action for this work without replaying either action.
+        exact = next((record for record in records if record.work_key == key), None)
+        if exact is not None:
+            return exact
+        review = self._review
+        if review is None or review.current_todo_id is not None or review.current_section is None:
+            return None
+        # A writing action may have mechanically resolved the original TODO.
+        # The selected section still provides the work's retry entry point.
+        return next((record for record in records if record.scope and within_scope(record.scope, review.current_section)), None)
+
+    def _select_feedback_work(self, feedback: OutlineFeedback) -> None:
+        """Select the recorded work when the writer explicitly retries its action."""
+        review = self._review or OutlineReviewState()
+        todo = next((item for item in review.todos if item.id == feedback.todo_id), None)
+        original_scope = feedback.scope
+        if todo is not None:
+            original_scope = todo.scope
+        elif feedback.work_key.startswith("scope:"):
+            original_scope = feedback.work_key.removeprefix("scope:")
+        required = self._feedback_scopes(feedback)
+        scope = next((key for key in (original_scope, feedback.scope, *required)
+                      if key is not None and is_current_scope(key, self._structure)), None)
+        if scope is None or (feedback.action == "applied" and not required):
+            raise OutlineError("이 피드백의 작성 대상이 변경되었습니다. 현재 대상의 개요를 다시 확인하세요.")
+        if self._structure.is_deferred(scope):
+            raise OutlineError("이 피드백의 작성 대상이 보류 중입니다. 먼저 해당 작성을 다시 여세요.")
         if feedback.work_key == self._work_key():
-            return True
-        section = self._review.current_section if self._review else None
-        return bool(section and feedback.scope and within_scope(feedback.scope, section))
+            return
+        omitted = omitted_optional_scopes(review.todos, self._structure)
+        current = todo.id if todo is not None and todo_status(todo, self._structure, omitted=omitted) is OutlineTodoStatus.OPEN else None
+        self._review = replace(review, current_todo_id=current, current_section=scope)
+        self._activate_proposal()
 
     def _feedback_scopes(self, feedback: OutlineFeedback) -> tuple[str, ...]:
         scopes = tuple(scope for scope in feedback.scopes if is_current_scope(scope, self._structure))
@@ -465,10 +496,14 @@ class OutlineHelp:
             # Explicit exact identifier permits cross-task comparison. Other
             # task histories remain inaccessible until a clear author selection.
             chosen.update(record.id for record in self._proposal_history if record.id in answer)
-        records = [record for record in self._proposal_history if record.work_key == key or record.id in chosen]
+        feedback = self._pending_feedback.get(action.get("proposal_id")) if action is not None else None
+        related_work = {key}
+        if feedback is not None and action["kind"] == feedback.action:
+            related_work.add(feedback.work_key)
+        records = [record for record in self._proposal_history if record.work_key in related_work or record.id in chosen]
         proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
                            "work_key": record.work_key} for record in records[-_RECENT_DIALOGUE:])
-        dialogue = tuple(entry for entry in self._dialogue if entry.get("work_key") == key)
+        dialogue = tuple(entry for entry in self._dialogue if entry.get("work_key") in related_work)
         return dialogue, proposals
 
     def _evaluation_state(self) -> str:
@@ -518,6 +553,7 @@ class OutlineHelp:
             ):
                 status = OutlineWritingStatus.IN_PROGRESS
             recommendation = None if self._recovery is not None else recommended_todo(review, structure)
+            feedback = self._feedback_for_current()
             return OutlineView(
                 self._revision, text, self._original, self._conversion_original, structure,
                 self._preview, self._recovery is None and self._may_preview(), self._writer is not None,
@@ -541,8 +577,9 @@ class OutlineHelp:
                     not self._structure.blank and self._structure.preset is not None
                 ),
                 tuple(self._persistence_notices.values()), review, self._restored_work, self._evaluating,
-                tuple(self._proposal_history), self._feedback_current(),
-                self._feedback, self._work_paused, review.review_recommendation, review.recommendation_reason, self._evaluation_attempt,
+                tuple(self._proposal_history), feedback is not None and not self._work_paused,
+                feedback, self._work_paused, review.review_recommendation, review.recommendation_reason, self._evaluation_attempt,
+                tuple(self._pending_feedback.values()),
             )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -552,7 +589,8 @@ class OutlineHelp:
             self._preview, None if self._conversion_original is None else self._conversion_original.encode("utf-8"),
             self._review, tuple(self._declined.values()), self._history_group_id,
             tuple(replace(ref, applied=ref.answer_id in self._applied) for ref in self._history_refs),
-            tuple(self._proposal_history), self._feedback, self._work_paused, self._initial_evaluation_started,
+            tuple(self._proposal_history), None, self._work_paused, self._initial_evaluation_started,
+            tuple(self._pending_feedback.values()),
         )
 
     def _checkpoint(self, frame: OutlineCheckpointFrame | None = None) -> None:
@@ -704,7 +742,6 @@ class OutlineHelp:
                 )
                 self._state_revision += 1
                 self._work_paused = False
-                self._feedback = None
                 self._activate_proposal()
                 selected_state = self._state_revision
                 focus = todo.scope
@@ -775,13 +812,15 @@ class OutlineHelp:
         self._checkpoint()
         return self.view()
 
-    async def follow_up(self, revision: int, state_revision: int) -> OutlineView:
+    async def follow_up(self, revision: int, state_revision: int, *, proposal_id: str | None = None) -> OutlineView:
         with self._read(revision, state_revision=state_revision):
             with self._guard:
-                feedback = self._feedback
-                if feedback is None or not self._feedback_current():
+                feedback = self._feedback_for_current() if proposal_id is None else self._pending_feedback.get(proposal_id)
+                if feedback is None or self._work_paused:
                     raise OutlineError("현재 작업에 다시 검토할 피드백이 없습니다.")
-                self._feedback = replace(feedback, state="pending")
+                if proposal_id is not None:
+                    self._select_feedback_work(feedback)
+                self._pending_feedback[feedback.proposal_id] = replace(feedback, state="pending")
                 self._state_revision += 1
                 captured = self._state_revision
                 current_focus = self._review.current_section if self._review is not None else None
@@ -793,18 +832,18 @@ class OutlineHelp:
                                           "required_scopes": self._feedback_scopes(feedback)})
             except BaseException:
                 with self._guard:
-                    if self._feedback is not None and self._feedback.proposal_id == feedback.proposal_id:
-                        self._feedback = replace(self._feedback, state="failed")
+                    if feedback.proposal_id in self._pending_feedback:
+                        self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
                         self._state_revision += 1
                 self._checkpoint()
                 raise
             with self._guard:
                 self._check(revision)
-                if self._feedback is not None and self._feedback.proposal_id == feedback.proposal_id:
+                if feedback.proposal_id in self._pending_feedback:
                     if self._last_local_verified:
-                        self._feedback = None
+                        del self._pending_feedback[feedback.proposal_id]
                     else:
-                        self._feedback = replace(self._feedback, state="failed")
+                        self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
                         self._notice = "현재 작업에 필요한 근거가 확인되지 않았습니다. 검토를 다시 요청할 수 있습니다."
                     self._state_revision += 1
             self._checkpoint()
@@ -1021,7 +1060,7 @@ class OutlineHelp:
             key = self._work_key()
             todo_id = self._review.current_todo_id if self._review else None
             self._mark_proposal(proposal_id, "rejected", reason)
-            self._feedback = OutlineFeedback(proposal_id, "rejected", edit.section, todo_id, reason,
+            self._pending_feedback[proposal_id] = OutlineFeedback(proposal_id, "rejected", edit.section, todo_id, reason,
                                              self.view().required_remaining, key)
             self._proposal = None
             self._state_revision += 1
@@ -1047,7 +1086,7 @@ class OutlineHelp:
                                    before_values.get(key) != after_values.get(key)))
             self._mark_proposal(proposal_id, "applied")
             self._replace(replacement)
-            self._feedback = OutlineFeedback(proposal_id, "applied", edit.section, todo_id, None,
+            self._pending_feedback[proposal_id] = OutlineFeedback(proposal_id, "applied", edit.section, todo_id, None,
                                              required_before, work_key, scopes=changed_fields or ((edit.section,) if edit.section else ()))
             self._proposal = None
             self._state_revision += 1
@@ -1140,7 +1179,7 @@ class OutlineHelp:
                 self._restored_history = ()
                 self._proposal_history.clear()
                 self._proposal = None
-                self._feedback = None
+                self._pending_feedback.clear()
                 self._dialogue.clear()
                 self._history_refs.clear()
                 self._answers.clear()
@@ -1237,8 +1276,8 @@ class OutlineHelp:
                                evaluation_needs_refresh=True, evaluation_failed=False)
         self._switch = None
         self._expire_proposals(except_id=keep_proposal_id)
-        if self._feedback is not None:
-            self._feedback = replace(self._feedback, state="failed")
+        self._pending_feedback = {identity: replace(record, state="failed")
+                                  for identity, record in self._pending_feedback.items()}
         self._notice = None
         if not keep_guidance:
             self._guidance = None
@@ -1551,8 +1590,8 @@ class OutlineHelp:
                   item.reviewed_revision == self._state_revision and item.outline_sha256 == _digest(self._text)}
         self._last_local_verified = bool(tested or (set(todo.id for todo in previous.todos if not todo.resolved)
                                                   - set(todo.id for todo in review.todos if not todo.resolved))) and not skipped
-        if self._feedback is not None and action is not None and action.get("proposal_id") == self._feedback.proposal_id:
-            feedback = self._feedback
+        feedback = self._pending_feedback.get(action.get("proposal_id")) if action is not None else None
+        if feedback is not None and action["kind"] == feedback.action:
             expected = self._feedback_scopes(feedback)
             if feedback.action == "rejected":
                 self._last_local_verified = coverage.path(HISTORY) and all(coverage.scope(scope) for scope in expected) and not skipped
