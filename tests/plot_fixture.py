@@ -1,0 +1,86 @@
+"""Deterministic Plot fixtures that consume only admitted reference ranges."""
+
+
+def plot_fixture_source(turn, path):
+    return "".join("".join(item.text.splitlines(keepends=True)[item.start_line - 1:item.last_line])
+                   for item in turn.references if item.path == path)
+
+
+def plot_fixture_json(turn, path):
+    import json
+    source = plot_fixture_source(turn, path)
+    return json.loads(source.replace("\n", "")) if source else None
+
+
+def plot_fixture_payload(turn):
+    payload = dict(turn.payload)
+    payload["draft"] = plot_fixture_source(turn, "outline/draft")
+    history = plot_fixture_json(turn, "outline/history")
+    payload["answers"] = history["dialogue"] if history else []
+    if payload.get("author_input") is not None:
+        payload["answers"].append({"text": payload["author_input"]})
+    review = plot_fixture_json(turn, "outline/review")
+    if review:
+        payload["previous_review"] = review
+    return payload
+
+
+def plot_fixture_reply(turn, reply):
+    """Build a phase reply from the old shared synthetic assessment fixtures."""
+    from copy import deepcopy
+    result = deepcopy(reply)
+    todo_id = result.pop("recommended_todo_id", None)
+    reason = result.pop("recommendation_reason", "Prioritize the current work.")
+    result.setdefault("recommendation", {"target_key": f"todo:{todo_id}", "reason": reason} if todo_id is not None else None)
+    for todo in result["new_todos"]:
+        if isinstance(todo.get("issue_key"), str) and not todo["issue_key"].startswith(("scope_excess.", "optional_omission.")):
+            todo.setdefault("work_type", "writing")
+            todo.setdefault("prerequisite_issue_keys", [])
+    for disposition in result["todo_dispositions"].values():
+        if disposition is not None and disposition.get("disposition") == "corrected":
+            disposition.setdefault("work_type", "writing")
+            disposition.setdefault("prerequisite_issue_keys", [])
+    if turn.phase == "review":
+        for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates", "evaluation_request", "work_transition"):
+            result.pop(key, None)
+        evaluation = result["evaluation"]
+        if evaluation["coverage"] == "insufficient":
+            evaluation.setdefault("scope_assessments", None)
+            return result
+        scopes = turn.output_schema["$defs"]["reviewScopeAssessments"]["required"]
+        assessments = {key: dict(row, related_evidence=[])
+                       for key, row in result["assessment"].items() if key in scopes}
+        if getattr(turn, "payload", {}).get("structured_format"):
+            from story_writing_agents.writing_outline import inspect_outline
+            from story_writing_agents.writing_outline._document import substantive_evidence
+            structure = inspect_outline(plot_fixture_source(turn, "outline/draft"))
+            for key in scopes:
+                if key not in assessments:
+                    source = structure.scope_text(key) or ""
+                    quote = next((candidate for line in source.splitlines()
+                                  for candidate in (line.strip(), line.strip().removeprefix("- "))
+                                  if candidate and substantive_evidence(source, candidate)), None)
+                    satisfied = structure.structural_status(key) == "present" and quote is not None
+                    assessments[key] = {"satisfied": satisfied,
+                                        "evidence": quote if satisfied else None,
+                                        "reason": "Fixture reviewed the target.", "related_evidence": []}
+        evaluation.setdefault("scope_assessments", assessments)
+    else:
+        scopes = turn.output_schema["$defs"]["assessmentScope"]["enum"]
+        assessment = result.pop("assessment")
+        result.pop("evaluation")
+        result.setdefault("scope_assessments", [dict(row, section=key, related_evidence=[])
+                                                for key, row in assessment.items() if key in scopes])
+        result.setdefault("affected_scopes", [])
+        result.setdefault("review_recommendation", None)
+        result.setdefault("evaluation_request", {"kind": "none", "author_evidence": ""})
+        result.setdefault("work_transition", None)
+    return result
+
+
+def plot_fixture_result(turn, reply):
+    """Deliver the deterministic source ranges as the stub provider; no native claims."""
+    from story_writing_agents.writing_outline._references import OutlineDeliveredRange, OutlineProviderResult
+    delivered = tuple(OutlineDeliveredRange(item.path, item.sha256, item.start_line, item.last_line,
+                                           "fixture-provider-read") for item in turn.references)
+    return OutlineProviderResult(plot_fixture_reply(turn, reply), delivered)

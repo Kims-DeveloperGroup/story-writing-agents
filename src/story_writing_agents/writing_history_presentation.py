@@ -18,7 +18,7 @@ AGENT_LABELS = {agent: role_label(agent) for agent in (
 )}
 ACTIVITY_LABELS = {
     "ask": "질문", "review": "검토", "workflow_advice": "총괄 경고",
-    "outline_guide": "개요 안내", "outline_placement": "개요 배치",
+    "outline_guide": "개요 안내", "outline_review": "전체 개요 평가", "outline_placement": "개요 배치",
     "outline_edit": "개요 편집", "outline_transform": "개요 변환",
 }
 STATUS_LABELS = {
@@ -39,7 +39,7 @@ EVENT_LABELS = {
     "agent_message": "에이전트 메시지", "agent_message_delta": "응답 조각",
     "recording_error": "기록 오류", "turn_submit_attempt": "전송 시도됨",
     "host_snapshot": "호스트 읽기 스냅샷", "tool_return": "도구 반환 확인",
-    "source_delivery": "자료 전달 확인",
+    "source_delivery": "자료 전달 확인", "source_reused": "이전 전달 근거 재사용",
     "thread_configuration": "보고된 스레드 설정",
     "model_rerouted": "보고된 모델 전환",
 }
@@ -400,10 +400,11 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
             if len(matching) == 1:
                 name = _short_title(matching[0].content.get("name")) or _short_title(matching[0].content.get("tool"))
         title = f"결과 {name}" if name else label
-    elif kind in ("host_snapshot", "source_read", "source_delivery", "tool_return"):
+    elif kind in ("host_snapshot", "source_read", "source_delivery", "source_reused", "tool_return"):
         path = _short_title(content.get("path"))
         if path:
-            title = f"{path} · {_range_label(content, 'line_range')}"
+            range_key = "requested_range" if content.get("status") == "denied" else "line_range"
+            title = f"{path} · {_range_label(content, range_key)}"
         elif kind == "tool_return" and (transport := _short_title(content.get("transport"))):
             title = f"{transport} · {_short_title(content.get('status')) or label}"
     elif kind == "thread_configuration":
@@ -493,6 +494,8 @@ def _deliveries(detail: HistoryDetail) -> set[tuple[object, ...]]:
 def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str:
     if event.kind == "tool_return" and event.content.get("status") == "denied":
         return "도구 반환 · 거부됨"
+    if event.kind == "host_snapshot" and event.content.get("kind") == "virtual_outline":
+        return "개요 스냅샷 준비"
     if event.kind in ("tool_return", "source_read"):
         confirmed = _delivery_key(event) in delivered
         state = "전달 확인" if confirmed else "전달 미확인"
@@ -524,22 +527,25 @@ def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]
     if isinstance(sources, list):
         for source in sources:
             if type(source) is dict and type(source.get("path")) is str:
+                virtual = source.get("kind") == "virtual_outline"
                 references.append({"path": source["path"], "line_range": source.get("line_range"),
                                    "range_label": _range_label(source, "line_range"),
-                                   "sha256": None, "label": "선택한 참고 자료", "ordinal": None})
+                                   "sha256": source.get("sha256") if virtual else None,
+                                   "label": "허용된 개요 참조" if virtual else "선택한 참고 자료", "ordinal": None})
     target = request.get("target_path")
     if type(target) is str:
         references.append({"path": target, "line_range": request.get("target_range"),
                            "range_label": _range_label(request, "target_range"),
                            "sha256": request.get("expected_sha256"), "label": "선택한 검토 대상", "ordinal": None})
     for event in detail.events:
-        if event.kind not in ("host_snapshot", "tool_return", "source_read", "source_delivery"):
+        if event.kind not in ("host_snapshot", "tool_return", "source_read", "source_delivery", "source_reused"):
             continue
         content = event.content
         if type(content.get("path")) is str:
+            range_key = "requested_range" if content.get("status") == "denied" else "line_range"
             references.append({
-                "path": content["path"], "line_range": content.get("line_range"), "sha256": content.get("sha256"),
-                "range_label": _range_label(content, "line_range"),
+                "path": content["path"], "line_range": content.get(range_key), "sha256": content.get("sha256"),
+                "range_label": _range_label(content, range_key),
                 "label": _event_label(event, delivered), "ordinal": event.ordinal,
             })
     return references

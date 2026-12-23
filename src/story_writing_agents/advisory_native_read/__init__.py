@@ -9,6 +9,7 @@ from ._snapshot import (
     NativeReadSource,
     NativeReadSourceProof,
     NativeReadSourceReader,
+    NativeVirtualSnapshot,
 )
 
 __all__ = [
@@ -23,5 +24,6 @@ __all__ = [
     "NativeReadSource",
     "NativeReadSourceProof",
     "NativeReadSourceReader",
+    "NativeVirtualSnapshot",
     "run_codex_native_advice",
 ]

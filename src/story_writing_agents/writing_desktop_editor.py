@@ -328,7 +328,7 @@ class DesktopEditor:
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
         turns = []
         for entry in page.entries:
-            if entry.activity not in ("outline_guide", "outline_edit"):
+            if entry.activity not in ("outline_guide", "outline_review", "outline_edit"):
                 continue
             detail = self._session.read_history(entry.record_id)
             body, response = detail.request or {}, detail.response or {}

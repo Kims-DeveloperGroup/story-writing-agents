@@ -155,6 +155,7 @@ class OutlineTerminalSession:
         self.finished = False
         self.worker = _PlotWorker()
         self.job: _Job | None = None
+        self._queued_review: int | None = None
         self.interrupting = False
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
@@ -173,6 +174,7 @@ class OutlineTerminalSession:
         return "\n".join(filter(None, (guidance.message, guidance.question))) if guidance else ""
 
     def close(self) -> None:
+        self._queued_review = None
         if self.job is not None:
             self.job.progress.close()
         self.worker.close()
@@ -634,6 +636,7 @@ class OutlineTerminalSession:
             self._choose_action(target, view)
 
     def _interrupt(self) -> None:
+        self._queued_review = None
         job = self.job
         if job is not None and not job.future.done() and not self.interrupting:
             self.interrupting = True
@@ -693,18 +696,22 @@ class OutlineTerminalSession:
         choices: list[tuple[str, str]] = []
         if self.job is not None and not self.interrupting:
             choices.append(("interrupt", "플롯 요청 중단"))
+            if not self._evaluating(view) and not self.job.writing and self._queued_review is None:
+                choices.append(("reevaluate", "현재 작업 후 전체 재평가"))
         if view.can_preview and not view.preview_open and self._mutable(view):
             choices.append(("open_draft", "초안 열기"))
         if self.job is None and self._mutable(view):
             if view.preview_open and view.answers and view.preset is not None and not view.structure.problems:
                 choices.append(("answers", "답변 추가"))
             choices.extend((("ask", "플롯에 질문"), ("reevaluate", "재평가")))
+            if view.feedback_pending:
+                choices.append(("follow_up", "다시 검토"))
             if view.preview_open:
                 choices.append(("request_edit", "편집 요청"))
             if not view.structure.blank and (view.preset is None or view.structure.problems):
                 choices.append(("convert", "개요 변환"))
         if self._mutable(view):
-            if view.proposed_edit is not None:
+            if view.proposed_edit is not None and self.job is None:
                 choices.extend((("apply_edit", "제안 적용"), ("preview_edit", "변경 전/후 미리보기"),
                                 ("discuss", "추가 논의"), ("reject_edit", "제안 거절")))
             if view.switch_suggestion is not None:
@@ -834,8 +841,15 @@ class OutlineTerminalSession:
                 self.caret_requested = False
             self._set_pane("guide")
             self.request_edit = choice == "request_edit"
+            if choice == "discuss":
+                proposal_id = view.proposed_edit.id if view.proposed_edit else None
+                self._launch("discuss", view, lambda: self.help.discuss(
+                    *_revisions(view), topic=None, proposal_id=proposal_id,
+                ))
+        elif choice == "follow_up":
+            self._start_feedback(view)
         elif choice == "apply_edit":
-            if self._mutable(view):
+            if self.job is None and self._mutable(view):
                 self._accept_proposal(view)
         elif choice == "preview_edit" and view.proposed_edit is not None:
             proposal = view.proposed_edit
@@ -843,9 +857,11 @@ class OutlineTerminalSession:
             self.comparison_id, self.comparison_revision = proposal.id, view.revision
             self.readers["before"], self.readers["after"] = TextInput(view.text), TextInput(after)
             self._set_pane("before")
-        elif choice == "reject_edit" and view.proposed_edit is not None:
-            self.help.reject_edit(*_revisions(view), view.proposed_edit.id)
+        elif choice == "reject_edit" and self.job is None and view.proposed_edit is not None:
+            proposal_id = view.proposed_edit.id
+            rejected = self.help.reject_edit(*_revisions(view), proposal_id)
             self.previous_status = "제안 거절됨"
+            self._start_feedback(rejected, proposal_id)
             self.notice = "제안을 거절했습니다. 초안을 유지했습니다."
         elif choice in ("switch", "decline") and view.switch_suggestion is not None:
             suggestion = view.switch_suggestion
@@ -897,10 +913,19 @@ class OutlineTerminalSession:
             view = self.help.open_preview(view.revision, preset, **_expected(view))
         if view.proposed_edit is None or view.proposed_edit.id != proposal.id:
             raise OutlineError("제안이 변경되었습니다. 새 제안을 요청하세요.")
-        self.help.apply_edit(view.revision, proposal.id, **_expected(view))
+        applied = self.help.apply_edit(view.revision, proposal.id, **_expected(view))
         self.previous_status = "적용된 제안"
+        self._start_feedback(applied, proposal.id)
         self.notice = "임시 초안에 제안을 적용했습니다."
         self._set_pane("draft")
+
+    def _start_feedback(self, view: OutlineView, proposal_id: str | None = None) -> None:
+        if (view.feedback_pending if proposal_id is None else
+                any(record.proposal_id == proposal_id for record in view.pending_feedback)):
+            self._set_pane("guide")
+            self._launch("follow_up", view, lambda: self.help.follow_up(
+                *_revisions(view), proposal_id=proposal_id,
+            ))
 
     def _todo_action(self, choice: str, view: OutlineView) -> None:
         todo = selected_todo(view, self.selected_todo)
@@ -927,6 +952,11 @@ class OutlineTerminalSession:
         self.notice = None
 
     def _reevaluate(self, view: OutlineView, *, initial: bool = False) -> None:
+        if self.job is not None:
+            if not self._evaluating(view) and not self.job.writing and self._queued_review is None:
+                self._queued_review = view.evaluation_attempt
+                self.notice = "현재 작업 후 전체 개요를 재평가합니다."
+            return
         self._launch("initial" if initial else "reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)))
 
     def _send(self, view: OutlineView) -> None:
@@ -971,9 +1001,7 @@ class OutlineTerminalSession:
             with progress.observe():
                 return await operation()
 
-        evaluating = action in ("guide", "reevaluate", "initial", "todo") or (
-            action == "edit" and view.structure.structured
-        )
+        evaluating = action in ("reevaluate", "initial")
         self.interrupting = False
         self.job = _Job(self.worker.submit(perform), action, writing, evaluating, progress, sent, len(view.answers), focus)
         if view.structure.structured and action in ("guide", "edit", "todo"):
@@ -1024,6 +1052,11 @@ class OutlineTerminalSession:
             if guidance:
                 self.transcript.append(("플롯", guidance))
         self.scroll["guide"] = 1_000_000
+        queued, self._queued_review = self._queued_review, None
+        if queued is not None and not self.help.closed:
+            view = self.help.view()
+            if view.evaluation_attempt == queued and not view.work_paused:
+                self._reevaluate(view)
 
 
 _CHANGE_EVENTS = frozenset(f"key\t{key}" for key in ("backspace", "delete", "enter", "ctrl_u", "ctrl_k", "ctrl_w"))

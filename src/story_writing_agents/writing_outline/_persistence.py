@@ -16,11 +16,13 @@ from ._document import (
 )
 from ._review import (
     MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
-    OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineReviewState, OutlineTodo,
+    OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineIdeaVersion, OutlineScopeReview, OutlineReviewState, OutlineTodo,
     OutlineTodoDecision, OutlineTodoEvidence, OutlineTodoReconsideration, OutlineWorkingContext,
     exact_scope_quotes, related_sections, scope_excess_identity, structural_todo_scope, valid_issue_key,
     valid_scope_guidance,
 )
+
+from ._work import OutlineEdit, OutlineFeedback, OutlineProposalRecord
 
 MAX_OUTLINE_HISTORY_REFS = 4096
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -42,6 +44,7 @@ class OutlineHistoryRef:
     answer_id: str | None
     plot_accepted: bool
     applied: bool
+    work_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +84,12 @@ class OutlineCheckpointFrame:
     declined_presets: tuple[OutlineDeclinedPreset, ...]
     history_group_id: str
     history_refs: tuple[OutlineHistoryRef, ...]
+    proposal_history: tuple[OutlineProposalRecord, ...] = ()
+    feedback: OutlineFeedback | None = None
+    work_paused: bool = False
+    initial_evaluation_started: bool | None = None
+    pending_feedback: tuple[OutlineFeedback, ...] = ()
+    provider_work_id: str | None = None
 
     @property
     def original_sha256(self) -> str:
@@ -248,10 +257,36 @@ def _reconsideration(
     )
 
 
+def _source_versions(value: object) -> tuple[tuple[str, str], ...]:
+    pairs = []
+    for row in _list(value):
+        if type(row) is not list or len(row) != 2:
+            raise ValueError("Invalid outline source version.")
+        pairs.append((_scope(row[0], overall=True), _digest(row[1])))
+    if len({scope for scope, _ in pairs}) != len(pairs):
+        raise ValueError("Duplicate outline source version.")
+    return tuple(pairs)
+
+
+def _scope_review(value: object) -> OutlineScopeReview:
+    item = _object(value, "assessment", "outline_sha256", "rule_version", "source_versions", "invalidated_reason", "reviewed_revision")
+    row = _object(item["assessment"], "section", "satisfied", "reason", "evidence")
+    scope = _scope(row["section"], overall=True)
+    assessment = OutlineAssessment(scope, _bool(row["satisfied"]), _text(row["reason"]), _optional_text(row["evidence"]))
+    versions = _source_versions(item["source_versions"])
+    if assessment.satisfied and (assessment.evidence is None or not substantive_text(assessment.evidence)):
+        raise ValueError("Saved scope assessment lacks substantive evidence.")
+    rule = _rule_version(item["rule_version"])
+    if rule is None or scope not in {key for key, _ in versions}:
+        raise ValueError("Saved scope assessment lacks a basis.")
+    return OutlineScopeReview(assessment, _digest(item["outline_sha256"]), rule, versions,
+                              _optional_text(item["invalidated_reason"]), _number(item["reviewed_revision"]))
+
+
 def _todo(value: object) -> OutlineTodo:
     keys = ("id", "issue_key", "scope", "related_sections", "task", "importance",
             "reason", "evidence", "resolved", "author_decision", "reopen_suggestion")
-    optional = ("withdrawn", "policy_version", "decision_history")
+    optional = ("withdrawn", "policy_version", "decision_history", "work_type", "prerequisite_issue_keys", "basis_sources", "decision_origin")
     item = _object(value, *keys, *(key for key in optional if type(value) is dict and key in value))
     decisions = tuple(_decision(entry) for entry in _list(item.get("decision_history", [])))
     if any(decision is None for decision in decisions):
@@ -274,7 +309,13 @@ def _todo(value: object) -> OutlineTodo:
         _reconsideration(item["reopen_suggestion"], related, structural=structural),
         withdrawn=_bool(item["withdrawn"]) if "withdrawn" in item else False,
         policy_version=_rule_version(item.get("policy_version")), decision_history=decisions,
+        work_type=_choice(item.get("work_type", "writing"), ("writing", "decision")),
+        prerequisite_issue_keys=tuple(_text(key, limit=160) for key in _list(item.get("prerequisite_issue_keys", []), limit=16)),
+        basis_sources=_source_versions(item.get("basis_sources", [])),
+        decision_origin=_bool(item.get("decision_origin", item.get("work_type") == "decision")),
     )
+    if any(not valid_issue_key(key) for key in todo.prerequisite_issue_keys):
+        raise ValueError("Invalid saved outline task prerequisite.")
     if todo.policy_version is not None and not (todo.scope_excess or todo.optional_omission):
         raise ValueError("Unknown versioned outline decision policy.")
     if todo.scope_excess and (
@@ -306,14 +347,23 @@ def _todo(value: object) -> OutlineTodo:
     return todo
 
 
-def _idea(value: object) -> OutlineIdea:
-    item = _object(value, "id", "text", "status", "reason", "author_evidence")
-    idea = OutlineIdea(_id(item["id"]), _text(item["text"]),
-                       _choice(item["status"], ("confirmed", "pending", "rejected")),
-                       _text(item["reason"]), _optional_text(item["author_evidence"]))
-    if idea.status != "pending" and idea.author_evidence is None:
+def _idea_version(value: object) -> OutlineIdeaVersion:
+    item = _object(value, "text", "status", "reason", "author_evidence")
+    result = OutlineIdeaVersion(_text(item["text"]), _choice(item["status"], ("confirmed", "pending", "rejected", "focused", "deferred")),
+                                _text(item["reason"]), _optional_text(item["author_evidence"]))
+    if result.status != "pending" and result.author_evidence is None:
         raise ValueError("Saved author decision lacks evidence.")
-    return idea
+    return result
+
+
+def _idea(value: object) -> OutlineIdea:
+    optional = tuple(key for key in ("history", "source_scope") if type(value) is dict and key in value)
+    item = _object(value, "id", "text", "status", "reason", "author_evidence", *optional)
+    current = _idea_version({key: item[key] for key in ("text", "status", "reason", "author_evidence")})
+    source_scope = item.get("source_scope")
+    return OutlineIdea(_id(item["id"]), current.text, current.status, current.reason, current.author_evidence,
+                       tuple(_idea_version(row) for row in _list(item.get("history", []))),
+                       None if source_scope is None else _scope(source_scope, overall=True))
 
 
 def _context(value: object) -> OutlineWorkingContext:
@@ -333,7 +383,8 @@ def _review(value: object) -> OutlineReviewState | None:
             "evaluation_needs_refresh")
     # The first semantic version can also contain the earlier review shape.
     has_section = type(value) is dict and "current_section" in value
-    item = _object(value, *keys, *(("current_section",) if has_section else ()))
+    optional = ("current_section", "scope_reviews", "recommendation_reason", "review_recommendation", "last_scope_revision", "evaluation_failed")
+    item = _object(value, *keys, *(key for key in optional if type(value) is dict and key in value))
     todos = tuple(_todo(entry) for entry in _list(item["todos"]))
     ids = {todo.id for todo in todos}
     if len(ids) != len(todos):
@@ -362,13 +413,19 @@ def _review(value: object) -> OutlineReviewState | None:
                    for todo in todos)
         )
         if has_section and any(
-            todo.id in (current, recommended)
+            todo.id == current
             and (not within_scope(todo.scope, section) if structured else todo.scope != section)
             for todo in todos
         ):
             raise ValueError("Outline work selection does not match the selected section.")
+    scope_reviews = tuple(_scope_review(row) for row in _list(item.get("scope_reviews", [])))
+    if len({entry.assessment.section for entry in scope_reviews}) != len(scope_reviews):
+        raise ValueError("Duplicate scope assessment identity.")
     return OutlineReviewState(evaluation, todos, _context(item["working_context"]),
-                              current, recommended, _bool(item["evaluation_needs_refresh"]), section)
+                              current, recommended, _bool(item["evaluation_needs_refresh"]), section, scope_reviews,
+                              _optional_text(item.get("recommendation_reason")), _optional_text(item.get("review_recommendation")),
+                              _number(item.get("last_scope_revision", 0)),
+                              _bool(item.get("evaluation_failed", False)))
 
 
 def _declined(value: object) -> OutlineDeclinedPreset:
@@ -378,14 +435,47 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 
 def _history_ref(value: object) -> OutlineHistoryRef:
-    item = _object(value, "record_id", "answer_id", "plot_accepted", "applied")
+    item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
+                   *(("work_key",) if type(value) is dict and "work_key" in value else ()))
     answer = item["answer_id"]
     if answer is not None:
         _text(answer, limit=128)
     applied = _bool(item["applied"])
     if applied and answer is None:
         raise ValueError("Applied outline answer has no identity.")
-    return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied)
+    return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied, _optional_text(item.get("work_key")))
+
+
+def _proposal(value: object) -> OutlineProposalRecord:
+    row = _object(value, "edit", "work_key", "status", "candidate", "decision_sha256", "rule_version", "reason")
+    item = _object(row["edit"], "id", "message", "original", "replacement", "section", "kind", "basis_sha256", "basis_revision", "preset")
+    edit = OutlineEdit(_id(item["id"]), _text(item["message"]), _text(item["original"], empty=True),
+                       _text(item["replacement"], empty=True), None if item["section"] is None else _scope(item["section"], overall=True),
+                       _choice(item["kind"], ("replace", "append", "create_section", "create_group", "create_record", "set_field", "upgrade_structure")),
+                       _digest(item["basis_sha256"]), _number(item["basis_revision"]),
+                       None if item["preset"] is None else OutlinePreset(item["preset"]))
+    state = _choice(row["status"], ("pending", "applied", "rejected", "superseded", "expired"))
+    candidate = None if row["candidate"] is None else _text(row["candidate"], empty=True)
+    if (state == "pending") != (candidate is not None):
+        raise ValueError("Invalid saved proposal candidate.")
+    version = _rule_version(row["rule_version"])
+    if version is None:
+        raise ValueError("Saved proposal lacks writing rules.")
+    return OutlineProposalRecord(edit, _text(row["work_key"]), state, candidate, _digest(row["decision_sha256"]),
+                                 version, _optional_text(row["reason"]))
+
+
+def _feedback(value: object) -> OutlineFeedback | None:
+    if value is None:
+        return None
+    row = _object(value, "proposal_id", "action", "scope", "todo_id", "reason", "required_before", "work_key", "state",
+                  *(("scopes",) if type(value) is dict and "scopes" in value else ()))
+    return OutlineFeedback(_id(row["proposal_id"]), _choice(row["action"], ("applied", "rejected")),
+                           None if row["scope"] is None else _scope(row["scope"], overall=True),
+                           None if row["todo_id"] is None else _todo_id(row["todo_id"]),
+                           _optional_text(row["reason"]), _number(row["required_before"]), _text(row["work_key"]),
+                           _choice(row["state"], ("pending", "failed")),
+                           tuple(_scope(key, overall=True) for key in _list(row.get("scopes", []))))
 
 
 def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
@@ -393,6 +483,8 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     # asdict preserves tuples and enums. JSON round-trip canonicalizes both
     # into ordinary JSON values and checks every persisted field on the way.
     value = asdict(frame)
+    if frame.initial_evaluation_started is None:
+        del value["initial_evaluation_started"]
     for key in ("original_utf8", "draft_utf8", "conversion_original_utf8"):
         if value[key] is not None:
             value[key] = value[key].decode("utf-8")
@@ -405,7 +497,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
 def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     item = _object(value, "schema_version", "work_id", "original_utf8", "draft_utf8", "saved_source_sha256",
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
-                   "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256")
+                   "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
+                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id")
+                     if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
     original = _text(item["original_utf8"], empty=True).encode("utf-8")
@@ -418,13 +512,35 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
             or len({entry.preset for entry in declined}) != len(declined)):
         raise ValueError("Duplicate outline checkpoint identity.")
     saved = item["saved_source_sha256"]
+    legacy_feedback = _feedback(item.get("feedback"))
+    pending_feedback = tuple(_feedback(row) for row in _list(item.get("pending_feedback", [])))
+    if any(row is None for row in pending_feedback):
+        raise ValueError("Invalid pending outline feedback.")
+    if legacy_feedback is not None:
+        if not pending_feedback:
+            pending_feedback = (legacy_feedback,)
+        elif legacy_feedback not in pending_feedback:
+            raise ValueError("Conflicting outline feedback history.")
     frame = OutlineCheckpointFrame(
         _id(item["work_id"]), original, draft, None if saved is None else _digest(saved),
         _number(item["draft_revision"]), _number(item["state_revision"]),
         _choice(item["workflow"], ("active", "handed_off")), _bool(item["preview_open"]),
         None if converted is None else _text(converted, empty=True).encode("utf-8"),
         _review(item["review"]), declined, _id(item["history_group_id"]), refs,
+        tuple(_proposal(row) for row in _list(item.get("proposal_history", []))),
+        legacy_feedback, _bool(item.get("work_paused", False)),
+        None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
+        None if item.get("provider_work_id") is None else _id(item["provider_work_id"]),
     )
+    proposals = {record.edit.id: record for record in frame.proposal_history}
+    pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")
+    feedback_ids = {record.proposal_id for record in frame.pending_feedback}
+    if (len(proposals) != len(frame.proposal_history) or len(pending) != len(set(pending))
+            or len(feedback_ids) != len(frame.pending_feedback) or any(
+                record.proposal_id not in proposals or proposals[record.proposal_id].status != record.action
+                or proposals[record.proposal_id].work_key != record.work_key for record in frame.pending_feedback
+            )):
+        raise ValueError("Invalid outline proposal or feedback identity.")
     if (
         frame.draft_revision > frame.state_revision
         or frame.original_sha256 != _digest(item["original_sha256"])

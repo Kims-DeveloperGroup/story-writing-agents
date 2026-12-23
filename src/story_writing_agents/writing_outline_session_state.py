@@ -552,7 +552,7 @@ def _hydrate_history(
                 entry.record_id != ref.record_id or entry.agent_id != PLOT_ARCHITECT
                 or entry.group_id != frame.history_group_id or detail.request is None
                 or (entry.activity, detail.request.get("purpose")) not in {
-                    ("outline_guide", "guide"), ("outline_edit", "edit"),
+                    ("outline_guide", "guide"), ("outline_review", "review"), ("outline_edit", "edit"),
                 }
             ):
                 raise ValueError("Unqualified outline history reference.")

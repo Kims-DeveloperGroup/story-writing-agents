@@ -44,9 +44,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const todoLabels = { open: "미완료", deferred: "보류", completed: "완료됨", excluded: "제외", withdrawn: "철회" };
   const actionLabels = { start: "시작", complete: "완료", defer: "보류", exclude: "제외", reopen: "다시 열기",
     keep_detail: "세부 내용 유지", omit_optional: "선택 사항 생략" };
-  const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "add", "transform"]);
+  const providerActions = new Set(["guide", "propose", "reevaluate", "start-todo", "discuss", "follow-up", "resume-work", "confirm-completion", "add", "transform"]);
   const automaticWrites = new Set(["add", "transform"]);
-  const evaluations = new Set(["guide", "reevaluate", "start-todo", "transform"]);
+  const evaluations = new Set(["reevaluate", "confirm-completion", "transform"]);
   const histories = new Map();
   const documentPanel = element("outline-document-panel");
   const overlay = element("outline-evaluation-overlay");
@@ -60,8 +60,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const live = s => current === s;
   const writing = s => Boolean(s.view?.writing || automaticWrites.has(s.pending) || automaticWrites.has(s.action));
   const evaluating = s => Boolean(s.evaluating || s.view?.evaluating || evaluations.has(s.pending) ||
-    evaluations.has(s.action) || (s.opening && s.view?.needs_initial_evaluation) ||
-    (s.view?.structured && (s.pending === "propose" || s.action === "propose")));
+    evaluations.has(s.action) || (s.opening && s.view?.needs_initial_evaluation));
   const protectedDraft = s => writing(s) || evaluating(s);
   const pendingProvider = s => Boolean(s.pending || providerActions.has(s.action) ||
     (s.opening && s.view?.needs_initial_evaluation));
@@ -614,7 +613,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function beginTurn(s, operation, args) {
     if (!providerActions.has(operation)) return;
     s.startedAt = performance.now();
-    const text = args.answer ?? args.request ?? null;
+    const text = args.answer ?? args.request ?? args.topic ?? null;
     s.currentTurn = { text, response: null, accepted: false, state: "sending", operation, answerCount: s.view.answers.length };
     s.accepted = false;
     s.turns.push(s.currentTurn);
@@ -627,15 +626,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function finishTurn(s, result) {
     const turn = s.currentTurn;
     if (!turn) return;
-    if (result.pending) {
+    const settled = result.settled_request;
+    const matchingSettlement = Boolean(turn.id && settled?.request_id === turn.id);
+    if (result.pending && !matchingSettlement) {
       if (!result.request_id || (turn.id && turn.id !== result.request_id)) return;
       turn.id = result.request_id;
       turn.accepted ||= result.accepted === true;
       turn.state = turn.accepted ? "waiting" : "sending";
       return;
     }
-    const settled = result.settled_request;
-    if (!turn.id || settled?.request_id !== turn.id) return;
+    if (!matchingSettlement) return;
     turn.accepted ||= settled.accepted === true;
     turn.state = settled.error || result.error ? "failed" : "completed";
     turn.error = settled.error || result.error || null;
@@ -651,6 +651,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (turn.response || turn.error) s.scrollResult = turn;
     s.currentTurn = undefined;
     s.initialEvaluationActive = false;
+    if (result.pending && result.request_id !== turn.id) {
+      beginTurn(s, result.pending, {});
+      finishTurn(s, result);
+    }
   }
 
   function render(s) {
@@ -777,7 +781,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     proposalCard.toggleAttribute("data-previous", !currentProposal);
     for (const action of ["apply-edit", "preview-edit", "discuss-edit", "reject-edit"]) {
       controls[action].hidden = !currentProposal || recovering;
-      controls[action].disabled = locked || recovering || (action === "apply-edit" && !matchingPreset);
+      controls[action].disabled = locked || Boolean(s.pending) || recovering || (action === "apply-edit" && !matchingPreset);
     }
     // Preview is read-only, including during an exclusive automatic write.
     controls["preview-edit"].disabled = !currentProposal || recovering || s.opening || s.loadingDraft || Boolean(s.action);
@@ -814,7 +818,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
     const viewDisabled = !view || recovering;
     for (const action of ["working-context", "original", "more-original"]) controls[action].disabled = viewDisabled;
-    for (const action of ["reevaluate", "more-reevaluate"]) controls[action].disabled = reviewing || recovering;
+    for (const action of ["reevaluate", "more-reevaluate"]) controls[action].disabled = locked || recovering || Boolean(s.queuedReview);
     controls["choose-preset"].disabled = locked || recovering || (!view?.can_preview && view?.blank);
     controls["request-edit"].disabled = reviewing || recovering || !opened;
     controls.interrupt.hidden = !s.pending || !s.requestId;
@@ -924,6 +928,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.selectedSection = draftFocus(s, true);
     }
     s.pending = result.pending;
+    s.queuedReview = result.queued_review;
     s.requestId = s.pending ? result.request_id : undefined;
     if (result.settled_request) s.settledRequestId = result.settled_request.request_id;
     s.evaluating = Boolean(result.evaluating || view.evaluating);
@@ -1072,11 +1077,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function observe(s) {
     if (!live(s) || !s.pending) return;
-    if (s.edit || s.action) {
+    if (s.edit || s.action || (s.queuedReview && s.composingDraft)) {
       schedulePoll(s);
       return;
     }
     try {
+      if (s.queuedReview && s.dirty && !protectedDraft(s)) await flushDraft(s);
       await refresh(s);
     } catch (error) {
       if (live(s)) {
@@ -1145,7 +1151,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     if (!proposalCurrent(s, identity)) throw new Error("미리보기를 여는 동안 초안이 변경되었습니다. 플롯 설계에 새 제안을 요청하세요.");
     const result = await call("apply-edit", { ...qualified(s), proposal_id: identity });
-    if (!live(s) || !snapshot(s, result)) return;
+    if (!live(s)) return;
+    if (result.pending === "follow-up") beginTurn(s, "follow-up", {});
+    if (!snapshot(s, result)) return;
     s.lastProposalState = "적용된 제안";
     s.comparison = undefined;
     s.reader = "draft";
@@ -1189,6 +1197,28 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function perform(action, args = {}) {
     const s = current;
+    if (s?.view && action === "reevaluate" && s.pending && !protectedDraft(s) && !s.action && !s.queuedReview) {
+      s.action = "queue-review";
+      try {
+        if (s.composingDraft || s.composingReply) throw new Error("계속하기 전에 작성을 마치세요.");
+        await flushDraft(s);
+        if (!live(s)) return;
+        await refresh(s);
+        if (!live(s)) return;
+        if (!s.pending) beginTurn(s, action, args);
+        const result = await call(action, qualified(s));
+        if (live(s)) snapshot(s, result);
+      } catch (error) {
+        if (live(s)) s.error = error.message;
+      } finally {
+        if (live(s)) {
+          s.action = undefined;
+          render(s);
+          schedulePoll(s);
+        }
+      }
+      return;
+    }
     if (!s?.view || s.opening || s.action || s.loadingDraft ||
         (protectedDraft(s) && !["preview-edit", "interrupt"].includes(action)) ||
         (providerActions.has(action) && s.pending)) return;
@@ -1276,6 +1306,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         replaceEditorBuffer(s.entry, result.buffer);
         reportClosed(s, result);
       } else {
+        if (action === "reject-edit" && result.pending === "follow-up") beginTurn(s, "follow-up", {});
         if (!snapshot(s, result)) return;
         if (action === "interrupt") {
           settleRequest(s, prior);
@@ -1671,7 +1702,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (current?.view?.proposed_edit) perform(action, { proposal_id: current.view.proposed_edit.id });
     });
   }
-  controls["discuss-edit"].addEventListener("click", () => { if (current) { current.requestEdit = false; select("guide"); } });
+  controls["discuss-edit"].addEventListener("click", () => {
+    const s = current;
+    if (!s?.view?.proposed_edit) return;
+    s.requestEdit = false;
+    select("guide");
+    perform("discuss", { topic: reply.value.trim() || null, proposal_id: s.view.proposed_edit.id });
+  });
   controls["correct-context"].addEventListener("click", () => {
     const s = current;
     if (!s) return;

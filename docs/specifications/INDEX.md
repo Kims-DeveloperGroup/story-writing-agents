@@ -19,6 +19,8 @@ or subsystem. Register durable documents in this index. The
 - [Agent response waiting design](agent-response-waiting.md)
 - [Story Advice response timeout requirements](../requirements/story-advice-settings.md)
 - [Overall outline assistance core design](overall-outline-assistance.md)
+- [Continuous Plot collaboration requirements](../requirements/plot-todo-creative-guide.md) and [technical design](plot-todo-creative-guide.md)
+- [Agent reference-based access requirements](../requirements/agent-reference-access.md) and [technical design](agent-reference-access.md)
 - [세션 대화 및 에이전트 통신 이력 요구사항](../requirements/session-agent-history.md)
 - [세션 대화 및 에이전트 통신 이력 설계](session-agent-history.md)
 - [Story Korean interface requirements](../requirements/korean-ui-localization.md)

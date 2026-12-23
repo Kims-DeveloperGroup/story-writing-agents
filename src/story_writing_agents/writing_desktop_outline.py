@@ -42,13 +42,18 @@ _OPERATIONS = {
     "decide-optional": {"revision", "state_revision", "section", "action"},
     "preview-edit": {"revision", "state_revision", "proposal_id"},
     "reject-edit": {"revision", "state_revision", "proposal_id"},
+    "follow-up": {"revision", "state_revision"},
+    "discuss": {"revision", "state_revision", "topic", "proposal_id"},
+    "finish-work": {"revision", "state_revision"},
+    "resume-work": {"revision", "state_revision"},
+    "confirm-completion": {"revision", "state_revision"},
     "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
     "retry-checkpoint": {"revision", "state_revision"},
     "close": {"revision", "state_revision"},
     "interrupt": {"revision", "state_revision", "request_id"},
 }
 _WRITES = {"add", "transform"}
-_EVALUATIONS = {"guide", "reevaluate", "start-todo"}
+_EVALUATIONS = {"reevaluate", "confirm-completion"}
 _EVALUATION_MESSAGE = "플롯 및 구성 설계에서 개요를 평가 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입니다. 끝나면 편집을 계속할 수 있습니다."
 
@@ -101,8 +106,10 @@ class DesktopOutline:
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-outline")
         self._job: _PlotJob | None = None
         self._settled_request: dict[str, object] | None = None
+        self._queued_review: tuple[str, int] | None = None
 
     def close(self) -> None:
+        self._queued_review = None
         if self._help is not None:
             self._help.close()
             self._help = None
@@ -117,6 +124,10 @@ class DesktopOutline:
         optional = {"state_revision"} if "revision" in required else set()
         if action == "propose":
             optional.add("focus")
+        if action == "reject-edit":
+            optional.add("reason")
+        if action == "follow-up":
+            optional.add("proposal_id")
         if not required <= args.keys() <= required | optional:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
@@ -148,11 +159,22 @@ class DesktopOutline:
         # Claim the editor mutation boundary synchronously at launch. The
         # worker's own lease then protects the domain until cleanup completes.
         job = self._job
+        if job is not None and action in _EVALUATIONS:
+            view = help_session.view()
+            if revision != view.revision or state_revision != view.state_revision:
+                raise OutlineStale("현재 개요가 변경되었습니다. 현재 초안을 다시 여세요.")
+            if not (job.evaluating or view.evaluating or job.operation in _WRITES):
+                queued = self._queued_review
+                if queued is None or action == "reevaluate":
+                    self._queued_review = action, view.evaluation_attempt
+            return self._state(help_session)
         if job is not None and action != "preview-edit":
             if job.evaluating or help_session.view().evaluating:
                 raise OutlineBusy(_EVALUATION_MESSAGE)
             if job.operation in _WRITES:
                 raise OutlineBusy(_WRITE_MESSAGE)
+            if action in ("apply-edit", "reject-edit"):
+                raise OutlineBusy("현재 플롯 요청을 마친 뒤 제안을 처리하세요.")
         match action:
             case "guide":
                 self._launch(action, lambda: help_session.guide(
@@ -174,9 +196,11 @@ class DesktopOutline:
                 target = {"focus": focus} if focus is not None else {}
                 self._launch(action, lambda: help_session.propose_edit(
                     revision, _text(args["request"]), **target, **expected,
-                ), evaluating=help_session.view().structure.structured)
+                ))
             case "apply-edit":
-                help_session.apply_edit(revision, _text(args["proposal_id"]), **expected)
+                proposal_id = _text(args["proposal_id"])
+                applied = help_session.apply_edit(revision, proposal_id, **expected)
+                self._start_feedback(help_session, applied, proposal_id)
             case "transform":
                 preset = _preset(args["preset"])
                 proposal = _optional_text(args["proposal_id"])
@@ -205,7 +229,26 @@ class DesktopOutline:
                 return {"buffer": buffer, "revision": revision, "state_revision": state_revision,
                         "proposal_id": proposal_id}
             case "reject-edit":
-                help_session.reject_edit(revision, state_revision, _text(args["proposal_id"]))
+                proposal_id = _text(args["proposal_id"])
+                rejected = help_session.reject_edit(revision, state_revision, proposal_id,
+                                                    reason=_optional_text(args.get("reason")))
+                self._start_feedback(help_session, rejected, proposal_id)
+            case "follow-up":
+                self._launch(action, lambda: help_session.follow_up(
+                    revision, state_revision, proposal_id=_optional_text(args.get("proposal_id")),
+                ))
+            case "discuss":
+                self._launch(action, lambda: help_session.discuss(
+                    revision, state_revision, topic=_optional_text(args["topic"]),
+                    proposal_id=_optional_text(args["proposal_id"]),
+                ))
+            case "finish-work":
+                help_session.finish_work(revision, state_revision)
+                self._queued_review = None
+            case "resume-work":
+                self._launch(action, lambda: help_session.resume_work(revision, state_revision))
+            case "confirm-completion":
+                self._launch(action, lambda: help_session.confirm_completion(revision, state_revision), evaluating=True)
             case "resolve-recovery":
                 help_session.resolve_recovery(revision, state_revision, _text(args["choice"]), _text(args["buffer"]))
                 if help_session.closed:
@@ -223,6 +266,12 @@ class DesktopOutline:
                 self._retire_job()
                 return self._warnings(help_session)
         return self._state(help_session)
+
+    def _start_feedback(self, session: OutlineHelp, view: OutlineView, proposal_id: str) -> None:
+        if any(record.proposal_id == proposal_id for record in view.pending_feedback):
+            self._launch("follow-up", lambda: session.follow_up(
+                view.revision, view.state_revision, proposal_id=proposal_id,
+            ))
 
     def _launch(
         self, operation: str, run: Callable[[], Awaitable[OutlineView]], *, evaluating: bool = False,
@@ -242,6 +291,7 @@ class DesktopOutline:
         job = self._job
         if job is None or job.request_id != request_id:
             raise OutlineStale("이 플롯 설계 요청은 더 이상 대기 중이지 않습니다.")
+        self._queued_review = None
         job.retire()
         try:
             job.future.result()
@@ -251,6 +301,7 @@ class DesktopOutline:
         return self._state(session, self._finished_error())
 
     def _retire_job(self) -> None:
+        self._queued_review = None
         job, self._job = self._job, None
         if job is not None:
             job.retire()
@@ -282,6 +333,15 @@ class DesktopOutline:
             "progress": job.progress.snapshot(),
             "error": error_text,
         }
+        queued, self._queued_review = self._queued_review, None
+        if queued is not None and self._help is not None and not self._help.closed:
+            action, attempt = queued
+            view = self._help.view()
+            if view.evaluation_attempt == attempt and not view.work_paused:
+                settled = self._settled_request
+                run = self._help.reevaluate if action == "reevaluate" else self._help.confirm_completion
+                self._launch(action, lambda: run(view.revision, view.state_revision))
+                self._settled_request = settled
         return error_text
 
     @staticmethod
@@ -298,6 +358,7 @@ class DesktopOutline:
         return {
             "history_group_id": session.history_group_id,
             "pending": operation,
+            "queued_review": self._queued_review[0] if self._queued_review else None,
             "request_id": None if self._job is None else self._job.request_id,
             "accepted": None if self._job is None else self._job.progress.accepted,
             "settled_request": self._settled_request,
@@ -359,6 +420,17 @@ class DesktopOutline:
                 "preset_suggestion": asdict(view.preset_suggestion) if view.preset_suggestion is not None else None,
                 "switch_suggestion": asdict(view.switch_suggestion) if view.switch_suggestion is not None else None,
                 "proposed_edit": asdict(view.proposed_edit) if view.proposed_edit is not None else None,
+                "feedback_pending": view.feedback_pending,
+                "feedback": asdict(view.feedback) if view.feedback is not None else None,
+                "pending_feedback": [asdict(item) for item in view.pending_feedback],
+                "proposal_history": [
+                    {"edit": asdict(item.edit), "status": item.status, "reason": item.reason,
+                     "work_key": item.work_key}
+                    for item in view.proposal_history
+                ],
+                "work_paused": view.work_paused,
+                "review_recommendation": view.review_recommendation,
+                "recommendation_reason": view.recommendation_reason,
                 "has_conversion_original": view.conversion_original is not None,
                 "notice": display_notice(view.notice) if view.notice is not None else None,
             },

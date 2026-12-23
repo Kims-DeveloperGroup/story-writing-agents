@@ -290,14 +290,17 @@ class CodexTurnWitness:
             if self._invocation._has_provisional_delivery(receipt):
                 self._mark_activity("Source delivered")
                 span = receipt.line_range
-                observe_exchange(self._observer, "source_delivery", {
+                delivery: dict[str, object] = {
                     "execution_id": receipt.execution_id, "read_id": receipt.read_id,
                     "path": receipt.path, "sha256": receipt.source_sha256,
                     "line_range": [span.start, span.end] if span is not None else None,
                     "selected_sha256": receipt.selected_sha256,
                     "selected_utf8_bytes": receipt.selected_utf8_bytes,
                     "response_id": response_id,
-                })
+                }
+                if self._invocation.is_virtual:
+                    delivery.update(kind="virtual_outline", call_id=receipt.call_id)
+                observe_exchange(self._observer, "source_delivery", delivery)
         self._pending_deliveries.clear()
 
 

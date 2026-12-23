@@ -10,6 +10,7 @@ import re
 import unicodedata
 from uuid import uuid4
 
+from ._references import ReferenceCoverage, text_digest
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
     SECTION_TITLES, OutlinePreset, OutlineStructure, required_sections, scope_label,
@@ -99,6 +100,10 @@ class OutlineTodo:
     withdrawn: bool = False
     policy_version: str | None = None
     decision_history: tuple[OutlineTodoDecision, ...] = ()
+    work_type: str = "writing"
+    prerequisite_issue_keys: tuple[str, ...] = ()
+    basis_sources: tuple[tuple[str, str], ...] = ()
+    decision_origin: bool = False
 
     @property
     def scope_excess(self) -> bool:
@@ -127,12 +132,22 @@ class OutlineTodo:
 
 
 @dataclass(frozen=True, slots=True)
+class OutlineIdeaVersion:
+    text: str
+    status: str
+    reason: str
+    author_evidence: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineIdea:
     id: str
     text: str
     status: str
     reason: str
     author_evidence: str | None
+    history: tuple[OutlineIdeaVersion, ...] = ()
+    source_scope: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +159,16 @@ class OutlineWorkingContext:
 
 
 @dataclass(frozen=True, slots=True)
+class OutlineScopeReview:
+    assessment: OutlineAssessment
+    outline_sha256: str
+    rule_version: str
+    source_versions: tuple[tuple[str, str], ...]
+    invalidated_reason: str | None = None
+    reviewed_revision: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineReviewState:
     evaluation: OutlineEvaluation | None = None
     todos: tuple[OutlineTodo, ...] = ()
@@ -152,6 +177,11 @@ class OutlineReviewState:
     recommended_todo_id: str | None = None
     evaluation_needs_refresh: bool = False
     current_section: str | None = None
+    scope_reviews: tuple[OutlineScopeReview, ...] = ()
+    recommendation_reason: str | None = None
+    review_recommendation: str | None = None
+    last_scope_revision: int = 0
+    evaluation_failed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +205,10 @@ class OutlineSectionState:
     rule: str | None = None
     actual_required_unmet: bool = False
     local_incomplete: bool = False
+    review_state: str = "missing"
+    reviewed_sha256: str | None = None
+    reviewed_revision: int | None = None
+    review_reason: str | None = None
 
 
 def evaluation_keys(structure: OutlineStructure) -> tuple[str, ...]:
@@ -345,6 +379,66 @@ def _mechanical_unmet(structure: OutlineStructure, scope: str) -> tuple[str, ...
     return tuple(dict.fromkeys((*missing, *(("overall",) if scope == "overall" and structure.problems else ()))))
 
 
+def _scope_version(structure: OutlineStructure, key: str) -> str:
+    if key == "overall":
+        return text_digest("\n".join(section.text for section in structure.sections))
+    target = structure.target(key)
+    value = structure.scope_text(key)
+    context = (structure.preset, structure.structural_status(key),
+               target.need if target is not None else None, value)
+    return text_digest(repr(context))
+
+
+def _scope_versions(structure: OutlineStructure, keys: Iterable[str]) -> tuple[tuple[str, str], ...]:
+    return tuple((key, _scope_version(structure, key)) for key in dict.fromkeys(keys))
+
+
+def invalidate_scope_reviews(
+    records: tuple[OutlineScopeReview, ...], scope: str | None, reason: str,
+    *, checked: frozenset[str] = frozenset(),
+) -> tuple[OutlineScopeReview, ...]:
+    if scope is None or scope == "overall":
+        return records
+    return tuple(replace(item, invalidated_reason=reason) if item.assessment.section not in checked and any(
+        within_scope(key, scope) or within_scope(scope, key) for key, _ in item.source_versions
+    ) else item for item in records)
+
+
+_UNSCOPED_DECISION_IMPACT = "작성 대상이 확인되지 않은 창작 결정의 영향 범위를 검토해야 합니다."
+
+
+def invalidate_context_reviews(
+    records: tuple[OutlineScopeReview, ...], previous: OutlineWorkingContext, context: OutlineWorkingContext,
+    *, intent_scope: str | None = None, checked: frozenset[str] = frozenset(),
+) -> tuple[tuple[OutlineScopeReview, ...], OutlineWorkingContext, bool]:
+    before = {idea.id: (idea.text, idea.source_scope) for idea in previous.ideas if idea.status == "confirmed"}
+    after = {idea.id: (idea.text, idea.source_scope) for idea in context.ideas if idea.status == "confirmed"}
+    scopes = {entry[1] for identity in before.keys() | after.keys() if before.get(identity) != after.get(identity)
+              for entry in (before.get(identity), after.get(identity)) if entry is not None}
+    if previous.intent != context.intent:
+        scopes.add(intent_scope)
+    if None in scopes or "overall" in scopes:
+        context = replace(context, open_questions=tuple(dict.fromkeys((*context.open_questions, _UNSCOPED_DECISION_IMPACT))))
+    for scope in scopes:
+        records = invalidate_scope_reviews(records, scope, "작가가 창작 결정을 변경했습니다.", checked=checked)
+    return records, context, bool(scopes)
+
+
+def _scope_review_status(review: OutlineReviewState, structure: OutlineStructure, key: str, *, current: bool, draft_sha256: str | None = None):
+    item = next((item for item in review.scope_reviews if item.assessment.section == key), None)
+    if item is None:
+        # Historical root-section judgments can still be shown by the bridge;
+        # they cannot manufacture independently validated field assessments.
+        return "missing", None, None
+    if item.rule_version != FIELD_SPEC_REVISION or any(
+        _scope_version(structure, scope) != digest for scope, digest in item.source_versions
+    ):
+        return "stale", item, "The assessment source or writing rule changed."
+    if item.invalidated_reason is not None:
+        return "stale", item, item.invalidated_reason
+    return ("current" if current or (item.outline_sha256 == draft_sha256 and item.reviewed_revision == review.last_scope_revision) else "previous"), item, None
+
+
 def review_status(
     todos: tuple[OutlineTodo, ...], structure: OutlineStructure, *, current: bool, scope: str = "overall",
     omitted: tuple[str, ...] | None = None,
@@ -376,24 +470,28 @@ def review_status(
 
 
 def section_states(
-    review: OutlineReviewState, structure: OutlineStructure, *, current: bool,
+    review: OutlineReviewState, structure: OutlineStructure, *, current: bool, draft_sha256: str | None = None,
 ) -> tuple[OutlineSectionState, ...]:
     required = required_sections(structure)
     if structure.structured:
-        return _structured_states(review, structure, current=current)
+        return _structured_states(review, structure, current=current, draft_sha256=draft_sha256)
     selected = (review.current_section,) if review.current_section in SECTION_TITLES else ()
     keys = tuple(dict.fromkeys((*evaluation_keys(structure), *selected, *(
         key for todo in review.todos for key in (todo.scope, *todo.related_sections) if key in SECTION_TITLES
     ))))
     result = []
     for key in keys:
+        freshness, checked, reason = _scope_review_status(review, structure, key, current=current, draft_sha256=draft_sha256)
         status, counts = review_status(
-            tuple(todo for todo in review.todos if todo.scope == key), structure, current=current,
+            tuple(todo for todo in review.todos if todo.scope == key), structure,
+            current=current or freshness in ("current", "previous"),
         )
         section = structure.section(key)
         content = "missing" if section is None else "present" if section.has_content else "empty"
         related = tuple(todo.id for todo in review.todos if todo.scope == "overall" and key in todo.related_sections)
-        result.append(OutlineSectionState(key, key in required, content, status, counts, related))
+        result.append(OutlineSectionState(key, key in required, content, status, counts, related,
+            review_state=freshness, reviewed_sha256=checked.outline_sha256 if checked else None,
+            reviewed_revision=checked.reviewed_revision if checked else None, review_reason=reason))
     return tuple(result)
 
 
@@ -424,7 +522,7 @@ def _local_missing(structure: OutlineStructure, scope: str) -> tuple[str, ...]:
 
 
 def _structured_states(
-    review: OutlineReviewState, structure: OutlineStructure, *, current: bool,
+    review: OutlineReviewState, structure: OutlineStructure, *, current: bool, draft_sha256: str | None = None,
 ) -> tuple[OutlineSectionState, ...]:
     ordered = []
     for section in evaluation_keys(structure):
@@ -437,12 +535,27 @@ def _structured_states(
         overall_status, overall_counts, (), scope_label("overall"), "required", None,
         "전체 개요의 실제 필수 충족과 내용 사이의 일관성을 확인합니다.",
         bool(_actual_required(review.todos, structure) or _mechanical_unmet(structure, "overall")),
+        review_state="current" if current else "stale" if review.evaluation else "missing",
+        reviewed_sha256=review.evaluation.outline_sha256 if review.evaluation else None,
     )]
     for key in ordered:
         target = structure.target(key)
         field_or_group = target is not None
         own = tuple(todo for todo in review.todos if todo.scope != "overall" and within_scope(todo.scope, key))
-        status, counts = review_status(own, structure, current=current, scope=key, omitted=omitted)
+        freshness, checked, reason = _scope_review_status(review, structure, key, current=current, draft_sha256=draft_sha256)
+        # New actual-scope records provide their own validity. Legacy documents
+        # may retain whole-outline status, but no historical field is newly verified.
+        if checked is None and target is not None and target.kind in ("group", "fixed_group") and target.has_content:
+            children = tuple(item for item in structure.targets if within_scope(item.key, key) and item.kind == "field"
+                             and (item.has_content or item.required))
+            child_states = tuple(_scope_review_status(review, structure, item.key, current=current, draft_sha256=draft_sha256)[0]
+                                 for item in children)
+            if child_states and all(state in ("current", "previous") for state in child_states):
+                freshness = "current" if all(state == "current" for state in child_states) else "previous"
+            elif any(state == "stale" for state in child_states):
+                freshness = "stale"
+        scope_current = freshness in ("current", "previous")
+        status, counts = review_status(own, structure, current=scope_current, scope=key, omitted=omitted)
         related = tuple(todo.id for todo in review.todos if not within_scope(todo.scope, key)
                         and any(within_scope(scope, key) for scope in todo.related_sections))
         rule = SECTIONS.get(key)
@@ -456,57 +569,52 @@ def _structured_states(
             section = structure.section(key)
             content = "missing" if section is None else "present" if section.has_content else "empty"
             parent, purpose = None, guide_rule(rule) if rule else None
-        actual = bool(_actual_required(own, structure) or _mechanical_unmet(structure, key))
+        unsatisfied = bool(scope_current and checked is not None and not checked.assessment.satisfied and content == "present")
+        actual = bool(_actual_required(own, structure) or _mechanical_unmet(structure, key) or unsatisfied and required)
+        if unsatisfied and required:
+            status = OutlineWritingStatus.IN_PROGRESS
         local_incomplete = field_or_group and target.kind in ("record", "field", "fixed_group") and bool(_local_missing(structure, key))
-        if local_incomplete and current and status is OutlineWritingStatus.COMPLETE:
+        if (local_incomplete or unsatisfied and not required) and scope_current and status is OutlineWritingStatus.COMPLETE:
             status = OutlineWritingStatus.REQUIRED_MET
         result.append(OutlineSectionState(
             key, required, content, status, counts, related, scope_label(key), need, parent, purpose, actual,
-            local_incomplete,
+            local_incomplete, freshness, checked.outline_sha256 if checked else None,
+            checked.reviewed_revision if checked else None, reason,
         ))
+    # A verified unsatisfied required child is a real requirement even when
+    # Plot has not proposed an additional task. Reflect it at each ancestor.
+    unmet = {entry.section for entry in result if entry.actual_required_unmet}
+    result = [replace(entry, actual_required_unmet=True,
+                      status=OutlineWritingStatus.IN_PROGRESS if entry.status in (OutlineWritingStatus.COMPLETE,
+                         OutlineWritingStatus.REQUIRED_MET) else entry.status)
+              if any(within_scope(key, entry.section) for key in unmet) else entry for entry in result]
     return tuple(result)
 
 
 def projected_assessments(
-    review: OutlineReviewState, structure: OutlineStructure, *, current: bool,
+    review: OutlineReviewState, structure: OutlineStructure, *, current: bool, draft_sha256: str | None = None,
 ) -> tuple[OutlineAssessment, ...]:
-    existing = () if review.evaluation is None else review.evaluation.sections
-    if not structure.structured:
-        return existing
-    states = {item.section: item for item in _structured_states(review, structure, current=current)}
-    result = [
-        replace(item, satisfied=False, reason=item.reason + " 필수 하위 내용이나 확인이 남아 있습니다.")
-        if current and item.section in states and states[item.section].actual_required_unmet else item
-        for item in existing
-    ]
-    actual = {todo.id for todo in _actual_required(review.todos, structure)}
-    omitted = omitted_optional_scopes(review.todos, structure)
-    for target in structure.targets:
-        state = states[target.key]
-        related = tuple(
-            todo for todo in review.todos if within_scope(todo.scope, target.key) and (
-                todo_status(todo, structure, omitted=omitted) in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)
-                or todo.id in actual
-            )
-        )
-        reason = target.rule
-        if not current:
-            reason += " 최신 평가가 필요합니다."
-        elif state.actual_required_unmet:
-            reason += " 필수 내용 또는 확인이 남아 있습니다."
-        elif state.local_incomplete:
-            reason += " 선택 항목의 내부 작성 기준을 충족할 내용이 남아 있습니다."
-        elif not target.has_content:
-            if target.need == "conditional":
-                reason += " 현재 전체 평가에서 적용 조건이 확인되지 않았습니다."
-            elif target.need == "optional":
-                reason += " 미작성 선택 정보입니다."
-            else:
-                reason += " 필수 내용이 작성되지 않았습니다."
-        if related:
-            reason += " " + " ".join(todo.reason for todo in related[:3])
-        satisfied = current and target.has_content and not (state.actual_required_unmet or state.local_incomplete)
-        result.append(OutlineAssessment(target.key, satisfied, reason, target.text or None))
+    existing = {} if review.evaluation is None else {entry.section: entry for entry in review.evaluation.sections}
+    states = {item.section: item for item in section_states(review, structure, current=current, draft_sha256=draft_sha256)}
+    result = []
+    for key, state in states.items():
+        if key == "overall":
+            continue
+        freshness, item, reason = _scope_review_status(review, structure, key, current=current, draft_sha256=draft_sha256)
+        if item is not None:
+            entry = item.assessment
+            if reason:
+                entry = replace(entry, reason=entry.reason + " " + reason)
+            if state.actual_required_unmet or state.local_incomplete:
+                entry = replace(entry, satisfied=False, reason=entry.reason + " 필수 하위 내용이나 확인이 남아 있습니다.")
+            result.append(entry)
+        elif key in existing:
+            result.append(existing[key])
+        elif structure.structured:
+            # The structural value is shown for context only. No new semantic
+            # satisfaction is inferred from a missing judgment, even if TODOs are empty.
+            target = structure.target(key)
+            result.append(OutlineAssessment(key, False, state.rule or "A current assessment is needed.", None))
     return tuple(result)
 
 
@@ -574,11 +682,15 @@ def decide_todo(
         resolved=False if action == "reopen" else True if action == "keep_detail" else found.resolved,
         withdrawn=False, reopen_suggestion=None, decision_history=_decision_history(found),
     )
-    return replace(
+    selected = replace(
         review, todos=tuple(changed if todo.id == todo_id else todo for todo in review.todos),
         current_todo_id=None if action != "reopen" and review.current_todo_id == todo_id else review.current_todo_id,
         recommended_todo_id=None if action != "reopen" and review.recommended_todo_id == todo_id else review.recommended_todo_id,
     )
+    if structure is not None:
+        recommendation, rationale = recommended_work(selected, structure)
+        selected = replace(selected, recommended_todo_id=recommendation, recommendation_reason=rationale)
+    return selected
 
 
 def optional_scope_action(
@@ -775,8 +887,30 @@ def _new_todo(item: dict[str, object], structure: OutlineStructure, draft: str) 
             version = FIELD_SPEC_REVISION
             key = raw_key
     related = related_sections(scope, item["related_sections"], evidence)
+    work_type = item.get("work_type", "decision" if version is not None else "writing")
+    prerequisites = tuple(dict.fromkeys(item.get("prerequisite_issue_keys", ())))
+    if work_type not in ("writing", "decision") or any(not valid_issue_key(key) for key in prerequisites):
+        raise ValueError("Invalid outline task type or prerequisites.")
     return OutlineTodo(identity, key, scope, related, item["task"], item["importance"], reason,
-                       evidence, policy_version=version)
+                       evidence, policy_version=version, work_type=work_type,
+                       prerequisite_issue_keys=prerequisites, basis_sources=_scope_versions(structure, related),
+                       decision_origin=work_type == "decision")
+
+
+def _assessment_covered_by_todo(todo: OutlineTodo, assessment: OutlineAssessment) -> bool:
+    if within_scope(todo.scope, assessment.section):
+        return True
+    # A linked cross-section finding can account for a root judgment when
+    # both cite the same evidence there. A related target alone may have an
+    # independent omission or a different unresolved problem.
+    if assessment.evidence is None or not any(
+        within_scope(key, assessment.section) for key in todo.related_sections
+    ):
+        return False
+    if isinstance(todo.evidence, tuple):
+        return any(within_scope(item.section, assessment.section) and item.quote == assessment.evidence
+                   for item in todo.evidence)
+    return todo.evidence == assessment.evidence
 
 
 def _structural_todos(
@@ -798,7 +932,8 @@ def _structural_todos(
         section = structure.section(key)
         status = structure.structural_status(key)
         semantic_task = any(
-            todo.scope == key and todo.importance == "required" and not todo.resolved and not todo.withdrawn
+            todo.importance == "required" and not todo.resolved and not todo.withdrawn
+            and _assessment_covered_by_todo(todo, assessment)
             for todo in semantic
         )
         if section is None or not section.has_content or (not assessment.satisfied and not semantic_task):
@@ -856,7 +991,7 @@ def _structured_todos(
     for assessment in assessments:
         if assessment.section not in required_sections(structure) or assessment.satisfied:
             continue
-        if any(within_scope(todo.scope, assessment.section) and todo.importance == "required"
+        if any(todo.importance == "required" and _assessment_covered_by_todo(todo, assessment)
                for todo in (*tasks, *actual)):
             continue
         tasks.append(OutlineTodo(
@@ -902,17 +1037,21 @@ def _reconcile_semantic(
         if any(key not in scope_keys(structure) for key in judgment["related_sections"]):
             raise ValueError("Plot returned an unknown related outline target.")
         base = replace(base, task=judgment["task"], importance=judgment["importance"],
-                       related_sections=related_sections(todo.scope, judgment["related_sections"], evidence))
+                       related_sections=related_sections(todo.scope, judgment["related_sections"], evidence),
+                       work_type=judgment.get("work_type", todo.work_type),
+                       prerequisite_issue_keys=tuple(dict.fromkeys(judgment.get("prerequisite_issue_keys", todo.prerequisite_issue_keys))),
+                       decision_origin=todo.decision_origin or todo.work_type == "decision" or judgment.get("work_type") == "decision")
     withdrawn = disposition == "withdrawn" or (todo.withdrawn and disposition == "reconsider")
     if disposition in ("corrected", "withdrawn"):
         suggestion = None
-    return replace(base, resolved=disposition == "resolved", withdrawn=withdrawn, reopen_suggestion=suggestion)
+    return replace(base, resolved=disposition == "resolved", withdrawn=withdrawn, reopen_suggestion=suggestion,
+                   basis_sources=_scope_versions(structure, base.related_sections))
 
 
 def _reconcile(
     previous: tuple[OutlineTodo, ...], dispositions: dict[str, dict[str, object]],
     new: tuple[OutlineTodo, ...], structure: OutlineStructure,
-    assessments: tuple[OutlineAssessment, ...], draft: str,
+    assessments: tuple[OutlineAssessment, ...], draft: str, *, partial: bool = False,
 ) -> tuple[OutlineTodo, ...]:
     omitted = omitted_optional_scopes(previous, structure)
     semantic = {}
@@ -922,7 +1061,9 @@ def _reconcile(
         elif not todo.id.startswith("structure:") and (
             not structure.structured or is_current_scope(todo.scope, structure)
         ):
-            semantic[todo.id] = _reconcile_semantic(todo, dispositions[todo.id], structure, draft)
+            judgment = dispositions.get(todo.id)
+            semantic[todo.id] = todo if partial and judgment is None else _reconcile_semantic(
+                todo, dispositions[todo.id], structure, draft)
     fresh = []
     for todo in new:
         if _suppressed(todo, omitted):
@@ -947,6 +1088,7 @@ def _reconcile(
     by_structure = {todo.id: todo for todo in _structural_todos(
         structure, assessments, (*semantic.values(), *new),
     )}
+    checked_sections = {assessment.section for assessment in assessments}
     result = []
     for todo in previous:
         if todo.scope_excess or todo.optional_omission:
@@ -957,13 +1099,19 @@ def _reconcile(
             continue
         if structure.structured and todo.id.startswith("structure:"):
             observed = by_structure.pop(todo.id, None)
+            if partial and observed is None and todo.issue_key == "required_section" and todo.scope not in checked_sections:
+                result.append(todo)
+                continue
             base = todo if observed is None else replace(
                 observed, author_decision=todo.author_decision, decision_history=todo.decision_history,
             )
             result.append(replace(base, resolved=observed is None, reopen_suggestion=todo.reopen_suggestion))
             continue
-        judgment = dispositions[todo.id]
+        judgment = dispositions.get(todo.id)
         if not todo.id.startswith("structure:"):
+            if partial and judgment is None:
+                result.append(todo)
+                continue
             changed = semantic[todo.id]
             if judgment["disposition"] == "corrected" and any(
                 other.id != todo.id and _same_issue(changed, other, structure)
@@ -972,6 +1120,11 @@ def _reconcile(
                 raise ValueError("Plot corrected an outline TODO into a duplicate identity.")
             result.append(changed)
             continue
+        if partial and todo.scope not in checked_sections:
+            result.append(todo)
+            continue
+        if judgment is None:
+            judgment = {"disposition": "continuing", "reason": todo.reason, "evidence": None}
         if judgment["evidence"] is not None or judgment["disposition"] not in ("continuing", "resolved", "reconsider"):
             raise ValueError("Plot cannot change app-owned structural TODO judgments.")
         observed = by_structure.pop(todo.id, None)
@@ -1015,7 +1168,7 @@ def _explicit_author_evidence(evidence: str, author_text: str) -> bool:
 
 
 def _update_context(
-    previous: OutlineWorkingContext, updates: dict[str, object], author_text: str | None,
+    previous: OutlineWorkingContext, updates: dict[str, object], author_text: str | None, source_scope: str | None,
 ) -> OutlineWorkingContext:
     ideas = {idea.id: idea for idea in previous.ideas}
     existing = updates["existing_ideas"]
@@ -1043,16 +1196,23 @@ def _update_context(
         status, evidence = item["status"], item["author_evidence"]
         if evidence is not None and (not evidence.strip() or evidence not in (author_text or "")):
             raise ValueError("Plot cited an author decision outside the current author input.")
-        if previous_idea is not None and previous_idea.status in ("confirmed", "rejected") and evidence is None:
+        if previous_idea is not None and previous_idea.status in ("confirmed", "rejected", "focused", "deferred") and evidence is None:
             raise ValueError("Plot changed an author decision without author evidence.")
-        if status in ("confirmed", "rejected") and (
+        if status in ("confirmed", "rejected", "focused", "deferred") and (
             evidence is None or not _explicit_author_evidence(evidence, author_text or "")
         ):
             raise ValueError("Plot must identify an explicit, certain author decision before confirming or rejecting an idea.")
         identity = prior_id or uuid4().hex
         if previous_idea is not None and evidence is None:
             evidence = previous_idea.author_evidence
-        ideas[identity] = OutlineIdea(identity, item["text"], status, item["reason"], evidence)
+        history = previous_idea.history if previous_idea is not None else ()
+        if previous_idea is not None and (previous_idea.text, previous_idea.status, previous_idea.reason, previous_idea.author_evidence) != (
+            item["text"], status, item["reason"], evidence
+        ):
+            history += (OutlineIdeaVersion(previous_idea.text, previous_idea.status, previous_idea.reason,
+                                          previous_idea.author_evidence),)
+        ideas[identity] = OutlineIdea(identity, item["text"], status, item["reason"], evidence, history,
+                                      previous_idea.source_scope if previous_idea is not None else source_scope)
     questions = tuple(dict.fromkeys(updates["open_questions"]))
     if author_text is None:
         questions = tuple(dict.fromkeys((*previous.open_questions, *questions)))
@@ -1066,81 +1226,353 @@ def _update_context(
 
 def _eligible_work(review: OutlineReviewState, structure: OutlineStructure) -> tuple[OutlineTodo, ...]:
     omitted = omitted_optional_scopes(review.todos, structure)
-    return tuple(
-        todo for todo in review.todos
-        if todo_status(todo, structure, omitted=omitted) is OutlineTodoStatus.OPEN
-        and (review.current_section is None or (
-            within_scope(todo.scope, review.current_section) if structure.structured else todo.scope == review.current_section
-        ))
-    )
+    return tuple(todo for todo in review.todos if todo_status(todo, structure, omitted=omitted) is OutlineTodoStatus.OPEN)
 
 
-def recommended_todo(review: OutlineReviewState, structure: OutlineStructure) -> str | None:
+def recommended_work(review: OutlineReviewState, structure: OutlineStructure) -> tuple[str | None, str | None]:
     eligible = _eligible_work(review, structure)
-    if any(todo.id == review.current_todo_id for todo in eligible):
-        return review.current_todo_id
-    required = tuple(todo for todo in eligible if todo.importance == "required")
-    general = required or eligible
-    if any(todo.id == review.recommended_todo_id for todo in general):
-        return review.recommended_todo_id
-    return general[0].id if general else None
+    current = next((todo for todo in eligible if todo.id == review.current_todo_id), None)
+    if current is not None:
+        choices = (current,)
+        priority = "선택한 현재 작업을 이어갑니다."
+    else:
+        unresolved_keys = {_normalize(todo.issue_key) for todo in review.todos if todo.work_type == "decision"
+                           and todo_status(todo, structure) in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)}
+        actionable = tuple(todo for todo in eligible if not any(_normalize(key) in unresolved_keys
+                           for key in todo.prerequisite_issue_keys))
+        prerequisite_keys = {_normalize(key) for todo in eligible for key in todo.prerequisite_issue_keys}
+        blockers = tuple(todo for todo in actionable if todo.work_type == "decision" and _normalize(todo.issue_key) in prerequisite_keys)
+        required = tuple(todo for todo in actionable if todo.importance == "required")
+        choices = blockers or required or actionable
+        priority = ("진행에 필요한 선행 결정을 검토합니다." if blockers else "필수 작업을 검토합니다." if required
+                    else "선택 가능한 개선 작업을 검토합니다.")
+    if not choices:
+        return None, None
+    chosen = next((todo for todo in choices if todo.id == review.recommended_todo_id), choices[0])
+    reason = review.recommendation_reason if chosen.id == review.recommended_todo_id else None
+    return chosen.id, reason or f"{priority} {chosen.reason}"
 
 
 def navigate_work(
     review: OutlineReviewState, structure: OutlineStructure, requested_section: str | None,
-    recommended: str | None,
+    recommended: str | None, reason: str | None = None,
 ) -> OutlineReviewState:
     section = review.current_section if requested_section is None else requested_section
     if structure.structured and section is not None and not is_current_scope(section, structure):
         section = None
-    selected = replace(review, current_section=section, recommended_todo_id=recommended)
+    selected = replace(review, current_section=section, recommended_todo_id=recommended, recommendation_reason=reason)
     eligible = _eligible_work(selected, structure)
-    if not any(todo.id == selected.current_todo_id for todo in eligible):
+    if not any(todo.id == selected.current_todo_id and (section is None or within_scope(todo.scope, section)) for todo in eligible):
         selected = replace(selected, current_todo_id=None)
-        if section is not None:
-            selected = replace(selected, current_todo_id=recommended_todo(selected, structure))
-    return replace(selected, recommended_todo_id=recommended_todo(selected, structure))
+    recommendation, rationale = recommended_work(selected, structure)
+    return replace(selected, recommended_todo_id=recommendation, recommendation_reason=rationale)
+
+
+def _validate_prerequisites(todos: tuple[OutlineTodo, ...]) -> None:
+    by_key: dict[str, list[OutlineTodo]] = {}
+    for todo in todos:
+        by_key.setdefault(_normalize(todo.issue_key), []).append(todo)
+    for todo in todos:
+        for key in todo.prerequisite_issue_keys:
+            found = by_key.get(_normalize(key), [])
+            if len(found) != 1 or found[0].id == todo.id or not (found[0].decision_origin or found[0].work_type == "decision"):
+                raise ValueError("Unknown or ambiguous prerequisite creative decision.")
+    done: set[str] = set()
+    def visit(todo: OutlineTodo, seen: frozenset[str]) -> None:
+        if todo.id in done:
+            return
+        if todo.id in seen:
+            raise ValueError("Circular outline task prerequisites.")
+        for key in todo.prerequisite_issue_keys:
+            visit(by_key[_normalize(key)][0], seen | {todo.id})
+        done.add(todo.id)
+    for todo in todos:
+        visit(todo, frozenset())
+
+
+def _scope_entries(
+    rows: list[dict[str, object]], structure: OutlineStructure, draft: str,
+    coverage: ReferenceCoverage, *, partial: bool, revision: int,
+) -> tuple[tuple[OutlineScopeReview, ...], tuple[str, ...]]:
+    entries: list[OutlineScopeReview] = []
+    skipped: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        key = row["section"]
+        if not isinstance(key, str) or key not in scope_keys(structure) or key in seen:
+            raise ValueError("Invalid or duplicate outline assessment target.")
+        seen.add(key)
+        refs = tuple(row["related_evidence"])
+        related = tuple(entry["section"] for entry in refs)
+        if any(item not in scope_keys(structure) for item in related):
+            raise ValueError("Invalid outline assessment evidence target.")
+        source = structure.scope_text(key)
+        quote = row["evidence"]
+        if row["satisfied"] and (quote is None or not quote.strip()):
+            raise ValueError("Satisfied scope judgment requires an exact substantive source quote.")
+        try:
+            if quote is not None and (source is None or quote not in source):
+                raise ValueError("Assessment quote is outside its own target.")
+            if row["satisfied"] and (source is None or quote is None or not substantive_evidence(source, quote)
+                                      or structure.structural_status(key) != "present"):
+                raise ValueError("Plot marked an unwritten target as satisfied.")
+            if refs:
+                _todo_evidence(list(refs), structure, draft, None)
+            if not all(coverage.scope(scope) for scope in (key, *related)):
+                raise ValueError("Required outline reference evidence was not delivered.")
+        except ValueError:
+            if not partial:
+                raise
+            skipped.append(key)
+            continue
+        entries.append(OutlineScopeReview(
+            OutlineAssessment(key, row["satisfied"], row["reason"], quote), text_digest(draft),
+            FIELD_SPEC_REVISION, _scope_versions(structure, (key, *related)), reviewed_revision=revision,
+        ))
+    if partial and skipped:
+        # A finding citing an invalid assessment cannot support a downstream
+        # judgment; independent findings remain usable.
+        invalid = set(skipped)
+        while True:
+            dependent = {item.assessment.section for item in entries if any(
+                within_scope(scope, key) or within_scope(key, scope)
+                for scope, _ in item.source_versions if scope != item.assessment.section for key in invalid
+            )}
+            if dependent <= invalid:
+                break
+            invalid.update(dependent)
+        entries = [item for item in entries if item.assessment.section not in invalid]
+        skipped = sorted(invalid)
+    if not partial:
+        required = {key for key in (scope_keys(structure) if structure.structured else evaluation_keys(structure))
+                    if (target := structure.target(key)) is None or target.kind not in ("group", "fixed_group")}
+        if not required.issubset(seen):
+            raise ValueError("전체 개요 평가에 필요한 항목이 누락되었습니다. " + ", ".join(sorted(required - seen)))
+    return tuple(entries), tuple(skipped)
+
+
+def _new_tasks(
+    rows: list[dict[str, object]], structure: OutlineStructure, draft: str, coverage: ReferenceCoverage,
+    *, partial: bool,
+) -> tuple[tuple[OutlineTodo, ...], tuple[str, ...], dict[str, list[str]]]:
+    accepted: list[OutlineTodo] = []
+    skipped: list[str] = []
+    targets: dict[str, list[str]] = {}
+    for row in rows:
+        scope = row["scope"]
+        if not is_current_scope(scope, structure) or any(key not in scope_keys(structure) for key in row["related_sections"]):
+            raise ValueError("Unknown outline task scope.")
+        try:
+            todo = _new_todo(row, structure, draft)
+            checks = todo.related_sections or (() if scope == "overall" else (scope,))
+            if not checks or not all(coverage.scope(key) for key in checks):
+                raise ValueError("Task reference evidence was not delivered.")
+            if isinstance(todo.evidence, str) and not any(todo.evidence in (structure.scope_text(key) or "") for key in checks):
+                raise ValueError("Legacy quote is outside the admitted related target.")
+        except ValueError:
+            if not partial:
+                raise
+            skipped.append(scope)
+            continue
+        accepted.append(todo)
+        targets.setdefault(_normalize(row["issue_key"]), []).append(todo.id)
+    return tuple(accepted), tuple(skipped), targets
+
+
+def _resolve_recommendation(
+    recommendation: dict[str, str] | None, previous: OutlineReviewState, todos: tuple[OutlineTodo, ...],
+    new_targets: dict[str, list[str]], structure: OutlineStructure,
+) -> tuple[str | None, str | None]:
+    if recommendation is None:
+        return None, None
+    kind, _, identity = recommendation["target_key"].partition(":")
+    prior_ids = {todo.id for todo in previous.todos}
+    actual_ids = {todo.id for todo in todos}
+    if kind == "todo":
+        structural_scope = structural_todo_scope(identity)
+        valid = identity in prior_ids or structural_scope is not None and is_current_scope(structural_scope, structure)
+        candidates = (identity,) if valid and identity in actual_ids else ()
+    else:
+        candidates_for_key = new_targets.get(_normalize(identity)) if kind == "issue" else None
+        candidates = tuple(dict.fromkeys(item for item in candidates_for_key or ()
+                                         if item in actual_ids and item not in prior_ids))
+    return (candidates[0], recommendation["reason"]) if len(candidates) == 1 else (None, None)
+
+
+def refresh_structure(review: OutlineReviewState, structure: OutlineStructure) -> OutlineReviewState:
+    """Direct author edits reconcile only app-owned mechanical work."""
+    if structure.preset is None:
+        return review
+    review = refresh_optional_omissions(review, structure)
+    mechanical = tuple(
+        OutlineAssessment(key, structure.structural_status(key) == "present", "Required section", None)
+        for key in evaluation_keys(structure) if structure.structural_status(key) != "present"
+    ) if not structure.structured else ()
+    tasks = _reconcile(review.todos, {}, (), structure, mechanical, "", partial=True)
+    return replace(review, todos=tasks)
+
+
+def _impact_question(scope: str) -> str:
+    return f"{scope_label(scope)} ({scope})에 미친 영향: 확인에 필요한 원문 근거를 검토해야 합니다."
 
 
 def update_review(
     previous: OutlineReviewState, structure: OutlineStructure, draft: str,
     reply: dict[str, object], author_text: str | None, *, requested_focus: str | None = None,
-) -> OutlineReviewState:
-    """Stage an entire guide response before changing any current review."""
+    coverage: ReferenceCoverage, full: bool = False, revision: int = 0,
+) -> tuple[OutlineReviewState, tuple[str, ...]]:
+    """Validate a full evaluation atomically or reconcile independent local findings."""
     previous = refresh_optional_omissions(previous, structure)
-    context = _update_context(previous.working_context, reply["context_updates"], author_text)
-    evaluation = reply["evaluation"]
-    # An explicit section selection wins. In dialogue Plot can recognize a
-    # new author-directed focus; context from prior work is kept separately.
+    if full:
+        evaluation = reply["evaluation"]
+        if evaluation["coverage"] != "complete" or structure.preset is None or not coverage.full():
+            return replace(previous, evaluation_needs_refresh=True, evaluation_failed=True), ("overall",)
+        assessments = _judge_sections(structure, reply["assessment"])
+        scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft, coverage,
+                                        partial=False, revision=revision)
+        mandatory_unmet = {item.assessment.section for item in scoped if not item.assessment.satisfied
+                           and (target := structure.target(item.assessment.section)) is not None and target.required}
+        assessments = tuple(replace(item, satisfied=False) if item.satisfied and any(
+            within_scope(key, item.section) for key in mandatory_unmet) else item for item in assessments)
+        new, _, new_targets = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=False)
+        if structure.structured and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft):
+            for todo in previous.todos:
+                disposition = reply["todo_dispositions"].get(todo.id)
+                if (disposition is not None and disposition["disposition"] == "resolved" and todo.importance == "required"
+                        and not todo.scope_excess and not todo.resolved and not todo.withdrawn and todo.work_type == "writing"):
+                    raise ValueError("An unresolved required issue cannot be resolved without a draft change.")
+        todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
+        _validate_prerequisites(todos)
+        recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
+                                                          structure)
+        checked_questions = {_impact_question(item.assessment.section) for item in scoped} | {_UNSCOPED_DECISION_IMPACT}
+        context = replace(previous.working_context, open_questions=tuple(
+            question for question in previous.working_context.open_questions if question not in checked_questions
+        ))
+        result = replace(previous, evaluation=OutlineEvaluation(text_digest(draft), structure.preset, assessments,
+                         evaluation["overall_observation"], FIELD_SPEC_REVISION if structure.structured else None),
+                         todos=todos, evaluation_needs_refresh=False, evaluation_failed=False, scope_reviews=scoped,
+                         working_context=context,
+                         review_recommendation=None, last_scope_revision=revision)
+        return navigate_work(result, structure, requested_focus, recommended, rationale), skipped
     requested_section = requested_focus
-    if requested_section is None and author_text is not None:
+    # A recommendation or suggested focus cannot silently replace selected
+    # work. Explicit author transitions are handled by the work owner; explicit
+    # UI scope selection and initial guidance without a selection still work.
+    if (requested_section is None and author_text is not None and previous.current_todo_id is None
+            and previous.current_section is None and reply["work_transition"] is None):
         requested_section = reply["focus"]
-    if evaluation["coverage"] != "complete" or structure.preset is None:
-        retained = replace(previous, working_context=context, evaluation_needs_refresh=True)
-        return navigate_work(retained, structure, requested_section, previous.recommended_todo_id)
-    assessments = _judge_sections(structure, reply["assessment"])
-    if (
-        structure.structured and previous.evaluation is not None
-        and previous.evaluation.outline_sha256 == sha256(draft.encode("utf-8")).hexdigest()
-    ):
-        for todo in previous.todos:
-            disposition = reply["todo_dispositions"].get(todo.id)
-            if (
-                disposition is not None and disposition["disposition"] == "resolved"
-                and not todo.scope_excess and todo.importance == "required" and not todo.resolved and not todo.withdrawn
-            ):
-                raise ValueError("An unresolved required outline issue cannot be resolved without a draft change. "
-                                 "Correct an inaccurate judgment or retain the missing work.")
-    new = tuple(_new_todo(item, structure, draft) for item in reply["new_todos"])
-    todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
-    assessed = replace(
-        previous,
-        evaluation=OutlineEvaluation(sha256(draft.encode("utf-8")).hexdigest(), structure.preset,
-                                     assessments, evaluation["overall_observation"],
-                                     FIELD_SPEC_REVISION if structure.structured else None),
-        todos=todos, working_context=context, evaluation_needs_refresh=False,
-    )
-    if (structure.structured and requested_focus is None and author_text is None and reply["focus"] is not None
-            and not _eligible_work(assessed, structure)):
-        requested_section = reply["focus"]
-    return navigate_work(assessed, structure, requested_section, reply["recommended_todo_id"])
+    source_scope = requested_section or previous.current_section
+    if reply["work_transition"] is not None:
+        kind, _, identity = reply["work_transition"]["work_key"].partition(":")
+        source_scope = identity if kind == "scope" else next(
+            (todo.scope for todo in _eligible_work(previous, structure) if todo.id == identity), None
+        )
+    if source_scope is not None and not is_current_scope(source_scope, structure):
+        source_scope = None
+    context = _update_context(previous.working_context, reply["context_updates"], author_text, source_scope)
+    scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft, coverage,
+                                    partial=True, revision=revision)
+    new, skipped_tasks, new_targets = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=True)
+    insufficient = [*skipped, *skipped_tasks]
+    assessed = {item.assessment.section: item for item in scoped}
+    def depends_on_skipped(keys: Iterable[str]) -> bool:
+        return any(within_scope(key, invalid) or within_scope(invalid, key) for key in keys for invalid in skipped)
+    admitted_new = []
+    for todo in new:
+        if depends_on_skipped((todo.scope, *todo.related_sections)):
+            insufficient.append(todo.scope)
+        else:
+            admitted_new.append(todo)
+    new = tuple(admitted_new)
+    accepted_dispositions: dict[str, dict[str, object]] = {}
+    known = {todo.id: todo for todo in previous.todos}
+    for identity, judgment in reply["todo_dispositions"].items():
+        if judgment is None:
+            continue
+        todo = known.get(identity)
+        if todo is None or todo.scope_excess or todo.optional_omission or todo.author_protected and judgment["disposition"] in ("corrected", "withdrawn"):
+            raise ValueError("Invalid local task disposition or protected decision.")
+        quotes = judgment.get("evidence")
+        quote_sections = tuple(entry["section"] for entry in quotes) if isinstance(quotes, list) else ()
+        relevant = tuple(dict.fromkeys((*todo.related_sections, *judgment.get("related_sections", ()), *quote_sections)))
+        try:
+            if (not relevant or depends_on_skipped(relevant) or not all(coverage.scope(key) for key in relevant)):
+                raise ValueError("Related task reference evidence is missing.")
+            if isinstance(quotes, str) and not any(quotes in (structure.scope_text(key) or "") for key in relevant):
+                raise ValueError("Legacy quote not within admitted related target.")
+            if judgment["disposition"] == "resolved" and todo.work_type == "writing" and not todo.resolved:
+                if (todo.basis_sources and all(_scope_version(structure, key) == digest for key, digest in todo.basis_sources)
+                        or (not todo.basis_sources and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft))):
+                    raise ValueError("Required writing issue was not changed in its actual target.")
+                if any(structure.structural_status(key) != "present" and _mechanical_unmet(structure, key) for key in relevant):
+                    raise ValueError("Required writing issue still has unwritten mandatory content.")
+            _reconcile_semantic(todo, judgment, structure, draft)
+        except ValueError:
+            # An unverified request to retain an already unresolved task has
+            # no new judgment to apply. Preserve its exact reason, evidence and
+            # author decision without blocking an independently checked proposal.
+            unchanged = judgment["disposition"] == "continuing" and quotes is None and not todo.resolved and not todo.withdrawn
+            if not unchanged:
+                insufficient.append(todo.scope)
+            continue
+        accepted_dispositions[identity] = judgment
+    impact: dict[str, str] = {}
+    unconfirmed_impact: set[str] = set()
+    for item in reply["affected_scopes"]:
+        scope = item["section"]
+        if scope not in scope_keys(structure) or scope in impact or any(
+            entry["section"] not in scope_keys(structure) for entry in item["related_evidence"]
+        ):
+            raise ValueError("Invalid impacted outline scope.")
+        evidence = item["related_evidence"]
+        if not evidence:
+            raise ValueError("Affected scope requires evidence.")
+        try:
+            if depends_on_skipped((scope, *(entry["section"] for entry in evidence))) or not all(coverage.scope(key) for key in (scope, *(entry["section"] for entry in evidence))):
+                raise ValueError("Related impact evidence is missing.")
+            _todo_evidence(evidence, structure, draft, None)
+        except ValueError:
+            insufficient.append(scope)
+            unconfirmed_impact.add(scope)
+            continue
+        impact[scope] = item["reason"]
+    if set(assessed).intersection(impact):
+        raise ValueError("An assessed current target cannot also be invalidated in the same response.")
+    checked_questions = {_impact_question(key) for key in (*assessed, *impact)}
+    prior_impact_questions = {_impact_question(key) for key in scope_keys(structure)} | {_UNSCOPED_DECISION_IMPACT}
+    pending_questions = tuple(question for question in previous.working_context.open_questions
+                              if question in prior_impact_questions)
+    context = replace(context, open_questions=tuple(dict.fromkeys(
+        question for question in (*context.open_questions, *pending_questions,
+                                  *map(_impact_question, sorted(unconfirmed_impact)))
+        if question not in checked_questions
+    )))
+    prior = {item.assessment.section: item for item in previous.scope_reviews}
+    for key, reason in impact.items():
+        if key in prior:
+            prior[key] = replace(prior[key], invalidated_reason=reason)
+    prior.update(assessed)
+    sections = tuple(item.assessment for item in scoped if item.assessment.section in evaluation_keys(structure))
+    todos = _reconcile(previous.todos, accepted_dispositions, new, structure, sections, draft, partial=True)
+    _validate_prerequisites(todos)
+    recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
+                                                      structure)
+    if author_text is not None:
+        records, context, material = invalidate_context_reviews(
+            tuple(prior.values()), previous.working_context, context, intent_scope=source_scope,
+            checked=frozenset(assessed))
+        previous = replace(previous, evaluation_needs_refresh=previous.evaluation_needs_refresh or material)
+        prior = {item.assessment.section: item for item in records}
+    changed_findings = bool(new or impact or any(judgment["disposition"] != "continuing" for judgment in accepted_dispositions.values())
+        or any(item.assessment.satisfied != prior_item.assessment.satisfied for item in scoped
+               for prior_item in previous.scope_reviews if prior_item.assessment.section == item.assessment.section)
+        or any(not item.assessment.satisfied and structure.structural_status(item.assessment.section) == "present"
+               and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft)
+               for item in scoped))
+    result = replace(previous, working_context=context, todos=todos,
+                     scope_reviews=tuple(prior.values()),
+                     evaluation_needs_refresh=previous.evaluation_needs_refresh or changed_findings,
+                     review_recommendation=reply["review_recommendation"],
+                     last_scope_revision=revision if scoped else previous.last_scope_revision)
+    return navigate_work(result, structure, requested_section, recommended, rationale), tuple(dict.fromkeys(insufficient))

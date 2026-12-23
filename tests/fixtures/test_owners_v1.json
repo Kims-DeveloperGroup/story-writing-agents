@@ -2515,6 +2515,24 @@
       ]
     },
     {
+      "name": "tests.plot_fixture",
+      "boundary": "existing-cases",
+      "paths": [
+        "tests/plot_fixture.py"
+      ],
+      "focused_ids": [
+        "tests.cli.operations.test_public_api_and_cli.CliTests.test_init_inspect_and_expected_error_exit_codes",
+        "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_confirmation_is_exact_tail_single_use_and_free_text_has_no_authority",
+        "tests.terminal.pty.test_interactive_pty.InteractiveCliPtyTests.test_conversation_management_routes_controls_and_main_interrupt"
+      ],
+      "affected_ids": [
+        "tests.cli.operations.test_public_api_and_cli.CliTests.test_init_inspect_and_expected_error_exit_codes",
+        "tests.collaboration.context.test_collaboration_context.CollaborationConfirmationAndRecoveryTests.test_confirmation_is_exact_tail_single_use_and_free_text_has_no_authority",
+        "tests.terminal.pty.test_interactive_pty.InteractiveCliPtyTests.test_conversation_management_routes_controls_and_main_interrupt"
+      ],
+      "depends_on": []
+    },
+    {
       "name": "tests.collaboration.context.test_collaboration_context",
       "boundary": "existing-cases",
       "paths": [
@@ -2566,7 +2584,8 @@
       ],
       "depends_on": [
         "artifact.proposal-fixture",
-        "collaboration.editorial-fixture"
+        "collaboration.editorial-fixture",
+        "tests.plot_fixture"
       ]
     },
     {
@@ -4696,7 +4715,9 @@
       "affected_ids": [
         "tests.terminal.pty.test_interactive_pty.InteractiveCliPtyTests.test_conversation_management_routes_controls_and_main_interrupt"
       ],
-      "depends_on": []
+      "depends_on": [
+        "tests.plot_fixture"
+      ]
     },
     {
       "name": "tests.interactive.settings.test_interactive_settings",
@@ -6319,7 +6340,8 @@
         "tests.cli.operations.test_public_api_and_cli.PublicApiTests.test_uninitialized_direct_constructors_reject_without_artifacts"
       ],
       "depends_on": [
-        "tests.cli.operations.test_smoke_cli"
+        "tests.cli.operations.test_smoke_cli",
+        "tests.plot_fixture"
       ]
     },
     {

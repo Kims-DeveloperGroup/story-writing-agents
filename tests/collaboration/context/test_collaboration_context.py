@@ -3,6 +3,7 @@
 from __future__ import annotations
 from story_writing_agents import editorial_scope as scopes
 from tests.collaboration.editorial_fixture import scoped_editorial_history
+from tests.plot_fixture import plot_fixture_json, plot_fixture_payload, plot_fixture_reply, plot_fixture_source, plot_fixture_result
 
 import json
 from story_writing_agents.conversations import project_editorial_state, encode_collaboration_event
@@ -985,7 +986,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                                 "cited_read_ids": [item.read_id for item in reads] if question is None else []}, reads)
 
         async def exercise_continuation(root):
-            session_options = {"codex_executable": Path("/fixture/codex")}
+            session_options = {"codex_executable": Path(__import__("sys").executable)}
             source = ExecutionValueSource.LAUNCH_OVERRIDE
             profile = AgentExecutionProfile(PLOT_ARCHITECT, "codex", source, "gpt-example", source, "medium", source)
             profiles = {PLOT_ARCHITECT: profile}
@@ -1393,7 +1394,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(first.list_history(limit=200).entries, before_commit)
 
                 entries = first.list_history(limit=200).entries
-                self.assertTrue({"outline_guide", "outline_placement", "outline_edit", "outline_transform"}
+                self.assertTrue({"outline_guide", "outline_review", "outline_placement", "outline_edit", "outline_transform"}
                                 <= {entry.activity for entry in entries})
                 first_page = first.list_history(limit=2)
                 self.assertIsNotNone(first_page.next_cursor)
@@ -1868,13 +1869,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 observer("prompt", {"text": json.dumps({"purpose": request.phase, **request.payload})})
             response = responses.popleft()
             reply = await response(request) if callable(response) else response
-            if request.phase == "guide":
+            from story_writing_agents.writing_outline._references import OutlineProviderResult
+            if isinstance(reply, OutlineProviderResult):
+                return reply
+            if request.phase in ("guide", "review"):
                 previous_review = request.payload["previous_review"] or {}
                 if reply["todo_dispositions"] is None:
                     expected = request.output_schema["properties"]["todo_dispositions"]["properties"]
                     reply["todo_dispositions"] = {
-                        todo["id"]: {"disposition": "continuing", "reason": "Retain the existing work.", "evidence": None}
-                        for todo in previous_review.get("todos", ()) if todo["id"] in expected
+                        identity: None if request.phase == "guide" and {"type": "null"} in schema.get("anyOf", ())
+                        else {"disposition": "continuing", "reason": "Retain the existing work.", "evidence": None}
+                        for identity, schema in expected.items()
                     }
                 updates = reply["context_updates"]
                 reply["context_updates"] = {
@@ -1884,6 +1889,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         **updates.get("existing_ideas", {}),
                     },
                 }
+                result = plot_fixture_result(request, reply)
+                if observer is not None:
+                    observer("raw_response", {"text": json.dumps(result.response, ensure_ascii=False)})
+                return result
             if observer is not None:
                 observer("raw_response", {"text": json.dumps(reply, ensure_ascii=False)})
             return reply
@@ -1914,7 +1923,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         native_requests = []
         plot_timeouts = []
         plot_profiles = []
-        plot_started, plot_release = asyncio.Event(), asyncio.Event()
+        from threading import Event
+        from types import SimpleNamespace
+        from story_writing_agents.advisory_native_read import NativeReadRequest
+        plot_started, plot_release = Event(), Event()
 
         async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, **_):
             payload = json.loads(user_request)
@@ -1923,27 +1935,45 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             plot_profiles.append((model, effort))
             if len(native_requests) == 1:
                 plot_started.set()
-                await plot_release.wait()
+                while not plot_release.is_set():
+                    await asyncio.sleep(0.01)
             if observer is not None:
                 observer("prompt", {"text": user_request})
             if timeout_seconds == 300:
                 raise AdvisoryResponseTimeout(timeout_seconds)
-            return CodexNativeAdviceResult(guide({
+            with invocation:
+                for ordinal, (read_id, source, proof) in enumerate(zip(
+                    invocation.read_ids, invocation.approved_sources, invocation.source_proofs
+                )):
+                    read = NativeReadRequest(read_id, source.source_id, proof.line_range)
+                    returned = invocation.serve(read)
+                    execution = f"fixture-plot-{ordinal}"
+                    invocation._observe_completion(read, execution, returned, success=True)
+                    self.assertIsNotNone(invocation._observe_model_delivery(invocation.call_id, execution, returned.encode()))
+                invocation._record_native_outcome(success=True)
+            reply = guide({
                 "intent": judgment(None),
                 "experience": judgment("미저장 관찰입니다."),
                 "reflection": judgment(None),
-            }, question="무엇을 쓰고 싶나요?", focus="intent", todo_dispositions={
+            }, todo_dispositions={
                 todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                 for todo in (payload["previous_review"] or {}).get("todos", ())
-            }), ())
+            })
+            return CodexNativeAdviceResult(plot_fixture_reply(SimpleNamespace(
+                phase=payload["purpose"], output_schema=output_schema), reply), invocation.receipts)
 
-        with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn):
+        async def native_thread_turn(_thread, invocation, **kwargs):
+            return await native_turn(invocation, **kwargs)
+
+        with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn), patch(
+            "story_writing_agents.writing_outline.codex.CodexNativeAdviceThread.run", native_thread_turn
+        ):
             session.update_advice_settings(None, None, timeout_seconds=60)
             attached = session.open_outline_help(unsaved)
             self.assertEqual(attached.view().original, unsaved)
-            active = asyncio.create_task(attached.guide(attached.view().revision))
+            active = asyncio.create_task(attached.reevaluate(attached.view().revision, attached.view().state_revision))
             try:
-                await asyncio.wait_for(plot_started.wait(), timeout=5)
+                self.assertTrue(await asyncio.to_thread(plot_started.wait, 5))
                 source = ExecutionValueSource.LAUNCH_OVERRIDE
                 profile = AgentExecutionProfile(PLOT_ARCHITECT, "codex", source, "gpt-changed", source, "high", source)
                 session.update_advice_settings({PLOT_ARCHITECT: profile}, None, timeout_seconds=173)
@@ -1954,24 +1984,26 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(plot_timeouts, [60])
             self.assertEqual(plot_profiles, [(None, None)])
             invocation, request, schema = native_requests[0]
-            self.assertEqual(invocation.source_proofs, ())
-            self.assertIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
-            self.assertIn("미저장 관찰입니다.", request["required"]["experience"]["text"])
+            self.assertTrue(invocation.is_virtual)
+            self.assertIn("outline/draft", [item.source.reference.path for item in invocation.source_proofs])
+            self.assertNotIn("미저장 관찰입니다.", json.dumps(request, ensure_ascii=False))
+            self.assertNotIn("text", request["required"]["experience"])
+            self.assertEqual(request["required"]["experience"]["status"], "present")
             self.assertEqual(set(schema["properties"]["assessment"]["required"]),
                              {"intent", "experience", "reflection"})
-            outline_entry, = session.list_history(activity="outline_guide").entries
+            outline_entry, = session.list_history(activity="outline_review").entries
             outline_history = session.read_history(outline_entry.record_id)
             sent = next(event.content["text"] for event in outline_history.events if event.kind == "prompt")
             self.assertEqual(json.loads(sent), request)
             self.assertEqual(outline_history.entry.timeout_seconds, 60)
             self.assertGreaterEqual(outline_history.entry.elapsed_seconds, 0)
             self.assertEqual(session.list_history(conversation_id=outline_entry.group_id).entries, (outline_entry,))
-            self.assertEqual(attached.view().guidance.focus.section, "intent")
+            self.assertTrue(any(row.section == "experience" and row.satisfied for row in attached.view().assessment))
             self.assertEqual((outline_entry.model, outline_entry.effort), (None, None))
-            await attached.guide(attached.view().revision)
+            await attached.reevaluate(attached.view().revision, attached.view().state_revision)
             self.assertEqual(plot_timeouts, [60, 173])
             self.assertEqual(plot_profiles, [(None, None), ("gpt-changed", "high")])
-            entries = session.list_history(activity="outline_guide").entries
+            entries = session.list_history(activity="outline_review").entries
             latest = entries[0]
             self.assertEqual((latest.model, latest.effort), ("gpt-changed", "high"))
             self.assertEqual([entry.timeout_seconds for entry in entries], [173, 60])
@@ -1985,7 +2017,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertFalse(expired.writing)
             self.assertEqual((expired.text, expired.assessment, expired.evaluated_sha256, expired.todos, expired.working_context),
                              (previous.text, previous.assessment, previous.evaluated_sha256, previous.todos, previous.working_context))
-            record = session.read_history(session.list_history(activity="outline_guide").entries[0].record_id)
+            record = session.read_history(session.list_history(activity="outline_review").entries[0].record_id)
             self.assertEqual(record.entry.status, "failed")
             outcome = next(event.content for event in record.events if event.kind == "outcome")
             self.assertEqual((outcome["outcome"], outcome["timeout_seconds"]), ("timeout", 300))
@@ -2058,6 +2090,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         second_answer = "낯선 감각을 기록합니다."
         responses.append(guide(
             {"intent": judgment(None), "experience": judgment(None), "reflection": judgment(second_answer)},
+            scope_assessments=[dict(judgment(second_answer), section="reflection", related_evidence=[])],
             question="어떤 느낌이 남았나요?", focus="experience",
         ))
         with self.assertRaises(OutlineError):
@@ -2065,7 +2098,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(empty.take_history_warnings(), ())
         self.assertEqual(calls[-1].payload["focus_requested"], "experience")
         self.assertEqual(calls[-1].payload["required"]["reflection"]["status"], "missing")
-        self.assertNotIn(second_answer, calls[-1].payload["draft"])
+        self.assertNotIn(second_answer, plot_fixture_source(calls[-1], "outline/draft"))
         self.assertEqual(empty.view().assessment, previous_assessment)
         self.assertFalse(any(row.satisfied for row in empty.view().assessment if row.section == "reflection"))
         self.assertIsNone(empty.view().default_answer_id)
@@ -2147,7 +2180,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 text += f"\n## {name}\n\n{body}\n"
             assessed = OutlineHelp(text, provider)
             responses.append(guide({key: judgment(body) for key, _, body in sections}))
-            await assessed.guide(assessed.view().revision)
+            await assessed.reevaluate(assessed.view().revision, assessed.view().state_revision)
             self.assertIs(assessed.view().preset, preset)
             self.assertTrue(assessed.view().complete)
             assessed.open_preview(assessed.view().revision)
@@ -2172,21 +2205,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         try:
             await asyncio.wait_for(delayed_started.wait(), timeout=5)
             self.assertFalse(empty.view().writing)
-            self.assertTrue(empty.view().evaluating)
+            self.assertFalse(empty.view().evaluating)
             with self.assertRaises(OutlineBusy):
                 await empty.guide(previous)
             prior_text = empty.view().text
             revised_text = prior_text + "\n최신 문장을 보존해야 합니다.\n"
-            with self.assertRaises(OutlineBusy):
-                empty.edit(previous, revised_text)
-            with self.assertRaises(OutlineBusy):
-                empty.defer(previous, "intent")
-            self.assertEqual(empty.view().text, prior_text)
+            empty.edit(previous, revised_text)
+            self.assertEqual(empty.view().text, revised_text)
         finally:
             delayed_release.set()
-            await asyncio.wait_for(delayed, timeout=5)
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(delayed, timeout=5)
         self.assertFalse(empty.view().evaluating)
-        empty.edit(empty.view().revision, revised_text)
         self.assertEqual(empty.view().text, revised_text)
         delayed_started.clear()
         delayed_release.clear()
@@ -2194,6 +2224,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         interrupted = asyncio.create_task(empty.reevaluate(empty.view().revision, empty.view().state_revision))
         await asyncio.wait_for(delayed_started.wait(), timeout=5)
         self.assertTrue(empty.view().evaluating)
+        with self.assertRaises(OutlineBusy):
+            empty.edit(empty.view().revision, revised_text + "\nCompeting evaluation edit.")
+        with self.assertRaises(OutlineBusy):
+            empty.defer(empty.view().revision, "intent")
+        self.assertEqual(empty.view().text, revised_text)
         interrupted.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await interrupted
@@ -2228,7 +2263,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIn("작가가 저녁에 관찰한 내용입니다.", empty.view().text)
         self.assertIn("나중에 추가한 문장입니다.", empty.view().text)
         empty_entries = session.list_history(conversation_id=empty_group).entries
-        self.assertEqual({item.activity for item in empty_entries}, {"outline_guide", "outline_placement", "outline_edit"})
+        self.assertEqual({item.activity for item in empty_entries}, {"outline_guide", "outline_review", "outline_placement", "outline_edit"})
         self.assertTrue(any(item.status == "failed" for item in empty_entries))
         empty.discard(empty.view().revision)
 
@@ -2260,7 +2295,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         deferred_entry = session.list_history(activity="outline_guide").entries[0]
         deferred_record = session.read_history(deferred_entry.record_id)
         raw_reply, = (json.loads(event.content["text"]) for event in deferred_record.events if event.kind == "raw_response")
-        self.assertEqual(raw_reply, deferred_reply)
+        self.assertEqual(raw_reply, plot_fixture_reply(calls[-1], deferred_reply))
         self.assertEqual(deferred_record.response["displayed"], {"message": guidance.message, "question": None})
         self.assertEqual(deferred_record.response["text"], guidance.message)
         self.assertEqual(deferred_record.response["question"], deferred_reply["question"])
@@ -2404,7 +2439,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         conversion_entry = session.list_history(activity="outline_transform").entries[0]
         self.assertNotEqual(conversion_entry.group_id, empty_group)
         conversion_entries = session.list_history(conversation_id=conversion_entry.group_id).entries
-        self.assertEqual({item.activity for item in conversion_entries}, {"outline_transform", "outline_guide"})
+        self.assertEqual({item.activity for item in conversion_entries}, {"outline_transform", "outline_review", "outline_guide"})
         self.assertTrue({"failed", "completed"} <= {item.status for item in conversion_entries})
         no_preset = OutlineHelp("", provider)
         responses.append(guide(proposal={
@@ -2431,10 +2466,640 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             different_preset.apply_edit(different_preset.view().revision, rejected_preset_proposal.id)
         self.assertNotIn("Morning light.", different_preset.view().text)
         different_preset.discard(different_preset.view().revision)
+        await self._exercise_plot_creative_work(provider, responses, guide, judgment, calls)
         await self._exercise_active_outline_review(session, responses, guide, judgment, calls)
         await self._exercise_structured_outline(session, provider, responses, guide, judgment)
         provider_patch.stop()
         self.assertFalse(responses)
+
+    async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
+        import asyncio
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_TOTAL_BYTES, MAX_REFERENCE_UTF8_BYTES
+        from story_writing_agents.writing_outline import (
+            OutlineHelp, OutlineRestore, OutlineStale, OutlineUnavailable, decode_checkpoint, encode_checkpoint,
+        )
+        from story_writing_agents.writing_outline._references import OutlineDeliveredRange, OutlineProviderResult
+
+        original = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+                    "## 주제 및 기획 의도\n\nListen carefully.\n\n"
+                    "## 경험 또는 관찰\n\nThe bakery opens.\n\n"
+                    "## 성찰\n\nThe neighborhood changes.\n")
+        assessment = {key: judgment(quote) for key, quote in (
+            ("intent", "Listen carefully."), ("experience", "The bakery opens."),
+            ("reflection", "The neighborhood changes."),
+        )}
+        unopened = OutlineHelp(original, provider)
+        self.assertTrue(unopened.view().needs_initial_evaluation)
+        view = unopened.open_preview(unopened.view().revision)
+        changed = original.replace("The bakery opens.", "The bakery opens early.")
+        unopened.edit(view.revision, changed)
+        checkpoint = decode_checkpoint(encode_checkpoint(unopened._frame()))
+        self.assertIs(checkpoint.initial_evaluation_started, False)
+        self.assertTrue(checkpoint.review.evaluation_needs_refresh)
+        before = len(calls)
+        unopened.close()
+        restored = OutlineRestore(None, None, checkpoint, checkpoint.history_group_id, (), ())
+        unopened = OutlineHelp(changed, provider, restore=restored)
+        self.assertTrue(unopened.view().restored_work)
+        self.assertTrue(unopened.view().needs_initial_evaluation)
+        self.assertEqual((unopened.view().text, len(calls)), (changed, before))
+        unopened.discard(unopened.view().revision)
+        legacy_checkpoint = encode_checkpoint(checkpoint)
+        del legacy_checkpoint["initial_evaluation_started"]
+        legacy = decode_checkpoint(legacy_checkpoint)
+        self.assertIsNone(legacy.initial_evaluation_started)
+        reopened = OutlineHelp(changed, provider, restore=replace(restored, checkpoint=legacy))
+        self.assertTrue(reopened.view().needs_initial_evaluation)
+        reopened.discard(reopened.view().revision)
+
+        def task(key, scope, work_type, importance, related, prerequisites=()):
+            return {"issue_key": key, "scope": scope, "work_type": work_type, "importance": importance,
+                    "related_sections": related, "prerequisite_issue_keys": list(prerequisites),
+                    "task": key, "reason": f"Develop {key}.", "evidence": assessment[scope]["evidence"]}
+
+        routing = OutlineHelp(original, provider)
+        view = routing.open_preview(routing.view().revision)
+        reevaluate = "Please reevaluate the whole outline now."
+        completion = "Check whether the whole outline is complete."
+
+        def evaluation_request(kind, evidence):
+            return {"kind": kind, "author_evidence": evidence}
+
+        async def author_route(text, kind, expected_phases, *replies, evidence=None, **local):
+            before = len(calls)
+            quote = evidence if evidence is not None else text if kind != "none" else ""
+            responses.append(guide(evaluation_request=evaluation_request(kind, quote), **local))
+            responses.extend(replies)
+            current = routing.view()
+            await routing.discuss(current.revision, current.state_revision, text)
+            self.assertEqual([str(call.phase) for call in calls[before:]], expected_phases)
+            if expected_phases[-1] == "review":
+                self.assertIsNone(calls[-1].payload["author_input"])
+                self.assertEqual(calls[-1].payload["action"], {"kind": kind, "source": "author"})
+                self.assertNotIn("evaluation_request", calls[-1].output_schema["properties"])
+            return routing.view()
+
+        long_turn = "Context from the earlier walk " * 80 + reevaluate.rstrip(".")
+        view = await author_route(long_turn, "reevaluate", ["guide", "review"], guide(assessment,
+                                  recommendation={"target_key": "issue:unavailable", "reason": "An unavailable task."}),
+                                  evidence=reevaluate.rstrip("."))
+        self.assertEqual((view.text, view.evaluation_state), (original, "current"))
+        self.assertIsNone(view.recommended_todo_id)
+        self.assertIsNone(view.recommendation_reason)
+        before_attempt = view.evaluation_attempt
+        view = await author_route(completion, "confirm_completion", ["guide"])
+        self.assertEqual(view.evaluation_attempt, before_attempt)
+        self.assertTrue(view.complete)
+        self.assertIn("현재 전체 개요 평가", view.notice)
+        edited = original + "\nA second observation.\n"
+        routing.edit(view.revision, edited)
+        view = await author_route(None, "none", ["guide"], review_recommendation="Consider a whole review.")
+        self.assertEqual(view.evaluation_state, "stale")
+        view = await author_route("Should we review it someday?", "none", ["guide"], review_recommendation="Consider a whole review.")
+        self.assertEqual(view.evaluation_state, "stale")
+        before = len(calls)
+        for topic, kind, evidence in (
+            (None, "reevaluate", reevaluate), ("Consider a future review.", "reevaluate", reevaluate),
+            ("Do not reevaluate the whole outline.", "reevaluate", "reevaluate the whole outline"),
+            ("If we reevaluate the whole outline, what would change?", "reevaluate", "reevaluate the whole outline"),
+            (reevaluate, "none", reevaluate), (reevaluate, "reevaluate", ""),
+        ):
+            responses.append(guide(evaluation_request=evaluation_request(kind, evidence)))
+            view = routing.view()
+            with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                await routing.discuss(view.revision, view.state_revision, topic)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"] * 6)
+
+        view = await author_route(completion, "confirm_completion", ["guide", "review"], guide(assessment, new_todos=[
+            task("creative-choice", "experience", "decision", "required", ["experience"]),
+        ]))
+        self.assertEqual((view.text, view.evaluation_state, view.required_remaining), (edited, "current", 1))
+        choice, = view.todos
+        latest = edited + "A last observation.\n"
+        routing.edit(view.revision, latest)
+        decision = {choice.id: {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}}
+        view = await author_route("I chose the baker. " + reevaluate, "reevaluate", ["guide", "review"],
+                                  guide(assessment, todo_dispositions=decision), evidence=reevaluate, focus="experience", todo_dispositions=decision)
+        self.assertEqual((view.text, view.evaluation_state, view.required_remaining), (latest, "current", 0))
+        started, released = asyncio.Event(), asyncio.Event()
+
+        async def delayed_request(_request):
+            started.set()
+            await released.wait()
+            return guide(evaluation_request=evaluation_request("reevaluate", reevaluate))
+
+        before = len(calls)
+        responses.append(delayed_request)
+        pending = asyncio.create_task(routing.discuss(view.revision, view.state_revision, reevaluate))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            routing.edit(routing.view().revision, latest + "An independent change.\n")
+        finally:
+            released.set()
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(pending, timeout=5)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
+        self.assertEqual(routing.view().text, latest + "An independent change.\n")
+        routing.discard(routing.view().revision)
+
+        switching = OutlineHelp(original, provider)
+        view = switching.open_preview(switching.view().revision)
+        responses.append(guide(assessment, new_todos=[
+            task("first-work", "experience", "writing", "required", ["experience"]),
+            task("second-work", "experience", "writing", "improvement", ["experience"]),
+            task("purpose-work", "intent", "writing", "required", ["intent"]),
+        ], recommendation={"target_key": "issue:purpose-work", "reason": "Resolve the purpose before the observations."}))
+        await switching.reevaluate(view.revision, view.state_revision)
+        first_work, second_work, purpose_work = switching.view().todos
+        self.assertEqual((switching.view().recommended_todo_id, switching.view().recommendation_reason),
+                         (purpose_work.id, "Resolve the purpose before the observations."))
+        intent_source = next(row["id"] for row in calls[-1].payload["editable_sources"] if row["section"] == "intent" and row["kind"] != "heading")
+
+        def switch_proposal(target, wording):
+            return {"operation": "append", "section": target.scope, "detail": None, "replacement": wording,
+                    "reason": "Develop the selected issue."}
+
+        view = switching.view()
+        responses.append(guide(focus="experience", proposal=switch_proposal(first_work, "The baker waves.")))
+        await switching.start_todo(view.revision, view.state_revision, first_work.id)
+        view = switching.view()
+        first_card = view.proposed_edit
+        before = len(calls)
+        responses.append(guide(focus="experience", recommendation={"target_key": f"todo:{second_work.id}", "reason": "Explore the basket."},
+                               question="What would that detail show?"))
+        await switching.discuss(view.revision, view.state_revision, "Why would the second task be useful?")
+        view = switching.view()
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
+        self.assertEqual((view.current_todo_id, view.proposed_edit.id, view.text), (first_work.id, first_card.id, original))
+        self.assertEqual(view.recommended_todo_id, first_work.id)
+        self.assertNotEqual(view.recommendation_reason, "Explore the basket.")
+
+        async def switch_to(target, topic, wording=None, evaluate=False):
+            before = len(calls)
+            updates = {"work_transition": {"work_key": f"todo:{target.id}", "author_evidence": topic}}
+            if evaluate:
+                updates["evaluation_request"] = evaluation_request("reevaluate", topic)
+            responses.append(guide(**updates))
+
+            async def continuation(request):
+                self.assertEqual(request.payload["previous_review"]["current_todo_id"], target.id)
+                self.assertEqual(request.payload["focus_requested"], target.scope)
+                self.assertIsNone(request.payload["author_input"])
+                self.assertEqual(request.payload["action"]["todo_id"], target.id)
+                self.assertEqual((request.payload["action"]["source"], request.payload["action"]["work_key"]), ("author_transition", f"todo:{target.id}"))
+                history = plot_fixture_json(request, "outline/history")
+                author, = (record for record in history["dialogue"] if record.get("id") == request.payload["action"]["transition_answer_id"])
+                self.assertEqual((author["role"], author["text"]), ("author", topic))
+                self.assertEqual(request.output_schema["properties"]["work_transition"], {"type": "null"})
+                if target.scope == "intent":
+                    self.assertIn("Listen carefully.", plot_fixture_source(request, "outline/draft"))
+                    self.assertNotIn("The bakery opens.", plot_fixture_source(request, "outline/draft"))
+                return guide(focus=target.scope, question="What is the next creative choice?",
+                             proposal=switch_proposal(target, wording) if wording else None)
+
+            responses.append(continuation)
+            if evaluate:
+                responses.append(guide(assessment))
+            current = switching.view()
+            await switching.discuss(current.revision, current.state_revision, topic)
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"] + (["review"] if evaluate else []))
+            current = switching.view()
+            self.assertEqual((current.current_todo_id, current.current_section, current.text), (target.id, target.scope, original))
+            return current
+
+        view = await switch_to(second_work, "Switch to the second task now.", "The baker labels the basket.")
+        second_card = view.proposed_edit
+        self.assertNotEqual(second_card.id, first_card.id)
+        with self.assertRaises(OutlineStale):
+            switching.apply_edit(view.revision, first_card.id, state_revision=view.state_revision)
+        before = len(calls)
+        for topic, identity, quote in ((None, first_work.id, "Switch to the first task."),
+                                        ("What would the first task achieve?", first_work.id, "the first task"),
+                                        ("Switch to the first task.", "f" * 32, "Switch to the first task.")):
+            responses.append(guide(work_transition={"work_key": f"todo:{identity}", "author_evidence": quote}))
+            view = switching.view()
+            with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                await switching.discuss(view.revision, view.state_revision, topic)
+            self.assertEqual(switching.view().current_todo_id, second_work.id)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"] * 3)
+        view = await switch_to(purpose_work, "Switch to the purpose task now.", "Listen with patience.")
+        self.assertEqual(view.proposed_edit.section, "intent")
+        self.assertEqual({record.id: record.status for record in view.proposal_history}[first_card.id], "pending")
+        view = await switch_to(first_work, "Return to the first task.")
+        self.assertEqual(view.proposed_edit.id, first_card.id)
+        view = await switch_to(second_work, "Switch to the second task and reevaluate the whole outline now.", evaluate=True)
+        self.assertEqual(view.evaluation_state, "current")
+        self.assertEqual(calls[-1].payload["action"], {"kind": "reevaluate", "source": "author"})
+        self.assertNotIn("work_transition", calls[-1].output_schema["properties"])
+
+        async def scope_attempt(scope, raw_proposal, accepted=False):
+            topic = f"Switch to the {scope} scope now."
+            responses.append(guide(work_transition={"work_key": f"scope:{scope}", "author_evidence": topic}))
+
+            async def continuation(request):
+                self.assertEqual(request.payload["focus_requested"], scope)
+                self.assertEqual(request.payload["action"]["work_key"], f"scope:{scope}")
+                if accepted:
+                    branches = request.output_schema["properties"]["proposal"]["anyOf"]
+                    replace_branch, = (branch for branch in branches if branch.get("properties", {}).get("operation", {}).get("enum") == ["replace"])
+                    self.assertIn(intent_source, replace_branch["properties"]["source_id"]["enum"])
+                return guide(focus=scope, proposal=raw_proposal)
+
+            responses.append(continuation)
+            current = switching.view()
+            before = len(calls)
+            if accepted:
+                await switching.discuss(current.revision, current.state_revision, topic)
+            else:
+                with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                    await switching.discuss(current.revision, current.state_revision, topic)
+            current = switching.view()
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"])
+            self.assertEqual((current.current_section, current.current_todo_id, current.text), (scope, None, original))
+            return current
+
+        absent_append = {"operation": "append", "section": "world", "detail": None, "replacement": "A distant country.", "reason": "Add world detail."}
+        foreign_replace = {"operation": "replace", "source_id": intent_source, "replacement": "Watch carefully.", "reason": "Change the intention."}
+        self.assertIsNone((await scope_attempt("intent", absent_append)).proposed_edit)
+        self.assertIsNone((await scope_attempt("reflection", foreign_replace)).proposed_edit)
+        view = await scope_attempt("overall", absent_append, accepted=True)
+        self.assertEqual(view.proposed_edit.section, "world")
+        self.assertIn(absent_append["replacement"], switching.preview_edit(view.revision, view.state_revision, view.proposed_edit.id))
+        view = await switch_to(second_work, "Return to the second task.")
+        started, released = asyncio.Event(), asyncio.Event()
+
+        async def delayed_switch(_request):
+            started.set()
+            await released.wait()
+            return guide(work_transition={"work_key": f"todo:{first_work.id}", "author_evidence": "Switch to the first task."})
+
+        before = len(calls)
+        responses.append(delayed_switch)
+        pending = asyncio.create_task(switching.discuss(view.revision, view.state_revision, "Switch to the first task."))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            switching.edit(switching.view().revision, original + "\nA concurrent edit.\n")
+        finally:
+            released.set()
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(pending, timeout=5)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
+        self.assertEqual(switching.view().current_todo_id, second_work.id)
+        switching.discard(switching.view().revision)
+
+        # The automatic completion condition belongs to the actual verified
+        # 1→0 transition, regardless of what an independent continuation does.
+        for verified in (True, False):
+            completion_help = OutlineHelp(original, provider)
+            view = completion_help.open_preview(completion_help.view().revision)
+            responses.append(guide(assessment, new_todos=[
+                {**task("creative-choice", "experience", "decision", "required", ["experience"]), "scope": "overall"},
+                task("optional-detail", "intent", "writing", "improvement", ["intent"]),
+            ]))
+            await completion_help.reevaluate(view.revision, view.state_revision)
+            view = completion_help.view()
+            choice, optional_work = view.todos
+            responses.append(guide(question="Which observation matters?"))
+            await completion_help.start_todo(view.revision, view.state_revision, choice.id)
+            view = completion_help.view()
+            view = completion_help.edit(view.revision, original + "\nA delivery arrives.\n")
+            self.assertEqual((view.required_remaining, view.evaluation_state), (1, "stale"))
+            topic = "Choose the baker and move to the optional detail task."
+            resolution = {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}
+            dispositions = {choice.id: resolution, optional_work.id: None}
+            uncertain = [dict(judgment("Invented invalid evidence."), section="reflection", related_evidence=[])]
+            responses.append(guide(todo_dispositions=dispositions, scope_assessments=[] if verified else uncertain,
+                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": topic}))
+            responses.append(guide({} if verified else {"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
+            if verified:
+                responses.append(guide(assessment, todo_dispositions={choice.id: resolution,
+                    optional_work.id: {"disposition": "continuing", "reason": "Retain optional work.", "evidence": None}}))
+            before = len(calls)
+            await completion_help.discuss(view.revision, view.state_revision, topic)
+            view = completion_help.view()
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"] + (["review"] if verified else []))
+            self.assertEqual((view.required_remaining, view.current_todo_id), (0, optional_work.id))
+            self.assertEqual(view.evaluation_state, "current" if verified else "stale")
+            completion_help.discard(view.revision)
+
+        for direct in (True, False):
+            decision_help = OutlineHelp(original, provider)
+            view = decision_help.open_preview(decision_help.view().revision)
+            responses.append(guide(assessment))
+            await decision_help.reevaluate(view.revision, view.state_revision)
+            author = "I confirm the bakery as the main observation."
+            context = {"intent": None, "ideas": [{"idea_id": None, "text": "Main observation: bakery",
+                        "status": "confirmed", "reason": "Author chose it.", "author_evidence": author}],
+                       "existing_ideas": {}, "open_questions": [], "next_direction": None}
+            responses.append(guide(focus="experience", context_updates=context))
+            await decision_help.guide(decision_help.view().revision, author, focus="experience")
+            view = decision_help.view()
+            idea, = view.working_context.ideas
+            self.assertEqual(idea.source_scope, "experience")
+            self.assertEqual(decode_checkpoint(encode_checkpoint(decision_help._frame())).review.working_context.ideas, (idea,))
+
+            async def dependent_review(request):
+                result = plot_fixture_result(request, guide(assessment, todo_dispositions={}))
+                result.response["evaluation"]["scope_assessments"]["reflection"]["related_evidence"] = [
+                    {"section": "experience", "quote": assessment["experience"]["evidence"]}]
+                return result
+
+            responses.append(dependent_review)
+            await decision_help.reevaluate(view.revision, view.state_revision)
+            responses.append(guide(focus="intent"))
+            await decision_help.guide(decision_help.view().revision, focus="intent")
+            view = decision_help.view()
+            before = len(calls)
+            if direct:
+                view = decision_help.decide_idea(view.revision, view.state_revision, idea.id, "reject", "Change the observation.")
+            else:
+                author = "I reject the bakery as the main observation."
+                rejected = {"text": idea.text, "status": "rejected", "reason": "Author changed it.", "author_evidence": author}
+                responses.append(guide(context_updates={**context, "ideas": [], "existing_ideas": {idea.id: rejected}}))
+                await decision_help.discuss(view.revision, view.state_revision, author)
+                view = decision_help.view()
+            self.assertEqual(len(calls), before + (not direct))
+            self.assertEqual((view.current_section, view.text, view.evaluation_state), ("intent", original, "stale"))
+            states = {row.section: row.review_state for row in view.section_states}
+            self.assertEqual((states["experience"], states["reflection"]), ("stale", "stale"))
+            self.assertNotEqual(states["intent"], "stale")
+            decision_help.discard(view.revision)
+
+        helper = OutlineHelp(original, provider)
+        view = helper.open_preview(helper.view().revision)
+        responses.append(guide(assessment, new_todos=[
+            task("writing", "experience", "writing", "required", ["experience", "reflection"], ["direction"]),
+            task("direction", "experience", "decision", "improvement", ["experience"], ["relationship"]),
+            task("relationship", "experience", "decision", "improvement", ["experience"]),
+            task("intent-work", "intent", "writing", "required", ["intent"]),
+        ], recommendation={"target_key": "issue:writing", "reason": "Write the observation first."}))
+        await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(calls[-1].phase, "review")
+        self.assertNotIn("proposal", calls[-1].output_schema["properties"])
+        self.assertEqual(view.evaluation_state, "current")
+        todos = {todo.issue_key: todo for todo in view.todos}
+        self.assertEqual(view.recommended_todo_id, todos["relationship"].id)
+        self.assertTrue(view.recommendation_reason)
+        self.assertNotEqual(view.recommendation_reason, "Write the observation first.")
+        view = helper.decide_todo(view.revision, view.state_revision, todos["relationship"].id,
+                                  "completed", "Focus on the visitor and baker.")
+        self.assertEqual(view.recommended_todo_id, todos["direction"].id)
+        original_review = view.review.evaluation
+        intent_record = next(row for row in view.section_states if row.section == "intent")
+
+        responses.append(guide(question="Which relationship changed during the walk?", focus="experience"))
+        await helper.start_todo(view.revision, view.state_revision, todos["direction"].id)
+        view = helper.view()
+        self.assertEqual(calls[-1].phase, "guide")
+        self.assertNotIn("evaluation", calls[-1].output_schema["properties"])
+        self.assertNotIn("assessment", calls[-1].output_schema["properties"])
+        self.assertIsNone(calls[-1].payload["author_input"])
+        self.assertNotIn("Listen carefully.", plot_fixture_source(calls[-1], "outline/draft"))
+        self.assertEqual(view.guidance.question, "Which relationship changed during the walk?")
+        self.assertIsNone(view.proposed_edit)
+        self.assertEqual(view.review.evaluation, original_review)
+        self.assertEqual(view.evaluation_state, "current")
+        self.assertEqual(view.text, original)
+        responses.append(guide(recommendation={"target_key": f"todo:{todos['writing'].id}"}))
+        with self.assertRaises(OutlineUnavailable):
+            await helper.discuss(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.text, original)
+        self.assertEqual(view.review.evaluation, original_review)
+        helper.decide_todo(view.revision, view.state_revision, todos["direction"].id, "completed", "Choose trust.")
+
+        def proposal(text):
+            return {"operation": "append", "section": "experience", "detail": None,
+                    "replacement": text, "reason": "Develop trust through observed behavior."}
+
+        view = helper.view()
+        responses.append(guide(focus="experience", proposal=proposal("The baker waves.")))
+        await helper.start_todo(view.revision, view.state_revision, todos["writing"].id)
+        view = helper.view()
+        first = view.proposed_edit
+        self.assertIsNotNone(first)
+        self.assertEqual(view.text, original)
+        responses.append(guide(question="What does the gesture change?", focus="experience"))
+        await helper.discuss(view.revision, view.state_revision, proposal_id=first.id)
+        view = helper.view()
+        self.assertEqual(view.proposed_edit.id, first.id)
+        self.assertIn(first.id, plot_fixture_source(calls[-1], "outline/history"))
+        responses.append(guide(focus="experience", proposal=proposal("The baker offers bread.")))
+        await helper.discuss(view.revision, view.state_revision, "Make the gesture more concrete.", first.id)
+        view = helper.view()
+        second = view.proposed_edit
+        self.assertNotEqual(second.id, first.id)
+        self.assertEqual({row.id: row.status for row in view.proposal_history}[first.id], "superseded")
+        view = helper.reject_edit(view.revision, view.state_revision, second.id, reason="Avoid gifts.")
+        self.assertTrue(view.feedback_pending)
+        self.assertEqual(view.text, original)
+        with self.assertRaises(OutlineStale):
+            helper.apply_edit(view.revision, second.id)
+
+        async def fail_feedback(_request):
+            raise OSError("Fixture interruption after rejection")
+
+        responses.append(fail_feedback)
+        with self.assertRaises(OutlineUnavailable):
+            await helper.follow_up(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.feedback.state, "failed")
+        self.assertEqual(view.text, original)
+        self.assertEqual({row.id: row.status for row in view.proposal_history}[second.id], "rejected")
+        # The failed action belongs to this TODO; temporarily working on another
+        # TODO must retain it independently, even when that work also has feedback.
+        responses.append(guide(focus="intent", proposal={**proposal("Listen with patience."), "section": "intent"}))
+        await helper.start_todo(view.revision, view.state_revision, todos["intent work"].id)
+        view = helper.view()
+        self.assertFalse(view.feedback_pending)
+        self.assertEqual({item.proposal_id: item.state for item in view.pending_feedback}, {second.id: "failed"})
+        independent = view.proposed_edit
+        view = helper.reject_edit(view.revision, view.state_revision, independent.id, reason="Discuss purpose later.")
+        self.assertEqual(view.feedback.proposal_id, independent.id)
+        self.assertEqual({item.proposal_id for item in view.pending_feedback}, {second.id, independent.id})
+        frame = helper._frame()
+        earlier_action = next(record for record in frame.proposal_history if record.id == second.id)
+        # The original action has aged out of the bounded recent history, but is
+        # still explicitly retryable. Synthetic processed cards avoid extra calls.
+        later_actions = tuple(replace(earlier_action, edit=replace(earlier_action.edit,
+            id=f"{index + 1:032x}", replacement=f"Later rejected wording {index + 1}. " + "산책." * 1800)) for index in range(25))
+        frame = replace(frame, proposal_history=(*frame.proposal_history, *later_actions))
+        self.assertNotIn(second.id, [record.id for record in frame.proposal_history[-24:]])
+        encoded = encode_checkpoint(frame)
+        checkpoint = decode_checkpoint(encoded)
+        self.assertEqual(checkpoint.pending_feedback, view.pending_feedback)
+        legacy = {**encoded, "feedback": encoded["pending_feedback"][0]}
+        del legacy["pending_feedback"]
+        self.assertEqual(decode_checkpoint(legacy).pending_feedback, (checkpoint.pending_feedback[0],))
+        before = len(calls)
+        helper.close()
+        restored = OutlineRestore(None, None, checkpoint, checkpoint.history_group_id, (), ())
+        helper = OutlineHelp(original, provider, restore=restored)
+        view = helper.view()
+        self.assertEqual(len(calls), before)
+        self.assertEqual(view.feedback.proposal_id, independent.id)
+        self.assertEqual(view.pending_feedback, checkpoint.pending_feedback)
+
+        async def read_feedback(request, identity):
+            history, = (ref for ref in request.references if ref.path == "outline/history")
+            self.assertGreater(len(history.text.encode()), MAX_REFERENCE_TOTAL_BYTES)
+            span = request.reference_index.proposal_ranges[identity]
+            self.assertEqual(request.payload["reference_catalog"]["proposal_ranges"][identity], dataclasses.asdict(span))
+            with NativeReadInvocation.capture_virtual(
+                (NativeVirtualSnapshot(history.path, history.text.encode()),), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+            ) as invocation:
+                source, = invocation.approved_sources
+                selected = ArtifactLineRange(span.start_line, span.end_line)
+                body = invocation.serve(NativeReadRequest(invocation.read_ids[0], source.source_id, selected)).split("\n", 1)[1]
+            card = json.loads(body.replace("\n", ""))
+            self.assertEqual(card["edit"]["id"], identity)
+            if identity == second.id:
+                self.assertEqual(card["edit"]["replacement"], earlier_action.edit.replacement)
+                self.assertEqual(card["reason"], earlier_action.reason)
+            dispositions = dict.fromkeys(request.output_schema["properties"]["todo_dispositions"]["properties"])
+            result = plot_fixture_result(request, guide(focus="experience", todo_dispositions=dispositions,
+                question="How could trust be observed without a gift?"))
+            delivered = tuple(row for row in result.delivered if row.path != history.path) + (
+                OutlineDeliveredRange(history.path, history.sha256, span.start_line, span.end_line, "fixture-card-read"),
+            )
+            coverage = request.reference_index.coverage(delivered)
+            self.assertFalse(coverage.path(history.path))
+            self.assertEqual(coverage.proposal(second.id), identity == second.id)
+            return OutlineProviderResult(result.response, delivered)
+
+        responses.append(lambda request: read_feedback(request, later_actions[-1].id))
+        await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
+        view = helper.view()
+        self.assertEqual(view.feedback.state, "failed")
+        self.assertEqual({item.proposal_id for item in view.pending_feedback}, {second.id, independent.id})
+        responses.append(lambda request: read_feedback(request, second.id))
+        await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
+        view = helper.view()
+        self.assertEqual(len(calls), before + 2)
+        admitted_history = plot_fixture_json(calls[-1], "outline/history")
+        selected, = (record for record in admitted_history["proposals"] if record["edit"]["id"] == second.id)
+        self.assertEqual(selected, {"edit": json.loads(json.dumps(dataclasses.asdict(earlier_action.edit))),
+                                   "status": earlier_action.status, "reason": earlier_action.reason, "work_key": earlier_action.work_key})
+        self.assertEqual(view.current_todo_id, todos["writing"].id)
+        self.assertFalse(view.feedback_pending)
+        self.assertEqual(tuple(item.proposal_id for item in view.pending_feedback), (independent.id,))
+        self.assertEqual(view.text, original)
+
+        replacement = "The baker remembers the visitor's name."
+        responses.append(guide(focus="experience", proposal=proposal(replacement)))
+        await helper.discuss(view.revision, view.state_revision, "Use recognition instead.")
+        view = helper.view()
+        pending = view.proposed_edit
+        self.assertIsNotNone(pending)
+        view = helper.apply_edit(view.revision, pending.id, state_revision=view.state_revision)
+        self.assertTrue(view.feedback_pending)
+        self.assertEqual(view.text.count(replacement), 1)
+
+        async def post_adoption(request):
+            dispositions = dict.fromkeys(request.output_schema["properties"]["todo_dispositions"]["properties"])
+            dispositions[todos["writing"].id] = {"disposition": "resolved", "reason": "The observation now shows trust.",
+                                                  "evidence": replacement}
+            return guide(todo_dispositions=dispositions, scope_assessments=[
+                dict(judgment(replacement), section="experience", related_evidence=[]),
+            ], affected_scopes=[{"section": "reflection", "reason": "The observed trust changes its meaning.",
+                                 "related_evidence": [{"section": "experience", "quote": replacement},
+                                                      {"section": "reflection", "quote": assessment["reflection"]["evidence"]}]}])
+
+        responses.append(post_adoption)
+        before = len(calls)
+        await helper.follow_up(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(len(calls), before + 1, "Impact judgment belongs to the same feedback request")
+        self.assertEqual(calls[-1].phase, "guide")
+        self.assertFalse(view.feedback_pending)
+        self.assertEqual(view.text.count(replacement), 1)
+        self.assertNotEqual(view.draft_sha256, view.evaluated_sha256)
+        states = {row.section: row for row in view.section_states}
+        self.assertEqual(states["experience"].review_state, "current")
+        self.assertEqual(states["reflection"].review_state, "stale")
+        self.assertEqual(states["intent"].reviewed_sha256, intent_record.reviewed_sha256)
+        self.assertNotEqual(states["intent"].review_state, "stale")
+
+        responses.append(guide(affected_scopes=[{
+            "section": "reflection", "reason": "Possible impact.",
+            "related_evidence": [{"section": "reflection", "quote": "An invented observation."}],
+        }]))
+        before = len(calls)
+        await helper.guide(view.revision, "Could the reflection also change?", focus="reflection", state_revision=view.state_revision)
+        view = helper.view()
+        self.assertEqual(len(calls), before + 1)
+        question, = view.working_context.open_questions
+        self.assertIn("(reflection)", question)
+        checkpoint = decode_checkpoint(encode_checkpoint(helper._frame()))
+        self.assertEqual(checkpoint.review.working_context.open_questions, (question,))
+        self.assertEqual(next(row for row in view.section_states if row.section == "reflection").reviewed_sha256,
+                         states["reflection"].reviewed_sha256)
+        responses.append(guide())
+        await helper.discuss(view.revision, view.state_revision, "Let's discuss something else.")
+        view = helper.view()
+        self.assertEqual(view.working_context.open_questions, (question,))
+        responses.append(guide(scope_assessments=[dict(assessment["reflection"], section="reflection", related_evidence=[])]))
+        await helper.guide(view.revision, focus="reflection")
+        view = helper.view()
+        self.assertFalse(view.working_context.open_questions)
+
+        async def incomplete_scope_map(request, omit, insufficient=False):
+            dispositions = {id_: {"disposition": "continuing", "reason": "Existing work.", "evidence": None}
+                            for id_ in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+            reply = guide(assessment, todo_dispositions=dispositions)
+            if insufficient:
+                reply["evaluation"]["coverage"] = "insufficient"
+            result = plot_fixture_result(request, reply)
+            judgments = result.response["evaluation"]["scope_assessments"]
+            if insufficient:
+                self.assertIsNone(judgments)
+            else:
+                scope_schema = request.output_schema["$defs"]["reviewScopeAssessments"]
+                self.assertEqual(set(judgments), set(scope_schema["required"]))
+                self.assertFalse(scope_schema["additionalProperties"])
+                if omit:
+                    del judgments["reflection"]
+                else:
+                    judgments["reflection"] = None
+            return result
+
+        # The model received every source, but omitted an expected result key.
+        # Schema validation must reject the omission before whole-review state changes.
+        last = view.review.evaluation
+        responses.append(lambda request: incomplete_scope_map(request, True))
+        with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+            await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        self.assertEqual(view.text.count(replacement), 1)
+        # A complete review cannot substitute null for a required assessment.
+        responses.append(lambda request: incomplete_scope_map(request, False))
+        with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+            await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        # Incomplete coverage is an explicit outcome and supplies no scope judgments.
+        responses.append(lambda request: incomplete_scope_map(request, False, True))
+        await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        self.assertNotEqual(view.evaluation_state, "current")
+
+        async def unverified_review(request):
+            dispositions = {id_: {"disposition": "continuing", "reason": "Existing work.", "evidence": None}
+                            for id_ in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+            return OutlineProviderResult(plot_fixture_reply(request, guide(assessment, todo_dispositions=dispositions)), ())
+
+        responses.append(unverified_review)
+        last = view.review.evaluation
+        await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        self.assertNotEqual(view.evaluation_state, "current")
+        self.assertEqual(view.text.count(replacement), 1)
+        helper.discard(view.revision)
 
     async def _exercise_structured_outline(self, session, provider, responses, guide, judgment) -> None:
         """Exercise field proposals, actual completeness and durable target identity."""
@@ -2466,39 +3131,43 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         def header(preset):
             return f"# 전체 개요\n\n- 기본 조합: {preset}\n- 개요 형식: 구조화 1\n"
 
-        def queue(evidence=None, **kwargs):
+        def queue(evidence=None, *, expected_dispositions=None, **kwargs):
             async def reply(request):
                 if request.payload.get("structured_format"):
                     self.assertFalse(any(row.get("text") for row in request.payload["required"].values()))
-                    catalog = request.payload["structured_catalog"]
-                    self.assertEqual(catalog["version"], source["version"])
-                    self.assertEqual(catalog["revision"], _catalog.FIELD_SPEC_REVISION)
-                    self.assertEqual(catalog["policies"], source["policies"])
-                    self.assertTrue(set(request.payload["required"]) <= catalog["sections"].keys())
+                    self.assertNotIn("structured_catalog", request.payload)
+                    rows = [json.loads(line) for line in plot_fixture_source(request, "outline/rules").splitlines()]
+                    rules, origin_versions = [], set()
+                    for line_number, row in enumerate(rows, 1):
+                        if "origin_start" not in row:
+                            rules.append(row)
+                            continue
+                        self.assertEqual(set(row), {"origin_start", "origin_end", "origin_version", "scopes"})
+                        self.assertTrue(1 <= row["origin_start"] <= row["origin_end"])
+                        self.assertRegex(row["origin_version"], r"^[0-9a-f]{64}$")
+                        origin_versions.add(row["origin_version"])
+                        last = line_number + row["origin_end"] - row["origin_start"] + 1
+                        self.assertEqual(row["scopes"], sorted(key for key, span in request.reference_index.rule_ranges.items()
+                            if line_number < span.start_line <= span.end_line <= last))
+                    self.assertLessEqual(len(origin_versions), 1)
+                    common, *rules = rules
+                    self.assertEqual(common, {"revision": _catalog.FIELD_SPEC_REVISION, "policies": source["policies"]})
                     provider_dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
-                    for todo in (request.payload["previous_review"] or {}).get("todos", ()):
+                    if expected_dispositions is not None:
+                        self.assertEqual(set(provider_dispositions), set(expected_dispositions))
+                    previous = plot_fixture_payload(request)["previous_review"] or {}
+                    for todo in previous.get("todos", ()):
                         if todo.get("policy_version") and todo["issue_key"].startswith(("scope_excess.", "optional_omission.")):
                             self.assertNotIn(todo["id"], provider_dispositions)
-                    expected_nodes = {rule.id: asdict(rule) for rule in (*nodes, *records, *groups)}
-                    for key, section in catalog["sections"].items():
-                        definitions = (*section["fields"], *(field for record in section["records"] for field in record["fields"]))
-                        expected = {field.id: asdict(field) for field in fields if field.id.startswith(key + ".")}
-                        for field in definitions:
-                            restored = {**catalog["field_defaults"], **catalog["field_defaults_by_need"].get(field["overall_need"], {}), **field}
-                            restored.setdefault("condition", "")
-                            restored.setdefault("cardinality", {"min": int(restored["need"] == "required"), "max": 1})
-                            restored.setdefault("dependencies", restored["boundaries"])
-                            restored.setdefault("acceptance_id", "FIELD-" + restored["id"])
-                            self.assertEqual(restored, expected[restored["id"]])
-                        self.assertEqual({field["id"] for field in definitions}, expected.keys())
-                        for record in (section, *section["records"], *catalog["fixed_groups"].get(key, ())):
-                            restored = {**catalog["node_defaults"], **record, "examples": dict(record["examples"])}
-                            restored["examples"].setdefault("valid", record["included_scope"])
-                            restored["examples"].setdefault("excessive", record["excluded_scope"])
-                            expected_node = expected_nodes[restored["id"]]
-                            exclude_children = ("records", "fields") if restored["id"] in {item.id for item in (*nodes, *records)} else ()
-                            self.assertEqual({k: v for k, v in restored.items() if k not in exclude_children},
-                                             {k: v for k, v in expected_node.items() if k not in exclude_children})
+                    expected_nodes = {}
+                    for collection, omitted in ((nodes, ("records", "fields")), (records, ("fields",)),
+                                                ((*groups, *fields), ())):
+                        for rule in collection:
+                            expected_nodes[rule.id] = {key: value for key, value in asdict(rule).items() if key not in omitted}
+                    expected_nodes = json.loads(json.dumps(expected_nodes))
+                    for rule in rules:
+                        self.assertEqual(rule, expected_nodes[rule["id"]])
+                    self.assertTrue(rules)
                 assessment = {key: judgment((evidence or {}).get(key)) for key in request.payload["required"]}
                 return guide(assessment, **kwargs)
             responses.append(reply)
@@ -2695,7 +3364,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         expanded = novel.replace("## 줄거리 전개", extra_people + "## 줄거리 전개").replace("## 결말", extra_plot + "## 결말")
         grown = OutlineHelp(expanded, provider)
         queue(evidence)
-        await grown.guide(grown.view().revision)
+        await grown.reevaluate(grown.view().revision, grown.view().state_revision)
         self.assertEqual(grown.view().text, expanded)
         self.assertEqual(grown.view().evaluation_state, "current")
         from story_writing_agents.writing_outline import OutlineIdea, OutlineTodo, OutlineWorkingContext, _plot
@@ -2732,7 +3401,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         ):
             title_case = OutlineHelp(completed_novel.replace("- 주 장르: 판타지", title_fields + "- 주 장르: 판타지"), provider)
             queue(evidence)
-            await title_case.guide(title_case.view().revision)
+            await title_case.reevaluate(title_case.view().revision, title_case.view().state_revision)
             view = title_case.view()
             self.assertEqual(view.required_remaining, 0)
             self.assertFalse(view.actual_required_unmet)
@@ -2741,6 +3410,21 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             title_case.discard(view.revision)
 
         name = "characters/r:character:소년/f:name"
+        from story_writing_agents.writing_outline._review import OutlineAssessment, OutlineEvidenceQuote, _structural_todos
+
+        plot_quote, ending_quote = evidence["plot"], evidence["ending"]
+        contradiction = OutlineTodo("cross", "cross-conflict", "overall", ("plot", "ending"),
+                                    "Reconcile the outcome.", "required", "Contradiction.", (
+                                        OutlineEvidenceQuote("plot", plot_quote), OutlineEvidenceQuote("ending", ending_quote),
+                                    ))
+        judgments = (OutlineAssessment("plot", False, "Contradiction.", plot_quote),
+                     OutlineAssessment("ending", False, "Contradiction.", ending_quote))
+        structure = inspect_outline(novel)
+        structural = _structural_todos(structure, judgments, (contradiction,))
+        self.assertEqual({todo.scope for todo in structural if todo.importance == "required"}, {name})
+        separate = (replace(judgments[0], evidence="왕에게 도달한다."), judgments[1])
+        self.assertEqual({todo.scope for todo in _structural_todos(structure, separate, (contradiction,))
+                          if todo.importance == "required"}, {name, "plot"})
         other_record = "characters/r:character:친구~1동료~02:"
         other = other_record + "/f:name"
         duplicate = inspect_outline(novel.replace("- 주 장르: 판타지", "- 주 장르: 판타지\n- 주 장르: 모험"))
@@ -2778,6 +3462,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         repair.discard(repair.view().revision)
         helper = session.open_outline_help(novel)
         self.assertFalse(helper.view().structure.problems)
+        queue(evidence)
+        await helper.reevaluate(helper.view().revision, helper.view().state_revision)
         queue(evidence, focus=name)
         await helper.guide(helper.view().revision, focus=name)
         view = helper.view()
@@ -2793,9 +3479,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = helper.view()
             helper.decide_todo(view.revision, view.state_revision, missing.id, action, "작가의 작업 결정.")
             self.assertFalse(helper.view().complete)
+            if action == "reopen":
+                self.assertIsNone(helper.view().notice)
         self.assertEqual(helper.view().required_remaining, 0)
         self.assertTrue(helper.view().actual_required_unmet)
         self.assertEqual(helper.view().status, OutlineWritingStatus.IN_PROGRESS)
+        self.assertIn("재평가", helper.view().notice)
 
         view = helper.view()
         queue(evidence, focus=name, new_todos=[{
@@ -2876,7 +3565,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                          for key, task in (("missing dragon ruler", "Develop the independent dragon ruler."),
                                            ("missing smith", "Develop the smith Raon."))]
         queue(actor_evidence, new_todos=absent_actors)
-        await actors.guide(actors.view().revision)
+        await actors.reevaluate(actors.view().revision, actors.view().state_revision)
         view = actors.view()
         self.assertEqual({todo.issue_key for todo in view.todos}, {item["issue_key"] for item in absent_actors})
         states = {state.section: state for state in view.section_states}
@@ -2919,7 +3608,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         essay_help = OutlineHelp(essay, provider)
         essay_evidence = {"intent": "주의 깊은 삶", "experience": "새의 노랫소리.", "reflection": "작은 일에 감사한다."}
         queue(essay_evidence)
-        await essay_help.guide(essay_help.view().revision)
+        await essay_help.reevaluate(essay_help.view().revision, essay_help.view().state_revision)
         self.assertTrue(essay_help.view().complete)
         self.assertFalse(essay_help.view().todos)
         raw_answer = "나중에 분류할 관찰 메모."
@@ -2947,6 +3636,29 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(view.actual_required_unmet)
         essay_help.discard(essay_help.view().revision)
 
+        decision_help = OutlineHelp(essay, provider)
+        decision_scope = "intent/f:intention"
+        decision_evidence = [{"section": decision_scope, "quote": "일상을 돌아본다."}]
+        queue(essay_evidence, new_todos=[{
+            "issue_key": "creative-purpose", "scope": decision_scope, "related_sections": [decision_scope],
+            "task": "Choose the creative purpose.", "importance": "required", "work_type": "decision",
+            "reason": "Confirm the existing stated purpose.", "evidence": decision_evidence,
+        }])
+        view = decision_help.view()
+        await decision_help.reevaluate(view.revision, view.state_revision)
+        view = decision_help.view()
+        decision, = view.todos
+        self.assertEqual((decision.work_type, decision.resolved), ("decision", False))
+        queue(essay_evidence, todo_dispositions={decision.id: {
+            "disposition": "resolved", "reason": "The purpose is already explicit.", "evidence": decision_evidence,
+        }})
+        await decision_help.reevaluate(view.revision, view.state_revision)
+        view = decision_help.view()
+        self.assertEqual(view.text, essay)
+        self.assertTrue(view.todos[0].resolved)
+        self.assertTrue(view.complete)
+        decision_help.discard(view.revision)
+
         await self._exercise_field_policy(session, provider, queue, reject_wire, essay, essay_evidence)
 
         commentary = header("논평") + (
@@ -2969,7 +3681,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         await reject_wire(commentary_help, None, commentary_evidence,
                           new_todos=[{**conditional[0], "evidence": "조사에서 야간 수요가 증가했다."}])
         queue(commentary_evidence, new_todos=conditional)
-        await commentary_help.guide(commentary_help.view().revision)
+        await commentary_help.reevaluate(commentary_help.view().revision, commentary_help.view().state_revision)
         self.assertEqual({todo.scope for todo in commentary_help.view().todos if todo.importance == "required"},
                          set(missing_keys))
         self.assertFalse(commentary_help.view().complete)
@@ -2977,9 +3689,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         source_task = tasks[missing_keys[0]]
         dispositions = {todo.id: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                         for todo in tasks.values()}
-        await reject_wire(commentary_help, None, commentary_evidence, todo_dispositions={
+        before = commentary_help.view()
+        queue(commentary_evidence, todo_dispositions={
             **dispositions, source_task.id: {**dispositions[source_task.id], "disposition": "resolved"},
         })
+        with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+            await commentary_help.reevaluate(before.revision, before.state_revision)
+        self.assertEqual(commentary_help.view().text, before.text)
+        self.assertEqual(commentary_help.view().todos, before.todos)
         await reject_wire(commentary_help, None, commentary_evidence, todo_dispositions={
             **dispositions, source_task.id: {**dispositions[source_task.id],
                 "evidence": [{"section": "intent/f:theme", "quote": "도서관 접근성"}]},
@@ -2989,7 +3706,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             **dispositions, source_task.id: {**dispositions[source_task.id],
                 "evidence": [{"section": descendant, "quote": "접근성."}]},
         })
-        await commentary_help.guide(commentary_help.view().revision)
+        await commentary_help.reevaluate(commentary_help.view().revision, commentary_help.view().state_revision)
         self.assertIn(descendant, next(todo for todo in commentary_help.view().todos
                                        if todo.id == source_task.id).related_sections)
         for task in commentary_help.view().todos:
@@ -2997,12 +3714,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             commentary_help.decide_todo(view.revision, view.state_revision, task.id, "excluded", "Review choice.")
         self.assertEqual(commentary_help.view().required_remaining, 0)
         self.assertFalse(commentary_help.view().complete)
-        queue(commentary_evidence, focus=missing_keys[0], proposal={
+        before = commentary_help.view()
+        queue(commentary_evidence, focus=missing_keys[0], expected_dispositions=dispositions, todo_dispositions=dispositions, proposal={
             "operation": "set_field", "target": missing_keys[0], "value": "작가가 제공한 도서관 이용 조사.",
             "reason": "Record the specified source.",
         })
-        await commentary_help.guide(commentary_help.view().revision, focus=missing_keys[0])
+        await commentary_help.guide(before.revision, focus=missing_keys[0])
         view = commentary_help.open_preview(commentary_help.view().revision)
+        self.assertEqual(view.todos, before.todos)
+        self.assertIsNotNone(view.proposed_edit, view.notice)
         commentary_help.apply_edit(view.revision, view.proposed_edit.id)
         queue(commentary_evidence, todo_dispositions={
             **dispositions, source_task.id: {**dispositions[source_task.id], "disposition": "resolved",
@@ -3035,7 +3755,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         migration.reject_edit(view.revision, view.state_revision, proposed.id)
         self.assertEqual(migration.view().text, legacy)
         queue({"intent": "평범한 여행자의 선택."}, proposal=upgrade)
-        await migration.guide(migration.view().revision)
+        await migration.guide(migration.view().revision, "Reconsider the earlier structured conversion.")
         view = migration.view()
         migration.apply_edit(view.revision, view.proposed_edit.id)
         self.assertEqual(migration.view().text, preview)
@@ -3061,8 +3781,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(migration.view().text.count("책임의 의미."), 2)
 
         async def remove_classified_source(request):
-            source = next(key for key, unit in request.payload["editable_sources"].items()
-                          if "### 자유 메모" in unit["text"])
+            source = next(unit["id"] for unit in request.payload["editable_sources"]
+                          if "### 자유 메모" in migration.view().text[unit["start"]:unit["end"]])
             assessment = {key: judgment("책임의 의미." if key == "intent" else None)
                           for key in request.payload["required"]}
             return guide(assessment, focus="intent", proposal={
@@ -3088,7 +3808,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         partial = essay.replace("## 경험 및 관찰", "### 부주제 — 고독\n\n- 부주제: 고독의 가치.\n\n## 경험 및 관찰")
         local = OutlineHelp(partial, provider)
         queue(evidence)
-        await local.guide(local.view().revision)
+        await local.reevaluate(local.view().revision, local.view().state_revision)
         view = local.view()
         relation = "intent/r:subtheme:고독/f:relation"
         target = view.structure.target(relation)
@@ -3101,7 +3821,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         direct = OutlineHelp(essay, provider)
         queue(evidence)
-        await direct.guide(direct.view().revision)
+        await direct.reevaluate(direct.view().revision, direct.view().state_revision)
         view = direct.open_preview(direct.view().revision)
         self.assertFalse(view.todos)
         self.assertEqual(view.optional_action("intent/f:message"), "omit_optional")
@@ -3157,7 +3877,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         queue(evidence, new_todos=[{**excessive, "issue_key": "scope-excess.alias",
                                    "importance": "improvement", "reason": "An ordinary improvement.",
                                    "evidence": [{"section": observed, "quote": excerpt}]}])
-        await alias.guide(alias.view().revision)
+        await alias.reevaluate(alias.view().revision, alias.view().state_revision)
         ordinary = next(todo for todo in alias.view().todos if todo.scope == observed)
         self.assertFalse(ordinary.scope_excess)
         self.assertIsNone(ordinary.policy_version)
@@ -3178,11 +3898,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             "evidence": ["주의 깊은 삶"]}])
         before = helper.view()
         with self.assertRaises(OutlineError):
-            await helper.guide(before.revision, focus=observed)
+            await helper.reevaluate(before.revision, before.state_revision)
         self.assertEqual(helper.view().todos, before.todos)
         self.assertEqual(helper.view().text, text)
         queue(evidence, new_todos=[excessive, omit])
-        await helper.guide(helper.view().revision)
+        await helper.reevaluate(helper.view().revision, helper.view().state_revision)
         view = helper.open_preview(helper.view().revision)
         by_scope = {todo.scope: todo for todo in view.todos}
         scope_id = by_scope[observed].id
@@ -3334,10 +4054,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             help_ = writer.open_outline_help(text)
             help_.open_preview(help_.view().revision)
-            responses.append(guide(
-                assessment, new_todos=[required, improvement], context_updates=context_decisions, proposal=proposal,
-            ))
+            responses.append(guide(assessment, new_todos=[required, improvement]))
+            initial = help_.view()
+            await help_.reevaluate(initial.revision, initial.state_revision)
+            responses.append(guide(assessment, context_updates=context_decisions, proposal=proposal))
             await help_.guide(help_.view().revision, author_input + " " + raw_marker)
+            view = help_.view()
+            self.assertNotEqual(view.evaluation_state, "current")
+            responses.append(guide(assessment))
+            await help_.reevaluate(view.revision, view.state_revision)
             view = help_.view()
             self.assertEqual(view.text, text)
             self.assertEqual(view.status, OutlineWritingStatus.IN_PROGRESS)
@@ -3363,6 +4088,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(help_.view().text, text)
             with self.assertRaises(OutlineStale):
                 help_.apply_edit(help_.view().revision, original_proposal.id)
+            rejected = help_.view()
+            self.assertTrue(rejected.feedback_pending)
+            self.assertEqual(rejected.proposal_history[-1].status, "rejected")
+            responses.append(guide(context_updates=context, question="What relationship should the observation convey?"))
+            count = len(calls)
+            await help_.follow_up(rejected.revision, rejected.state_revision)
+            self.assertEqual(len(calls), count + 1)
+            self.assertEqual(calls[-1].phase, "guide")
+            self.assertFalse(help_.view().feedback_pending)
+            self.assertEqual(help_.view().text, text)
 
             def decide(todo_id, action, reason):
                 view = help_.view()
@@ -3373,7 +4108,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = help_.view()
             responses.append(guide(assessment, context_updates=context))
             await help_.start_todo(view.revision, view.state_revision, opt.id)
-            self.assertIsNone(calls[-1].payload["focus_requested"])
+            self.assertEqual(calls[-1].phase, "guide")
+            self.assertEqual(calls[-1].payload["focus_requested"], "experience")
+            self.assertEqual(calls[-1].payload["action"], {"kind": "start", "todo_id": opt.id})
             self.assertEqual(calls[-1].payload["previous_review"]["current_section"], "experience")
             self.assertIsNone(calls[-1].payload["author_input"])
             self.assertIsNone(calls[-1].writer_task["answer"])
@@ -3491,15 +4228,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     opt.id: {"disposition": "continuing", "reason": "Retain author choice.", "evidence": None},
                 },
             ))
-            await help_.guide(view.revision, correction)
+            await help_.guide(view.revision, correction, focus="overall")
             view = help_.view()
-            self.assertEqual(view.status, OutlineWritingStatus.COMPLETE)
+            self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
             self.assertEqual(view.working_context.intent, "Shared moments")
             self.assertEqual(view.working_context.ideas, last_review.working_context.ideas)
             self.assertEqual(view.todos[0].id, req.id)
             self.assertEqual(view.todos[0].author_decision, last_review.todos[0].author_decision)
             self.assertIsNotNone(view.todos[0].reopen_suggestion)
             decide(req.id, "reopen", "Reconsider the connection.")
+            responses.append(guide(assessment))
+            view = help_.view()
+            await help_.reevaluate(view.revision, view.state_revision)
             self.assertEqual(help_.view().status, OutlineWritingStatus.IN_PROGRESS)
 
             previous_ideas = help_.view().working_context.ideas
@@ -3527,9 +4267,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             await help_.start_todo(view.revision, view.state_revision, req.id)
             view = help_.view()
             self.assertEqual(view.current_todo_id, req.id)
+            scope_request = "I want to work on the experience now."
+            responses.append(guide(context_updates=corrected_context,
+                                   work_transition={"work_key": "scope:experience", "author_evidence": scope_request}))
             responses.append(guide(assessment, focus="experience", context_updates=corrected_context))
-            await help_.guide(view.revision, "I want to work on the experience now.")
+            before = len(calls)
+            await help_.guide(view.revision, scope_request)
             view = help_.view()
+            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"])
+            self.assertEqual((calls[-1].payload["action"]["source"], calls[-1].payload["action"]["work_key"]), ("author_transition", "scope:experience"))
+            self.assertIsNone(calls[-1].payload["author_input"])
             self.assertEqual(view.current_section, "experience")
             self.assertEqual(view.guidance.focus.section, "experience")
             self.assertIsNone(view.current_todo_id)
@@ -3541,13 +4288,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 assessment, context_updates=corrected_context,
                 evaluation={"coverage": "insufficient", "reason": "Partial review only.", "overall_observation": "No new conclusion."},
             ))
-            await help_.guide(view.revision)
+            await help_.reevaluate(view.revision, view.state_revision)
             view = help_.view()
+            self.assertEqual(calls[-1].phase, "review")
             self.assertIsNone(calls[-1].payload["focus_requested"])
             self.assertEqual(calls[-1].payload["previous_review"]["current_section"], "experience")
             self.assertIsNone(calls[-1].payload["author_input"])
             self.assertEqual(view.current_section, "experience")
-            self.assertEqual(view.guidance.focus.section, "experience")
+            self.assertIsNone(view.guidance.focus)
             self.assertEqual(view.status, OutlineWritingStatus.EVALUATION_NEEDED)
             help_.leave(view.revision, view.state_revision)
             help_ = writer.open_outline_help(text)
@@ -3569,14 +4317,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             pending = asyncio.create_task(help_.guide(view.revision))
             try:
                 await asyncio.wait_for(started.wait(), timeout=5)
-                with self.assertRaises(OutlineBusy):
-                    decide(req.id, "deferred", "Author's newer decision.")
+                decide(req.id, "deferred", "Author's newer decision.")
                 self.assertEqual(help_.view().text, text)
             finally:
                 release.set()
-                await asyncio.wait_for(pending, timeout=5)
+                with self.assertRaises(OutlineStale):
+                    await asyncio.wait_for(pending, timeout=5)
             self.assertFalse(help_.view().evaluating)
-            decide(req.id, "deferred", "Author's newer decision.")
             self.assertEqual(help_.view().todos[0].author_decision.reason, "Author's newer decision.")
             self.assertEqual(help_.view().todos[0].status.value, "deferred")
 
@@ -3596,14 +4343,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 responses.append(invalid)
                 view = help_.view()
                 with self.assertRaises(OutlineError):
-                    await help_.reevaluate(view.revision, view.state_revision)
+                    if invalid["context_updates"].get("ideas"):
+                        await help_.guide(view.revision)
+                    else:
+                        await help_.reevaluate(view.revision, view.state_revision)
                 self.assertEqual(help_.view().todos, prior.todos)
                 self.assertEqual(checkpoint_review().evaluation, prior.evaluation)
                 self.assertEqual(help_.view().text, text)
 
             async def wrong_target(request):
-                source = next(id_ for id_, row in request.payload["editable_sources"].items()
-                              if row["current_section"] == "intent" and row["kind"] == "text")
+                from story_writing_agents.writing_outline._assembly import source_units
+                source = next(unit.id for unit in source_units(text, sentences=False)
+                              if unit.section == "intent" and unit.kind == "text")
+                self.assertNotIn(source, [row["id"] for row in request.payload["editable_sources"]])
                 return guide(assessment, context_updates=corrected_context, proposal={
                     **proposal, "operation": "replace", "source_id": source,
                 })
@@ -3619,12 +4371,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 responses.append(bad_proposal)
                 view = help_.view()
                 with self.assertRaises(OutlineError):
-                    await help_.reevaluate(view.revision, view.state_revision)
+                    await help_.guide(view.revision, focus="experience", state_revision=view.state_revision)
                 self.assertEqual(help_.view().text, text)
 
             async def replace_source(request):
-                source = next(id_ for id_, row in request.payload["editable_sources"].items()
-                              if row["current_section"] == "experience" and row["kind"] == "text")
+                source = next(row["id"] for row in request.payload["editable_sources"]
+                              if row["section"] == "experience" and row["kind"] == "text")
                 return guide(assessment, context_updates=corrected_context, proposal={
                     "operation": "replace", "source_id": source, "replacement": "고소한 빵 냄새.",
                     "reason": "Clarify the writer's wording.",
@@ -3632,7 +4384,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             responses.append(replace_source)
             view = help_.view()
-            await help_.reevaluate(view.revision, view.state_revision)
+            await help_.guide(view.revision, focus="experience", state_revision=view.state_revision)
             view = help_.view()
             replace_proposal = view.proposed_edit
             assert replace_proposal is not None
@@ -3641,13 +4393,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(replacement_preview, text.replace("빵 냄새.", "고소한 빵 냄새."))
             help_.reject_edit(view.revision, view.state_revision, replace_proposal.id)
             self.assertEqual(help_.view().text, text)
+            view = help_.view()
+            responses.append(guide(context_updates=corrected_context))
+            await help_.follow_up(view.revision, view.state_revision)
 
             responses.append(guide(assessment, proposal=proposal, context_updates=corrected_context))
             view = help_.view()
-            await help_.reevaluate(view.revision, view.state_revision)
+            await help_.guide(view.revision, "Reconsider the earlier observation wording.",
+                              focus="experience", state_revision=view.state_revision)
             view = help_.view()
             self.assertEqual(calls[-1].payload["previous_review"]["working_context"]["intent"], "Shared moments")
-            self.assertTrue(calls[-1].payload["reevaluate"])
+            self.assertFalse(calls[-1].payload["reevaluate"])
             renewed = view.proposed_edit
             assert renewed is not None
             expected = help_.preview_edit(view.revision, view.state_revision, renewed.id)
@@ -3667,9 +4423,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             count = len(calls)
             help_.edit(view.revision, view.text + "\n" + "가" * (192 * 1024 // 3 + 1))
             view = help_.view()
-            with self.assertRaises(OutlineUnavailable):
-                await help_.reevaluate(view.revision, view.state_revision)
-            self.assertEqual(len(calls), count)
+            async def unread_large_draft(request):
+                from story_writing_agents.writing_outline._references import OutlineProviderResult
+                self.assertNotIn("draft", request.payload)
+                self.assertGreater(len(plot_fixture_source(request, "outline/draft").encode()), 192 * 1024)
+                # A listed reference alone cannot complete the whole review.
+                reply = guide(assessment, todo_dispositions={
+                    id_: {"disposition": "continuing", "reason": "Prior work.", "evidence": None}
+                    for id_ in request.output_schema["properties"]["todo_dispositions"]["properties"]
+                })
+                return OutlineProviderResult(plot_fixture_reply(request, reply), ())
+            responses.append(unread_large_draft)
+            await help_.reevaluate(view.revision, view.state_revision)
+            self.assertEqual(len(calls), count + 1)
             self.assertEqual(checkpoint_review().evaluation, prior.evaluation)
             self.assertEqual(help_.view().todos, prior.todos)
             self.assertEqual(help_.view().status, OutlineWritingStatus.EVALUATION_NEEDED)
@@ -3695,6 +4461,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                       "plot": judgment("여행자가 기차역에 도착한다."), "ending": judgment(None)}
         context = {"intent": None, "ideas": [], "open_questions": [], "next_direction": None}
         help_ = writer.open_outline_help(text)
+        responses.append(guide(assessment))
+        initial = help_.view()
+        await help_.reevaluate(initial.revision, initial.state_revision)
         responses.append(guide(assessment, context_updates={**context, "ideas": [{
             "idea_id": None, "text": "An open ending", "status": "pending",
             "reason": "An option for discussion.", "author_evidence": None,
@@ -3777,13 +4546,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         context = {"intent": None, "ideas": [], "open_questions": [], "next_direction": None}
         help_ = writer.open_outline_help(text)
         responses.append(guide(assessment, new_todos=[cross, optional], context_updates=context))
-        await help_.guide(help_.view().revision, "Review the departure and return.")
+        await help_.reevaluate(help_.view().revision, help_.view().state_revision)
         first = help_.view()
         req, opt = first.todos
         self.assertEqual((first.evaluation_state, first.counts.required_remaining), ("current", 1))
         self.assertEqual({state.section for state in first.section_states if req.id in state.related_todo_ids},
                          {"world", "ending", "characters"})
-        initial_entry = writer.list_history(activity="outline_guide").entries[0]
+        initial_entry = writer.list_history(activity="outline_review").entries[0]
         initial_record = writer.read_history(initial_entry.record_id)
         initial_reply, = (json.loads(event.content["text"]) for event in initial_record.events
                           if event.kind == "raw_response")
@@ -3828,13 +4597,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         current = await evaluate({req.id: disposition("continuing", cross["reason"], evidence)})
         self.assertEqual((current.evaluation_state, tuple(item.id for item in current.todos)), ("current", (req.id, opt.id)))
         self.assertEqual(wire_evidence(todo(req.id)), evidence)
-        previous = calls[-1].payload["previous_review"]["todos"][0]
+        previous = plot_fixture_payload(calls[-1])["previous_review"]["todos"][0]
         self.assertEqual(json.loads(json.dumps(previous["evidence"])), evidence)
 
         decide(opt.id, "completed")
         corrected = disposition("corrected", "The actual conflict is the departure restriction.", evidence,
                                 task="Reconcile the departure restriction with the return.", importance="required",
-                                related_sections=["world"])
+                                related_sections=["world"], work_type="writing", prerequisite_issue_keys=[])
         for bad_quote in ({"section": "ending", "quote": "An invented journey."},
                           {"section": "ending", "quote": evidence[0]["quote"]}):
             await reject({req.id: {**corrected, "evidence": [evidence[0], bad_quote]}})
@@ -3853,7 +4622,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                           corrected["reason"], "required", evidence))
         self.assertEqual((view.counts.required_remaining, view.recommended_todo_id), (1, req.id))
         self.assertEqual({state.section for state in view.section_states if req.id in state.related_todo_ids}, {"world", "ending"})
-        correction_entry = writer.list_history(activity="outline_guide").entries[0]
+        correction_entry = writer.list_history(activity="outline_review").entries[0]
         correction_record = writer.read_history(correction_entry.record_id)
         correction_reply, = (json.loads(event.content["text"]) for event in correction_record.events
                              if event.kind == "raw_response")
@@ -3949,7 +4718,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         from story_writing_agents import WritingSession
         from story_writing_agents.writing_commands import AuthoringTarget
-        from story_writing_agents.writing_outline import OutlineStale
+        from story_writing_agents.writing_outline import OutlineStale, decode_checkpoint
 
         saved = session.load_document(AuthoringTarget.GLOBAL_OUTLINE.value)
         original = saved.text
@@ -4023,10 +4792,26 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = conflict.view()
             self.assertEqual(view.recovery, "conflict")
             self.assertEqual(view.recovered_text, draft)
+            prior = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
             conflict.resolve_recovery(view.revision, view.state_revision, "current", newer)
             self.assertEqual(conflict.view().text, newer)
             self.assertFalse(conflict.view().restored_work)
-            conflict.discard(conflict.view().revision)
+            self.assertEqual(conflict.view().recovery, "ready")
+            self.assertNotIn("checkpoint_changed", {notice.code for notice in conflict.view().persistence_notices})
+            restarted = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
+            self.assertEqual((restarted.work_id, restarted.history_group_id), (prior.work_id, prior.history_group_id))
+            self.assertEqual((restarted.original_utf8, restarted.draft_utf8), (newer.encode(), newer.encode()))
+            self.assertIsNotNone(restarted.provider_work_id)
+            self.assertNotEqual(restarted.provider_work_id, prior.provider_work_id or prior.work_id)
+            conflict.close()
+            current = reopened.open_outline_help(newer)
+            self.assertTrue(current.view().restored_work)
+            self.assertEqual((current.view().recovery, current.view().text), ("ready", newer))
+            current.close()
+            reentered = decode_checkpoint(json.loads(checkpoint.read_text(encoding="utf-8"))["frame"])
+            self.assertEqual(reentered.provider_work_id, restarted.provider_work_id)
+            current = reopened.open_outline_help(newer)
+            current.discard(current.view().revision)
             fresh = reopened.open_outline_help(original)
             self.assertFalse(fresh.view().restored_work)
             self.assertEqual(fresh.view().text, original)
@@ -4098,6 +4883,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         encoded = encode_checkpoint(frame)
         self.assertEqual(decode_checkpoint(encoded), frame)
+        restarted_frame = replace(frame, provider_work_id="8" * 32)
+        self.assertEqual(decode_checkpoint(encode_checkpoint(restarted_frame)), restarted_frame)
+        review_instructions = _plot.plot_instructions(_plot.OutlinePhase.REVIEW)
+        self.assertIn("Never resolve a previously open writing issue", review_instructions)
+        self.assertIn("An open decision task may resolve from an explicitly verified author decision", review_instructions)
         legacy_todo = {key: value for key, value in encoded["review"]["todos"][0].items()
                        if key not in ("withdrawn", "policy_version", "decision_history")}
         legacy_evaluation = {key: value for key, value in encoded["review"]["evaluation"].items() if key != "rule_version"}
@@ -4107,13 +4897,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIsNone(decode_checkpoint({**encoded, "review": earlier_review}).review.current_section)
         self.assertEqual((encoded["original_sha256"], encoded["draft_sha256"]),
                          (sha256(original).hexdigest(), sha256(draft).hexdigest()))
-        self.assertEqual(encoded["history_refs"],
-                         [{"record_id": "7" * 32, "answer_id": "a1", "plot_accepted": True, "applied": True}])
+        legacy_history_refs = [{"record_id": "7" * 32, "answer_id": "a1", "plot_accepted": True, "applied": True}]
+        self.assertEqual(encoded["history_refs"], [{**legacy_history_refs[0], "work_key": None}])
+        legacy_checkpoint = {key: value for key, value in encoded.items() if key not in (
+            "proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id",
+        )}
+        self.assertEqual(decode_checkpoint({**legacy_checkpoint, "review": legacy_review,
+                                          "history_refs": legacy_history_refs}), frame)
         for invalid in (
             {**encoded, "schema_version": True},
             {**encoded, "draft_sha256": "0" * 64},
             {**encoded, "state_revision": 0},
             {**encoded, "history_refs": encoded["history_refs"] * 2},
+            {**encoded, "provider_work_id": "invalid"},
             {**encoded, "dialogue": ["Raw transcript does not belong here."]},
         ):
             with self.assertRaises(ValueError):
@@ -4132,6 +4928,59 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             decode_saved_review(json.dumps({
                 "schema_version": 1, "outline_sha256": frame.draft_sha256, "review": {"unknown": True},
             }).encode())
+
+        # Coverage is qualified by logical source version, exact range and
+        # selected scope. A listed/read source is insufficient without delivery.
+        from story_writing_agents.writing_outline._references import (
+            DRAFT, RULES, OutlineDeliveredRange, build_reference_index, relevant_scopes,
+        )
+        source = original.decode()
+        structure = inspect_outline(source)
+        allowed = relevant_scopes(structure, "experience", ())
+        index = build_reference_index(structure, source, allowed, full=False)
+        self.assertIn("experience", index.draft_ranges)
+        self.assertNotIn("reflection", index.draft_ranges)
+        self.assertFalse(index.coverage(()).scope("experience"))
+        delivered = tuple(OutlineDeliveredRange(
+            ref.path, ref.sha256, ref.start_line, ref.last_line, "fixture-read",
+        ) for ref in index.references)
+        self.assertTrue(index.coverage(delivered).scope("experience"))
+        self.assertFalse(index.coverage(delivered).scope("reflection"))
+        self.assertFalse(index.coverage(tuple(row for row in delivered if row.path != RULES)).scope("experience"))
+        with self.assertRaises(ValueError):
+            index.coverage(tuple(OutlineDeliveredRange(
+                row.path, "0" * 64, row.start_line, row.end_line, row.call_id,
+            ) for row in delivered))
+        full_index = build_reference_index(structure, source, relevant_scopes(structure, None, ()), full=True)
+        full_delivery = tuple(OutlineDeliveredRange(
+            ref.path, ref.sha256, ref.start_line, ref.last_line, "fixture-full",
+        ) for ref in full_index.references)
+        self.assertTrue(full_index.coverage(full_delivery).full())
+        self.assertFalse(full_index.coverage(tuple(row for row in full_delivery if row.path != DRAFT)).full())
+
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_UTF8_BYTES
+
+        dialogue = tuple({"id": f"a{number}", "role": "author",
+                          "text": f"History marker {number}\n\u0085\u2028\u2029\"\\" + "산책." * 3000}
+                         for number in range(1, 9))
+        dialogue += ({"role": "plot", "text": "What did the visitor notice?"},)
+        request = _plot.guide_request(structure, source, dialogue, "experience", ())
+        history, = (ref for ref in request.references if ref.path == "outline/history")
+        self.assertGreater(len(history.text.encode()), MAX_REFERENCE_UTF8_BYTES)
+        self.assertNotIn("History marker", json.dumps(request.payload))
+        midpoint = history.last_line // 2
+        self.assertGreater(midpoint, 0)
+        with NativeReadInvocation.capture_virtual(
+            (NativeVirtualSnapshot(history.path, history.text.encode()),), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+        ) as invocation:
+            native_source, = invocation.approved_sources
+            bodies = [invocation.serve(NativeReadRequest(read_id, native_source.source_id, selection)).split("\n", 1)[1]
+                      for read_id, selection in zip(invocation.read_ids, (
+                          ArtifactLineRange(1, midpoint), ArtifactLineRange(midpoint + 1, history.last_line),
+                      ))]
+        self.assertEqual("".join(bodies), history.text)
+        self.assertEqual(plot_fixture_payload(request)["answers"], list(dialogue))
 
         # Existing ideas are now object keys. Exercise the actual Guide
         # recommendation enum and isolate the total enum guard separately.

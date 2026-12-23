@@ -96,6 +96,7 @@ from tests.helpers import (
     pristine_initialized_workspace,
     workspace_git_identity,
 )
+from tests.plot_fixture import plot_fixture_payload, plot_fixture_result
 from tests.sqlite_conversation_storage_fixture import database_path, provision
 
 
@@ -3712,7 +3713,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
             outline_entries = history(agent_id=PLOT_ARCHITECT)["entries"]
             self.assertEqual({entry["activity"] for entry in outline_entries},
-                             {"outline_guide", "outline_placement", "outline_edit", "outline_transform"})
+                             {"outline_guide", "outline_review", "outline_placement", "outline_edit", "outline_transform"})
             guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
             detail = request("editor-history-read", record_id=guide["record_id"])
             self.assertIn("다음에는 어떤 장면을 보았나요?", json.dumps(detail["transcript"], ensure_ascii=False))
@@ -4373,6 +4374,8 @@ class CliTests(unittest.TestCase):
             "## 성찰\n\n새로운 관점.\n"
         )
         semantic_answer = "Fixture active proposal"
+        natural_review = "Please reevaluate the whole outline now."
+        outline_phases = []
         semantic_evidence = [{"section": "intent", "quote": "산책의 의미."},
                              {"section": "reflection", "quote": "새로운 관점."}]
         structured_text = (
@@ -4393,8 +4396,13 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(turn.payload["reevaluate"])
                 raise AdvisoryResponseTimeout(timeout_seconds)
             self.assertEqual(timeout_seconds, 173)
-            if turn.phase == "guide":
-                payload = turn.payload
+            if turn.phase in ("guide", "review"):
+                outline_phases.append(str(turn.phase))
+                payload = plot_fixture_payload(turn)
+                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review):
+                    ready.set()
+                    while not release.is_set():
+                        await asyncio.sleep(0.01)
                 if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):
                     reasoning_activity_observer()()
                     if observer is not None:
@@ -4437,10 +4445,9 @@ class CliTests(unittest.TestCase):
                         "operation": "append", "section": "experience", "detail": None,
                         "replacement": "한 가지 관찰을 발전시킨다.", "reason": "Develop the clue.",
                     }
-                if payload["draft"] == semantic_text:
-                    initial_evaluation = payload["reevaluate"] and not payload["previous_review"]["todos"]
-                    self.assertEqual(payload["author_input"], None if initial_evaluation or payload["previous_review"]["todos"]
-                                     else semantic_answer)
+                if not payload["structured_format"] and any(quote in payload["draft"] for quote in ("산책의 의미.", "빵 냄새.", "새로운 관점.")):
+                    initial_evaluation = payload["reevaluate"] and not (payload["previous_review"] or {}).get("todos")
+                    self.assertIn(payload["author_input"], (None, semantic_answer, natural_review))
                     if initial_evaluation:
                         ready.set()
                         while not release.is_set():
@@ -4462,7 +4469,11 @@ class CliTests(unittest.TestCase):
                             "reason": "Clarify the relationship.", "evidence": semantic_evidence,
                         }]
                         reply["context_updates"]["intent"] = "A personal essay"
-                    for todo in payload["previous_review"]["todos"]:
+                    if payload["author_input"] == natural_review:
+                        reply["evaluation_request"] = {"kind": "reevaluate", "author_evidence": natural_review}
+                    for todo in (payload["previous_review"] or {}).get("todos", ()):
+                        if todo["id"] not in turn.output_schema["properties"]["todo_dispositions"]["properties"]:
+                            continue
                         choice = todo["author_decision"]
                         judgment = {"disposition": "continuing", "reason": "Retain work.", "evidence": semantic_evidence}
                         if choice and choice["action"] == "reopen" and payload["reevaluate"]:
@@ -4473,7 +4484,7 @@ class CliTests(unittest.TestCase):
                             else:
                                 judgment.update(disposition="withdrawn", reason="The prior judgment was invalid.")
                         reply["todo_dispositions"][todo["id"]] = judgment
-                if "- 개요 형식: 구조화 1" in payload["draft"]:
+                if payload["structured_format"]:
                     evidence = {"intent": "주의 깊은 삶", "experience": "빵 냄새.", "reflection": "새로운 관점."}
                     reply["assessment"] = {
                         key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Reviewed the draft."}
@@ -4491,12 +4502,15 @@ class CliTests(unittest.TestCase):
                              "related_sections": ["intent/f:message"], "task": "Consider a message.",
                              "importance": "improvement", "reason": "The message is optional.", "evidence": None},
                         ]
+                    if payload["action"]["kind"] == "applied" and structured_value in payload["draft"]:
+                        reply["scope_assessments"] = [{"section": structured_scope, "satisfied": True,
+                            "evidence": structured_value, "reason": "Verified adoption.", "related_evidence": []}]
                     if payload["author_input"] == structured_value:
                         self.assertEqual(payload["focus_requested"], structured_scope)
                         reply["focus"] = structured_scope
                         reply["proposal"] = {"operation": "set_field", "target": structured_scope,
                                              "value": structured_value, "reason": "Complete the chosen intention."}
-                return reply
+                return plot_fixture_result(turn, reply)
             if turn.phase == "placement":
                 selected, = turn.payload["answers"]
                 self.assertEqual(turn.payload["answers"], {selected: answer})
@@ -4616,7 +4630,9 @@ class CliTests(unittest.TestCase):
                 release.set()
             proposed = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], draft)
-            edit = outline("apply-edit", revision=proposed["revision"], proposal_id=proposed["proposed_edit"]["id"])["outline"]
+            applied = outline("apply-edit", revision=proposed["revision"], proposal_id=proposed["proposed_edit"]["id"])
+            self.assertEqual(applied["pending"], "follow-up")
+            edit = settled()
             direct = outline("document", source="draft")["buffer"] + "\n별도로 적은 관찰.\n"
             self.assertIn(replacement, direct)
             edited = outline("edit", revision=edit["revision"], buffer=direct)["outline"]
@@ -4709,7 +4725,47 @@ class CliTests(unittest.TestCase):
             active = settled()
             self.assertFalse(active["needs_initial_evaluation"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            ready.clear()
+            release.clear()
+            local = outline("guide", **revisions(active), answer="Fixture cancelled local guidance", focus=None)
+            try:
+                self.assertTrue(ready.wait(5), "The local guide did not reach the cancellation gate.")
+                waiting = outline("view")
+                self.assertEqual(waiting["request_id"], local["request_id"])
+                self.assertFalse(waiting["evaluating"])
+                queued = outline("reevaluate", **revisions(waiting["outline"]))
+                self.assertEqual(queued["queued_review"], "reevaluate")
+                self.assertEqual(queued["pending"], "guide")
+                cancelled = outline("interrupt", **revisions(queued["outline"]), request_id=local["request_id"])
+                self.assertIsNone(cancelled["pending"])
+                self.assertIsNone(cancelled["queued_review"])
+                self.assertEqual(cancelled["settled_request"]["request_id"], local["request_id"])
+                self.assertEqual(cancelled["error"], "플롯 설계 요청이 중단되었습니다.")
+                self.assertIsNone(outline("view")["pending"])
+                active = cancelled["outline"]
+            finally:
+                release.set()
+            ready.clear()
+            release.clear()
+            phase_start = len(outline_phases)
+            outline("guide", **revisions(active), answer=natural_review, focus=None)
+            try:
+                self.assertTrue(ready.wait(5), "The natural-language evaluation request did not reach GUIDE.")
+                waiting = outline("view")
+                self.assertEqual(waiting["pending"], "guide")
+                queued = outline("reevaluate", **revisions(waiting["outline"]))
+                self.assertEqual(queued["queued_review"], "reevaluate")
+            finally:
+                release.set()
+            active = settled()
+            self.assertEqual(outline_phases[phase_start:], ["guide", "review"])
+            self.assertIsNone(outline("view")["queued_review"])
+            self.assertEqual(active["evaluation_state"], "current")
             outline("guide", **revisions(active), answer=semantic_answer, focus=None)
+            active = settled()
+            self.assertNotEqual(active["evaluation_state"], "current")
+            self.assertIsNotNone(active["proposed_edit"])
+            outline("reevaluate", **revisions(active))
             active = settled()
             self.assertEqual(active["status"], "in_progress")
             self.assertEqual(active["evaluation_state"], "current")
@@ -4730,7 +4786,9 @@ class CliTests(unittest.TestCase):
             preview = outline("preview-edit", **revisions(active), proposal_id=proposal["id"])
             self.assertIn(proposal["replacement"], preview["buffer"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
-            rejected = outline("reject-edit", **revisions(active), proposal_id=proposal["id"])["outline"]
+            returned = outline("reject-edit", **revisions(active), proposal_id=proposal["id"])
+            self.assertEqual(returned["pending"], "follow-up")
+            rejected = settled()
             self.assertIsNone(rejected["proposed_edit"])
             self.assertEqual(rejected["revision"], active["revision"])
             self.assertGreater(rejected["state_revision"], active["state_revision"])
@@ -4823,11 +4881,11 @@ class CliTests(unittest.TestCase):
             preview = outline("preview-edit", **revisions(guided), proposal_id=proposal["id"])["buffer"]
             self.assertIn("- 창작 의도: " + structured_value, preview)
             self.assertEqual(outline("document", source="draft")["buffer"], structured_text)
-            applied = outline("apply-edit", **revisions(guided), proposal_id=proposal["id"])["outline"]
+            outline("apply-edit", **revisions(guided), proposal_id=proposal["id"])
+            applied = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], preview)
-            self.assertEqual(applied["status"], "evaluation_needed")
-            outline("reevaluate", **revisions(applied))
-            completed = settled()
+            self.assertFalse(applied["feedback_pending"])
+            completed = applied
             self.assertTrue(completed["complete"])
             self.assertFalse(completed["actual_required_unmet"])
             outline("close", **revisions(completed))

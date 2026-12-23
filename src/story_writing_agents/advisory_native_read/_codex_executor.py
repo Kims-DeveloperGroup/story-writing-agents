@@ -147,7 +147,15 @@ class CodexReadExecutor:
                     if returned is not None:
                         self._observe_tool_return(returned, "process/read")
             elif result is None and method in ("process/start", "process/read", "process/terminate"):
+                metadata: dict[str, object] = {}
+                if self._invocation.is_virtual and method == "process/start":
+                    argv = params.get("argv")
+                    if type(argv) is list and len(argv) == 3 and argv[:2] in _PROCESS_PREFIXES and type(argv[2]) is str:
+                        request = NativeReadRequest.from_command(argv[2])
+                        if request is not None:
+                            metadata = self._invocation._denied_virtual_read(request)
                 observe_exchange(self._observer, "tool_return", {
+                    **metadata,
                     "transport": method, "status": "denied", "error": response["error"],
                 })
 

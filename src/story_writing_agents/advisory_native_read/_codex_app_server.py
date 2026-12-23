@@ -131,7 +131,10 @@ async def run_codex_native_advice(
 class CodexNativeAdviceThread:
     """Own one live, ephemeral Codex thread bound to its creating caller and source scope."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, virtual_sources_only: bool = False) -> None:
+        if type(virtual_sources_only) is not bool:
+            raise TypeError("native thread source policy must be Boolean")
+        self._virtual_sources_only = virtual_sources_only
         self._owner_thread = current_thread()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._active = False
@@ -175,10 +178,14 @@ class CodexNativeAdviceThread:
         try:
             if invocation.read_ids[0] in READ_IDS:
                 raise ValueError("Codex continuation requires turn-scoped advisory IDs")
+            if invocation.is_virtual != self._virtual_sources_only:
+                raise ValueError("Codex continuation source policy changed")
             launched = _validate_launch(executable, timeout_seconds)
             profile = (launched, instructions, model, effort)
             if self._launch_profile is not None and (
-                profile != self._launch_profile or not self._same_sources(invocation.source_proofs)
+                profile != self._launch_profile or (
+                    not self._virtual_sources_only and not self._same_sources(invocation.source_proofs)
+                )
             ):
                 raise RuntimeError("Codex advisory thread scope changed")
             with invocation:
