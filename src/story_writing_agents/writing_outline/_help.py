@@ -4,17 +4,22 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from threading import RLock
 from typing import TYPE_CHECKING, NoReturn, Protocol
 from uuid import uuid4
+
+import json
 
 from ..errors import AdvisoryResponseTimeout
 from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
 
 if TYPE_CHECKING:
     from ..writing_history import HistoryWarning
+from ._catalog import FIELD_SPEC_REVISION
+from ._references import HISTORY, OutlineProviderResult, ReferenceCoverage, text_digest
+from ._work import OutlineEdit, OutlineFeedback, OutlineProposalRecord
 from ._assembly import (
     SourceUnit,
     assemble_conversion,
@@ -45,11 +50,11 @@ from ._persistence import (
     OutlinePersistence, OutlinePersistenceNotice, OutlineRestore,
 )
 from ._review import (
-    OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts,
+    OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
     OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, available_todo_actions,
     decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current,
-    is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
-    projected_assessments, recommended_todo, refresh_optional_omissions, review_status,
+    invalidate_scope_reviews, is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
+    projected_assessments, recommended_todo, refresh_optional_omissions, refresh_structure, review_status,
     scope_excess_current, scope_is_omitted, section_states, todo_status, update_review,
 )
 from ._plot import (
@@ -57,6 +62,7 @@ from ._plot import (
     OutlineError,
     OutlineProvider,
     OutlineRequest,
+    OutlinePhase,
     OutlineStale,
     OutlineUnavailable,
     conversion_plan,
@@ -88,19 +94,6 @@ class OutlineGuidance:
     message: str = field(repr=False)
     question: str | None = field(repr=False)
     focus: Destination | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class OutlineEdit:
-    id: str
-    message: str = field(repr=False)
-    original: str = field(repr=False)
-    replacement: str = field(repr=False)
-    section: str | None = None
-    kind: str = "replace"
-    basis_sha256: str | None = None
-    basis_revision: int | None = None
-    preset: OutlinePreset | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +134,13 @@ class OutlineView:
     review: OutlineReviewState = field(default_factory=OutlineReviewState)
     restored_work: bool = False
     evaluating: bool = False
+    proposal_history: tuple[OutlineProposalRecord, ...] = ()
+    feedback_pending: bool = False
+    feedback: OutlineFeedback | None = None
+    work_paused: bool = False
+    review_recommendation: str | None = None
+    recommendation_reason: str | None = None
+    evaluation_attempt: int = 0
 
     def actions_for_todo(self, todo_id: str) -> tuple[str, ...]:
         todo = next((item for item in self.todos if item.id == todo_id), None)
@@ -213,13 +213,16 @@ class _OutlineResult:
     response: dict[str, object] = field(repr=False)
     displayed: OutlineGuidance | None = field(default=None, repr=False)
     record_id: str | None = None
+    coverage: ReferenceCoverage | None = field(default=None, repr=False)
+    wire_response: dict[str, object] | None = field(default=None, repr=False)
 
     def history_response(self) -> dict[str, object]:
         guidance = self.displayed
+        response = self.wire_response if self.wire_response is not None else self.response
         if guidance is None:
-            return self.response
+            return response
         return {
-            **self.response,
+            **response,
             "displayed": {"message": guidance.message, "question": guidance.question},
             "text": guidance.message + ("\n" + guidance.question if guidance.question else ""),
         }
@@ -234,6 +237,7 @@ class OutlineHelp:
         take_history_warnings: Callable[[], tuple[HistoryWarning, ...]] | None = None,
         restore: OutlineRestore | None = None,
         persistence: OutlinePersistence | None = None,
+        invalidate_provider: Callable[[], None] | None = None,
     ) -> None:
         _validate_text(buffer)
         self._original = self._text = buffer
@@ -241,6 +245,7 @@ class OutlineHelp:
         self._record_call = record_call
         self._take_history_warnings = take_history_warnings
         self._persistence = persistence
+        self._invalidate_provider = invalidate_provider
         self._structure = inspect_outline(buffer)
         self._conversion_original: str | None = None
         self._revision = self._state_revision = 0
@@ -258,8 +263,15 @@ class OutlineHelp:
         self._switch: tuple[OutlinePresetSuggestion, str] | None = None
         self._declined: dict[OutlinePreset, OutlineDeclinedPreset] = {}
         self._proposal: tuple[OutlineEdit, str] | None = None
+        self._proposal_history: list[OutlineProposalRecord] = []
+        self._feedback: OutlineFeedback | None = None
+        self._work_paused = False
+        self._initial_evaluation_started = False
+        self._evaluation_attempt = 0
+        self._last_local_verified = False
         self._notice: str | None = _FIRST_MESSAGE if self._structure.blank else None
         self._work_id = uuid4().hex
+        self._provider_work_id = self._work_id
         self._history_group_id = uuid4().hex
         self._history_refs: list[OutlineHistoryRef] = []
         self._workflow = "active"
@@ -284,6 +296,7 @@ class OutlineHelp:
         if frame is None:
             return
         self._work_id = frame.work_id
+        self._provider_work_id = frame.work_id
         self._history_group_id = frame.history_group_id
         self._revision, self._state_revision = frame.draft_revision, frame.state_revision
         self._restored_history = restore.history
@@ -305,6 +318,13 @@ class OutlineHelp:
         self._review = (None if frame.review is None else refresh_optional_omissions(frame.review, self._structure))
         self._declined = {item.preset: item for item in frame.declined_presets}
         self._history_refs = list(frame.history_refs)
+        self._proposal_history = list(frame.proposal_history)
+        self._feedback = frame.feedback
+        self._work_paused = frame.work_paused
+        self._initial_evaluation_started = frame.initial_evaluation_started or bool(
+            frame.review is not None and (frame.review.evaluation is not None or frame.review.evaluation_needs_refresh)
+        )
+        self._activate_proposal()
         by_record = {turn.ref.record_id: turn for turn in self._restored_history}
         recent = {ref.record_id for ref in frame.history_refs[-_RECENT_DIALOGUE:]}
         for ref in frame.history_refs:
@@ -320,6 +340,8 @@ class OutlineHelp:
                 continue
             if turn.author_text is not None:
                 author = {"role": "author", "text": turn.author_text}
+                if ref.work_key is not None:
+                    author["work_key"] = ref.work_key
                 if ref.answer_id is not None:
                     self._answers[ref.answer_id] = turn.author_text
                     author["id"] = ref.answer_id
@@ -327,10 +349,16 @@ class OutlineHelp:
                         self._applied.add(ref.answer_id)
                 self._dialogue.append(author)
             if ref.plot_accepted and turn.plot_message is not None:
-                self._guidance = OutlineGuidance(turn.plot_message, turn.plot_question)
-                self._dialogue.append({"role": "plot", "text": turn.plot_message + (
+                if ref.work_key == self._work_key() or (ref.work_key is None and self._guidance is None):
+                    self._guidance = OutlineGuidance(turn.plot_message, turn.plot_question)
+                if ref.work_key == "evaluation":
+                    continue
+                message = {"role": "plot", "text": turn.plot_message + (
                     "\n" + turn.plot_question if turn.plot_question else ""
-                )})
+                )}
+                if ref.work_key is not None:
+                    message["work_key"] = ref.work_key
+                self._dialogue.append(message)
         self._dialogue = self._dialogue[-_RECENT_DIALOGUE:]
         self._restored_history = ()
         self._recovery = None
@@ -349,18 +377,114 @@ class OutlineHelp:
         with self._guard:
             return self._closed
 
+    def _work_key(self) -> str:
+        review = self._review or OutlineReviewState()
+        return "todo:" + review.current_todo_id if review.current_todo_id else "scope:" + (review.current_section or "overall")
+
+    def _decision_digest(self, section: str | None) -> str:
+        review = self._review or OutlineReviewState()
+        context = review.working_context
+        return text_digest(json.dumps({"intent": context.intent, "decisions": [
+            (todo.id, todo.author_decision.action, todo.author_decision.reason) for todo in review.todos
+            if todo.author_decision is not None and (section is None or any(
+                within_scope(scope, section) or within_scope(section, scope) for scope in (todo.scope, *todo.related_sections)
+            ))
+        ], "ideas": [
+            (idea.id, idea.status, idea.text) for idea in context.ideas if idea.status in ("confirmed", "rejected")
+        ]}, ensure_ascii=False, separators=(",", ":")))
+
+    def _feedback_current(self) -> bool:
+        feedback = self._feedback
+        if feedback is None or self._work_paused:
+            return False
+        if feedback.work_key == self._work_key():
+            return True
+        section = self._review.current_section if self._review else None
+        return bool(section and feedback.scope and within_scope(feedback.scope, section))
+
+    def _feedback_scopes(self, feedback: OutlineFeedback) -> tuple[str, ...]:
+        scopes = tuple(scope for scope in feedback.scopes if is_current_scope(scope, self._structure))
+        if scopes:
+            return scopes
+        return (feedback.scope,) if feedback.scope is not None and is_current_scope(feedback.scope, self._structure) else ()
+
+    def _retire_provider(self) -> None:
+        if self._invalidate_provider is not None:
+            self._invalidate_provider()
+
+    def _proposal_valid(self, record: OutlineProposalRecord) -> bool:
+        return (record.status == "pending" and record.candidate is not None and record.edit.basis_sha256 == _digest(self._text)
+                and record.rule_version == FIELD_SPEC_REVISION and record.decision_sha256 == self._decision_digest(record.edit.section))
+
+    def _activate_proposal(self) -> None:
+        self._proposal = None
+        if self._work_paused:
+            return
+        key = self._work_key()
+        for index in range(len(self._proposal_history) - 1, -1, -1):
+            record = self._proposal_history[index]
+            if record.work_key != key or record.status != "pending":
+                continue
+            if self._proposal_valid(record):
+                # Recovery resets runtime revision while retaining the exact
+                # accepted draft. The original recorded digest remains authoritative.
+                edit = replace(record.edit, basis_revision=self._revision)
+                self._proposal = (edit, record.candidate)
+                self._proposal_history[index] = replace(record, edit=edit)
+            else:
+                self._proposal_history[index] = replace(record, status="expired", candidate=None)
+            return
+
+    def _store_proposal(self, proposal: tuple[OutlineEdit, str] | None) -> None:
+        if proposal is None:
+            self._activate_proposal()
+            return
+        key = self._work_key()
+        self._proposal_history = [replace(record, status="superseded", candidate=None)
+                                  if record.work_key == key and record.status == "pending" else record
+                                  for record in self._proposal_history]
+        edit, candidate = proposal
+        self._proposal_history.append(OutlineProposalRecord(edit, key, "pending", candidate,
+                                                            self._decision_digest(edit.section), FIELD_SPEC_REVISION))
+        self._proposal = proposal
+
+    def _mark_proposal(self, proposal_id: str, status: str, reason: str | None = None) -> None:
+        self._proposal_history = [replace(record, status=status, candidate=None, reason=reason)
+                                  if record.id == proposal_id else record for record in self._proposal_history]
+
+    def _expire_proposals(self, *, except_id: str | None = None) -> None:
+        self._proposal_history = [replace(record, status="expired", candidate=None)
+                                  if record.status == "pending" and record.id != except_id and not self._proposal_valid(record)
+                                  else record for record in self._proposal_history]
+        self._activate_proposal()
+
+    def _history_for_request(self, answer: str | None, action: dict[str, object] | None) -> tuple[tuple[dict[str, str], ...], tuple[dict[str, object], ...]]:
+        key = self._work_key()
+        chosen = {str(action["proposal_id"])} if action and action.get("proposal_id") else set()
+        if answer:
+            # Explicit exact identifier permits cross-task comparison. Other
+            # task histories remain inaccessible until a clear author selection.
+            chosen.update(record.id for record in self._proposal_history if record.id in answer)
+        records = [record for record in self._proposal_history if record.work_key == key or record.id in chosen]
+        proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
+                           "work_key": record.work_key} for record in records[-_RECENT_DIALOGUE:])
+        dialogue = tuple(entry for entry in self._dialogue if entry.get("work_key") == key)
+        return dialogue, proposals
+
     def _evaluation_state(self) -> str:
         review = self._review
         evaluation = None if review is None else review.evaluation
+        if review is not None and review.evaluation_failed:
+            return "insufficient"
         if evaluation is None:
-            return "insufficient" if review is not None and review.evaluation_needs_refresh else "missing"
+            return "missing"
         if (
             evaluation.outline_sha256 != _digest(self._text) or evaluation.preset != self._structure.preset
             or not evaluation_rule_current(evaluation, self._structure)
         ):
             return "stale"
         if review.evaluation_needs_refresh:
-            return "insufficient"
+            return "stale"
         if set(evaluation_keys(self._structure)) != {item.section for item in evaluation.sections}:
             return "stale"
         for item in evaluation.sections:
@@ -388,12 +512,17 @@ class OutlineHelp:
             current = evaluation_state == "current" and self._recovery is None
             omitted = omitted_optional_scopes(review.todos, structure)
             status, counts = review_status(review.todos, structure, current=current, omitted=omitted)
+            sections = section_states(review, structure, current=current, draft_sha256=_digest(text))
+            if status in (OutlineWritingStatus.COMPLETE, OutlineWritingStatus.REQUIRED_MET) and any(
+                item.actual_required_unmet for item in sections
+            ):
+                status = OutlineWritingStatus.IN_PROGRESS
             recommendation = None if self._recovery is not None else recommended_todo(review, structure)
             return OutlineView(
                 self._revision, text, self._original, self._conversion_original, structure,
                 self._preview, self._recovery is None and self._may_preview(), self._writer is not None,
                 status in (OutlineWritingStatus.COMPLETE, OutlineWritingStatus.REQUIRED_MET),
-                self._guidance, projected_assessments(review, structure, current=current), answers, None,
+                self._guidance, projected_assessments(review, structure, current=current, draft_sha256=_digest(text)), answers, None,
                 self._preset_suggestion, self._switch[0] if self._switch else None,
                 self._proposal[0] if self._proposal else None,
                 _EVALUATION_MESSAGE if self._evaluating else (
@@ -401,17 +530,19 @@ class OutlineHelp:
                 ),
                 self._state_revision, _digest(text), status, evaluation_state,
                 None if evaluation is None else evaluation.outline_sha256, counts,
-                section_states(review, structure, current=current), review.todos,
+                sections, review.todos,
                 tuple((todo.id, todo_status(todo, structure, omitted=omitted)) for todo in review.todos),
                 review.current_todo_id, recommendation, review.working_context,
                 "conflict" if self._recovery is not None else (
                     "unavailable" if "recovery" in self._persistence_notices else "ready"
                 ),
                 None if self._recovery is None else self._recovery.draft_utf8.decode("utf-8"),
-                not current and not self._evaluating and self._recovery is None and (
-                    not self._structure.blank or self._structure.preset is not None
+                not current and not self._initial_evaluation_started and not self._evaluating and self._recovery is None and (
+                    not self._structure.blank and self._structure.preset is not None
                 ),
                 tuple(self._persistence_notices.values()), review, self._restored_work, self._evaluating,
+                tuple(self._proposal_history), self._feedback_current(),
+                self._feedback, self._work_paused, review.review_recommendation, review.recommendation_reason, self._evaluation_attempt,
             )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -421,6 +552,7 @@ class OutlineHelp:
             self._preview, None if self._conversion_original is None else self._conversion_original.encode("utf-8"),
             self._review, tuple(self._declined.values()), self._history_group_id,
             tuple(replace(ref, applied=ref.answer_id in self._applied) for ref in self._history_refs),
+            tuple(self._proposal_history), self._feedback, self._work_paused, self._initial_evaluation_started,
         )
 
     def _checkpoint(self, frame: OutlineCheckpointFrame | None = None) -> None:
@@ -460,15 +592,20 @@ class OutlineHelp:
     async def guide(
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, _reevaluate: bool = False,
+        _action: dict[str, object] | None = None,
     ) -> OutlineView:
         """Discuss one topic and evaluate an unchanged working draft."""
-        with self._read(revision, state_revision=state_revision, evaluating=True):
-            await self._guide(revision, answer, focus=focus, state_revision=state_revision, reevaluate=_reevaluate)
+        with self._read(revision, state_revision=state_revision, evaluating=_reevaluate):
+            before = self.view().required_remaining
+            await self._guide(revision, answer, focus=focus, state_revision=state_revision, reevaluate=_reevaluate, action=_action)
+            if not _reevaluate:
+                await self._maybe_complete(revision, before)
         return self.view()
 
     async def _guide(
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, reevaluate: bool = False,
+        action: dict[str, object] | None = None,
     ) -> None:
         """Run an evaluation under the caller's existing operation lease."""
         captured = None
@@ -484,18 +621,28 @@ class OutlineHelp:
                 review = self._review or OutlineReviewState()
                 if focus is not None:
                     review = navigate_work(review, self._structure, focus, review.recommended_todo_id)
-                self._review = replace(review, evaluation_needs_refresh=True)
+                if not reevaluate:
+                    self._work_paused = False
+                else:
+                    self._initial_evaluation_started = True
+                    self._evaluation_attempt += 1
+                self._last_local_verified = False
+                self._review = replace(review, evaluation_needs_refresh=True, evaluation_failed=False) if reevaluate else review
+                self._activate_proposal()
                 self._state_revision += 1
                 answer_id = None if answer is None else self._next_answer_id()
                 dialogue = list(self._dialogue)
+                related, proposals = ((), ()) if reevaluate else self._history_for_request(answer, action)
                 if answer_id is not None:
-                    dialogue.append({"role": "author", "id": answer_id, "text": answer})
+                    author = {"role": "author", "id": answer_id, "text": answer, "work_key": self._work_key()}
+                    dialogue.append(author)
                 units = source_units(self._text, sentences=False)
                 captured = self._state_revision
                 request = guide_request(
-                    self._structure, self._text, tuple(dialogue[-_RECENT_DIALOGUE:]), focus,
+                    self._structure, self._text, related[-_RECENT_DIALOGUE:], focus,
                     tuple({"preset": preset, "evidence": item.evidence} for preset, item in self._declined.items()),
                     answer=answer, answer_id=answer_id, review=self._review, units=units, reevaluate=reevaluate,
+                    action=action, work_id=self._provider_work_id, proposal_history=proposals,
                 )
                 if answer_id is not None:
                     self._answers[answer_id] = answer
@@ -508,7 +655,7 @@ class OutlineHelp:
                 with self._guard:
                     self._check(revision, state_revision=captured)
                     if record_id is not None:
-                        self._admit_history(record_id, answer_id)
+                        self._admit_history(record_id, answer_id, work_key="evaluation" if reevaluate else self._work_key())
                     captured = self._state_revision
                     frame = self._frame()
                 self._checkpoint(frame)
@@ -516,7 +663,7 @@ class OutlineHelp:
             async with self._receive(request, admitted=admitted) as result:
                 with self._guard:
                     self._check(revision, state_revision=captured)
-                    self._record_guidance(result.response, focus, answer, units)
+                    self._record_guidance(result.response, focus, answer, units, result.coverage, full=reevaluate, action=action)
                     if result.record_id is not None:
                         self._history_refs = [
                             replace(ref, plot_accepted=True) if ref.record_id == result.record_id else ref
@@ -525,13 +672,16 @@ class OutlineHelp:
                     self._state_revision += 1
                     result.displayed = self._guidance
         except OutlineStale:
+            self._retire_provider()
             raise
         except OutlineUnavailable as error:
+            self._retire_provider()
             self._record_evaluation_failure(revision, captured, str(error))
             raise
         except ValueError as error:
             if captured is None:
                 raise
+            self._retire_provider()
             self._record_evaluation_failure(revision, captured, str(error))
             raise OutlineError(str(error)) from None
         finally:
@@ -541,7 +691,8 @@ class OutlineHelp:
         return await self.guide(revision, state_revision=state_revision, _reevaluate=True)
 
     async def start_todo(self, revision: int, state_revision: int, todo_id: str) -> OutlineView:
-        with self._read(revision, state_revision=state_revision, evaluating=True):
+        with self._read(revision, state_revision=state_revision):
+            before = self.view().required_remaining
             with self._guard:
                 review = self._review or OutlineReviewState()
                 todo = next((item for item in review.todos if item.id == todo_id), None)
@@ -552,11 +703,134 @@ class OutlineHelp:
                     review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
                 )
                 self._state_revision += 1
+                self._work_paused = False
+                self._feedback = None
+                self._activate_proposal()
                 selected_state = self._state_revision
-                focus = todo.scope if self._structure.structured else None
+                focus = todo.scope
             self._checkpoint()
-            await self._guide(revision, focus=focus, state_revision=selected_state)
+            await self._guide(revision, focus=focus, state_revision=selected_state, action={"kind":"start", "todo_id": todo_id})
+            await self._maybe_complete(revision, before)
         return self.view()
+
+    async def discuss(
+        self, revision: int, state_revision: int, topic: str | None = None, proposal_id: str | None = None,
+    ) -> OutlineView:
+        with self._guard:
+            self._check(revision, state_revision=state_revision)
+            if proposal_id is not None and not any(record.id == proposal_id for record in self._proposal_history):
+                raise OutlineStale("확인 가능한 개요 제안을 선택하세요.")
+        return await self.guide(revision, topic, state_revision=state_revision,
+                                _action={"kind": "discuss", "proposal_id": proposal_id})
+
+    def finish_work(self, revision: int, state_revision: int) -> OutlineView:
+        with self._guard:
+            self._check(revision, writable=True, state_revision=state_revision)
+            self._work_paused = True
+            self._proposal = None
+            self._state_revision += 1
+        self._checkpoint()
+        return self.view()
+
+    async def resume_work(self, revision: int, state_revision: int) -> OutlineView:
+        with self._guard:
+            self._check(revision, writable=True, state_revision=state_revision)
+            self._work_paused = False
+            self._activate_proposal()
+            self._state_revision += 1
+        self._checkpoint()
+        return self.view()
+
+    async def confirm_completion(self, revision: int, state_revision: int) -> OutlineView:
+        with self._guard:
+            self._check(revision, writable=True, state_revision=state_revision)
+            if self._evaluation_state() == "current":
+                return self.view()
+        return await self.reevaluate(revision, state_revision)
+
+    def decide_idea(self, revision: int, state_revision: int, idea_id: str, action: str, reason: str | None = None) -> OutlineView:
+        """Apply an explicit writer action without a model inferring consent."""
+        states = {"focus": "focused", "confirm": "confirmed", "reject": "rejected", "defer": "deferred", "reopen": "pending"}
+        if action not in states:
+            raise OutlineError("Unknown idea decision.")
+        with self._guard:
+            self._check(revision, writable=True, state_revision=state_revision)
+            review = self._review or OutlineReviewState()
+            idea = next((item for item in review.working_context.ideas if item.id == idea_id), None)
+            if idea is None:
+                raise OutlineError("Choose an available idea.")
+            if reason is not None:
+                _validate_turn_input(reason)
+            new_status = states[action]
+            changed = replace(idea, status=new_status, reason=reason or idea.reason,
+                              author_evidence=f"{action}: {idea.id}" + (f" — {reason}" if reason else ""),
+                              history=(*idea.history, OutlineIdeaVersion(idea.text, idea.status, idea.reason, idea.author_evidence)))
+            context = replace(review.working_context, ideas=tuple(changed if item.id == idea_id else item for item in review.working_context.ideas))
+            material = idea.status == "confirmed" or new_status == "confirmed"
+            self._review = replace(review, working_context=context, evaluation_needs_refresh=review.evaluation_needs_refresh or material,
+                scope_reviews=invalidate_scope_reviews(review.scope_reviews, review.current_section, "작가가 현재 작업의 방향을 변경했습니다.")
+                if material else review.scope_reviews)
+            self._state_revision += 1
+            self._expire_proposals()
+        self._checkpoint()
+        return self.view()
+
+    async def follow_up(self, revision: int, state_revision: int) -> OutlineView:
+        with self._read(revision, state_revision=state_revision):
+            with self._guard:
+                feedback = self._feedback
+                if feedback is None or not self._feedback_current():
+                    raise OutlineError("현재 작업에 다시 검토할 피드백이 없습니다.")
+                self._feedback = replace(feedback, state="pending")
+                self._state_revision += 1
+                captured = self._state_revision
+                current_focus = self._review.current_section if self._review is not None else None
+            self._checkpoint()
+            try:
+                await self._guide(revision, focus=current_focus or feedback.scope, state_revision=captured,
+                                  action={"kind": feedback.action, "proposal_id": feedback.proposal_id,
+                                          "reason": feedback.reason, "todo_id": feedback.todo_id,
+                                          "required_scopes": self._feedback_scopes(feedback)})
+            except BaseException:
+                with self._guard:
+                    if self._feedback is not None and self._feedback.proposal_id == feedback.proposal_id:
+                        self._feedback = replace(self._feedback, state="failed")
+                        self._state_revision += 1
+                self._checkpoint()
+                raise
+            with self._guard:
+                self._check(revision)
+                if self._feedback is not None and self._feedback.proposal_id == feedback.proposal_id:
+                    if self._last_local_verified:
+                        self._feedback = None
+                    else:
+                        self._feedback = replace(self._feedback, state="failed")
+                        self._notice = "현재 작업에 필요한 근거가 확인되지 않았습니다. 검토를 다시 요청할 수 있습니다."
+                    self._state_revision += 1
+            self._checkpoint()
+            if feedback.action == "applied":
+                await self._maybe_complete(revision, feedback.required_before)
+        return self.view()
+
+    async def _maybe_complete(self, revision: int, before: int) -> None:
+        with self._guard:
+            if self._closed or self._revision != revision or self._work_paused or not self._last_local_verified:
+                return
+            current = self.view()
+            if (before != 1 or current.required_remaining != 0 or current.actual_required_unmet
+                    or self._evaluation_state() == "current"):
+                return
+            captured = self._state_revision
+            self._evaluating = True
+        try:
+            await self._guide(revision, state_revision=captured, reevaluate=True, action={"kind": "completion"})
+        except OutlineError:
+            # Keep the verified local result and permit explicit retry of the
+            # failed completing evaluation, without repeating the author action.
+            pass
+        finally:
+            with self._guard:
+                self._evaluating = False
 
     def decide_todo(
         self, revision: int, state_revision: int, todo_id: str, action: str, reason: str | None,
@@ -573,6 +847,7 @@ class OutlineHelp:
             except ValueError as error:
                 raise OutlineError(str(error)) from None
             self._state_revision += 1
+            self._expire_proposals()
         self._checkpoint()
         return self.view()
 
@@ -586,6 +861,7 @@ class OutlineHelp:
             except ValueError as error:
                 raise OutlineError(str(error)) from None
             self._state_revision += 1
+            self._expire_proposals()
         self._checkpoint()
         return self.view()
 
@@ -608,11 +884,14 @@ class OutlineHelp:
                     proposal is None or proposal[0].kind in ("create_section", "create_group", "create_record", "set_field")
                 ):
                     scaffold = upgrade_outline(scaffold)
-                self._replace(scaffold, keep_guidance=True)
+                self._replace(scaffold, keep_guidance=True, keep_proposal_id=proposal[0].id if proposal is not None and proposal[0].preset == chosen else None)
                 if proposal is not None and proposal[0].preset == chosen:
                     edit, replacement = proposal
-                    self._proposal = replace(edit, basis_revision=self._revision,
-                                             basis_sha256=_digest(self._text)), replacement
+                    updated = replace(edit, basis_revision=self._revision, basis_sha256=_digest(self._text))
+                    self._proposal = updated, replacement
+                    self._proposal_history = [replace(record, edit=updated, status="pending", candidate=replacement,
+                                                       decision_sha256=self._decision_digest(edit.section)) if record.id == edit.id else record
+                                              for record in self._proposal_history]
             elif preset is not None and self._structure.preset is not None and preset != self._structure.preset:
                 raise OutlineError("Use the outline conversion to change a written preset.")
             if not self._preview:
@@ -721,6 +1000,9 @@ class OutlineHelp:
         if self._proposal is None or self._proposal[0].id != proposal_id:
             raise OutlineStale("This edit proposal no longer belongs to the current outline.")
         edit, replacement = self._proposal
+        record = next((item for item in self._proposal_history if item.id == proposal_id), None)
+        if record is None or not self._proposal_valid(record) or record.work_key != self._work_key():
+            raise OutlineStale("Request a new proposal for the current outline.")
         if edit.basis_revision != self._revision or edit.basis_sha256 != _digest(self._text):
             raise OutlineStale("Request a new proposal for the current outline.")
         return edit, replacement
@@ -730,10 +1012,17 @@ class OutlineHelp:
             self._check(revision, state_revision=state_revision)
             return self._require_proposal(proposal_id)[1]
 
-    def reject_edit(self, revision: int, state_revision: int, proposal_id: str) -> OutlineView:
+    def reject_edit(self, revision: int, state_revision: int, proposal_id: str, *, reason: str | None = None) -> OutlineView:
         with self._guard:
             self._check(revision, writable=True, state_revision=state_revision)
-            self._require_proposal(proposal_id)
+            edit, _ = self._require_proposal(proposal_id)
+            if reason is not None:
+                _validate_turn_input(reason)
+            key = self._work_key()
+            todo_id = self._review.current_todo_id if self._review else None
+            self._mark_proposal(proposal_id, "rejected", reason)
+            self._feedback = OutlineFeedback(proposal_id, "rejected", edit.section, todo_id, reason,
+                                             self.view().required_remaining, key)
             self._proposal = None
             self._state_revision += 1
         self._checkpoint()
@@ -747,9 +1036,19 @@ class OutlineHelp:
             edit, replacement = self._require_proposal(proposal_id)
             if edit.preset is not None and self._structure.preset != edit.preset:
                 raise OutlineError("Choose the proposal's outline preset before applying it.")
+            required_before = self.view().required_remaining
+            work_key = self._work_key()
+            todo_id = self._review.current_todo_id if self._review else None
             if edit.kind == "upgrade_structure":
                 self._conversion_original = self._text
+            before_values = field_inventory(self._structure)
+            after_values = field_inventory(inspect_outline(replacement))
+            changed_fields = tuple(dict.fromkeys(key for key in (*before_values, *after_values) if
+                                   before_values.get(key) != after_values.get(key)))
+            self._mark_proposal(proposal_id, "applied")
             self._replace(replacement)
+            self._feedback = OutlineFeedback(proposal_id, "applied", edit.section, todo_id, None,
+                                             required_before, work_key, scopes=changed_fields or ((edit.section,) if edit.section else ()))
             self._proposal = None
             self._state_revision += 1
         self._checkpoint()
@@ -798,7 +1097,7 @@ class OutlineHelp:
             with self._guard:
                 self._evaluating = True
             try:
-                await self._guide(converted_revision)
+                await self._guide(converted_revision, reevaluate=True)
             except OutlineError:
                 pass
         return self.view()
@@ -839,6 +1138,19 @@ class OutlineHelp:
                 self._recovery = None
                 self._restored_work = False
                 self._restored_history = ()
+                self._proposal_history.clear()
+                self._proposal = None
+                self._feedback = None
+                self._dialogue.clear()
+                self._history_refs.clear()
+                self._answers.clear()
+                self._applied.clear()
+                self._guidance = None
+                self._work_paused = False
+                self._initial_evaluation_started = False
+                self._provider_work_id = uuid4().hex
+                self._history_group_id = uuid4().hex
+                self._retire_provider()
                 self._state_revision += 1
                 self._revision += 1
             else:
@@ -889,6 +1201,7 @@ class OutlineHelp:
             if notice is not None:
                 self._persistence_notices[notice.area] = notice
                 raise OutlineError(notice.message)
+            self._retire_provider()
             self._closed = True
 
     def leave(self, revision: int, state_revision: int) -> None:
@@ -912,7 +1225,7 @@ class OutlineHelp:
         if frame is not None:
             self._checkpoint(frame)
 
-    def _replace(self, text: str, *, keep_guidance: bool = False) -> None:
+    def _replace(self, text: str, *, keep_guidance: bool = False, keep_proposal_id: str | None = None) -> None:
         _validate_text(text)
         if text == self._text:
             return
@@ -920,11 +1233,12 @@ class OutlineHelp:
         self._text, self._structure = text, structure
         self._revision += 1
         self._state_revision += 1
-        if self._review is not None:
-            self._review = replace(
-                refresh_optional_omissions(self._review, structure), evaluation_needs_refresh=True,
-            )
-        self._switch = self._proposal = None
+        self._review = replace(refresh_structure(self._review or OutlineReviewState(), structure),
+                               evaluation_needs_refresh=True, evaluation_failed=False)
+        self._switch = None
+        self._expire_proposals(except_id=keep_proposal_id)
+        if self._feedback is not None:
+            self._feedback = replace(self._feedback, state="failed")
         self._notice = None
         if not keep_guidance:
             self._guidance = None
@@ -989,19 +1303,21 @@ class OutlineHelp:
                 self._writer = None
                 self._evaluating = False
 
-    def _admit_history(self, record_id: str, answer_id: str | None) -> None:
+    def _admit_history(self, record_id: str, answer_id: str | None, *, work_key: str) -> None:
         if len(self._history_refs) >= MAX_OUTLINE_HISTORY_REFS:
             self._persistence_notices["recovery"] = OutlinePersistenceNotice(
                 "recovery", "history_limit", "The outline History reference limit was reached.", False,
             )
             return
-        self._history_refs.append(OutlineHistoryRef(record_id, answer_id, False, False))
+        self._history_refs.append(OutlineHistoryRef(record_id, answer_id, False, False, work_key))
         self._state_revision += 1
 
     @asynccontextmanager
     async def _receive(
         self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
     ) -> AsyncIterator[_OutlineResult]:
+        if not request.writer_task.get("work_id"):
+            request = replace(request, writer_task={**request.writer_task, "work_id": self._provider_work_id})
         context = self._record_call(request) if self._record_call is not None else nullcontext(None)
         try:
             with context as recording:
@@ -1019,11 +1335,23 @@ class OutlineHelp:
                     if isinstance(error, OutlineUnavailable):
                         raise
                     raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
+                delivered = ()
+                if isinstance(response, OutlineProviderResult):
+                    delivered = response.delivered
+                    response = response.response
                 validate_response(request, response)
+                coverage = request.reference_index.coverage(delivered)
                 require_current = getattr(recording, "require_current", None)
                 if callable(require_current):
                     require_current()
-                result = _OutlineResult(response, record_id=record_id)
+                wire_response = None
+                if request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW):
+                    wire_response = response
+                    response = dict(response)
+                    recommendation = response.pop("recommendation")
+                    response["recommended_todo_id"] = None if recommendation is None else recommendation["todo_id"]
+                    response["recommendation_reason"] = None if recommendation is None else recommendation["reason"]
+                result = _OutlineResult(response, record_id=record_id, coverage=coverage, wire_response=wire_response)
                 yield result
                 if recording is not None:
                     recording.finish("completed", response=result.history_response())
@@ -1032,10 +1360,12 @@ class OutlineHelp:
 
     def _record_evaluation_failure(self, revision: int, state: int | None, message: str) -> None:
         with self._guard:
-            if not self._closed and revision == self._revision and state is not None:
+            if not self._closed and revision == self._revision and state == self._state_revision:
                 # Admission already made the evaluation pending. A later
                 # author decision must not be overwritten by this failure.
                 self._notice = message
+                if self._evaluating and self._review is not None:
+                    self._review = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
 
     def _record_rejection(self, revision: int, error: ValueError) -> NoReturn:
         with self._guard:
@@ -1063,7 +1393,7 @@ class OutlineHelp:
                 OutlineEdit(uuid4().hex, reply["message"], unit.text, replacement, unit.section,
                             "replace", _digest(original), self._revision), amended,
             )
-        self._proposal = proposal
+        self._store_proposal(proposal)
         self._guidance = OutlineGuidance(reply["message"], None)
 
     def _guide_proposal(self, reply: dict[str, object], units: tuple[SourceUnit, ...]) -> tuple[OutlineEdit, str] | None:
@@ -1105,14 +1435,26 @@ class OutlineHelp:
 
     def _record_guidance(
         self, reply: dict[str, object], focus: str | None, answer: str | None,
-        units: tuple[SourceUnit, ...],
+        units: tuple[SourceUnit, ...], coverage: ReferenceCoverage, *, full: bool = False,
+        action: dict[str, object] | None = None,
     ) -> None:
         requested_focus = focus
         previous = self._review or OutlineReviewState()
-        review = update_review(
-            previous, self._structure, self._text, reply, answer,
-            requested_focus=requested_focus,
+        review, skipped = update_review(
+            previous, self._structure, self._text, reply, answer, requested_focus=requested_focus,
+            coverage=coverage, full=full, revision=self._state_revision,
         )
+        if full:
+            self._review = review
+            message = reply["message"]
+            if skipped:
+                self._notice = "전체 개요 평가에 필요한 참조 중 일부를 확인하지 못했습니다."
+                missing = coverage.missing_full_ranges()
+                if missing:
+                    self._notice += " " + ", ".join(missing)
+                message = self._notice + " " + reply["evaluation"]["reason"]
+            self._guidance = OutlineGuidance(message, None)
+            return
         focus = review.current_section or reply["focus"]
         if self._structure.structured:
             destination_ = Destination(focus) if focus is not None and focus != "overall" and is_current_scope(
@@ -1123,7 +1465,37 @@ class OutlineHelp:
                 suggested_destination(focus, reply["detail"] if reply["focus"] == focus else None)
                 if focus in ALL_SECTION_TITLES else None
             )
-        proposal = self._guide_proposal(reply, units)
+        try:
+            proposal = self._guide_proposal(reply, units)
+        except (OutlineError, ValueError, StopIteration):
+            # The envelope is already validated. Unusable candidate wording
+            # cannot consume independent, source-verified findings.
+            proposal = None
+            skipped = (*skipped, requested_focus or reply["focus"] or "overall")
+        if proposal is not None:
+            edit, replacement = proposal
+            candidate = inspect_outline(replacement)
+            original_values = field_inventory(self._structure)
+            changed = [target for target in candidate.targets if target.kind == "field" and
+                       target.start is not None and original_values.get(target.key) != target.text]
+            existing_target = self._structure.target(edit.section or "")
+            checked = (not changed or all(coverage.rule(target.spec_id) for target in changed))
+            checked = checked and all(coverage.scope(target.key) for target in changed if target.key in original_values)
+            if existing_target is not None and existing_target.start is not None:
+                checked = checked and coverage.scope(existing_target.key)
+            elif edit.section is not None and not changed and self._structure.scope_text(edit.section):
+                checked = checked and coverage.scope(edit.section)
+            if action is not None and action.get("kind") in ("discuss", "rejected") and action.get("proposal_id"):
+                checked = checked and coverage.path(HISTORY)
+            dependencies = {edit.section or "overall", *(target.key for target in changed)}
+            active = next((todo for todo in previous.todos if todo.id == previous.current_todo_id), None)
+            if active is not None:
+                dependencies.update(active.related_sections)
+            invalid = any(within_scope(key, issue) or within_scope(issue, key) for key in dependencies for issue in skipped)
+            if invalid or not checked or any(record.status == "rejected" and record.edit.section == edit.section
+                                  and record.edit.replacement == edit.replacement and not answer for record in self._proposal_history):
+                skipped = (*skipped, edit.section or "overall")
+                proposal = None
         if (
             requested_focus is not None and proposal is not None
             and (self._structure.structured or proposal[0].kind in (
@@ -1131,7 +1503,8 @@ class OutlineHelp:
             ))
             and not within_scope(proposal[0].section or "overall", requested_focus)
         ):
-            raise OutlineError("The writing proposal is outside the selected outline target.")
+            skipped = (*skipped, proposal[0].section or "overall")
+            proposal = None
         if (reply["focus"] is not None and self._structure.is_deferred(reply["focus"])
                 and requested_focus != reply["focus"] and review.current_section != reply["focus"]):
             destination_ = None
@@ -1168,14 +1541,29 @@ class OutlineHelp:
         )
         switch = self._switch_from(reply["switch"], answer)
         self._review = review
-        self._proposal = proposal
+        tested = {item.assessment.section for item in review.scope_reviews if
+                  item.reviewed_revision == self._state_revision and item.outline_sha256 == _digest(self._text)}
+        self._last_local_verified = bool(tested or (set(todo.id for todo in previous.todos if not todo.resolved)
+                                                  - set(todo.id for todo in review.todos if not todo.resolved))) and not skipped
+        if self._feedback is not None and action is not None and action.get("proposal_id") == self._feedback.proposal_id:
+            feedback = self._feedback
+            expected = self._feedback_scopes(feedback)
+            if feedback.action == "rejected":
+                self._last_local_verified = coverage.path(HISTORY) and all(coverage.scope(scope) for scope in expected) and not skipped
+            else:
+                self._last_local_verified = coverage.path(HISTORY) and bool(expected) and all(scope in tested for scope in expected) and not any(
+                    within_scope(scope, issue) or within_scope(issue, scope) for scope in expected for issue in skipped
+                )
+        self._expire_proposals()
+        self._store_proposal(proposal)
+        if skipped:
+            self._notice = "확인되지 않은 참조 또는 제안 범위: " + ", ".join(dict.fromkeys(skipped))
+            message += "\n\n" + self._notice
         self._guidance = OutlineGuidance(message, question, destination_)
-        self._dialogue.append({"role": "plot", "text": message + ("\n" + question if question else "")})
+        self._dialogue.append({"role": "plot", "text": message + ("\n" + question if question else ""), "work_key": self._work_key()})
         self._dialogue = self._dialogue[-_RECENT_DIALOGUE:]
         self._preset_suggestion = suggestion
         self._switch = switch
-        if reply["evaluation"]["coverage"] == "insufficient":
-            self._notice = reply["evaluation"]["reason"]
 
     def _switch_from(
         self, proposal: dict[str, object] | None, answer: str | None,

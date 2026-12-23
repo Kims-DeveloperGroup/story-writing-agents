@@ -1,0 +1,73 @@
+"""Deterministic Plot fixtures that consume only admitted reference ranges."""
+
+
+def plot_fixture_source(turn, path):
+    return "".join("".join(item.text.splitlines(keepends=True)[item.start_line - 1:item.last_line])
+                   for item in turn.references if item.path == path)
+
+
+def plot_fixture_payload(turn):
+    import json
+    payload = dict(turn.payload)
+    payload["draft"] = plot_fixture_source(turn, "outline/draft")
+    history = plot_fixture_source(turn, "outline/history")
+    payload["answers"] = json.loads(history)["dialogue"] if history else []
+    if payload.get("author_input") is not None:
+        payload["answers"].append({"text": payload["author_input"]})
+    review = plot_fixture_source(turn, "outline/review")
+    if review:
+        payload["previous_review"] = json.loads(review)
+    return payload
+
+
+def plot_fixture_reply(turn, reply):
+    """Build a phase reply from the old shared synthetic assessment fixtures."""
+    from copy import deepcopy
+    result = deepcopy(reply)
+    todo_id = result.pop("recommended_todo_id", None)
+    reason = result.pop("recommendation_reason", "Prioritize the current work.")
+    result.setdefault("recommendation", {"todo_id": todo_id, "reason": reason} if todo_id is not None else None)
+    for todo in result["new_todos"]:
+        if isinstance(todo.get("issue_key"), str) and not todo["issue_key"].startswith(("scope_excess.", "optional_omission.")):
+            todo.setdefault("work_type", "writing")
+            todo.setdefault("prerequisite_issue_keys", [])
+    for disposition in result["todo_dispositions"].values():
+        if disposition is not None and disposition.get("disposition") == "corrected":
+            disposition.setdefault("work_type", "writing")
+            disposition.setdefault("prerequisite_issue_keys", [])
+    scopes = turn.output_schema["$defs"]["assessmentScope"]["enum"]
+    if turn.phase == "review":
+        for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates"):
+            result.pop(key, None)
+        assessments = {key: dict(row, section=key, related_evidence=[])
+                       for key, row in result["assessment"].items()}
+        if getattr(turn, "payload", {}).get("structured_format"):
+            from story_writing_agents.writing_outline import inspect_outline
+            from story_writing_agents.writing_outline._document import substantive_evidence
+            structure = inspect_outline(plot_fixture_source(turn, "outline/draft"))
+            for key in scopes:
+                if key not in assessments:
+                    source = structure.scope_text(key) or ""
+                    quote = next((line.strip() for line in source.splitlines() if line.strip()
+                                  and substantive_evidence(source, line.strip())), None)
+                    satisfied = structure.structural_status(key) == "present" and quote is not None
+                    assessments[key] = {"section": key, "satisfied": satisfied,
+                                        "evidence": quote if satisfied else None,
+                                        "reason": "Fixture reviewed the target.", "related_evidence": []}
+        result.setdefault("scope_assessments", list(assessments.values()))
+    else:
+        assessment = result.pop("assessment")
+        result.pop("evaluation")
+        result.setdefault("scope_assessments", [dict(row, section=key, related_evidence=[])
+                                                for key, row in assessment.items() if key in scopes])
+        result.setdefault("affected_scopes", [])
+        result.setdefault("review_recommendation", None)
+    return result
+
+
+def plot_fixture_result(turn, reply):
+    """Deliver the deterministic source ranges as the stub provider; no native claims."""
+    from story_writing_agents.writing_outline._references import OutlineDeliveredRange, OutlineProviderResult
+    delivered = tuple(OutlineDeliveredRange(item.path, item.sha256, item.start_line, item.last_line,
+                                           "fixture-provider-read") for item in turn.references)
+    return OutlineProviderResult(plot_fixture_reply(turn, reply), delivered)

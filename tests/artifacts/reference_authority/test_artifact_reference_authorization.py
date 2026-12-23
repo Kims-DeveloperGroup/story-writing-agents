@@ -1197,6 +1197,69 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
 
+        # The Plot bridge uses a host-provided revision of the unsaved draft,
+        # with a logical path and range rather than repository file authority.
+        from story_writing_agents.advisory_native_read._snapshot import NativeVirtualSnapshot
+
+        old_draft = b"Private lead-in.\nOld motivation.\nUnapproved ending.\n"
+        new_draft = old_draft.replace(b"Old motivation.", b"New motivation.")
+        observed = []
+        with NativeReadInvocation.capture_virtual(
+            (NativeVirtualSnapshot("outline/draft", old_draft, 2, 2),),
+            max_output_utf8_bytes=1024, observer=lambda kind, value: observed.append((kind, value)),
+        ) as virtual:
+            self.assertTrue(virtual.is_virtual)
+            metadata, = virtual.approved_sources
+            self.assertEqual(metadata.describe(), {
+                "source_id": metadata.source_id, "path": "outline/draft",
+                "range": {"start": 2, "end": 2}, "kind": "virtual_outline",
+                "sha256": hashlib.sha256(old_draft).hexdigest(),
+            })
+            self.assertEqual([kind for kind, _ in observed], ["host_snapshot"])
+            self.assertNotIn("Old motivation.", repr(observed))
+            forbidden = NativeReadRequest(virtual.read_ids[0], metadata.source_id, ArtifactLineRange(1, 1))
+            with self.assertRaises(ValueError):
+                virtual.serve(forbidden)
+            selected = NativeReadRequest(virtual.read_ids[1], metadata.source_id, ArtifactLineRange(2, 2))
+            virtual_stream = CodexNativeReadStream(virtual)
+            returned = virtual.serve(selected)
+            self.assertEqual(returned.split("\n", 1)[1], "Old motivation.\n")
+            self._observe_completed_native_read(virtual_stream, selected, returned)
+            virtual_stream.observe_model_delivery(
+                call_id=virtual.call_id, execution_id="item_1", output_utf8=returned.encode(),
+            )
+            virtual_stream.finish(0)
+        receipt, = virtual.receipts
+        self.assertEqual((receipt.path, receipt.source_sha256, receipt.line_range),
+                         ("outline/draft", hashlib.sha256(old_draft).hexdigest(), ArtifactLineRange(2, 2)))
+        self.assertEqual(receipt.selected_sha256, hashlib.sha256(b"Old motivation.\n").hexdigest())
+
+        with NativeReadInvocation.capture_virtual(
+            (NativeVirtualSnapshot("outline/draft", new_draft, 2, 2),), max_output_utf8_bytes=1024,
+        ) as updated:
+            self.assertFalse(set(updated.read_ids) & set(virtual.read_ids))
+            with self.assertRaises(ValueError):
+                updated.serve(selected)
+            with self.assertRaises(ValueError):
+                updated.serve(NativeReadRequest(updated.read_ids[0], metadata.source_id, ArtifactLineRange(2, 2)))
+            current = NativeReadRequest(updated.read_ids[1], updated.approved_sources[0].source_id, ArtifactLineRange(2, 2))
+            stream = CodexNativeReadStream(updated)
+            returned = updated.serve(current)
+            self.assertEqual(returned.split("\n", 1)[1], "New motivation.\n")
+            self._observe_completed_native_read(stream, current, returned)
+            stream.finish(0)
+        self.assertEqual(updated.receipts, ())
+        for invalid_snapshot in (
+            NativeVirtualSnapshot("../other-session/history", b"secret"),
+            NativeVirtualSnapshot("/tmp/other-session/history", b"secret"),
+        ):
+            with self.assertRaises(ValueError):
+                NativeReadInvocation.capture_virtual((invalid_snapshot,), max_output_utf8_bytes=1024)
+        with _expect_error(self, ReferenceAuthorizationErrorCode.RANGE_OUT_OF_BOUNDS):
+            NativeReadInvocation.capture_virtual(
+                (NativeVirtualSnapshot("outline/draft", new_draft, 9, 9),), max_output_utf8_bytes=1024,
+            )
+
         (self.root / _CORE_PATH).write_bytes(b"x" * 1100 + b"\n")
         async def consecutive_turns():
             from story_writing_agents.writing_request_progress import RequestProgress
@@ -1385,6 +1448,52 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     execution_id=_CODEX_EXECUTION,
                 ),))
         asyncio.run(consecutive_turns())
+
+        async def virtual_thread_scope():
+            from story_writing_agents.advisory_native_read import _codex_app_server as native_server
+            process = mock.Mock(returncode=None, wait=mock.AsyncMock(return_value=0))
+            transport = mock.Mock()
+            connection = mock.Mock(
+                open=mock.AsyncMock(return_value=_CODEX_THREAD), rebind=mock.AsyncMock(),
+                turn=mock.AsyncMock(return_value={"message": "Consider a motivation."}),
+            )
+            listener = mock.MagicMock()
+            listener.__aenter__.return_value = ("http://fixture", "fixture-token")
+            host = native_server.CodexNativeAdviceThread(virtual_sources_only=True)
+            args = {"executable": Path("/fixture/codex"), "model": None, "user_request": "Check motivation",
+                    "instructions": "Use authorized sources.", "output_schema": {"type": "object"},
+                    "timeout_seconds": 30}
+            with (
+                mock.patch.object(native_server, "_validate_launch", return_value=args["executable"]),
+                mock.patch.object(native_server, "_launch_thread_process", new=mock.AsyncMock(return_value=(process, transport))) as launch,
+                mock.patch.object(native_server, "_AppServer", return_value=connection),
+                mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
+            ):
+                try:
+                    for content in (old_draft, new_draft):
+                        current = NativeReadInvocation.capture_virtual(
+                            (NativeVirtualSnapshot("outline/draft", content, 2, 2),), max_output_utf8_bytes=1024,
+                        )
+                        result = await host.run(current, **args)
+                        self.assertEqual(result.receipts, ())
+                        prompt = connection.turn.await_args.args[1]
+                        self.assertNotIn("motivation.", prompt)
+                        self.assertIn(hashlib.sha256(content).hexdigest(), prompt)
+                    launch.assert_awaited_once()
+                    connection.open.assert_awaited_once()
+                    connection.rebind.assert_awaited_once()
+                    self.assertEqual([call.kwargs["reused_thread"] for call in connection.turn.await_args_list], [False, True])
+                    wrong = NativeReadInvocation.capture(
+                        self.repository, approved, max_output_utf8_bytes=1024, unique_ids=True,
+                    )
+                    with self.assertRaisesRegex(ValueError, "source policy"):
+                        await host.run(wrong, **args)
+                    self.assertFalse(host.is_open)
+                    self.assertEqual(connection.turn.await_count, 2)
+                finally:
+                    await host.aclose()
+
+        asyncio.run(virtual_thread_scope())
 
         async def submission_boundaries():
             cases = (

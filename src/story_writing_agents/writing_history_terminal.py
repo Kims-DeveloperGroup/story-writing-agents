@@ -356,7 +356,7 @@ def _row_time(entry: dict[str, object]) -> str:
 
 
 def _activity_short(entry: dict[str, object]) -> str:
-    labels = {"workflow_advice": "총괄", "outline_guide": "안내", "outline_placement": "배치",
+    labels = {"workflow_advice": "총괄", "outline_guide": "안내", "outline_review": "평가", "outline_placement": "배치",
               "outline_edit": "편집", "outline_transform": "변환"}
     return labels.get(entry["activity"], entry["activity_label"])
 
@@ -380,6 +380,8 @@ def _compact_label(entry: dict[str, object]) -> str:
 _SOURCE_TITLES = {
     AuthoringTarget.GLOBAL_OUTLINE.value: "전체 개요", AuthoringTarget.PART_OUTLINES.value: "부별 개요",
     AuthoringTarget.CHARACTER_SHEETS.value: "인물 설정", AuthoringTarget.NARRATIVE_RULES.value: "서사 규칙",
+    "outline/draft": "개요 임시 편집본", "outline/rules": "개요 작성 규칙",
+    "outline/history": "현재 개요 작업 이력", "outline/review": "개요 평가 근거",
 }
 
 

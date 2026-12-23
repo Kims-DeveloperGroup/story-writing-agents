@@ -717,6 +717,11 @@
       "git.inspection",
       "integration.packaging_boundary"
     ],
+    "tests/plot_fixture.py": [
+      "cli.operations",
+      "collaboration.context",
+      "terminal.pty"
+    ],
     "tests/provider_response_contract_fixture.py": [
       "collaboration.contracts",
       "providers.responses"

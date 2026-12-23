@@ -24,7 +24,9 @@ from ._snapshot import (
     NativeReadSource,
     NativeReadSourceProof,
     NativeReadSourceReader,
+    NativeVirtualSnapshot,
     capture_native_sources,
+    capture_virtual_sources,
 )
 from ._wire import armor_frame
 
@@ -100,7 +102,7 @@ class _ServedRead:
 
 
 class NativeReadInvocation:
-    """Single owner of saved excerpts and pending receipts. No process launch authority."""
+    """Single owner of immutable excerpts and pending receipts. No process launch authority."""
 
     @classmethod
     def capture(
@@ -120,23 +122,49 @@ class NativeReadInvocation:
             raise ValueError("invalid native read output limit")
         captured = capture_native_sources(repository, approved, expected_sha256=expected_sha256)
         invocation = cls(captured, max_output_utf8_bytes, unique_ids=unique_ids)
+        invocation._observe_capture(observer)
+        return invocation
+
+    @classmethod
+    def capture_virtual(
+        cls,
+        snapshots: tuple[NativeVirtualSnapshot, ...],
+        *,
+        max_output_utf8_bytes: int,
+        observer: ExchangeObserver | None = None,
+    ) -> NativeReadInvocation:
+        """Create a turn-scoped Plot manifest from host-supplied bytes only."""
+        if type(max_output_utf8_bytes) is not int or not 1 <= max_output_utf8_bytes <= MAX_REFERENCE_UTF8_BYTES:
+            raise ValueError("invalid native read output limit")
+        invocation = cls(
+            capture_virtual_sources(snapshots), max_output_utf8_bytes, unique_ids=True, virtual_only=True,
+        )
+        invocation._observe_capture(observer)
+        return invocation
+
+    def _observe_capture(self, observer: ExchangeObserver | None) -> None:
         if observer is not None:
-            for proof in invocation.source_proofs:
+            for proof in self.source_proofs:
                 span = proof.line_range
                 observe_exchange(observer, "host_snapshot", {
-                    "call_id": invocation.call_id,
+                    "call_id": self.call_id,
                     **proof.source.describe(),
                     "sha256": proof.source_sha256,
                     "line_range": [span.start, span.end] if span is not None else None,
                 })
-        return invocation
 
     def __init__(
-        self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int, *, unique_ids: bool = False,
+        self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int,
+        *, unique_ids: bool = False, virtual_only: bool = False,
     ) -> None:
         if type(unique_ids) is not bool:
             raise TypeError("native read ID scope must be Boolean")
+        if type(virtual_only) is not bool or (virtual_only and not unique_ids):
+            raise ValueError("virtual read scope must have turn-specific IDs")
+        if any(item.source.is_virtual != virtual_only for item in captured):
+            raise ValueError("native read source policy does not match its captured sources")
         self._call_id = uuid4().hex
+        self._virtual = virtual_only
         self._read_ids = READ_IDS
         if unique_ids:
             suffix = f"_{self._call_id}"
@@ -194,6 +222,11 @@ class NativeReadInvocation:
     @property
     def call_id(self) -> str:
         return self._call_id
+
+    @property
+    def is_virtual(self) -> bool:
+        """Identify the narrowly authorized, non-filesystem Plot invocation."""
+        return self._virtual
 
     @property
     def approved_sources(self) -> tuple[NativeReadSource, ...]:
@@ -315,13 +348,34 @@ class NativeReadInvocation:
             if served is None or source is None or served.request != request:
                 return {}
             span = served.line_range
-            return {
+            content: dict[str, object] = {
                 "call_id": self.call_id, "read_id": request.read_id, "source_id": request.source_id,
                 "path": source.source.reference.path, "sha256": source.source_sha256,
                 "line_range": [span.start, span.end] if span is not None else None,
                 "whole": served.whole, "selected_sha256": served.selected_sha256,
                 "selected_utf8_bytes": served.selected_utf8_bytes,
             }
+            if self._virtual:
+                content["kind"] = "virtual_outline"
+                requested = request.line_range
+                content["requested_range"] = [requested.start, requested.end] if requested is not None else None
+            return content
+
+    def _denied_virtual_read(self, request: NativeReadRequest) -> dict[str, object]:
+        """Identify a denied Plot request without granting or disclosing any other source."""
+        with self._lock:
+            if not self._virtual:
+                return {}
+            requested = request.line_range
+            content: dict[str, object] = {
+                "kind": "virtual_outline", "call_id": self.call_id, "read_id": request.read_id,
+                "source_id": request.source_id,
+                "requested_range": [requested.start, requested.end] if requested is not None else None,
+            }
+            source = self._sources.get(request.source_id)
+            if source is not None:
+                content.update(path=source.source.reference.path, sha256=source.source_sha256)
+            return content
 
     def _observe_model_delivery(
         self, call_id: str, execution_id: str, output: bytes,

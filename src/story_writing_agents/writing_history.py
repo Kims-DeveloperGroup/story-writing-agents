@@ -40,13 +40,14 @@ _NAMESPACE = "story-agent-history-v1"
 _ID = re.compile(r"[a-f0-9]{32}")
 _GENERATION = re.compile(r"sha256:([a-f0-9]{64})")
 _ACTIVITIES = frozenset({
-    "ask", "review", "workflow_advice", "outline_guide", "outline_placement", "outline_edit", "outline_transform",
+    "ask", "review", "workflow_advice", "outline_guide", "outline_review",
+    "outline_placement", "outline_edit", "outline_transform",
 })
 _TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
 _EVENTS = frozenset({
     "instructions", "prompt", "tool_call", "tool_result", "source_read", "raw_response", "outcome",
     "turn_started", "agent_message", "agent_message_delta", "recording_error", "turn_submit_attempt",
-    "host_snapshot", "tool_return", "source_delivery", "thread_configuration", "model_rerouted",
+    "host_snapshot", "tool_return", "source_delivery", "source_reused", "thread_configuration", "model_rerouted",
 })
 _MAX_HEADER = 16 * 1024
 # Native RPCs are <= 1 MiB, the turn stream <= 8 MiB. The observer may also

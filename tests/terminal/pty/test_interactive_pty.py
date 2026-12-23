@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import inspect
 import json
 import os
 import re
@@ -50,6 +51,7 @@ from story_writing_agents.workspace.writing_workspace import initialize_writing_
 from tests.collaboration_contract_fixture import contract_batches
 from tests.conversation_archive_fixture import representative_archive, workspace_snapshot
 from tests.helpers import pristine_initialized_workspace, workspace_git_identity
+from tests.plot_fixture import plot_fixture_payload, plot_fixture_reply, plot_fixture_source, plot_fixture_result
 
 try:
     import fcntl
@@ -2452,7 +2454,9 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             "## 사유 및 성찰\n\n- 중심 생각: Awareness grew.\n- 경험·관찰과의 연결: Notice familiar details.\n"
         )
 
-        transition_source = _WRITING_WAIT_GATE + """
+        transition_source = _WRITING_WAIT_GATE + "\n".join(inspect.getsource(function) for function in (
+            plot_fixture_source, plot_fixture_payload, plot_fixture_reply, plot_fixture_result
+        )) + """
 import asyncio
 from story_writing_agents import writing_session as writing_session_module
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
@@ -2537,14 +2541,14 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
     return AdviceMessage(arguments.agent_id, AdvicePurpose.SPECIALIST_ANSWER, reply)
 
-async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, observer=None, **_):
+async def outline_reply(turn, *, provider, model, effort, timeout_seconds, observer=None, **_):
     assert (provider, model, effort, timeout_seconds) == ("codex", "gpt-pty", "low", 173)
-    if turn.phase == "guide":
-        payload = turn.payload
+    if turn.phase in ("guide", "review"):
+        payload = plot_fixture_payload(turn)
         deadline = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"]).with_suffix(".timeout")
         mark_request_accepted()
         previous = payload["previous_review"] or {}
-        if "- 개요 형식: 구조화 1" in payload["draft"]:
+        if payload["structured_format"]:
             hold_writing_operation("outline-structured-guide")
             field = "intent/f:intention"
             value = "Reflect on the walk."
@@ -2562,7 +2566,7 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
                                for key in payload["required"]},
                 "suggested_preset": None, "switch": None,
                 "proposal": {"operation": "set_field", "target": field, "value": value, "reason": "Complete the selected field."}
-                            if selected == field and value not in payload["draft"] else None,
+                            if selected == field and value not in payload["draft"] and payload["action"]["kind"] not in ("applied", "rejected") else None,
                 "evaluation": {"coverage": "complete", "reason": "Reviewed the draft.", "overall_observation": "A focused essay."},
                 "todo_dispositions": {todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                                       for todo in previous.get("todos", ())
@@ -2572,7 +2576,7 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
                 "recommended_todo_id": None,
                 "context_updates": {"intent": None, "ideas": [], "existing_ideas": {}, "open_questions": [], "next_direction": None},
             }
-        review_fixture = payload["preset"] == "essay" and "Walk slowly." in payload["draft"]
+        review_fixture = payload["preset"] == "essay" and any(phrase in payload["draft"] for phrase in ("Walk slowly.", "Bread scent.", "Awareness grew."))
         if review_fixture:
             if payload["author_input"] in {"Keep the walk.", "Fixture failure"}:
                 reasoning_activity_observer()()
@@ -2610,7 +2614,7 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
                     "preset": "commentary", "reason": "Changed writing purpose.", "evidence": "Argue city policy.",
                     "purpose_changed": True, "current_unsuitable": True, "alternative_better": True,
                 } if payload["author_input"] == "Argue city policy." else None,
-                "proposal": None if "Warm bread." in payload["draft"] else {
+                "proposal": None if "Warm bread." in payload["draft"] or payload["action"]["kind"] in ("applied", "rejected") else {
                     "operation": "append", "section": "experience", "detail": None,
                     "replacement": "Warm bread.", "reason": "Clarify the observation.",
                 },
@@ -2622,6 +2626,7 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
                     todo["id"]: {"disposition": "continuing", "reason": "Retain work.",
                                  "evidence": connection_evidence if todo["issue_key"] == "connection" else None}
                     for todo in previous.get("todos", ())
+                    if todo["id"] in turn.output_schema["properties"]["todo_dispositions"]["properties"]
                 },
                 "new_todos": [] if previous.get("todos") else [
                     {"issue_key": "connection", "scope": "overall", "related_sections": ["intent", "reflection"],
@@ -2685,6 +2690,10 @@ async def fixture_outline(turn, *, provider, model, effort, timeout_seconds, obs
             for key, row in turn.payload["source"].items()
         }}
     raise RuntimeError(f"Unexpected outline fixture phase {turn.phase}")
+
+async def fixture_outline(turn, **kwargs):
+    reply = await outline_reply(turn, **kwargs)
+    return plot_fixture_result(turn, reply) if turn.phase in ("guide", "review") else reply
 
 WritingSession.__init__, WritingEditor.handle = delayed_attach, delayed_event
 WritingAdviceService.explain = fixture_explain
@@ -3590,13 +3599,13 @@ raise SystemExit(main())
                     self.assertIn(_cell_text("읽기 전용"), outline_text())
                     self.assertNotIn(_cell_text("전체 개요 평가 중"), outline_text())
                     self.assertNotIn(_cell_text("편집 잠김"), outline_text())
-                    self.assertRegex(plot_text(), rf"{clock} · {_cell_text('전체 개요 평가 중')}")
-                    self.assertIn(_cell_text("[보내기] 잠김 · 편집 잠김"), plot_text())
+                    self.assertRegex(plot_text(), clock)
+                    self.assertIn(_cell_text("[보내기] 잠김"), plot_text())
                     self.assertIn(_cell_text("[적용 불가]"), pane_text())
                     select(draft, "작업 개요")
-                process.wait_for_text("", after=mark, readiness=lambda: pending_turn()
-                                      and _cell_text("전체 개요 평가 중") in outline_text()
-                                      and _cell_text("편집 잠김") in outline_text())
+                process.wait_for_text("", after=mark, readiness=pending_turn)
+                self.assertNotIn(_cell_text("전체 개요 평가 중"), outline_text())
+                self.assertNotIn(_cell_text("편집 잠김"), outline_text())
                 self.assertEqual(_cell_text("추론 확인됨") in plot_text(), observed)
                 self.assertRegex(plot_text(), sent)
                 self.assertIn(text, plot_text())
@@ -3685,6 +3694,9 @@ raise SystemExit(main())
         wait("사유: Explain the")
         for quote in ("주제 및 기획 의도: Walk slowly.", "성찰: Awareness grew."):
             process.wait_for_text("", readiness=lambda: " ".join(_cell_text(quote).split()) in " ".join(" ".join(row[:22].split()) for row in rows()))
+        select(guide, "[플롯]")
+        select(b"Develop the observation.\r", "편집 제안")
+        settled()
         self._wait_pty_pane(process, plot_text, "Warm bread.")
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
@@ -3733,7 +3745,10 @@ raise SystemExit(main())
         click("[거절]", "제안 거절됨")
         self._wait_pty_pane(process, plot_text, "제안 거절됨", absent="[제안 적용]")
         self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
-        action("재평가", "편집 제안")
+        settled()
+        select(guide, "[플롯]")
+        select(b"Suggest a replacement.\r", "편집 제안")
+        settled()
         # A direct edit invalidates the outstanding proposal even if the
         # author removes that edit before requesting a fresh proposal.
         wait("[개요]")
@@ -3741,8 +3756,11 @@ raise SystemExit(main())
         self._wait_pty_pane(process, plot_text, "오래된 제안 · 새 제안 요청", absent="[제안 적용]")
         self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
         process.send_bytes(b"\x7f")
-        action("재평가", "편집 제안")
+        select(guide, "[플롯]")
+        select(b"Suggest again.\r", "편집 제안")
+        settled()
         click("[제안 적용]", "평가 필요")
+        settled()
         wait("[개요]")
         self._wait_pty_pane(process, outline_text, "Warm bread.")
         self.assertIn("Warm bread.", outline_text())
@@ -3773,10 +3791,11 @@ raise SystemExit(main())
         action("작업 맥락", "A walking essay")
         wait("미확정: Keep the walk")
         click("[플롯으로 수정]", "[플롯]")
-        answer("Keep the walk.", "완료")
+        answer("Keep the walk.", "평가 필요")
+        action("재평가", "완료")
         action("작업 맥락", "확정됨: Keep the walk")
         wait("작성자 근거: Keep the walk.")
-        answer("Partial assessment", "평가 미완료")
+        answer("Partial assessment", "완료")
         counts(0, 0, 0)
         action("재평가", "완료")
         answer("Fixture failure", "플롯 전문가가 요청을 완료하지")

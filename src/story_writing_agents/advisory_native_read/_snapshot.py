@@ -1,10 +1,12 @@
-"""Capture only approved excerpts from the guarded saved-artifact repository."""
+"""Capture approved saved excerpts or explicit immutable Plot snapshots."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Protocol
+from unicodedata import category
 
 from ..writing_artifacts.authorization import (
     ReferenceAuthorizationError,
@@ -27,16 +29,37 @@ class NativeReadSourceReader(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class NativeVirtualSnapshot:
+    """One host-supplied Plot reference without any filesystem authority."""
+
+    path: str
+    content: bytes
+    start_line: int = 1
+    end_line: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _VirtualReference:
+    path: str
+    line_range: ArtifactLineRange | None
+    sha256: str
+
+
 @dataclass(frozen=True, slots=True)
 class NativeReadSource:
     """Content-free source metadata for the initial invocation."""
 
     source_id: str
-    reference: ArtifactReference
+    reference: ArtifactReference | _VirtualReference
+
+    @property
+    def is_virtual(self) -> bool:
+        return isinstance(self.reference, _VirtualReference)
 
     def describe(self) -> dict[str, object]:
         line_range = self.reference.line_range
-        return {
+        result: dict[str, object] = {
             "source_id": self.source_id,
             "path": self.reference.path,
             "range": (
@@ -44,6 +67,9 @@ class NativeReadSource:
                 if line_range is not None else "whole"
             ),
         }
+        if isinstance(self.reference, _VirtualReference):
+            result.update(kind="virtual_outline", sha256=self.reference.sha256)
+        return result
 
 
 class NativeReadRevisionMismatch(RuntimeError):
@@ -52,7 +78,7 @@ class NativeReadRevisionMismatch(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class NativeReadSourceProof:
-    """Exact approved view and saved revision, with no source content."""
+    """Exact approved view and source revision, with no source content."""
 
     source: NativeReadSource
     source_sha256: str
@@ -136,4 +162,46 @@ def capture_native_sources(
                 selected,
             )
         )
+    return tuple(captured)
+
+
+def capture_virtual_sources(
+    snapshots: tuple[NativeVirtualSnapshot, ...],
+) -> tuple[CapturedNativeSource, ...]:
+    """Use only bytes and ranges supplied by the current Plot request."""
+    if type(snapshots) is not tuple or len(snapshots) > MAX_REFERENCE_COUNT:
+        raise ValueError("native read approval exceeds its source limit")
+    captured: list[CapturedNativeSource] = []
+    identities: dict[str, str] = {}
+    for ordinal, snapshot in enumerate(snapshots, start=1):
+        if type(snapshot) is not NativeVirtualSnapshot:
+            raise TypeError("Plot requires exact virtual snapshot references")
+        path, content = snapshot.path, snapshot.content
+        if (
+            type(path) is not str or not path or len(path.encode("utf-8")) > 4096
+            or path.startswith(("/", "\\")) or any(part in (".", "..") for part in path.split("/"))
+            or any(category(character) in ("Cc", "Cf", "Cs") for character in path)
+        ):
+            raise ValueError("invalid Plot logical reference identity")
+        if type(content) is not bytes or len(content) > MAX_VIEWER_UTF8_BYTES:
+            raise ValueError("Plot snapshot exceeds its source limit")
+        digest = sha256(content).hexdigest()
+        if identities.setdefault(path, digest) != digest:
+            raise ValueError("different revisions of one Plot source")
+        if (
+            type(snapshot.start_line) is not int or snapshot.start_line < 1
+            or (snapshot.end_line is not None and type(snapshot.end_line) is not int)
+        ):
+            raise ValueError("invalid Plot reference range")
+        _, count = select_reference_bytes(content, None, max_selected_bytes=MAX_VIEWER_UTF8_BYTES)
+        declared = None
+        if snapshot.start_line != 1 or snapshot.end_line is not None:
+            end = count if snapshot.end_line is None else snapshot.end_line
+            declared = ArtifactLineRange(snapshot.start_line, end)
+        selected, _ = select_reference_bytes(content, declared, max_selected_bytes=MAX_VIEWER_UTF8_BYTES)
+        actual = declared if declared is not None else ArtifactLineRange(1, count) if count else None
+        captured.append(CapturedNativeSource(
+            NativeReadSource(f"s{ordinal:02d}", _VirtualReference(path, declared, digest)),
+            digest, actual, selected,
+        ))
     return tuple(captured)

@@ -51,6 +51,7 @@
     "tests/lead_fixtures/specialist_routing.py",
     "tests/lead_preparation/schema_choice_factory_contract.py",
     "tests/module_graph_fixture.py",
+    "tests/plot_fixture.py",
     "tests/provider_response_contract_fixture.py",
     "tests/provider_session_lifecycle_artifacts_fixture.py",
     "tests/recommendation_fixture.py",
