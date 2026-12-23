@@ -43,7 +43,8 @@ from .writing_commands import (
 from .writing_desktop_outline import OUTLINE_ACTION, OUTLINE_ACTION_FIELDS, DesktopOutline
 from .writing_history import HistoryWarning
 from .writing_history_presentation import (
-    ACTIVITY_LABELS, AGENT_LABELS, detail_payload, event_payload, page_payload, warning_payload, warning_text,
+    ACTIVITY_LABELS, AGENT_LABELS, detail_payload, event_payload, outline_dialogue_turn, page_payload,
+    warning_payload, warning_text,
 )
 from .writing_session import WritingSession
 from .writing_ui_text import command_message, role_label
@@ -326,21 +327,16 @@ class DesktopEditor:
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
+        active = self._outline.dialogue_records(group_id)
         turns = []
         for entry in page.entries:
             if entry.activity not in ("outline_guide", "outline_review", "outline_edit"):
                 continue
+            if active is not None and entry.record_id not in active:
+                continue
             detail = self._session.read_history(entry.record_id)
-            body, response = detail.request or {}, detail.response or {}
-            text = body.get("answer") if entry.activity == "outline_guide" else body.get("directive")
-            displayed = response.get("text")
-            # Only the retained writer statement and actual displayed response
-            # enter the dialogue. Provider prompt and draft context stay separate.
-            turns.append({
-                "id": entry.record_id, "text": text if isinstance(text, str) else None,
-                "response": displayed if isinstance(displayed, str) else None,
-                "accepted": detail.entry.acceptance == "accepted", "state": detail.entry.status,
-            })
+            metadata = {} if active is None else active[entry.record_id]
+            turns.append(outline_dialogue_turn(detail, **metadata))
         return {"turns": turns, "next_cursor": page.next_cursor}
 
     def _submit(

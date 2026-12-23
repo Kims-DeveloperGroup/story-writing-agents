@@ -447,7 +447,8 @@ def _history_ref(value: object) -> OutlineHistoryRef:
 
 
 def _proposal(value: object) -> OutlineProposalRecord:
-    row = _object(value, "edit", "work_key", "status", "candidate", "decision_sha256", "rule_version", "reason")
+    row = _object(value, "edit", "work_key", "status", "candidate", "decision_sha256", "rule_version", "reason",
+                  *(("history_record_id",) if type(value) is dict and "history_record_id" in value else ()))
     item = _object(row["edit"], "id", "message", "original", "replacement", "section", "kind", "basis_sha256", "basis_revision", "preset")
     edit = OutlineEdit(_id(item["id"]), _text(item["message"]), _text(item["original"], empty=True),
                        _text(item["replacement"], empty=True), None if item["section"] is None else _scope(item["section"], overall=True),
@@ -462,7 +463,8 @@ def _proposal(value: object) -> OutlineProposalRecord:
     if version is None:
         raise ValueError("Saved proposal lacks writing rules.")
     return OutlineProposalRecord(edit, _text(row["work_key"]), state, candidate, _digest(row["decision_sha256"]),
-                                 version, _optional_text(row["reason"]))
+                                 version, _optional_text(row["reason"]),
+                                 None if row.get("history_record_id") is None else _id(row["history_record_id"]))
 
 
 def _feedback(value: object) -> OutlineFeedback | None:

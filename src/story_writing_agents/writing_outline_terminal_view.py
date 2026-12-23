@@ -13,7 +13,7 @@ from .writing_outline import OutlineEdit, OutlineView
 from .writing_ui_text import progress_label, status_label as ui_status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
 from .writing_outline_terminal_review import (
-    paint_information, paint_todos, section_name, section_summary, status_label, work_label,
+    evaluation_label, paint_information, paint_todos, section_name, section_summary, status_label, work_label,
 )
 
 
@@ -59,6 +59,10 @@ class OutlinePresentation:
     activity: str | None = None
     reasoning_summary: str = ""
     guide_viewport: tuple[int, int] | None = None
+    dialogue: tuple[dict[str, object], ...] = ()
+    queued_review: bool = False
+    comparison_previous: bool = False
+    feedback_proposal_id: str | None = None
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -72,9 +76,14 @@ class OutlinePresentation:
         wide = frame.width >= 97 and rows >= 20
         footer = rows - 2
         canvas.put(0, 1, "개요 도움말 · 전체 개요", frame.width, ink="accent", bold=True)
-        canvas.put(1, 1, status_label(view), frame.width, bold=True)
+        status = status_label(view)
+        if view.work_paused:
+            status = "작업 마침 · " + status
+        canvas.put(1, 1, status, frame.width, bold=True)
         counts = view.counts
         counts_text = f"필수 {counts.required_remaining}  개선 {counts.improvement_remaining}  보류 {counts.deferred_remaining}"
+        if wide:
+            counts_text += " · " + evaluation_label(view)
         if view.structure.structured and view.actual_required_unmet:
             counts_text = counts_text + " · 필수 내용 미충족" if wide else (
                 f"필수 {counts.required_remaining} I{counts.improvement_remaining} H{counts.deferred_remaining} · 내용 미충족"
@@ -123,7 +132,7 @@ class OutlinePresentation:
             if not conflict:
                 frame.keys.update({"key\tf2": "guide", "key\tf3": "draft",
                                    "key\tf6": "toggle_todo" if wide else "todo"})
-                if not self.pending:
+                if not self.pending and not frame.view.work_paused:
                     frame.keys["key\tf5"] = "ask"
 
     def _paint_status(self, frame: OutlineFrame, wide: bool) -> int:
@@ -164,7 +173,7 @@ class OutlinePresentation:
         frame.keys.update({"key\tf8": "actions", "key\tescape": "close"})
         if can_apply:
             frame.keys["key\tf9"] = "apply"
-        elif self.tab == "guide" and self.mutable and not self.pending:
+        elif self.tab == "guide" and self.mutable and not self.pending and not view.work_paused:
             frame.keys["key\tf9"] = "send"
         caption = "Tab / Shift+Tab 초점 · PgUp / PgDn 스크롤" if wide else "PgUp/PgDn · Tab 초점 전환"
         frame.canvas.put(footer + 1, 1, caption, frame.width, ink="muted")
@@ -179,44 +188,124 @@ class OutlinePresentation:
         elif pane.name in ("context", "sections", "warnings"):
             paint_information(frame, pane, focused=self.tab == pane.name, scroll=self.scroll,
                               warnings=self.warnings, history_warning=self.history_warning,
-                              selected_section=self.selected_section, reveal_section=self.reveal_section)
+                              selected_section=self.selected_section, reveal_section=self.reveal_section,
+                              mutable=self.mutable, pending=self.pending)
         else:
             self._paint_text(frame, pane)
 
+    def _proposal_lines(self, view: OutlineView, width: int, item: OutlineEdit, status: str, *,
+                        reason: str | None = None, linked: bool = False) -> list[OutlineLine]:
+        active = view.proposed_edit is not None and view.proposed_edit.id == item.id
+        # Status and processing capabilities are core facts. A retained card can
+        # be pending in another work item while the current candidate differs.
+        heading = "편집 제안" if active else {
+            "pending": "이전 제안", "applied": "적용된 제안", "rejected": "제안 거절됨",
+            "superseded": "대체된 제안", "expired": "만료된 제안",
+        }.get(status, status)
+        lines = wrapped(f"{heading} · {section_name(item.section, view)}", width, ink="accent" if active else "muted")
+        if not linked:
+            lines += wrapped("대화 기록 연결 확인 불가", width, ink="muted")
+        lines += wrapped(item.message, width, ink="muted")
+        if reason:
+            lines += wrapped(f"처리 사유 · {reason}", width, ink="muted")
+        if item.original:
+            lines += wrapped("현재 텍스트" if active else "당시 원문", width, ink="muted")
+            lines += wrapped(item.original, width)
+        elif not active:
+            lines += wrapped("당시 원문 없음", width, ink="muted")
+        lines += wrapped("제안된 텍스트", width, ink="muted")
+        lines += wrapped(item.replacement, width)
+        compare = "preview_edit" if active else f"compare_proposal:{item.id}"
+        if active and self.mutable and not self.pending and not view.work_paused:
+            lines += [OutlineLine(actions=(("apply_edit", "[제안 적용]"), (compare, "[미리보기]"))),
+                      OutlineLine(actions=(("discuss", "[추가 논의]"), ("reject_edit", "[거절]")))]
+        else:
+            actions = [(compare, "[미리보기]")]
+            if self.mutable and not self.pending and not view.work_paused:
+                actions.append((f"discuss_proposal:{item.id}", "[추가 논의]"))
+            lines.append(OutlineLine(actions=tuple(actions)))
+        feedback = next((record for record in view.pending_feedback if record.proposal_id == item.id), None)
+        if feedback is not None:
+            label = "검토 실패·미완료" if feedback.state == "failed" else (
+                "후속 검토 중" if self.feedback_proposal_id == item.id else "후속 검토 대기"
+            )
+            lines += wrapped(label, width, ink="warning" if feedback.state == "failed" else "muted")
+            if self.mutable and not self.pending and not view.work_paused:
+                lines.append(OutlineLine(actions=((f"retry_feedback:{item.id}", "[다시 검토]"),)))
+        if status in ("expired", "superseded") and not active:
+            lines += wrapped("현재 작업에서 새 제안 요청", width, ink="muted")
+        return lines
+
     def _plot_lines(self, view: OutlineView, width: int) -> list[OutlineLine]:
         lines: list[OutlineLine] = []
-        for author, text in self.transcript:
-            lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")
-            lines += wrapped(text, width)
+        records = {record.id: record for record in view.proposal_history}
+        shown: set[str] = set()
+        feedback_shown: set[str] = set()
+        for turn in self.dialogue:
+            action = turn.get("action")
+            action_proposal_id = turn.get("action_proposal_id")
+            if action in ("applied", "rejected"):
+                record = records.get(action_proposal_id) if isinstance(action_proposal_id, str) else None
+                if record is not None:
+                    if record.id in feedback_shown:
+                        label = "나 · 후속 검토 재시도"
+                    else:
+                        label = "나 · 제안 적용" if action == "applied" else "나 · 제안 거절"
+                    feedback_shown.add(record.id)
+                    lines += wrapped(label + f" · {section_name(record.edit.section, view)}", width, ink="muted")
+                    if record.reason:
+                        lines += wrapped(record.reason, width)
+            elif action in ("start", "discuss"):
+                label = "나 · 작업 시작" if action == "start" else "나 · 추가 논의"
+                record = records.get(action_proposal_id) if isinstance(action_proposal_id, str) else None
+                if record is not None:
+                    label += f" · {section_name(record.edit.section, view)}"
+                lines += wrapped(label, width, ink="muted")
+            author = turn.get("text")
+            if isinstance(author, str) and author:
+                lines += wrapped("나 · 전송됨" if turn.get("accepted") else "나 · 미확인", width, ink="muted")
+                lines += wrapped(author, width)
+            message, question = turn.get("message"), turn.get("question")
+            if isinstance(message, str) and message:
+                label = "플롯 · 전체 개요 평가" if turn.get("phase") == "outline_review" else (
+                    "플롯 · 후속 검토" if action in ("applied", "rejected") else "플롯"
+                )
+                lines += wrapped(label, width, ink="accent")
+                lines += wrapped(message, width)
+            if isinstance(question, str) and question:
+                lines += wrapped("플롯 · 질문", width, ink="accent")
+                lines += wrapped(question, width)
+            proposal_id = turn.get("proposal_id")
+            if isinstance(proposal_id, str) and proposal_id in records:
+                record = records[proposal_id]
+                shown.add(record.id)
+                lines += self._proposal_lines(view, width, record.edit, record.status, reason=record.reason, linked=True)
+            if turn.get("state") in ("failed", "cancelled", "interrupted"):
+                lines += wrapped("플롯 · 요청 " + ui_status_label(str(turn["state"])), width, ink="warning")
+                if isinstance(turn.get("error"), str):
+                    lines += wrapped(turn["error"], width, ink="warning")
             lines.append(OutlineLine())
-        if self.submitted is None and not self.transcript and view.guidance is not None:
+        for author, message in self.transcript:
+            lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")
+            lines += wrapped(message, width)
+            lines.append(OutlineLine())
+        if self.submitted is None and not self.transcript and not self.dialogue and view.guidance is not None:
             lines += wrapped(view.guidance.message, width)
             if view.guidance.question:
                 lines += wrapped(view.guidance.question, width)
-        elif self.submitted is None and not self.transcript and view.structure.blank:
+        elif self.submitted is None and not self.transcript and not self.dialogue and view.structure.blank:
             lines += wrapped("아이디어를 한 줄 입력해\n시작하세요.", width)
         for suggestion, label in ((view.preset_suggestion, "추천 유형"), (view.switch_suggestion, "유형 변경")):
             if suggestion is not None:
                 lines += wrapped(f"{label} · {ui_status_label(suggestion.preset.value)}\n{suggestion.reason}", width)
-        item = view.proposed_edit
-        active = item is not None
-        if item is None:
-            item = self.previous_edit
-        if item is not None:
-            heading = "편집 제안" if active else self.previous_status
-            if not active and heading == "이전 제안" and item.basis_sha256 != view.draft_sha256:
-                heading = "오래된 제안 · 새 제안 요청"
-            lines += [OutlineLine()]
-            lines += wrapped(f"{heading} · {section_name(item.section, view)}", width, ink="accent" if active else "muted")
-            lines += wrapped(item.message, width, ink="muted")
-            if item.original:
-                lines += wrapped("현재 텍스트", width, ink="muted")
-                lines += wrapped(item.original, width)
-            lines += wrapped("제안된 텍스트", width, ink="muted")
-            lines += wrapped(item.replacement, width)
-            if active and self.mutable and not self.pending:
-                lines += [OutlineLine(actions=(("apply_edit", "[제안 적용]"), ("preview_edit", "[미리보기]"))),
-                          OutlineLine(actions=(("discuss", "[추가 논의]"), ("reject_edit", "[거절]")))]
+        for record in view.proposal_history:
+            if record.id not in shown:
+                lines.append(OutlineLine())
+                lines += self._proposal_lines(view, width, record.edit, record.status, reason=record.reason)
+        if not records:
+            item = view.proposed_edit or self.previous_edit
+            if item is not None:
+                lines += self._proposal_lines(view, width, item, self.previous_status)
         if self.submitted is not None:
             lines.append(OutlineLine())
             lines += wrapped("나 · 전송됨" if self.accepted else "나 · 전송 중", width, ink="muted")
@@ -228,13 +317,33 @@ class OutlinePresentation:
         focus = self.target_scope or view.current_section or (
             view.guidance.focus.section if view.guidance and view.guidance.focus else None
         )
-        heading = "플롯" if view.structure.structured or not focus else f"플롯 · {section_name(focus, view)}"
+        current = next((todo for todo in view.todos if todo.id == view.current_todo_id), None)
+        recommended = next((todo for todo in view.todos if todo.id == view.recommended_todo_id), None)
+        heading = "플롯 · " + (section_name(current.scope, view) if current else section_name(focus, view)) if current or focus else "플롯"
+        if view.work_paused:
+            heading += " · 작업 마침"
         frame.heading(pane, heading, focused=self.tab == pane.name)
         field_row = pane.bottom - 2
         body_bottom = field_row
         lines = self._plot_lines(view, pane.width)
-        if view.structure.structured and focus:
+        if recommended is not None:
+            lines += wrapped(f"추천 · {section_name(recommended.scope, view)} · {recommended.task}", pane.width, ink="muted")
+            if view.recommendation_reason:
+                lines += wrapped(view.recommendation_reason, pane.width)
+            if self.mutable and not self.pending and not view.work_paused and "start" in view.actions_for_todo(recommended.id):
+                lines.append(OutlineLine(actions=((f"start_recommended:{recommended.id}", "[추천 작업 시작]"),)))
+        if current is not None:
+            # Keep current work available even when older dialogue is scrolled.
+            if field_row - pane.top >= 5:
+                frame.canvas.put(pane.top + 1, pane.left, "현재 · " + current.task, pane.width, ink="muted")
+                pane = OutlinePane(pane.name, pane.left, pane.top + 1, pane.width, pane.bottom)
+        elif focus:
             lines = wrapped(f"대상 · {section_name(focus, view)}", pane.width, ink="accent") + lines
+        if self.queued_review:
+            lines += wrapped("현재 작업 후 전체 재평가 예약", pane.width, ink="muted")
+            lines.append(OutlineLine(actions=(("cancel_queued_review", "[예약 평가 취소]"),)))
+        if view.work_paused and not self.pending:
+            lines += [OutlineLine(actions=(("resume_work", "[작업 재개]"),))]
         if self.pending:
             # The composer keeps the status visible while earlier turns scroll.
             evaluating_in_view = self.evaluating and any(visible.name == "draft" for visible in frame.panes)
@@ -266,15 +375,15 @@ class OutlinePresentation:
             return
         if field_row - pane.top >= 5:
             body_bottom -= 1
-            frame.canvas.put(body_bottom, pane.left, "편집 요청" if self.request_edit else "플롯에 답변",
+            frame.canvas.put(body_bottom, pane.left, "작업 마침" if view.work_paused else "편집 요청" if self.request_edit else "플롯에 답변",
                              pane.width, ink="muted")
         frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,
-                          editable=self.mutable and not self.pending, focused=self.tab == pane.name, surface=True)
+                          editable=self.mutable and not self.pending and not view.work_paused, focused=self.tab == pane.name, surface=True)
         frame.control(field_row + 1, pane.left, "[보내기]", "send", right=pane.right,
-                      enabled=self.mutable and not self.pending and bool(self.reply.text.strip()))
+                      enabled=self.mutable and not self.pending and not view.work_paused and bool(self.reply.text.strip()))
 
     def _paint_hidden_evaluation(
         self, frame: OutlineFrame, pane: OutlinePane, top: int, rows: int, summary: list[str],
@@ -310,6 +419,8 @@ class OutlinePresentation:
                  "after": "변경 후 · 읽기 전용", "recovered": "이전 임시 초안 · 읽기 전용"}
         name = "현재 원본 · 읽기 전용" if pane.name == "original" and view.recovery == "conflict" else names[pane.name]
         compact_draft = pane.name == "draft" and frame.bounds[0] < 100
+        if pane.name in ("before", "after") and self.comparison_previous:
+            name = "당시 원문 · 읽기 전용" if pane.name == "before" else "이전 문안 · 읽기 전용"
         if not compact_draft:
             frame.heading(pane, name, focused=self.tab == pane.name)
         top = pane.top if compact_draft else pane.top + 1

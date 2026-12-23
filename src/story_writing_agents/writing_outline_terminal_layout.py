@@ -22,6 +22,8 @@ class OutlinePicker:
     reason: TextInput | None = None
     todo_id: str | None = None
     decision: str | None = None
+    proposal_id: str | None = None
+    idea_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +149,8 @@ class OutlineFrame:
     def paint_picker(self, picker: OutlinePicker, top: int, footer: int) -> None:
         self.canvas.put(top, 1, picker.title, self.width, ink="accent", bold=True)
         if picker.reason is not None:
-            self.canvas.put(top + 1, 1, "사유(선택)", self.width, ink="muted")
+            self.canvas.put(top + 1, 1, "논의 주제" if picker.kind == "discussion_topic" else "사유(선택)",
+                            self.width, ink="muted")
             self.paint_field(OutlinePane("reason", 1, top + 2, self.width, top + 3), picker.reason,
                               editable=True, focused=True, surface=True)
             left = self.control(footer, 1, "확인", "submit_reason", "F9")

@@ -16,7 +16,7 @@ from .writing_outline import (
     OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
-from .writing_ui_text import display_notice
+from .writing_ui_text import display_notice, idea_author_evidence
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -40,6 +40,7 @@ _OPERATIONS = {
     "start-todo": {"revision", "state_revision", "todo_id"},
     "decide-todo": {"revision", "state_revision", "todo_id", "action", "reason"},
     "decide-optional": {"revision", "state_revision", "section", "action"},
+    "decide-idea": {"revision", "state_revision", "idea_id", "action", "reason"},
     "preview-edit": {"revision", "state_revision", "proposal_id"},
     "reject-edit": {"revision", "state_revision", "proposal_id"},
     "follow-up": {"revision", "state_revision"},
@@ -47,6 +48,7 @@ _OPERATIONS = {
     "finish-work": {"revision", "state_revision"},
     "resume-work": {"revision", "state_revision"},
     "confirm-completion": {"revision", "state_revision"},
+    "cancel-queued-review": {"revision", "state_revision"},
     "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
     "retry-checkpoint": {"revision", "state_revision"},
     "close": {"revision", "state_revision"},
@@ -116,6 +118,22 @@ class DesktopOutline:
         self._retire_job()
         self._worker.shutdown(wait=False, cancel_futures=True)
 
+    def dialogue_records(self, group_id: str) -> dict[str, dict[str, object]] | None:
+        """Return exact active history membership and proposal correlation for the UI."""
+        session = self._help
+        if session is None or session.closed or session.history_group_id != group_id:
+            return None
+        view = session.view()
+        records: dict[str, dict[str, object]] = {
+            ref.record_id: {"work_key": ref.work_key, "plot_accepted": ref.plot_accepted}
+            for ref in view.history_refs
+        }
+        for proposal in view.proposal_history:
+            if proposal.history_record_id is not None:
+                record = records.setdefault(proposal.history_record_id, {"work_key": proposal.work_key})
+                record["proposal_id"] = proposal.id
+        return records
+
     def dispatch(self, data: dict[str, object]) -> dict[str, object]:
         action, args = data["operation"], data["arguments"]
         if not isinstance(action, str) or action not in _OPERATIONS or not isinstance(args, dict):
@@ -155,6 +173,12 @@ class DesktopOutline:
         expected = {} if state_revision is None else {"state_revision": state_revision}
         if action == "interrupt":
             return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))
+        if action == "cancel-queued-review":
+            view = help_session.view()
+            if revision != view.revision or state_revision != view.state_revision:
+                raise OutlineStale("현재 개요가 변경되었습니다. 현재 초안을 다시 여세요.")
+            self._queued_review = None
+            return self._state(help_session)
 
         # Claim the editor mutation boundary synchronously at launch. The
         # worker's own lease then protects the domain until cleanup completes.
@@ -223,6 +247,9 @@ class DesktopOutline:
                                          _text(args["action"]), _optional_text(args["reason"]))
             case "decide-optional":
                 help_session.decide_optional(revision, state_revision, _text(args["section"]), _text(args["action"]))
+            case "decide-idea":
+                help_session.decide_idea(revision, state_revision, _text(args["idea_id"]),
+                                         _text(args["action"]), _optional_text(args["reason"]))
             case "preview-edit":
                 proposal_id = _text(args["proposal_id"])
                 buffer = help_session.preview_edit(revision, state_revision, proposal_id)
@@ -243,12 +270,17 @@ class DesktopOutline:
                     proposal_id=_optional_text(args["proposal_id"]),
                 ))
             case "finish-work":
-                help_session.finish_work(revision, state_revision)
+                paused = help_session.finish_work(revision, state_revision)
                 self._queued_review = None
+                if self._job is not None:
+                    return self._interrupt(help_session, paused.revision, paused.state_revision, self._job.request_id)
             case "resume-work":
-                self._launch(action, lambda: help_session.resume_work(revision, state_revision))
+                asyncio.run(help_session.resume_work(revision, state_revision))
             case "confirm-completion":
-                self._launch(action, lambda: help_session.confirm_completion(revision, state_revision), evaluating=True)
+                if help_session.view().evaluation_state == "current":
+                    asyncio.run(help_session.confirm_completion(revision, state_revision))
+                    return {**self._state(help_session), "completion_checked": True}
+                self._launch(action, lambda: help_session.confirm_completion(revision, state_revision))
             case "resolve-recovery":
                 help_session.resolve_recovery(revision, state_revision, _text(args["choice"]), _text(args["buffer"]))
                 if help_session.closed:
@@ -340,7 +372,10 @@ class DesktopOutline:
             if view.evaluation_attempt == attempt and not view.work_paused:
                 settled = self._settled_request
                 run = self._help.reevaluate if action == "reevaluate" else self._help.confirm_completion
-                self._launch(action, lambda: run(view.revision, view.state_revision))
+                if action == "confirm-completion" and view.evaluation_state == "current":
+                    asyncio.run(run(view.revision, view.state_revision))
+                else:
+                    self._launch(action, lambda: run(view.revision, view.state_revision))
                 self._settled_request = settled
         return error_text
 
@@ -392,7 +427,7 @@ class DesktopOutline:
                 "current_todo_id": view.current_todo_id,
                 "current_section": view.current_section,
                 "recommended_todo_id": view.recommended_todo_id,
-                "working_context": asdict(view.working_context),
+                "working_context": _working_context_payload(view),
                 "recovery": view.recovery,
                 "restored_work": view.restored_work,
                 "needs_initial_evaluation": view.needs_initial_evaluation and not evaluating,
@@ -425,9 +460,10 @@ class DesktopOutline:
                 "pending_feedback": [asdict(item) for item in view.pending_feedback],
                 "proposal_history": [
                     {"edit": asdict(item.edit), "status": item.status, "reason": item.reason,
-                     "work_key": item.work_key}
+                     "work_key": item.work_key, "history_record_id": item.history_record_id}
                     for item in view.proposal_history
                 ],
+                "history_refs": [asdict(ref) for ref in view.history_refs],
                 "work_paused": view.work_paused,
                 "review_recommendation": view.review_recommendation,
                 "recommendation_reason": view.recommendation_reason,
@@ -463,6 +499,14 @@ def _scope_labels(view: OutlineView) -> dict[str, str]:
     labels = {key: scope_label(key, structured=view.structure.structured or "/" in key) for key in sorted(scopes)}
     labels.update({item.section: item.label for item in view.section_states if item.label})
     return labels
+
+
+def _working_context_payload(view: OutlineView) -> dict[str, object]:
+    context = asdict(view.working_context)
+    for idea in context["ideas"]:
+        for version in (idea, *idea["history"]):
+            version["display_author_evidence"] = idea_author_evidence(version["author_evidence"], idea["id"])
+    return context
 
 
 def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus, actions: tuple[str, ...]) -> dict[str, object]:

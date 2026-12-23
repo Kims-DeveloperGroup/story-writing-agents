@@ -248,7 +248,7 @@ class HistoryBrowser:
             return
         options = tuple((str(i), _source_title(item["path"])) for i, item in enumerate(evidence))
         secondary = {str(i): _reference_stage(item["label"]) for i, item in enumerate(evidence)}
-        compact = {str(i): f'{_source_title(item["path"])} · {_reference_stage(item["label"])}' for i, item in enumerate(evidence)}
+        compact = {str(i): f'{_reference_stage(item["label"])} · {_source_title(item["path"])}' for i, item in enumerate(evidence)}
         selected = None
         while True:
             choice = view.choose("참고 자료", options, highlighted=selected, secondary=secondary, compact_labels=compact)
@@ -394,9 +394,12 @@ def _reference_stage(label: str) -> str:
         "선택한 참고 자료": "선택됨", "선택한 검토 대상": "검토 대상", "호스트 읽기 스냅샷": "호스트 읽기",
         "도구 반환 관찰 · 전달 확인": "도구 반환 · 확인",
         "도구 반환 관찰 · 전달 미확인": "도구 반환 · 미확인",
+        "도구 반환 확인 · 전달 확인": "도구 반환 · 확인",
+        "도구 반환 확인 · 전달 미확인": "도구 반환 · 미확인",
         "일치한 자료 프레임 · 전달 확인": "일치 · 확인",
         "일치한 자료 프레임 · 전달 미확인": "일치 · 미확인",
         "자료 전달 확인": "전달 확인",
+        "이전 전달 근거 재사용": "이전 재사용",
     }.get(label, label)
 
 

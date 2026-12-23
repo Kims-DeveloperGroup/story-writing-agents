@@ -7,8 +7,8 @@ import json
 import math
 import re
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,6 +29,8 @@ _APP_SERVER_IDENTITY = re.compile(r"story_advisory/\S+(?: |$)")
 _MAX_RPC_BYTES = 1024 * 1024
 _MAX_STREAM_BYTES = 8 * 1024 * 1024
 _MAX_EVENTS = 4096
+_MAX_REVIEW_MESSAGE_DELTAS = 32768
+_REVIEW_HISTORY_CHUNK = 1024
 _ENVIRONMENT_ID = "story-advisory"
 _CONFIG_FLAGS = (
     "--disable", "apps",
@@ -59,6 +61,60 @@ class CodexNativeAdviceResult:
 
     response: dict[str, object]
     receipts: tuple[NativeReadReceipt, ...]
+
+
+class _ReviewResponseObserver:
+    """Preserve whole-review response text without a History entry per token."""
+
+    def __init__(self, observer: ExchangeObserver) -> None:
+        self._observer = observer
+        self._item_id: str | None = None
+        self._text = ""
+
+    def __call__(self, kind: str, content: dict[str, object]) -> None:
+        item_id, delta = content.get("item_id"), content.get("text")
+        if (kind != "agent_message_delta" or type(item_id) is not str
+                or type(delta) is not str or content.get("partial") is not True):
+            self.flush()
+            observe_exchange(self._observer, kind, content)
+            return
+        if self._item_id != item_id:
+            self.flush()
+            self._item_id = item_id
+        text = self._text + delta
+        boundary = len(text) // _REVIEW_HISTORY_CHUNK * _REVIEW_HISTORY_CHUNK
+        for start in range(0, boundary, _REVIEW_HISTORY_CHUNK):
+            self._emit(text[start:start + _REVIEW_HISTORY_CHUNK])
+        self._text = text[boundary:]
+        if boundary and not self._text:
+            self._item_id = None
+
+    def _emit(self, text: str) -> None:
+        observe_exchange(self._observer, "agent_message_delta", {
+            "item_id": self._item_id, "text": text, "partial": True,
+        })
+
+    def flush(self) -> None:
+        if self._item_id is not None:
+            self._emit(self._text)
+            self._item_id = None
+            self._text = ""
+
+
+@contextmanager
+def _review_observation(
+    invocation: NativeReadInvocation, observer: ExchangeObserver | None, whole_review: bool,
+) -> Iterator[ExchangeObserver | None]:
+    if type(whole_review) is not bool or (whole_review and not invocation.is_virtual):
+        raise ValueError("Whole-review response budget requires a virtual Plot invocation")
+    if not whole_review or observer is None:
+        yield observer
+        return
+    buffered = _ReviewResponseObserver(observer)
+    try:
+        yield buffered
+    finally:
+        buffered.flush()
 
 
 @asynccontextmanager
@@ -93,10 +149,15 @@ async def run_codex_native_advice(
     timeout_seconds: float,
     effort: str | None = None,
     observer: ExchangeObserver | None = None,
+    whole_review: bool = False,
 ) -> CodexNativeAdviceResult:
     """Run a fresh host-controlled app-server process/turn on the verified platform."""
     launched = _validate_launch(executable, timeout_seconds)
-    with invocation, TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp") as process_directory:
+    with (
+        invocation,
+        _review_observation(invocation, observer, whole_review) as observer,
+        TemporaryDirectory(prefix="story-codex-advice-", dir="/private/tmp") as process_directory,
+    ):
         invocation._bind_stream()
         executor = CodexReadExecutor(invocation, observer=observer)
         # Acquire under the response deadline, but release only after it has exited.
@@ -110,7 +171,7 @@ async def run_codex_native_advice(
                 thread_id = await connection.open(executor, endpoint, instructions, model, observer=observer)
                 reply = await connection.turn(
                     thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
-                    effort=effort, observer=observer,
+                    effort=effort, observer=observer, whole_review=whole_review,
                 )
             async with asyncio.timeout(3):
                 await connection.close_input()
@@ -169,6 +230,7 @@ class CodexNativeAdviceThread:
         on_submit: Callable[[], None] | None = None,
         effort: str | None = None,
         observer: ExchangeObserver | None = None,
+        whole_review: bool = False,
     ) -> CodexNativeAdviceResult:
         """Run one turn, registering only this invocation's executor before native submission."""
         self._require_owner()
@@ -188,7 +250,7 @@ class CodexNativeAdviceThread:
                 )
             ):
                 raise RuntimeError("Codex advisory thread scope changed")
-            with invocation:
+            with invocation, _review_observation(invocation, observer, whole_review) as observer:
                 invocation._bind_stream()
                 executor = CodexReadExecutor(invocation, observer=observer)
                 self._executor = executor
@@ -207,7 +269,7 @@ class CodexNativeAdviceThread:
                         reply = await connection.turn(
                             thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
                             use_current_environment=True, on_submit=on_submit, effort=effort,
-                            observer=observer, reused_thread=reused_thread,
+                            observer=observer, reused_thread=reused_thread, whole_review=whole_review,
                         )
                 except BaseException as error:
                     try:
@@ -364,6 +426,7 @@ class _AppServer:
         self._output = process.stdout
         self._received_bytes = 0
         self._received_events = 0
+        self._received_review_deltas = 0
         self._sequence = 0
         self._model: str | None = None
         # At most one surviving observation per configuration field. Reused
@@ -517,13 +580,14 @@ class _AppServer:
     def reset_event_budget(self) -> None:
         self._received_bytes = 0
         self._received_events = 0
+        self._received_review_deltas = 0
 
     async def turn(
         self, thread_id: str, prompt: str, schema: Mapping[str, object],
         invocation: NativeReadInvocation, executor: CodexReadExecutor, *,
         use_current_environment: bool = False, on_submit: Callable[[], None] | None = None,
         effort: str | None = None, observer: ExchangeObserver | None = None,
-        reused_thread: bool = False,
+        reused_thread: bool = False, whole_review: bool = False,
     ) -> dict[str, object]:
         params: dict[str, object] = {
             "threadId": thread_id,
@@ -574,7 +638,9 @@ class _AppServer:
                 witness.observe_reasoning(event)
             pending.clear()
             while not witness.done:
-                event = await self._receive(observer=observer, thread_id=thread_id, turn_id=turn_id)
+                event = await self._receive(
+                    observer=observer, thread_id=thread_id, turn_id=turn_id, whole_review=whole_review,
+                )
                 self._observe_execution_notification(event, thread_id, observer, turn_id=turn_id)
                 witness.consume(event)
             stage = "response"
@@ -655,14 +721,22 @@ class _AppServer:
 
     async def _receive(
         self, *, observer: ExchangeObserver | None = None,
-        thread_id: str | None = None, turn_id: str | None = None,
+        thread_id: str | None = None, turn_id: str | None = None, whole_review: bool = False,
     ) -> dict[str, object]:
         raw = await self._output.readline()
         self._received_bytes += len(raw)
         self._received_events += 1
-        if self._received_bytes > _MAX_STREAM_BYTES or self._received_events > _MAX_EVENTS:
+        if self._received_bytes > _MAX_STREAM_BYTES or (not whole_review and self._received_events > _MAX_EVENTS):
             raise RuntimeError("Codex native advisory event limit exceeded")
         event = decode_evidence_line(raw, _MAX_RPC_BYTES)
+        params = event.get("params")
+        if (whole_review and event.get("method") == "item/agentMessage/delta"
+                and type(params) is dict and params.get("threadId") == thread_id and params.get("turnId") == turn_id
+                and type(params.get("itemId")) is str and type(params.get("delta")) is str):
+            self._received_events -= 1
+            self._received_review_deltas += 1
+        if self._received_events > _MAX_EVENTS or self._received_review_deltas > _MAX_REVIEW_MESSAGE_DELTAS:
+            raise RuntimeError("Codex native advisory event limit exceeded")
         if event.get("method") in ("thread/compacted", "thread/compaction/started"):
             raise RuntimeError("Codex advisory context was compacted")
         if event.get("method") in (

@@ -3956,6 +3956,13 @@ class CliTests(unittest.TestCase):
                 "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 확인 · 전달 확인",
                 "도구 반환 확인 · 전달 미확인", "자료 전달 확인",
             ])
+            from story_writing_agents.writing_history_terminal import HistoryBrowser
+            history_view = mock.Mock()
+            history_view.choose.return_value = None
+            HistoryBrowser._references(history_view, None, remembered)
+            compact = history_view.choose.call_args.kwargs["compact_labels"]
+            self.assertTrue(compact["2"].startswith("도구 반환 · 확인 · "))
+            self.assertTrue(compact["3"].startswith("도구 반환 · 미확인 · "))
             events = remembered["events"]
             metadata = {row["label"]: row["value"] for row in remembered["execution_metadata"]}
             self.assertEqual(metadata["요청한 제공자(Story)"], "codex")
@@ -4364,6 +4371,7 @@ class CliTests(unittest.TestCase):
 
         ready, release = Event(), Event()
         placement_observer = None
+        feedback_failed = False
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
@@ -4391,7 +4399,7 @@ class CliTests(unittest.TestCase):
         policy_text = structured_text.replace("- 핵심 주제: 주의 깊은 삶", "- 핵심 주제: 주의 깊은 삶\n- 창작 의도: " + structured_value).replace("빵 냄새.", "빵 냄새. " + policy_excerpt)
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
-            nonlocal placement_observer
+            nonlocal placement_observer, feedback_failed
             if timeout_seconds == 300:
                 self.assertTrue(turn.payload["reevaluate"])
                 raise AdvisoryResponseTimeout(timeout_seconds)
@@ -4399,6 +4407,10 @@ class CliTests(unittest.TestCase):
             if turn.phase in ("guide", "review"):
                 outline_phases.append(str(turn.phase))
                 payload = plot_fixture_payload(turn)
+                action = payload.get("action") or {}
+                if action.get("kind") == "rejected" and action.get("reason") == "Change the wording." and not feedback_failed:
+                    feedback_failed = True
+                    raise RuntimeError("Fixture interruption after rejection")
                 if payload["author_input"] in ("Fixture cancelled local guidance", natural_review):
                     ready.set()
                     while not release.is_set():
@@ -4408,6 +4420,8 @@ class CliTests(unittest.TestCase):
                     if observer is not None:
                         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
                     raise RuntimeError("Fixture provider failure")
+                idea_ids = (turn.output_schema["properties"]["context_updates"]["properties"]["existing_ideas"]["properties"]
+                            if turn.phase == "guide" else {})
                 reply = {
                     "message": "하나의 단서를 살펴봅니다.",
                     "question": "다음에는 어떤 장면을 보았나요?",
@@ -4435,7 +4449,7 @@ class CliTests(unittest.TestCase):
                     "context_updates": {
                         "intent": None, "ideas": [], "open_questions": [], "next_direction": None,
                         "existing_ideas": {
-                            idea["id"]: None for idea in (payload["previous_review"] or {}).get("working_context", {}).get("ideas", ())
+                            identity: None for identity in idea_ids
                         },
                     },
                 }
@@ -4469,6 +4483,10 @@ class CliTests(unittest.TestCase):
                             "reason": "Clarify the relationship.", "evidence": semantic_evidence,
                         }]
                         reply["context_updates"]["intent"] = "A personal essay"
+                        reply["context_updates"]["ideas"] = [{
+                            "idea_id": None, "text": "Connect the walk with the observation.", "status": "pending",
+                            "reason": "A direction to discuss.", "author_evidence": None,
+                        }]
                     if payload["author_input"] == natural_review:
                         reply["evaluation_request"] = {"kind": "reevaluate", "author_evidence": natural_review}
                     for todo in (payload["previous_review"] or {}).get("todos", ()):
@@ -4523,6 +4541,8 @@ class CliTests(unittest.TestCase):
                     raise TimeoutError("The outline placement gate was not released.")
                 return {"placements": {selected: {"section": "experience", "detail": None}}}
             if turn.phase == "edit":
+                if turn.payload["directive"] == "지금 문안을 유지해 주세요.":
+                    return {"message": "현재 문안을 유지합니다.", "edit": None}
                 placement_observer()
                 ready.set()
                 if not await asyncio.to_thread(release.wait, 10):
@@ -4617,9 +4637,20 @@ class CliTests(unittest.TestCase):
             draft = outline("document", source="draft")["buffer"]
             self.assertEqual(draft.count(answer), 1)
             self.assertTrue(placed["answers"][0]["applied"])
+            group = outline("view")["history_group_id"]
+            outline("propose", revision=placed["revision"], request="지금 문안을 유지해 주세요.")
+            explained = settled()
+            self.assertIsNone(explained["proposed_edit"])
+            self.assertEqual(explained["guidance"]["message"], "현재 문안을 유지합니다.")
+            self.assertEqual(outline("document", source="draft")["buffer"], draft)
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            explanation, = [turn for turn in turns if turn["text"] == "지금 문안을 유지해 주세요."]
+            self.assertEqual((explanation["phase"], explanation["message"], explanation["plot_accepted"],
+                              explanation["proposal_id"], explanation["state"]),
+                             ("outline_edit", "현재 문안을 유지합니다.", True, None, "completed"))
             ready.clear()
             release.clear()
-            outline("propose", revision=placed["revision"], request="더 구체적으로 고쳐 주세요.")
+            outline("propose", revision=explained["revision"], request="더 구체적으로 고쳐 주세요.")
             try:
                 self.assertTrue(ready.wait(5), "The provider did not reach the edit gate.")
                 waiting = outline("view")
@@ -4649,6 +4680,8 @@ class CliTests(unittest.TestCase):
             resumed = outline("start", path=path, buffer=direct)["outline"]
             self.assertTrue(resumed["restored_work"])
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
+            restored_turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            self.assertEqual(next(turn for turn in restored_turns if turn["id"] == explanation["id"]), explanation)
             outline("discard", revision=resumed["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
@@ -4783,20 +4816,49 @@ class CliTests(unittest.TestCase):
             self.assertEqual(active["working_context"]["intent"], "A personal essay")
             self.assertEqual(active["current_section"], "experience")
             proposal = active["proposed_edit"]
+            group = outline("view")["history_group_id"]
+            card = next(item for item in active["proposal_history"] if item["edit"]["id"] == proposal["id"])
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            turn = next(item for item in turns if item["proposal_id"] == proposal["id"])
+            self.assertEqual((turn["id"], turn["text"], turn["plot_accepted"], turn["phase"]),
+                             (card["history_record_id"], semantic_answer, True, "outline_guide"))
             preview = outline("preview-edit", **revisions(active), proposal_id=proposal["id"])
             self.assertIn(proposal["replacement"], preview["buffer"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
-            returned = outline("reject-edit", **revisions(active), proposal_id=proposal["id"])
+            returned = outline("reject-edit", **revisions(active), proposal_id=proposal["id"], reason="Change the wording.")
             self.assertEqual(returned["pending"], "follow-up")
+            failure = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            pending, = failure["pending_feedback"]
+            self.assertEqual((pending["proposal_id"], pending["reason"], pending["state"]),
+                             (proposal["id"], "Change the wording.", "failed"))
+            outline("follow-up", **revisions(failure), proposal_id=proposal["id"])
             rejected = settled()
             self.assertIsNone(rejected["proposed_edit"])
+            self.assertFalse(rejected["pending_feedback"])
             self.assertEqual(rejected["revision"], active["revision"])
             self.assertGreater(rejected["state_revision"], active["state_revision"])
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            feedback_turns = [item for item in turns if item["action_proposal_id"] == proposal["id"]]
+            self.assertEqual({(item["action"], item["state"]) for item in feedback_turns},
+                             {("rejected", "failed"), ("rejected", "completed")})
             blocked, = exchange(frame(
                 "stale-outline-state", "editor-outline", operation="decide-todo",
                 arguments={**revisions(active), "todo_id": todo["id"], "action": "defer", "reason": "Later."},
             ))
             self.assertFalse(blocked["ok"], blocked)
+            idea, = rejected["working_context"]["ideas"]
+            before = len(outline_phases)
+            for action, status in (("focus", "focused"), ("defer", "deferred"), ("reopen", "pending"),
+                                   ("confirm", "confirmed"), ("reject", "rejected")):
+                rejected = outline("decide-idea", **revisions(rejected), idea_id=idea["id"], action=action, reason=None)["outline"]
+                actual, = rejected["working_context"]["ideas"]
+                self.assertEqual((actual["id"], actual["status"], actual["source_scope"]), (idea["id"], status, idea["source_scope"]))
+                self.assertEqual(actual["author_evidence"], f"{action}: {idea['id']}")
+                self.assertNotIn(idea["id"], actual["display_author_evidence"])
+            self.assertEqual(len(outline_phases), before)
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            outline("reevaluate", **revisions(rejected))
+            rejected = settled()
             outline("start-todo", **revisions(rejected), todo_id=todo["id"])
             active = settled()
             self.assertEqual(active["current_todo_id"], todo["id"])
@@ -4809,6 +4871,7 @@ class CliTests(unittest.TestCase):
             outline("reevaluate", **revisions(deferred))
             expired = settled(error="에이전트 응답 시간 초과 (300초).")
             self.assertFalse(expired["writing"])
+            self.assertFalse(outline("view")["persistence_notices"])
             for field in ("evaluation", "evaluated_sha256", "todos", "working_context", "draft_sha256"):
                 self.assertEqual(expired[field], deferred[field], field)
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
@@ -4817,6 +4880,8 @@ class CliTests(unittest.TestCase):
             outline("reevaluate", **revisions(expired))
             active = settled()
             self.assertEqual(active["todos"][0]["status"], "deferred")
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            self.assertIn("에이전트 응답 시간 초과 (300초).", [turn["error"] for turn in turns])
             outline("close", **revisions(active))
             changed = semantic_text + "\nIndependent editor change.\n"
             conflict = outline("start", path=path, buffer=changed)["outline"]
@@ -4837,8 +4902,11 @@ class CliTests(unittest.TestCase):
             outline("retry-checkpoint", **revisions(restored))
             restored = outline("view")["outline"]
             self.assertEqual(list(restored["todos"][0]["evidence"]), semantic_evidence)
+            restored_card = next(item for item in restored["proposal_history"] if item["edit"]["id"] == proposal["id"])
+            self.assertEqual(restored_card["history_record_id"], card["history_record_id"])
             reopened = outline("decide-todo", **revisions(restored), todo_id=todo["id"],
                                action="reopen", reason="Consider again.")["outline"]
+            self.assertEqual(list(reopened["todos"][0]["decision_history"]), [{"action": "deferred", "reason": "Later."}])
             outline("reevaluate", **revisions(reopened))
             corrected = settled()
             updated, = corrected["todos"]
@@ -4854,7 +4922,17 @@ class CliTests(unittest.TestCase):
             self.assertEqual((withdrawn["status"], withdrawn["required_remaining"], withdrawn["improvement_remaining"]),
                              ("complete", 0, 0))
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
-            outline("discard", **revisions(withdrawn))
+            outline("close", **revisions(withdrawn))
+            latest = changed + "\nA newer editor version.\n"
+            conflict = outline("start", path=path, buffer=latest)["outline"]
+            self.assertEqual(conflict["recovery"], "conflict")
+            fresh = outline("resolve-recovery", **revisions(conflict), choice="current", buffer=latest)["outline"]
+            current_group = outline("view")["history_group_id"]
+            self.assertEqual(current_group, group)
+            fresh_turns = request("editor-outline-dialogue", group_id=current_group, before=None)["turns"]
+            self.assertFalse(fresh_turns)
+            self.assertEqual(outline("document", source="draft")["buffer"], latest)
+            outline("discard", **revisions(fresh))
 
             active = outline("start", path=path, buffer=structured_text)["outline"]
             active = outline("preview", **revisions(active), preset=None)["outline"]

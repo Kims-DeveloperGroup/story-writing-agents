@@ -142,6 +142,7 @@ class OutlineView:
     recommendation_reason: str | None = None
     evaluation_attempt: int = 0
     pending_feedback: tuple[OutlineFeedback, ...] = ()
+    history_refs: tuple[OutlineHistoryRef, ...] = ()
 
     def actions_for_todo(self, todo_id: str) -> tuple[str, ...]:
         todo = next((item for item in self.todos if item.id == todo_id), None)
@@ -481,7 +482,7 @@ class OutlineHelp:
                 self._proposal_history[index] = replace(record, status="expired", candidate=None)
             return
 
-    def _store_proposal(self, proposal: tuple[OutlineEdit, str] | None) -> None:
+    def _store_proposal(self, proposal: tuple[OutlineEdit, str] | None, *, history_record_id: str | None = None) -> None:
         if proposal is None:
             self._activate_proposal()
             return
@@ -491,7 +492,8 @@ class OutlineHelp:
                                   for record in self._proposal_history]
         edit, candidate = proposal
         self._proposal_history.append(OutlineProposalRecord(edit, key, "pending", candidate,
-                                                            self._decision_digest(edit.section), FIELD_SPEC_REVISION))
+                                                            self._decision_digest(edit.section), FIELD_SPEC_REVISION,
+                                                            history_record_id=history_record_id))
         self._proposal = proposal
 
     def _mark_proposal(self, proposal_id: str, status: str, reason: str | None = None) -> None:
@@ -607,6 +609,7 @@ class OutlineHelp:
                 tuple(self._proposal_history), feedback is not None and not self._work_paused,
                 feedback, self._work_paused, review.review_recommendation, rationale, self._evaluation_attempt,
                 tuple(self._pending_feedback.values()),
+                tuple(replace(ref, applied=ref.answer_id in self._applied) for ref in self._history_refs),
             )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -734,7 +737,8 @@ class OutlineHelp:
             async with self._receive(request, admitted=admitted) as result:
                 with self._guard:
                     self._check(revision, state_revision=captured)
-                    self._record_guidance(result.response, focus, answer, units, result.coverage, full=reevaluate, action=action)
+                    self._record_guidance(result.response, focus, answer, units, result.coverage, full=reevaluate,
+                                          action=action, history_record_id=result.record_id)
                     if result.record_id is not None:
                         self._history_refs = [
                             replace(ref, plot_accepted=True) if ref.record_id == result.record_id else ref
@@ -1133,11 +1137,27 @@ class OutlineHelp:
                 units = source_units(self._text, sentences=False)
                 proposal_request = edit_request(units, request)
                 original = self._text
+
+            def admitted(record_id: str | None) -> None:
+                nonlocal captured
+                with self._guard:
+                    self._check(revision, state_revision=captured)
+                    if record_id is not None:
+                        self._admit_history(record_id, None, work_key=self._work_key())
+                    captured = self._state_revision
+                    frame = self._frame()
+                self._checkpoint(frame)
+
             try:
-                async with self._receive(proposal_request) as result:
+                async with self._receive(proposal_request, admitted=admitted) as result:
                     with self._guard:
                         self._check(revision, state_revision=captured)
-                        self._record_edit(original, units, result.response)
+                        self._record_edit(original, units, result.response, history_record_id=result.record_id)
+                        if result.record_id is not None:
+                            self._history_refs = [
+                                replace(ref, plot_accepted=True) if ref.record_id == result.record_id else ref
+                                for ref in self._history_refs
+                            ]
                         self._state_revision += 1
                         result.displayed = self._guidance
             except OutlineUnavailable as error:
@@ -1529,7 +1549,10 @@ class OutlineHelp:
                 if feedback is not None and feedback.required_before == 1 and not self._work_paused:
                     self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
                 if self._evaluating and self._review is not None:
-                    self._review = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
+                    failed = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
+                    if failed != self._review:
+                        self._review = failed
+                        self._state_revision += 1
 
     def _record_rejection(self, revision: int, error: ValueError) -> NoReturn:
         with self._guard:
@@ -1545,7 +1568,8 @@ class OutlineHelp:
                     else "Plot could not complete the request. You can continue editing."
                 )
 
-    def _record_edit(self, original: str, units: tuple[SourceUnit, ...], reply: dict[str, object]) -> None:
+    def _record_edit(self, original: str, units: tuple[SourceUnit, ...], reply: dict[str, object],
+                     *, history_record_id: str | None = None) -> None:
         edit = reply["edit"]
         proposal = None
         if edit is not None:
@@ -1557,7 +1581,7 @@ class OutlineHelp:
                 OutlineEdit(uuid4().hex, reply["message"], unit.text, replacement, unit.section,
                             "replace", _digest(original), self._revision), amended,
             )
-        self._store_proposal(proposal)
+        self._store_proposal(proposal, history_record_id=history_record_id)
         self._guidance = OutlineGuidance(reply["message"], None)
 
     def _guide_proposal(self, reply: dict[str, object], units: tuple[SourceUnit, ...]) -> tuple[OutlineEdit, str] | None:
@@ -1600,7 +1624,7 @@ class OutlineHelp:
     def _record_guidance(
         self, reply: dict[str, object], focus: str | None, answer: str | None,
         units: tuple[SourceUnit, ...], coverage: ReferenceCoverage, *, full: bool = False,
-        action: dict[str, object] | None = None,
+        action: dict[str, object] | None = None, history_record_id: str | None = None,
     ) -> None:
         requested_focus = focus
         previous = self._review or OutlineReviewState()
@@ -1725,7 +1749,7 @@ class OutlineHelp:
                     within_scope(scope, issue) or within_scope(issue, scope) for scope in expected for issue in skipped
                 )
         self._expire_proposals()
-        self._store_proposal(proposal)
+        self._store_proposal(proposal, history_record_id=history_record_id)
         if skipped:
             self._notice = "확인되지 않은 참조 또는 제안 범위: " + ", ".join(dict.fromkeys(skipped))
             message += "\n\n" + self._notice

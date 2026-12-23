@@ -1928,8 +1928,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.advisory_native_read import NativeReadRequest
         plot_started, plot_release = Event(), Event()
 
-        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, **_):
+        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, whole_review=False, **_):
             payload = json.loads(user_request)
+            self.assertEqual(whole_review, payload["purpose"] == "review")
             native_requests.append((invocation, payload, output_schema))
             plot_timeouts.append(timeout_seconds)
             plot_profiles.append((model, effort))
@@ -3190,6 +3191,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             responses.append(guide(suggested_preset={"preset": preset.value, "reason": "Chosen form.", "proposal": None}))
             await blank.guide(blank.view().revision, "글의 중심 생각부터 정하자.")
             self.assertEqual(blank.view().text, "")
+            responses.append(guide(suggested_preset={"preset": preset.value, "reason": "Confirmed form.", "proposal": None}))
+            await blank.guide(blank.view().revision, "그 글 유형으로 진행하자.")
+            self.assertEqual([todo.id for todo in blank.view().todos], ["structure:overall"])
             view = blank.open_preview(blank.view().revision, preset)
             self.assertIn("- 개요 형식: 구조화 1", view.text)
             states = {state.section: state for state in view.section_states}
@@ -4080,6 +4084,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             original_proposal = view.proposed_edit
             assert original_proposal is not None
+            card = next(item for item in view.proposal_history if item.id == original_proposal.id)
+            self.assertEqual(card.history_record_id, raw.record_id)
+            self.assertTrue(next(ref for ref in view.history_refs if ref.record_id == raw.record_id).plot_accepted)
+            from story_writing_agents.writing_outline import encode_checkpoint
+            legacy_frame = encode_checkpoint(help_._frame())
+            for item in legacy_frame["proposal_history"]:
+                item.pop("history_record_id")
+            decoded = decode_checkpoint(legacy_frame)
+            self.assertIsNone(next(item for item in decoded.proposal_history if item.id == card.id).history_record_id)
             preview = help_.preview_edit(view.revision, view.state_revision, original_proposal.id)
             self.assertIn(proposal["replacement"], preview)
             self.assertEqual(help_.view().text, text)
@@ -4136,6 +4149,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(help_.view().todos[0], excluded)
             self.assertEqual(len(help_.view().todos), 2)
             self.assertEqual(help_.view().counts.required_remaining, 0)
+            self.assertTrue(checkpoint_review().evaluation_failed)
+            self.assertFalse(help_.view().persistence_notices)
             # A quote from a tentative current statement is not a confirmed choice.
             pending_idea = next(idea for idea in view.working_context.ideas if idea.status == "pending")
             responses.append(guide(assessment, context_updates={**context, "existing_ideas": {pending_idea.id: {
@@ -4237,6 +4252,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(view.todos[0].author_decision, last_review.todos[0].author_decision)
             self.assertIsNotNone(view.todos[0].reopen_suggestion)
             decide(req.id, "reopen", "Reconsider the connection.")
+            history = next(todo for todo in checkpoint_review().todos if todo.id == req.id).decision_history
+            self.assertEqual([(item.action, item.reason) for item in history], [("deferred", "Focus on the observation."), ("excluded", "Leave the reflection open.")])
             responses.append(guide(assessment))
             view = help_.view()
             await help_.reevaluate(view.revision, view.state_revision)

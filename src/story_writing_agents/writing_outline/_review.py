@@ -642,7 +642,7 @@ def available_todo_actions(
 
 def _decision_history(todo: OutlineTodo) -> tuple[OutlineTodoDecision, ...]:
     previous = todo.author_decision
-    if previous is not None and (previous.action in ("keep_detail", "omit_optional") or todo.decision_history):
+    if previous is not None:
         return (*todo.decision_history, previous)
     return todo.decision_history
 
@@ -1120,7 +1120,7 @@ def _reconcile(
                 raise ValueError("Plot corrected an outline TODO into a duplicate identity.")
             result.append(changed)
             continue
-        if partial and todo.scope not in checked_sections:
+        if partial and todo.scope not in checked_sections and todo.id != "structure:overall":
             result.append(todo)
             continue
         if judgment is None:

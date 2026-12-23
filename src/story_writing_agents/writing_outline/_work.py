@@ -29,6 +29,7 @@ class OutlineProposalRecord:
     decision_sha256: str = ""
     rule_version: str = ""
     reason: str | None = None
+    history_record_id: str | None = None
 
     @property
     def id(self) -> str:

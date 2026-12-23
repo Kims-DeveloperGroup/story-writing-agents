@@ -117,6 +117,18 @@ def status_label(value: str) -> str:
     return _STATUS_LABELS.get(value, f"상태: {value}")
 
 
+def idea_author_evidence(value: str | None, idea_id: str) -> str | None:
+    """Present an exact direct idea decision while preserving quoted writer input."""
+    if value is None:
+        return None
+    action, separator, evidence = value.partition(": ")
+    identity, reason_separator, reason = evidence.partition(" — ")
+    labels = {"focus": "집중 논의", "confirm": "확정", "reject": "거절", "defer": "보류", "reopen": "다시 탐색"}
+    if not separator or identity != idea_id or action not in labels:
+        return value
+    return labels[action] + (reason_separator + reason if reason_separator else " · 직접 선택")
+
+
 def warning_label(code: str) -> str:
     """Describe a known writing warning by its stable code."""
     return _WARNING_LABELS.get(code, f"경고: {code}")
