@@ -38,7 +38,10 @@ This adds no lifecycle authority or extra approval stage.
    planning records; a blocked gate is read-only. Search open and closed Issues before creating
    anything. Reuse the owning Issue and successful record IDs instead of duplicating them.
 3. Establish the [design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
-   in the owning Issue, then derive acceptance criteria and verification. Reuse pinned
+   in the owning Issue, then derive acceptance criteria and verification. Account for every
+   applicable specification AC as an independent Issue checkbox with its exact source
+   reference, expected outcome and verification; verify the owning Issue for criteria in
+   split deliveries. Reuse pinned
    material where applicable and record new or changed specifications before planning their
    implementation. Resolve material design decisions under the existing Ready criteria.
    Write the detailed plan in the owning Issue's existing `## Implementation plan` section.

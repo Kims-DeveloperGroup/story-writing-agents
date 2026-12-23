@@ -38,7 +38,9 @@ This adds no lifecycle authority or extra approval stage.
 1. Accept a clear objective or existing owning Issue; inspect the repository and current work.
    Record the planning gate and search open and closed Issues before creating anything.
 2. Establish or revalidate the [design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
-   before deriving or checking the plan, including when invoked directly. Apply the
+   before deriving or checking the plan, including when invoked directly. Verify every
+   applicable approved specification AC is independently represented in its owning Issue
+   and mapped to verification under the baseline policy. Apply the
    [requirements discovery handoff](../subagent-routing/SKILL.md#requirements-discovery-handoff)
    during this planning work.
    Reuse and validate the owning Issue's detailed `## Implementation plan`. If missing or
