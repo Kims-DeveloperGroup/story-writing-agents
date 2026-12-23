@@ -41,7 +41,7 @@ def plot_fixture_reply(turn, reply):
             disposition.setdefault("work_type", "writing")
             disposition.setdefault("prerequisite_issue_keys", [])
     if turn.phase == "review":
-        for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates"):
+        for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates", "evaluation_request"):
             result.pop(key, None)
         evaluation = result["evaluation"]
         if evaluation["coverage"] == "insufficient":
@@ -73,6 +73,7 @@ def plot_fixture_reply(turn, reply):
                                                 for key, row in assessment.items() if key in scopes])
         result.setdefault("affected_scopes", [])
         result.setdefault("review_recommendation", None)
+        result.setdefault("evaluation_request", {"kind": "none", "author_evidence": ""})
     return result
 
 

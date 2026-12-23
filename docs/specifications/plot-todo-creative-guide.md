@@ -2,7 +2,7 @@
 
 | 항목 | 기준 |
 |---|---|
-| 요구사항 | [Plot 1.0.0](../requirements/plot-todo-creative-guide.md) FR-01~29, AC-01~32 |
+| 요구사항 | [Plot 1.0.1](../requirements/plot-todo-creative-guide.md) FR-01~29, AC-01~32 |
 | 전달 | #1406 core, #1407 UI |
 | 관련 기준 | [기존 전체 개요](overall-outline-assistance.md), [필드 상세 기준](../requirements/overall-outline-fields/README.md), [참조 접근](agent-reference-access.md) |
 
@@ -19,6 +19,10 @@ OutlineHelp는 임시 편집본과 상태 revision, 현재 작업, 작성 제안
 ## SPEC-3. 제안 처리와 검토 호출
 
 작성 제안은 현재 작업 및 기준 revision에 귀속한다. 반영과 거절은 기존 명시 API를 사용해 원자적으로 처리하고, 이어지는 후속 검토는 제안 ID별로 별도의 pending 상태에서 실행한다. apply_edit와 reject_edit의 성공 이후 follow_up을 호출하는 연결은 데스크톱 및 터미널 어댑터가 담당한다. 미완료 피드백은 다른 작업으로 전환해도 보존하며, 현재 작업에 다시 진입하면 검토할 제안을 식별할 수 있다. 후속 검토 실패나 중단을 다시 실행할 때 제안 반영을 반복하지 않는다. 국소 검토에서 변경으로 영향받는 대상과 이유를 함께 반환한다. 전체 평가의 자동 요청 조건은 요구사항 FR-26에 한정하며, 진행 중 창작 작업 뒤 명시적으로 요청한 전체 평가는 최신 편집 상태를 사용한다. 작가가 작업을 중단하거나 마치면 대기 중인 요청을 취소한다. 사용자가 선택한 값 및 명시적인 변경 권한은 계속 앱에 의해 통제된다.
+
+FR-26의 자연어 직접 요청은 기존 GUIDE의 `author_input`으로 받는다. GUIDE의 필수 `evaluation_request` 객체는 `kind`(`none`, `reevaluate`, `confirm_completion`) 및 `author_evidence` 문자열을 포함한다. 현재 작가 발언이 없으면 `none`과 빈 문자열만 허용한다. 작가 발언이 있으면 `none`과 빈 문자열 또는 명시적인 요청 종류와 현재 작가의 비어 있지 않은 원문 근거를 반환한다. 요청 근거는 전체 요청 문장 안의 실제 발언으로 제한하며, 1,000자를 넘는 문장은 해당 요청의 제한된 원문 구간을 허용한다. Plot은 현재 발언 전체의 의미를 해석하여 직접 요청, 가정, 부정, 인용, 연기 및 평가 추천을 구분한다. 앱은 근거가 현재 발언에 있고 범위 조건을 충족하는지 검증한다. `review_recommendation`은 이유를 제공하는 별개의 추천 상태다.
+
+성공한 GUIDE 이후 앱은 유효한 최신 revision과 작업 상태에서 자연어 요청을 처리한다. `reevaluate`는 별도 REVIEW를 한 번 실행한다. `confirm_completion`은 유효한 최신 전체 평가 결과를 활용하거나 별도 REVIEW를 한 번 실행한다. 이 경로는 FR-26의 마지막 필수 작업 해결 조건, 명시적 대기 평가 및 평가 실행 식별자를 함께 사용하여 중복 실행을 방지한다. 작성자의 요청 근거가 무효이거나 대화가 실패·취소·중단·충돌한 경우 실행하지 않는다. REVIEW는 GUIDE와 동일한 Story Session 연결을 사용하며, 완료 상태는 검증된 전체 평가의 결과로 표시한다.
 
 ## SPEC-4. UI 상태 계약
 

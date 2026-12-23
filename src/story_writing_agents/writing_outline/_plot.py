@@ -87,6 +87,7 @@ _MAX_REQUEST_BYTES = 192 * 1024
 _MAX_STRUCTURED_GUIDE_BYTES = 256 * 1024
 _MAX_SOURCE_UNITS = 512
 _MAX_ANSWERS = 64
+_MAX_EVALUATION_EVIDENCE = 1000
 _MAX_SCHEMA_ENUM_VALUES = 1000
 _LARGE_ENUM_THRESHOLD = 250
 _MAX_LARGE_ENUM_CHARS = 15_000
@@ -369,6 +370,18 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "Do not repeat rejected exact wording. Inspect previous proposal history when requested. Preserve earlier "
             "unprocessed proposal if no new proposal is provided. Switch work only for a clear explicit author direction, "
             "not a question about recommendation. State why a recommendation helps. "
+            "Classify the current author's own explicit request in evaluation_request. Use reevaluate only when the author "
+            "directly requests whole-outline evaluation now, confirm_completion only when the author explicitly asks to "
+            "check whether the whole outline is complete now, and none otherwise. Use the entire containing statement as "
+            "the exact author_evidence, preserving negation, conditions and question punctuation. Interpret the entire "
+            "current utterance: a hypothetical, negated or merely quoted request, indirect mention, deferred request, "
+            "recommendation, or question about why evaluation is useful is not an instruction to evaluate. Quote only the "
+            "complete direct-request statement, not the rest of a longer message. If that single statement is longer than "
+            "the evidence limit, give an exact bounded excerpt of the explicit directive while interpreting the entire statement. "
+            "Do not infer authority from history, proposal feedback "
+            "reason, or your own review_recommendation. For none return an empty author_evidence string. For a direct "
+            "request acknowledge it in the dialogue; the app will invoke separate whole evaluation or reuse a valid review "
+            "for completion. Do not claim the whole review took place in this creative response. "
         )
     else:
         common += (
@@ -865,6 +878,12 @@ def _guide_schema(
         recommendation=_nullable(_object(todo_id=_enum(todo.id for todo in todos), reason=_guide_text())) if todos else _NULL,
     )
     if local:
+        no_evaluation_request = _object(kind=_enum(("none",)), author_evidence={"type": "string", "maxLength": 0})
+        evaluation_request = no_evaluation_request if author_input is None else {"anyOf": [
+            no_evaluation_request,
+            _object(kind=_enum(("reevaluate", "confirm_completion")),
+                    author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)),
+        ]}
         body = _object(
             **common, question=_nullable(_guide_text()), focus=_nullable(scope_schema), detail=_detail(),
             suggested_preset=suggested_preset, switch=_NULL if structure.preset is None else _nullable(switch),
@@ -876,6 +895,7 @@ def _guide_schema(
             affected_scopes=_array(_object(section=assessment_scope, reason=_guide_text(),
                                            related_evidence={**related_evidence, "minItems": 1}), len(assessment_scopes)),
             review_recommendation=_nullable(_guide_text()),
+            evaluation_request=evaluation_request,
         )
     else:
         insufficient = _object(coverage=_enum(("insufficient",)), reason=_guide_text(),
@@ -1181,10 +1201,42 @@ def _valid_guide_text(value: object) -> bool:
     return True
 
 
+def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -> bool:
+    evidence = value["author_evidence"]
+    if value["kind"] == "none":
+        return evidence == ""
+    if author_input is None or not evidence.strip():
+        return False
+    # A complete statement may be unpunctuated or part of a longer author
+    # message. An extracted fragment cannot turn a containing negation into
+    # a directive. Semantic classification still belongs to Plot.
+    boundaries = ".!?。！？\r\n"
+    for match in re.finditer(re.escape(evidence), author_input):
+        before = author_input[:match.start()].rstrip(" \t")
+        after = author_input[match.end():].lstrip(" \t")
+        starts = not before or before[-1] in boundaries or evidence.startswith(("\r", "\n"))
+        ends = not after or after[0] in boundaries or evidence.rstrip(" \t")[-1] in boundaries
+        if starts and ends:
+            return True
+        # A single unusually long statement cannot fit the bounded response
+        # quote. Permit an exact excerpt only when that containing statement
+        # itself exceeds the bound, leaving its full semantics to Plot.
+        left = max(author_input.rfind(stop, 0, match.start()) for stop in boundaries) + 1
+        following = (author_input.find(stop, match.start()) for stop in boundaries)
+        right = min((position + 1 for position in following if position >= 0), default=len(author_input))
+        if match.end() <= right and len(author_input[left:right].strip()) > _MAX_EVALUATION_EVIDENCE:
+            return True
+    return False
+
+
 def validate_response(request: OutlineRequest, response: object) -> None:
     if (type(response) is not dict
             or (request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW) and not _valid_guide_text(response))
             or diagnose_value(response, request.output_schema)):
+        raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
+    if request.phase is OutlinePhase.GUIDE and not _valid_evaluation_request(
+        response["evaluation_request"], request.payload["author_input"],
+    ):
         raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
 
 

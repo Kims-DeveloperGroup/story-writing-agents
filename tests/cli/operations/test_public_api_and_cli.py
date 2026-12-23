@@ -4374,6 +4374,8 @@ class CliTests(unittest.TestCase):
             "## 성찰\n\n새로운 관점.\n"
         )
         semantic_answer = "Fixture active proposal"
+        natural_review = "Please reevaluate the whole outline now."
+        outline_phases = []
         semantic_evidence = [{"section": "intent", "quote": "산책의 의미."},
                              {"section": "reflection", "quote": "새로운 관점."}]
         structured_text = (
@@ -4395,8 +4397,9 @@ class CliTests(unittest.TestCase):
                 raise AdvisoryResponseTimeout(timeout_seconds)
             self.assertEqual(timeout_seconds, 173)
             if turn.phase in ("guide", "review"):
+                outline_phases.append(str(turn.phase))
                 payload = plot_fixture_payload(turn)
-                if payload["author_input"] == "Fixture cancelled local guidance":
+                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review):
                     ready.set()
                     while not release.is_set():
                         await asyncio.sleep(0.01)
@@ -4444,7 +4447,7 @@ class CliTests(unittest.TestCase):
                     }
                 if not payload["structured_format"] and any(quote in payload["draft"] for quote in ("산책의 의미.", "빵 냄새.", "새로운 관점.")):
                     initial_evaluation = payload["reevaluate"] and not (payload["previous_review"] or {}).get("todos")
-                    self.assertIn(payload["author_input"], (None, semantic_answer))
+                    self.assertIn(payload["author_input"], (None, semantic_answer, natural_review))
                     if initial_evaluation:
                         ready.set()
                         while not release.is_set():
@@ -4466,6 +4469,8 @@ class CliTests(unittest.TestCase):
                             "reason": "Clarify the relationship.", "evidence": semantic_evidence,
                         }]
                         reply["context_updates"]["intent"] = "A personal essay"
+                    if payload["author_input"] == natural_review:
+                        reply["evaluation_request"] = {"kind": "reevaluate", "author_evidence": natural_review}
                     for todo in (payload["previous_review"] or {}).get("todos", ()):
                         if todo["id"] not in turn.output_schema["properties"]["todo_dispositions"]["properties"]:
                             continue
@@ -4740,6 +4745,22 @@ class CliTests(unittest.TestCase):
                 active = cancelled["outline"]
             finally:
                 release.set()
+            ready.clear()
+            release.clear()
+            phase_start = len(outline_phases)
+            outline("guide", **revisions(active), answer=natural_review, focus=None)
+            try:
+                self.assertTrue(ready.wait(5), "The natural-language evaluation request did not reach GUIDE.")
+                waiting = outline("view")
+                self.assertEqual(waiting["pending"], "guide")
+                queued = outline("reevaluate", **revisions(waiting["outline"]))
+                self.assertEqual(queued["queued_review"], "reevaluate")
+            finally:
+                release.set()
+            active = settled()
+            self.assertEqual(outline_phases[phase_start:], ["guide", "review"])
+            self.assertIsNone(outline("view")["queued_review"])
+            self.assertEqual(active["evaluation_state"], "current")
             outline("guide", **revisions(active), answer=semantic_answer, focus=None)
             active = settled()
             self.assertNotEqual(active["evaluation_state"], "current")

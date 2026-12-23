@@ -2473,6 +2473,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(responses)
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
+        import asyncio
         from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
         from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_TOTAL_BYTES, MAX_REFERENCE_UTF8_BYTES
         from story_writing_agents.writing_outline import (
@@ -2516,6 +2517,87 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             return {"issue_key": key, "scope": scope, "work_type": work_type, "importance": importance,
                     "related_sections": related, "prerequisite_issue_keys": list(prerequisites),
                     "task": key, "reason": f"Develop {key}.", "evidence": assessment[scope]["evidence"]}
+
+        routing = OutlineHelp(original, provider)
+        view = routing.open_preview(routing.view().revision)
+        reevaluate = "Please reevaluate the whole outline now."
+        completion = "Check whether the whole outline is complete."
+
+        def evaluation_request(kind, evidence):
+            return {"kind": kind, "author_evidence": evidence}
+
+        async def author_route(text, kind, expected_phases, *replies, evidence=None, **local):
+            before = len(calls)
+            quote = evidence if evidence is not None else text if kind != "none" else ""
+            responses.append(guide(evaluation_request=evaluation_request(kind, quote), **local))
+            responses.extend(replies)
+            current = routing.view()
+            await routing.discuss(current.revision, current.state_revision, text)
+            self.assertEqual([str(call.phase) for call in calls[before:]], expected_phases)
+            if expected_phases[-1] == "review":
+                self.assertIsNone(calls[-1].payload["author_input"])
+                self.assertEqual(calls[-1].payload["action"], {"kind": kind, "source": "author"})
+                self.assertNotIn("evaluation_request", calls[-1].output_schema["properties"])
+            return routing.view()
+
+        long_turn = "Context from the earlier walk " * 80 + reevaluate.rstrip(".")
+        view = await author_route(long_turn, "reevaluate", ["guide", "review"], guide(assessment), evidence=reevaluate.rstrip("."))
+        self.assertEqual((view.text, view.evaluation_state), (original, "current"))
+        before_attempt = view.evaluation_attempt
+        view = await author_route(completion, "confirm_completion", ["guide"])
+        self.assertEqual(view.evaluation_attempt, before_attempt)
+        self.assertTrue(view.complete)
+        self.assertIn("현재 전체 개요 평가", view.notice)
+        edited = original + "\nA second observation.\n"
+        routing.edit(view.revision, edited)
+        view = await author_route(None, "none", ["guide"], review_recommendation="Consider a whole review.")
+        self.assertEqual(view.evaluation_state, "stale")
+        view = await author_route("Should we review it someday?", "none", ["guide"], review_recommendation="Consider a whole review.")
+        self.assertEqual(view.evaluation_state, "stale")
+        before = len(calls)
+        for topic, kind, evidence in (
+            (None, "reevaluate", reevaluate), ("Consider a future review.", "reevaluate", reevaluate),
+            ("Do not reevaluate the whole outline.", "reevaluate", "reevaluate the whole outline"),
+            ("If we reevaluate the whole outline, what would change?", "reevaluate", "reevaluate the whole outline"),
+            (reevaluate, "none", reevaluate), (reevaluate, "reevaluate", ""),
+        ):
+            responses.append(guide(evaluation_request=evaluation_request(kind, evidence)))
+            view = routing.view()
+            with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+                await routing.discuss(view.revision, view.state_revision, topic)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"] * 6)
+
+        view = await author_route(completion, "confirm_completion", ["guide", "review"], guide(assessment, new_todos=[
+            task("creative-choice", "experience", "decision", "required", ["experience"]),
+        ]))
+        self.assertEqual((view.text, view.evaluation_state, view.required_remaining), (edited, "current", 1))
+        choice, = view.todos
+        latest = edited + "A last observation.\n"
+        routing.edit(view.revision, latest)
+        decision = {choice.id: {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}}
+        view = await author_route("I chose the baker. " + reevaluate, "reevaluate", ["guide", "review"],
+                                  guide(assessment, todo_dispositions=decision), evidence=reevaluate, focus="experience", todo_dispositions=decision)
+        self.assertEqual((view.text, view.evaluation_state, view.required_remaining), (latest, "current", 0))
+        started, released = asyncio.Event(), asyncio.Event()
+
+        async def delayed_request(_request):
+            started.set()
+            await released.wait()
+            return guide(evaluation_request=evaluation_request("reevaluate", reevaluate))
+
+        before = len(calls)
+        responses.append(delayed_request)
+        pending = asyncio.create_task(routing.discuss(view.revision, view.state_revision, reevaluate))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            routing.edit(routing.view().revision, latest + "An independent change.\n")
+        finally:
+            released.set()
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(pending, timeout=5)
+        self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
+        self.assertEqual(routing.view().text, latest + "An independent change.\n")
+        routing.discard(routing.view().revision)
 
         helper = OutlineHelp(original, provider)
         view = helper.open_preview(helper.view().revision)

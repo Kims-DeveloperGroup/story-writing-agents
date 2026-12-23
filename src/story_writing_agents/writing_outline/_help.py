@@ -649,18 +649,20 @@ class OutlineHelp:
         """Discuss one topic and evaluate an unchanged working draft."""
         with self._read(revision, state_revision=state_revision, evaluating=_reevaluate):
             before = self.view().required_remaining
-            await self._guide(revision, answer, focus=focus, state_revision=state_revision, reevaluate=_reevaluate, action=_action)
+            directed = await self._guide(revision, answer, focus=focus, state_revision=state_revision,
+                                         reevaluate=_reevaluate, action=_action)
             if not _reevaluate:
-                await self._maybe_complete(revision, before)
+                await self._maybe_complete(revision, before, requested=directed)
         return self.view()
 
     async def _guide(
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, reevaluate: bool = False,
         action: dict[str, object] | None = None,
-    ) -> None:
-        """Run an evaluation under the caller's existing operation lease."""
+    ) -> tuple[str, int] | None:
+        """Run a Plot turn under the caller's existing operation lease."""
         captured = None
+        directed = None
         try:
             with self._guard:
                 self._check(revision, state_revision=state_revision)
@@ -723,6 +725,8 @@ class OutlineHelp:
                         ]
                     self._state_revision += 1
                     result.displayed = self._guidance
+                    if not reevaluate:
+                        directed = (result.response["evaluation_request"]["kind"], self._state_revision)
         except OutlineStale:
             self._retire_provider()
             raise
@@ -738,6 +742,7 @@ class OutlineHelp:
             raise OutlineError(str(error)) from None
         finally:
             self._checkpoint()
+        return directed
 
     async def reevaluate(self, revision: int, state_revision: int) -> OutlineView:
         return await self.guide(revision, state_revision=state_revision, _reevaluate=True)
@@ -865,18 +870,33 @@ class OutlineHelp:
                 await self._maybe_complete(revision, feedback.required_before)
         return self.view()
 
-    async def _maybe_complete(self, revision: int, before: int) -> None:
+    async def _maybe_complete(
+        self, revision: int, before: int, *, requested: tuple[str, int] | None = None,
+    ) -> None:
         with self._guard:
-            if self._closed or self._revision != revision or self._work_paused or not self._last_local_verified:
+            if self._closed or self._revision != revision or self._work_paused:
                 return
+            if requested is not None and requested[1] != self._state_revision:
+                return
+            kind = requested[0] if requested is not None else "none"
             current = self.view()
-            if (before != 1 or current.required_remaining != 0 or current.actual_required_unmet
-                    or self._evaluation_state() == "current"):
+            if kind == "confirm_completion" and self._evaluation_state() == "current":
+                self._notice = ("현재 전체 개요 평가에서 필수 작성 조건의 충족을 확인했습니다." if current.complete
+                                else "현재 유효한 전체 개요 평가에서 아직 해결해야 할 작성 조건을 확인했습니다.")
                 return
+            if kind == "none":
+                if (not self._last_local_verified or before != 1 or current.required_remaining != 0
+                        or current.actual_required_unmet or self._evaluation_state() == "current"):
+                    return
+                action = {"kind": "completion"}
+            else:
+                # The validated GUIDE supplies the current writer's explicit
+                # intent. The actual whole review is a separate invocation.
+                action = {"kind": kind, "source": "author"}
             captured = self._state_revision
             self._evaluating = True
         try:
-            await self._guide(revision, state_revision=captured, reevaluate=True, action={"kind": "completion"})
+            await self._guide(revision, state_revision=captured, reevaluate=True, action=action)
         except OutlineError:
             # Keep the verified local result and permit explicit retry of the
             # failed completing evaluation, without repeating the author action.
