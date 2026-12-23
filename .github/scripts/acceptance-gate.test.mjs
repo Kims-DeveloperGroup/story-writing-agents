@@ -116,6 +116,62 @@ test('specifications reject missing, unknown, duplicate and differing mappings',
   assert.match(problems('### Another section\n' + original), /missing specification mapping for A2/);
 });
 
+function foldedRecords() {
+  const { issue, pr } = specifiedRecords();
+  const groups = (body) => body.replace(/^(- \[x\] \*\*(A[12])\*\* .+)$/gm, (_line, item, id) =>
+    `<details>\n\n<summary>${id} scenario</summary>\n\n${item}\n\n</details>`);
+  issue.body = groups(issue.body);
+  pr.body = groups(pr.body);
+  return { issue, pr };
+}
+
+test('complete delivery accepts every separately verified criterion in collapsed groups', () => {
+  const { issue, pr } = foldedRecords();
+  assert.deepEqual(checkPullRequest(pr, issue), []);
+  assert.deepEqual(checkCompletion(issue, [], { present: true, prNumber: 50 }, []), []);
+});
+
+test('a criterion missing from collapsed PR verification is rejected', () => {
+  const { issue, pr } = foldedRecords();
+  pr.body = pr.body.replace('- [x] **A2** ' + evidence, 'Missing test result');
+  assert.match(checkPullRequest(pr, issue).join('\n'), /A2: missing from PR Verification/);
+});
+
+test('duplicate IDs across collapsed groups are rejected', () => {
+  const { issue, pr } = foldedRecords();
+  pr.body = pr.body.replace('**A2**', '**A1**');
+  assert.match(checkPullRequest(pr, issue).join('\n'), /duplicate criterion A1/);
+});
+
+test('a collapsed unchecked item blocks complete delivery', () => {
+  const { issue, pr } = foldedRecords();
+  issue.body = issue.body.replace('- [x] **A2**', '- [ ] **A2**');
+  pr.body = pr.body.replace('- [x] **A2**', '- [ ] **A2**');
+  assert.match(checkPullRequest(pr, issue).join('\n'), /A2: PR acceptance checkbox is open/);
+});
+
+test('a collapsed checked item requires evidence', () => {
+  const { issue, pr } = foldedRecords();
+  pr.body = pr.body.replace('- [x] **A2** ' + evidence, '- [x] **A2** No evidence');
+  assert.match(checkPullRequest(pr, issue).join('\n'), /A2: verification evidence link is missing/);
+});
+
+test('partial delivery preserves the owner and next action in a collapsed group', () => {
+  const { issue, pr } = foldedRecords();
+  issue.body = issue.body.replace('- [x] **A2**', '- [ ] **A2**');
+  pr.body = pr.body.replace('Delivery: complete', 'Delivery: partial')
+    .replace('- [x] **A2** ' + evidence, '- [ ] **A2** Owner: @owner Next: verify input');
+  assert.deepEqual(checkPullRequest(pr, issue), []);
+  pr.body = pr.body.replace('Owner: @owner Next: verify input', 'Pending');
+  assert.match(checkPullRequest(pr, issue).join('\n'), /A2: remaining work/);
+});
+
+test('completion audit rejects an unchecked criterion inside a collapsed group', () => {
+  const { issue } = foldedRecords();
+  issue.body = issue.body.replace('- [x] **A2**', '- [ ] **A2**');
+  assert.match(checkCompletion(issue, [], { present: true, prNumber: 50 }, []).join('\n'), /A2: Issue acceptance checkbox is open/);
+});
+
 test('parent completion needs a record and every required child completed with checked criteria', () => {
   const { issue } = records();
   const child = { number: 51, state: 'closed', state_reason: 'completed',

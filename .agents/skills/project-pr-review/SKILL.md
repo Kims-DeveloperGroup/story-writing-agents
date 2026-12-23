@@ -42,6 +42,8 @@ This adds no lifecycle authority or extra approval stage.
 2. Create or update the PR from the raw template. Compare the diff and evidence to the
    [accepted design and specification baseline](../../../GITHUB_WORKFLOW.md#design-and-specification-baseline)
    and link affected documentation, deviations, and current verification when applicable.
+   Preserve every Issue acceptance criterion as its own matching PR Verification checkbox
+   with the individual observed result and evidence. Use collapsible groups for long lists.
    Verify the base and native Development and
    Project links. Use `Refs #N` and the matching `Delivery` under the
    [acceptance gate](../../../GITHUB_WORKFLOW.md#acceptance-gate).
