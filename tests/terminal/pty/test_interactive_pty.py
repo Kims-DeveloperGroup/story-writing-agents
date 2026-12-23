@@ -3732,8 +3732,23 @@ raise SystemExit(main())
         narrow_wait("플롯 · 요청 종료")
         narrow_wait("에이전트 응답 시간 초과 (173초).")
         narrow_select(b"\x1b[6~", "Connect purpose and experience.")
-        narrow_select(b"\x1b[6~", "편집 제안 · 경험 또는 관찰")
-        narrow_select(b"\x1b[6~", "Warm bread.")
+
+        def narrow_page_to(expected):
+            expected_cells = _cell_text(expected)
+            for _ in range(8):
+                previous = narrow_rows()
+                if any(expected_cells in row for row in previous):
+                    return
+                mark = process.output_mark()
+                process.send_bytes(b"\x1b[6~")
+                try:
+                    process.wait_for_text("", after=mark, timeout=3, readiness=lambda: narrow_rows() != previous)
+                except AssertionError:
+                    self.fail(f"Narrow guide stopped scrolling before {expected!r}: {narrow_rows()}")
+            self.assertIn(expected_cells, "\n".join(narrow_rows()), f"Narrow guide did not reveal {expected!r}")
+
+        narrow_page_to("편집 제안 · 경험 또는 관찰")
+        narrow_page_to("Warm bread.")
         self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Warm bread.", absent="항목과 할 일")
         self._wait_pty_pane(process, lambda: "\n".join(narrow_rows()), "Warm bread.", absent="작업 개요")
         self.assertNotIn(_cell_text("항목과 할 일"), "\n".join(narrow_rows()))
