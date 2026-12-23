@@ -20,7 +20,7 @@ from ..advisory_native_read import (
     run_codex_native_advice,
 )
 from ..writing_artifacts import MAX_REFERENCE_UTF8_BYTES
-from ._plot import OutlineRequest, OutlineUnavailable, plot_instructions, plot_session_instructions
+from ._plot import OutlinePhase, OutlineRequest, OutlineUnavailable, plot_instructions, plot_session_instructions
 from ._references import OutlineDeliveredRange, OutlineProviderResult
 
 _Observer = Callable[[str, dict[str, object]], None]
@@ -273,7 +273,7 @@ class PlotConversation:
                 invocation, executable=executable, model=model, effort=effort,
                 timeout_seconds=timeout_seconds, instructions=_session_instructions(),
                 user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                output_schema=schema, observer=observe,
+                output_schema=schema, observer=observe, whole_review=payload["purpose"] == OutlinePhase.REVIEW,
             )
             current = _current_delivery(invocation, result)
         except BaseException as error:
@@ -383,6 +383,6 @@ async def run_plot_outline(
         invocation, executable=executable, model=model, effort=effort,
         timeout_seconds=timeout_seconds, instructions=plot_instructions(request.phase) + "\n\n" + _PLOT_READ_INSTRUCTIONS,
         user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        output_schema=request.output_schema, observer=observer,
+        output_schema=request.output_schema, observer=observer, whole_review=request.phase == OutlinePhase.REVIEW,
     )
     return OutlineProviderResult(result.response, _current_delivery(invocation, result))

@@ -1928,8 +1928,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.advisory_native_read import NativeReadRequest
         plot_started, plot_release = Event(), Event()
 
-        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, **_):
+        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, whole_review=False, **_):
             payload = json.loads(user_request)
+            self.assertEqual(whole_review, payload["purpose"] == "review")
             native_requests.append((invocation, payload, output_schema))
             plot_timeouts.append(timeout_seconds)
             plot_profiles.append((model, effort))

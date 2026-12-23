@@ -3730,23 +3730,22 @@ raise SystemExit(main())
         narrow_select(draft, "[개요]")
         narrow_select(b"\x1b[B" * 6, "Walk slowly.")
         narrow_select(guide, "[플롯]")
-        process.send_bytes(b"\x1b[5~" * 24)
 
-        def narrow_page_to(expected):
+        def narrow_page_to(expected, *, backwards=False):
             expected_cells = _cell_text(expected)
             for _ in range(24):
                 previous = narrow_rows()
                 if any(expected_cells in row for row in previous):
                     return
                 mark = process.output_mark()
-                process.send_bytes(b"\x1b[6~")
+                process.send_bytes(b"\x1b[5~" if backwards else b"\x1b[6~")
                 try:
                     process.wait_for_text("", after=mark, timeout=3, readiness=lambda: narrow_rows() != previous)
                 except AssertionError:
                     self.fail(f"Narrow guide stopped scrolling before {expected!r}: {narrow_rows()}")
             self.assertIn(expected_cells, "\n".join(narrow_rows()), f"Narrow guide did not reveal {expected!r}")
 
-        narrow_page_to("플롯 · 요청 실패")
+        narrow_page_to("플롯 · 요청 실패", backwards=True)
         narrow_page_to("에이전트 응답 시간 초과 (173초).")
         narrow_page_to("Connect purpose and experience.")
         narrow_page_to("편집 제안 · 경험 또는 관찰")

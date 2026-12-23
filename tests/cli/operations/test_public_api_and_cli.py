@@ -3956,6 +3956,13 @@ class CliTests(unittest.TestCase):
                 "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 확인 · 전달 확인",
                 "도구 반환 확인 · 전달 미확인", "자료 전달 확인",
             ])
+            from story_writing_agents.writing_history_terminal import HistoryBrowser
+            history_view = mock.Mock()
+            history_view.choose.return_value = None
+            HistoryBrowser._references(history_view, None, remembered)
+            compact = history_view.choose.call_args.kwargs["compact_labels"]
+            self.assertTrue(compact["2"].startswith("도구 반환 · 확인 · "))
+            self.assertTrue(compact["3"].startswith("도구 반환 · 미확인 · "))
             events = remembered["events"]
             metadata = {row["label"]: row["value"] for row in remembered["execution_metadata"]}
             self.assertEqual(metadata["요청한 제공자(Story)"], "codex")

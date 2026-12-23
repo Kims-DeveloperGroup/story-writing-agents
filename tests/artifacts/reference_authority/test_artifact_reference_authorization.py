@@ -1497,6 +1497,69 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         asyncio.run(virtual_thread_scope())
 
+        async def whole_review_stream():
+            from story_writing_agents.advisory_native_read import _codex_app_server as native_server
+
+            correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+            answer = {"message": "가" * (native_server._MAX_EVENTS + 24)}
+            raw = json.dumps(answer, ensure_ascii=False)
+            chunks = [{"method": "item/agentMessage/delta", "params": {
+                **correlation, "itemId": "review-answer", "delta": part,
+            }} for part in raw]
+            replies = [
+                {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}}, *chunks,
+                {"method": "item/completed", "params": {**correlation, "item": {
+                    "type": "agentMessage", "id": "review-answer", "text": raw,
+                }}},
+                {"method": "turn/completed", "params": {
+                    **correlation, "turn": {"id": _CODEX_TURN, "status": "completed"},
+                }},
+            ]
+            for whole_review in (False, True):
+                events = []
+                process = mock.Mock()
+                process.stdin.drain = mock.AsyncMock()
+                process.stdin.is_closing.return_value = False
+                process.stdout.readline = mock.AsyncMock(side_effect=[
+                    json.dumps(event).encode() + b"\n" for event in replies
+                ])
+                invocation = NativeReadInvocation.capture_virtual(
+                    (NativeVirtualSnapshot("outline/draft", new_draft, 2, 2),), max_output_utf8_bytes=1024,
+                )
+                with invocation, native_server._review_observation(
+                    invocation, lambda kind, data: events.append((kind, data)), whole_review,
+                ) as observer:
+                    invocation._bind_stream()
+                    executor = CodexReadExecutor(invocation, observer=observer)
+                    executor.bind_thread(_CODEX_THREAD)
+                    server = _AppServer(process)
+                    call = server.turn(_CODEX_THREAD, "Review.", {"type": "object"}, invocation, executor,
+                                       observer=observer, whole_review=whole_review)
+                    if not whole_review:
+                        with self.assertRaisesRegex(RuntimeError, "event limit exceeded"):
+                            await call
+                        continue
+                    self.assertEqual(await call, answer)
+                    server.reset_event_budget()
+                    self.assertEqual((server._received_events, server._received_review_deltas), (0, 0))
+                deltas = [content for kind, content in events if kind == "agent_message_delta"]
+                self.assertLess(len(deltas), 16)
+                self.assertEqual("".join(item["text"] for item in deltas), raw)
+                self.assertTrue(all(item["item_id"] == "review-answer" and item["partial"] for item in deltas))
+                self.assertEqual(events[-1], ("outcome", {"status": "completed", "stage": "turn"}))
+
+            foreign = {"method": "item/agentMessage/delta", "params": {
+                **correlation, "turnId": "foreign", "itemId": "review-answer", "delta": "x",
+            }}
+            process.stdout.readline = mock.AsyncMock(return_value=json.dumps(foreign).encode() + b"\n")
+            with mock.patch.object(native_server, "_MAX_EVENTS", 2):
+                for _ in range(2):
+                    await server._receive(thread_id=_CODEX_THREAD, turn_id=_CODEX_TURN, whole_review=True)
+                with self.assertRaisesRegex(RuntimeError, "event limit exceeded"):
+                    await server._receive(thread_id=_CODEX_THREAD, turn_id=_CODEX_TURN, whole_review=True)
+
+        asyncio.run(whole_review_stream())
+
         async def submission_boundaries():
             cases = (
                 ("before", RuntimeError, []),

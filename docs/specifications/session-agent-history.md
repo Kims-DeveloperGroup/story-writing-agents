@@ -12,6 +12,8 @@ FR-01·03·06·08, NFR-01, 명세 AC-01·07·09·10·12·13·16·17. 현재 후�
 
 FR-02·03, NFR-02, 명세 AC-02·08·11·12·13·14. optional passive observer를 기존 native-read 경계 내부에 두고 Story의 제출 시도, 닫히지 않은 transport의 write 반환, provider의 유효 turn acceptance를 별개로 기록한다. 전송 시도 전 실패 → 미전송, 시도 후 확인 없음 → 전송 확인 불가, write 확인 이후 ack 없음 → 전송 관찰/접수 확인 불가, 유효 ack → 접수 확인. 기록 불완전으로 확정할 수 없는 상태는 따로 표시한다. 실제 Story-visible 지시, prompt/schema, 신규/이어진 thread 관계, 접근 설정, raw answer를 기록한다. 응답이 끝나기 전 관찰된 동일 thread/turn의 메시지 조각은 별도 partial 이벤트로 보존하며 응답 검증에는 완료된 메시지를 사용한다. 확인된 제공자 turn 종료 상태와 오류 종류는 작업 자체의 결과와 함께 보존한다.
 
+Plot 전체 개요 REVIEW의 연속된 동일 메시지 응답 조각은 최대 1,024자 단위로 묶어 partial 이벤트에 기록한다. 메시지 식별자, 원문과 순서, 다른 기록 이벤트 및 종료 상태와의 경계를 유지하며 저장된 각 partial 이벤트의 ordinal은 독립 조회할 수 있다. 기존 History 기록과 GUIDE 및 일반 자문 기록의 조각 단위는 그대로 유지한다.
+
 기존 승인된 source capture에서 선택된 자료와 호스트 읽기 metadata를 구별한다. 실제 virtual executor가 반환한 source output 및 관찰된 model tool result, 확인 가능한 delivery witness를 별개 사실로 기록하며, 이미 한 읽기를 다시 수행하거나 원문 미전송 자료를 추가로 수집하지 않는다. delivery 관찰은 기존 evidence 검증·receipt 발급과 provider 응답 schema, role instructions, 읽기 범위 및 권한에 영향을 주지 않는다. 실제 관찰값만 추적하고 설정 및 인증/환경 등록 토큰을 제외한다. Raw provider 응답과 검증된 user-visible guidance를 구별한다.
 
 ## SPEC-3. 공통 읽기 API와 기존 대화
