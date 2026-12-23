@@ -53,6 +53,10 @@ def _current_delivery(
     delivered = []
     for receipt in result.receipts:
         span = receipt.line_range
+        versions = {proof.source_sha256 for proof in invocation.source_proofs
+                    if proof.source.reference.path == receipt.path}
+        if receipt.call_id == invocation.call_id and versions and receipt.source_sha256 not in versions:
+            raise OutlineUnavailable("Plot returned evidence from a different reference version.")
         if receipt.call_id != invocation.call_id or not any(
             proof.source.reference.path == receipt.path and proof.source_sha256 == receipt.source_sha256
             and (span is None and proof.line_range is None or (

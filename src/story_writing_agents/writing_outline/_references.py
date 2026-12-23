@@ -110,6 +110,9 @@ class ReferenceCoverage:
         for row in delivered:
             if not isinstance(row, OutlineDeliveredRange) or not row.call_id:
                 raise ValueError("Invalid outline reference delivery proof.")
+            versions = {item.sha256 for item in index.references if row.path == item.path}
+            if versions and row.sha256 not in versions:
+                raise ValueError("Outline reference delivery proof has a different source version.")
             if not any(
                 row.path == item.path and row.sha256 == item.sha256
                 and item.start_line <= row.start_line <= row.end_line <= item.last_line
