@@ -1351,6 +1351,12 @@ class OutlineHelp:
                     recommendation = response.pop("recommendation")
                     response["recommended_todo_id"] = None if recommendation is None else recommendation["todo_id"]
                     response["recommendation_reason"] = None if recommendation is None else recommendation["reason"]
+                    if request.phase is OutlinePhase.REVIEW:
+                        evaluation = dict(response["evaluation"])
+                        assessments = evaluation.pop("scope_assessments")
+                        response["evaluation"] = evaluation
+                        response["scope_assessments"] = [] if assessments is None else [
+                            dict(row, section=scope) for scope, row in assessments.items()]
                 result = _OutlineResult(response, record_id=record_id, coverage=coverage, wire_response=wire_response)
                 yield result
                 if recording is not None:

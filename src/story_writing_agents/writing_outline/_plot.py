@@ -368,9 +368,11 @@ def plot_instructions(phase: OutlinePhase) -> str:
     else:
         common += (
             " This is an explicit whole-outline REVIEW, not a creative conversation. Evaluate all supplied scopes "
-            "and existing or missing required fields. Return one scope_assessments item for each assessable target and every "
-            "evaluated top-level section, excluding derived group containers. Do not produce proposals or modify author decisions. Retain existing "
-            "working context. Complete coverage requires every relevant detailed rule and draft source. "
+            "and existing or missing required fields. For complete coverage, fill every required key of evaluation.scope_assessments "
+            "with its own assessment and concise reason, including blank fields. If a target or rule remains unverified, return "
+            "coverage insufficient with evaluation.scope_assessments null and identify the missing evidence in reason. "
+            "Do not produce proposals or modify author decisions. Retain existing working context. Complete coverage requires "
+            "every relevant detailed rule and draft source. "
         )
     return " ".join((_BASE_INSTRUCTIONS, common, (
         "The request contains reference_catalog with logical paths, SHA-256 and inclusive line ranges. "
@@ -822,27 +824,34 @@ def _guide_schema(
             ))
     proposal = {"anyOf": [*proposals, _NULL]} if proposals else _NULL
     scope_schema = {"$ref": "#/$defs/outlineScope"} if structure.structured else _enum(("overall", *SECTION_TITLES))
-    assessment_scopes = tuple(key for key in scopes if (not local or key in relevant) and (
+    assessment_scopes = tuple(key for key in (scopes if local or structure.structured else keys) if (not local or key in relevant) and (
         (target := structure.target(key)) is None or target.kind not in ("group", "fixed_group")
     ))
-    if not assessment_scopes:
+    if local and not assessment_scopes:
         assessment_scopes = ("overall",)
     related_evidence = _array(_object(section={"$ref": "#/$defs/targetScope"} if structure.structured else _enum(scopes),
                                       quote=_guide_text(MAX_TODO_QUOTE_LENGTH)), MAX_TODO_EVIDENCE_QUOTES)
-    definitions["assessmentScope"] = _enum(assessment_scopes)
-    assessment_scope = {"$ref": "#/$defs/assessmentScope"}
     definitions["assessmentEvidence"] = related_evidence
+    assessment_scope = {"$ref": "#/$defs/assessmentScope"}
+    identity = {"section": assessment_scope} if local else {}
     scope_assessment = {"anyOf": [
-        _object(section=assessment_scope, satisfied={"type": "boolean", "enum": [True]},
+        _object(**identity, satisfied={"type": "boolean", "enum": [True]},
                 reason=_guide_text(), evidence=_guide_text(), related_evidence={"$ref": "#/$defs/assessmentEvidence"}),
-        _object(section=assessment_scope, satisfied={"type": "boolean", "enum": [False]},
+        _object(**identity, satisfied={"type": "boolean", "enum": [False]},
                 reason=_guide_text(), evidence=_nullable(_guide_text()), related_evidence={"$ref": "#/$defs/assessmentEvidence"}),
     ]}
+    if local:
+        definitions["assessmentScope"] = _enum(assessment_scopes)
+        scope_assessments = _array(scope_assessment, len(assessment_scopes))
+    else:
+        definitions["reviewScopeAssessment"] = scope_assessment
+        definitions["reviewScopeAssessments"] = _object(**{key: {"$ref": "#/$defs/reviewScopeAssessment"} for key in assessment_scopes})
+        scope_assessments = {"$ref": "#/$defs/reviewScopeAssessments"}
     common = dict(
         message=_guide_text(),
         todo_dispositions=_object(**dispositions),
         new_todos=_array(_new_todo_schema(structure, scope_schema, sections, evidence, definitions), 64),
-        scope_assessments=_array(scope_assessment, len(assessment_scopes)),
+        **({"scope_assessments": scope_assessments} if local else {}),
         recommendation=_nullable(_object(todo_id=_enum(todo.id for todo in todos), reason=_guide_text())) if todos else _NULL,
     )
     if local:
@@ -859,10 +868,15 @@ def _guide_schema(
             review_recommendation=_nullable(_guide_text()),
         )
     else:
-        body = _object(**common, assessment=_object(**assessment), evaluation=_object(
-            coverage=_enum(("complete", "insufficient")) if structure.preset is not None else _enum(("insufficient",)),
-            reason=_guide_text(), overall_observation=_guide_text(),
-        ))
+        insufficient = _object(coverage=_enum(("insufficient",)), reason=_guide_text(),
+                               overall_observation=_guide_text(), scope_assessments=_NULL)
+        if structure.preset is not None:
+            complete = _object(coverage=_enum(("complete",)), reason=_guide_text(),
+                               overall_observation=_guide_text(), scope_assessments=scope_assessments)
+            evaluation = {"anyOf": [complete, insufficient]}
+        else:
+            evaluation = insufficient
+        body = _object(**common, assessment=_object(**assessment), evaluation=evaluation)
     # Drop definitions which are only reachable through removed phase branches.
     used: set[str] = set()
     def mark(value: object) -> None:
@@ -879,7 +893,7 @@ def _guide_schema(
             for element in value:
                 mark(element)
     mark(body)
-    return {**body, "$defs": {key: value for key, value in definitions.items() if key in used}}
+    return {**body, "$defs": {key: definitions[key] for key in sorted(used)}}
 
 
 def _text_ranks(units: tuple[SourceUnit, ...]) -> dict[str, int]:

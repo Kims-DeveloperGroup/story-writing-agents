@@ -35,12 +35,16 @@ def plot_fixture_reply(turn, reply):
         if disposition is not None and disposition.get("disposition") == "corrected":
             disposition.setdefault("work_type", "writing")
             disposition.setdefault("prerequisite_issue_keys", [])
-    scopes = turn.output_schema["$defs"]["assessmentScope"]["enum"]
     if turn.phase == "review":
         for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates"):
             result.pop(key, None)
-        assessments = {key: dict(row, section=key, related_evidence=[])
-                       for key, row in result["assessment"].items()}
+        evaluation = result["evaluation"]
+        if evaluation["coverage"] == "insufficient":
+            evaluation.setdefault("scope_assessments", None)
+            return result
+        scopes = turn.output_schema["$defs"]["reviewScopeAssessments"]["required"]
+        assessments = {key: dict(row, related_evidence=[])
+                       for key, row in result["assessment"].items() if key in scopes}
         if getattr(turn, "payload", {}).get("structured_format"):
             from story_writing_agents.writing_outline import inspect_outline
             from story_writing_agents.writing_outline._document import substantive_evidence
@@ -51,11 +55,12 @@ def plot_fixture_reply(turn, reply):
                     quote = next((line.strip() for line in source.splitlines() if line.strip()
                                   and substantive_evidence(source, line.strip())), None)
                     satisfied = structure.structural_status(key) == "present" and quote is not None
-                    assessments[key] = {"section": key, "satisfied": satisfied,
+                    assessments[key] = {"satisfied": satisfied,
                                         "evidence": quote if satisfied else None,
                                         "reason": "Fixture reviewed the target.", "related_evidence": []}
-        result.setdefault("scope_assessments", list(assessments.values()))
+        evaluation.setdefault("scope_assessments", assessments)
     else:
+        scopes = turn.output_schema["$defs"]["assessmentScope"]["enum"]
         assessment = result.pop("assessment")
         result.pop("evaluation")
         result.setdefault("scope_assessments", [dict(row, section=key, related_evidence=[])

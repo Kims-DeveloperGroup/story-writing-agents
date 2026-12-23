@@ -2605,6 +2605,48 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(states["intent"].reviewed_sha256, intent_record.reviewed_sha256)
         self.assertNotEqual(states["intent"].review_state, "stale")
 
+        async def incomplete_scope_map(request, omit, insufficient=False):
+            dispositions = {id_: {"disposition": "continuing", "reason": "Existing work.", "evidence": None}
+                            for id_ in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+            reply = guide(assessment, todo_dispositions=dispositions)
+            if insufficient:
+                reply["evaluation"]["coverage"] = "insufficient"
+            result = plot_fixture_result(request, reply)
+            judgments = result.response["evaluation"]["scope_assessments"]
+            if insufficient:
+                self.assertIsNone(judgments)
+            else:
+                scope_schema = request.output_schema["$defs"]["reviewScopeAssessments"]
+                self.assertEqual(set(judgments), set(scope_schema["required"]))
+                self.assertFalse(scope_schema["additionalProperties"])
+                if omit:
+                    del judgments["reflection"]
+                else:
+                    judgments["reflection"] = None
+            return result
+
+        # The model received every source, but omitted an expected result key.
+        # Schema validation must reject the omission before whole-review state changes.
+        last = view.review.evaluation
+        responses.append(lambda request: incomplete_scope_map(request, True))
+        with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+            await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        self.assertEqual(view.text.count(replacement), 1)
+        # A complete review cannot substitute null for a required assessment.
+        responses.append(lambda request: incomplete_scope_map(request, False))
+        with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+            await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        # Incomplete coverage is an explicit outcome and supplies no scope judgments.
+        responses.append(lambda request: incomplete_scope_map(request, False, True))
+        await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        self.assertEqual(view.review.evaluation, last)
+        self.assertNotEqual(view.evaluation_state, "current")
+
         async def unverified_review(request):
             dispositions = {id_: {"disposition": "continuing", "reason": "Existing work.", "evidence": None}
                             for id_ in request.output_schema["properties"]["todo_dispositions"]["properties"]}
