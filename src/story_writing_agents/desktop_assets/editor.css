@@ -1242,7 +1242,8 @@ pre.advice-copy { margin: 0; min-width: 0; }
   overflow-wrap: anywhere;
 }
 .outline-todo-task { grid-column: 1 / -1; min-width: 0; color: var(--ink); font: 500 14px / 20px Inter, system-ui, sans-serif; }
-.outline-task-meta { grid-column: 1; grid-row: 2; min-width: 0; color: var(--muted); font: 400 12px / 16px Inter, system-ui, sans-serif; white-space: normal; }
+.outline-todo-row > .outline-task-meta { grid-column: 1; grid-row: 2; min-width: 0; }
+.outline-task-meta { color: var(--muted); font: 400 12px / 16px Inter, system-ui, sans-serif; white-space: normal; }
 .outline-todo-row[data-story-shortcut]::after { grid-column: 2; grid-row: 2; justify-self: end; align-self: end; margin: 0; }
 .outline-todo-row[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .outline-todo-row[data-held] .outline-task-meta { color: var(--warning); }
