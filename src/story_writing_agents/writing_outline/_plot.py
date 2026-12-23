@@ -501,14 +501,14 @@ def _creation_values(
 
 def _structured_choices(
     preset: OutlinePreset, structure: OutlineStructure, focus: str | None, definitions: dict[str, object], *,
-    foreign_sections: tuple[str, ...],
+    foreign_sections: tuple[str, ...], author_sections: tuple[str, ...] = (),
 ) -> list[dict[str, object]]:
     """One closed variant per target shape; IDs are scoped by the admitted draft."""
     present = tuple(section.key for section in structure.sections) if structure.structured else ()
     active = rules_for(preset, (*present, *foreign_sections))
 
     def selected(key: str) -> bool:
-        return focus is None or within_scope(key, focus)
+        return focus is None or within_scope(key, focus) or any(within_scope(key, section) for section in author_sections)
 
     targets = tuple(
         target.key for target in structure.targets if target.kind == "field" and selected(target.key)
@@ -631,7 +631,7 @@ def _guide_schema(
     structure: OutlineStructure, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
     author_input: str | None, focus: str | None = None, draft_sha256: str | None = None,
     foreign_sections: tuple[str, ...] = (), *, local: bool = False,
-    allowed: frozenset[str] | None = None,
+    allowed: frozenset[str] | None = None, author_sections: tuple[str, ...] = (),
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -808,10 +808,11 @@ def _guide_schema(
     if structure.preset is not None and not structure.problems:
         if structure.structured:
             proposals.extend(_structured_choices(
-                structure.preset, structure, focus, definitions, foreign_sections=foreign_sections,
+                structure.preset, structure, focus, definitions, foreign_sections=foreign_sections, author_sections=author_sections,
             ))
         elif structure.blank:
-            proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions, foreign_sections=foreign_sections)))
+            proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions,
+                                                          foreign_sections=foreign_sections, author_sections=author_sections)))
         else:
             proposals.append(append)
             if focus in (None, "overall"):
@@ -972,11 +973,14 @@ def guide_request(
     required = {key: {"status": structure.structural_status(key)} for key in evaluation_keys(structure)}
     current = next((todo for todo in review.todos if todo.id == review.current_todo_id), None) if review else None
     current_focus = focus or (review.current_section if review else None)
-    related = current.related_sections if current is not None else ()
+    foreign_sections = _explicit_foreign_sections(structure, focus, answer)
+    # A retained work selection does not override a writer's expressly named
+    # additional section. An explicit focus in this request remains binding.
+    author_sections = foreign_sections if focus is None and answer is not None and not reevaluate else ()
+    related = tuple(dict.fromkeys((*(current.related_sections if current is not None else ()), *author_sections)))
     if action is not None:
         related = tuple(dict.fromkeys((*related, *action.get("required_scopes", ()))))
     allowed = relevant_scopes(structure, None if reevaluate else current_focus, related)
-    foreign_sections = _explicit_foreign_sections(structure, focus, answer)
     summary = review_payload(review)
     if summary is not None:
         # Direct routing metadata and writer-confirmed decisions are enough to
@@ -1039,7 +1043,7 @@ def guide_request(
             "action": action or {"kind": "guide"}}
     request = _request(phase, payload, _guide_schema(
         structure, review, units, answer, current_focus, sha256(text.encode("utf-8")).hexdigest(), foreign_sections,
-        local=not reevaluate, allowed=None if reevaluate else allowed,
+        local=not reevaluate, allowed=None if reevaluate else allowed, author_sections=author_sections,
     ), task)
     return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
                           index.references, index)

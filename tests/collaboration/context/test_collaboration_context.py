@@ -2569,7 +2569,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         # The failed action belongs to this TODO; temporarily working on another
         # TODO must retain it independently, even when that work also has feedback.
         responses.append(guide(focus="intent", proposal={**proposal("Listen with patience."), "section": "intent"}))
-        await helper.start_todo(view.revision, view.state_revision, todos["intent-work"].id)
+        await helper.start_todo(view.revision, view.state_revision, todos["intent work"].id)
         view = helper.view()
         self.assertFalse(view.feedback_pending)
         self.assertEqual({item.proposal_id: item.state for item in view.pending_feedback}, {second.id: "failed"})
@@ -2737,17 +2737,34 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertFalse(any(row.get("text") for row in request.payload["required"].values()))
                     self.assertNotIn("structured_catalog", request.payload)
                     rows = [json.loads(line) for line in plot_fixture_source(request, "outline/rules").splitlines()]
-                    common, *rules = rows
+                    rules, origin_versions = [], set()
+                    for line_number, row in enumerate(rows, 1):
+                        if "origin_start" not in row:
+                            rules.append(row)
+                            continue
+                        self.assertEqual(set(row), {"origin_start", "origin_end", "origin_version", "scopes"})
+                        self.assertTrue(1 <= row["origin_start"] <= row["origin_end"])
+                        self.assertRegex(row["origin_version"], r"^[0-9a-f]{64}$")
+                        origin_versions.add(row["origin_version"])
+                        last = line_number + row["origin_end"] - row["origin_start"] + 1
+                        self.assertEqual(row["scopes"], sorted(key for key, span in request.reference_index.rule_ranges.items()
+                            if line_number < span.start_line <= span.end_line <= last))
+                    self.assertLessEqual(len(origin_versions), 1)
+                    common, *rules = rules
                     self.assertEqual(common, {"revision": _catalog.FIELD_SPEC_REVISION, "policies": source["policies"]})
                     provider_dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
                     previous = plot_fixture_payload(request)["previous_review"] or {}
                     for todo in previous.get("todos", ()):
                         if todo.get("policy_version") and todo["issue_key"].startswith(("scope_excess.", "optional_omission.")):
                             self.assertNotIn(todo["id"], provider_dispositions)
-                    expected_nodes = {rule.id: asdict(rule) for rule in (*nodes, *records, *groups, *fields)}
+                    expected_nodes = {}
+                    for collection, omitted in ((nodes, ("records", "fields")), (records, ("fields",)),
+                                                ((*groups, *fields), ())):
+                        for rule in collection:
+                            expected_nodes[rule.id] = {key: value for key, value in asdict(rule).items() if key not in omitted}
+                    expected_nodes = json.loads(json.dumps(expected_nodes))
                     for rule in rules:
-                        expected = expected_nodes[rule["id"]]
-                        self.assertEqual(rule, {key: value for key, value in expected.items() if key not in ("records", "fields")})
+                        self.assertEqual(rule, expected_nodes[rule["id"]])
                     self.assertTrue(rules)
                 assessment = {key: judgment((evidence or {}).get(key)) for key in request.payload["required"]}
                 return guide(assessment, **kwargs)
@@ -3229,9 +3246,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         source_task = tasks[missing_keys[0]]
         dispositions = {todo.id: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                         for todo in tasks.values()}
-        await reject_wire(commentary_help, None, commentary_evidence, todo_dispositions={
+        before = commentary_help.view()
+        queue(commentary_evidence, todo_dispositions={
             **dispositions, source_task.id: {**dispositions[source_task.id], "disposition": "resolved"},
         })
+        with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
+            await commentary_help.reevaluate(before.revision, before.state_revision)
+        self.assertEqual(commentary_help.view().text, before.text)
+        self.assertEqual(commentary_help.view().todos, before.todos)
         await reject_wire(commentary_help, None, commentary_evidence, todo_dispositions={
             **dispositions, source_task.id: {**dispositions[source_task.id],
                 "evidence": [{"section": "intent/f:theme", "quote": "도서관 접근성"}]},
@@ -3287,7 +3309,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         migration.reject_edit(view.revision, view.state_revision, proposed.id)
         self.assertEqual(migration.view().text, legacy)
         queue({"intent": "평범한 여행자의 선택."}, proposal=upgrade)
-        await migration.guide(migration.view().revision)
+        await migration.guide(migration.view().revision, "Reconsider the earlier structured conversion.")
         view = migration.view()
         migration.apply_edit(view.revision, view.proposed_edit.id)
         self.assertEqual(migration.view().text, preview)
