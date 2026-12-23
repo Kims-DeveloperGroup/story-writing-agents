@@ -14,6 +14,8 @@ WebKit 편집 공간 개선 v3.0.2는 [#1388 합의 명세](https://github.com/K
 
 WebKit 최상위 항목별 상태 탐색 v3.0.3은 [#1395 합의 명세](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1395#issuecomment-7932000000), FR-48 및 AC-95–99를 따른다. 기존 AC-89–94도 함께 적용한다.
 
+Plot의 연속 공동 창작과 TODO·평가 실행 정책은 [Plot 창작 대화·평가 명세 1.0.0](plot-todo-creative-guide.md) FR-01~29를 적용한다. 그 명세의 FR-24~29가 기존 FR-14·38·41~43·51~53·63 및 NFR-13 중 평가 범위·갱신 시점·재개·현재 상태 표시를 조정한다. [참조 기반 데이터 접근 1.0.0](agent-reference-access.md)은 권한, 원문 전달 및 이력 기준을 독립 관리한다. 기존 필드별 상세 기준과 편집·저장 권한은 함께 적용한다.
+
 ## 1. 개요
 
 ### 1.1. 문제 정의
