@@ -4429,8 +4429,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIsNone(decode_checkpoint({**encoded, "review": earlier_review}).review.current_section)
         self.assertEqual((encoded["original_sha256"], encoded["draft_sha256"]),
                          (sha256(original).hexdigest(), sha256(draft).hexdigest()))
-        self.assertEqual(encoded["history_refs"],
-                         [{"record_id": "7" * 32, "answer_id": "a1", "plot_accepted": True, "applied": True}])
+        legacy_history_refs = [{"record_id": "7" * 32, "answer_id": "a1", "plot_accepted": True, "applied": True}]
+        self.assertEqual(encoded["history_refs"], [{**legacy_history_refs[0], "work_key": None}])
+        legacy_checkpoint = {key: value for key, value in encoded.items() if key not in (
+            "proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback",
+        )}
+        self.assertEqual(decode_checkpoint({**legacy_checkpoint, "review": legacy_review,
+                                          "history_refs": legacy_history_refs}), frame)
         for invalid in (
             {**encoded, "schema_version": True},
             {**encoded, "draft_sha256": "0" * 64},
