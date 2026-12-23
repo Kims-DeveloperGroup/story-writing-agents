@@ -2515,7 +2515,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         def task(key, scope, work_type, importance, related, prerequisites=()):
             return {"issue_key": key, "scope": scope, "work_type": work_type, "importance": importance,
                     "related_sections": related, "prerequisite_issue_keys": list(prerequisites),
-                    "task": key, "reason": "Develop this issue.", "evidence": assessment[scope]["evidence"]}
+                    "task": key, "reason": f"Develop {key}.", "evidence": assessment[scope]["evidence"]}
 
         helper = OutlineHelp(original, provider)
         view = helper.open_preview(helper.view().revision)
