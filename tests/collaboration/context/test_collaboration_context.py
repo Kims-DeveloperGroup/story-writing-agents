@@ -4356,7 +4356,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         migration.apply_edit(view.revision, view.proposed_edit.id)
         self.assertEqual(migration.view().text.count("책임의 의미."), 2)
 
+        removal_request = "Prepare to remove only the redundant free note that says 책임의 의미. Keep the classified theme and other notes."
         async def remove_classified_source(request):
+            self.assertEqual(request.payload["author_input"], removal_request)
             source = next(unit["id"] for unit in plot_fixture_index(request)["editable_sources"]
                           if "### 자유 메모" in migration.view().text[unit["start"]:unit["end"]])
             assessment = {key: judgment("책임의 의미." if key == "intent" else None)
@@ -4366,7 +4368,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 "reason": "Remove only the redundant text the writer approved.",
             })
         responses.append(remove_classified_source)
-        await migration.guide(migration.view().revision, focus="intent")
+        await migration.guide(migration.view().revision, removal_request, focus="intent")
         view = migration.view()
         self.assertIn("책임의 의미.", view.proposed_edit.original)
         migration.apply_edit(view.revision, view.proposed_edit.id)
@@ -4757,7 +4759,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(raw_changed.structure.is_deferred(second + "/f:name"))
         self.assertFalse(any(todo.scope.startswith(group + "새 항해사/") and todo.author_decision for todo in raw_changed.todos))
 
+        recreated_role_request = "다시 만든 소년 기록의 역할을 현재 원문에서 검토해 주세요."
         async def inspect_reused_scope(request):
+            self.assertEqual(request.payload["author_input"], recreated_role_request)
             dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
             self.assertNotIn(approval.id, dispositions)
             self.assertNotIn(active.id, dispositions)
@@ -4765,7 +4769,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             return guide(focus=role)
 
         responses.append(inspect_reused_scope)
-        await helper.guide(raw_changed.revision, focus=role, state_revision=raw_changed.state_revision)
+        await helper.guide(raw_changed.revision, recreated_role_request, focus=role,
+                           state_revision=raw_changed.state_revision)
         self.assertEqual(helper.view().text, raw_changed.text)
         self.assertFalse(helper.view().actions_for_todo(approval.id))
         from unittest.mock import patch
@@ -5357,8 +5362,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(checkpoint_review().evaluation, prior.evaluation)
                 self.assertEqual(help_.view().text, text)
 
+            revision_request = "Please propose a clearer description of the bakery observation."
             async def wrong_target(request):
                 from story_writing_agents.writing_outline._assembly import source_units
+                self.assertEqual(request.payload["author_input"], revision_request)
                 source = next(unit.id for unit in source_units(text, sentences=False)
                               if unit.section == "intent" and unit.kind == "text")
                 # Read access and write authority have independent scopes.
@@ -5378,10 +5385,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 responses.append(bad_proposal)
                 view = help_.view()
                 with self.assertRaises(OutlineError):
-                    await help_.guide(view.revision, focus="experience", state_revision=view.state_revision)
+                    await help_.guide(view.revision, revision_request, focus="experience", state_revision=view.state_revision)
                 self.assertEqual(help_.view().text, text)
 
             async def replace_source(request):
+                self.assertEqual(request.payload["author_input"], revision_request)
                 source = next(row["id"] for row in plot_fixture_index(request)["editable_sources"]
                               if row["section"] == "experience" and row["kind"] == "text")
                 return guide(assessment, context_updates=corrected_context, proposal={
@@ -5391,7 +5399,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             responses.append(replace_source)
             view = help_.view()
-            await help_.guide(view.revision, focus="experience", state_revision=view.state_revision)
+            await help_.guide(view.revision, revision_request, focus="experience", state_revision=view.state_revision)
             view = help_.view()
             replace_proposal = view.proposed_edit
             assert replace_proposal is not None
