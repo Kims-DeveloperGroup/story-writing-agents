@@ -2397,8 +2397,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = invalid.view()
         with self.assertRaises(OutlineError):
             await invalid.reevaluate(view.revision, view.state_revision)
-        self.assertEqual(invalid.view().assessment, previous.assessment)
-        self.assertFalse(invalid.view().complete)
+        after = invalid.view()
+        self.assertEqual(after.assessment, view.assessment)
+        self.assertEqual((after.text, after.todos, after.review.evaluation),
+                         (view.text, view.todos, view.review.evaluation))
+        self.assertFalse(any(row.satisfied for row in after.assessment if row.section == "characters"))
+        self.assertFalse(after.complete)
         invalid.discard(invalid.view().revision)
 
         legacy = "비가 오면 관찰을 멈춘다. 관찰은 새벽부터 한다.\n\n> 뒤에 확인할 메모\n"
@@ -2731,7 +2735,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(request.output_schema["properties"]["work_transition"], {"type": "null"})
                 if target.scope == "intent":
                     self.assertIn("Listen carefully.", plot_fixture_source(request, "outline/draft"))
-                    self.assertNotIn("The bakery opens.", plot_fixture_source(request, "outline/draft"))
+                    self.assertIn("The bakery opens.", plot_fixture_source(request, "outline/draft"))
                 return guide(focus=target.scope, question="What is the next creative choice?",
                              proposal=switch_proposal(target, wording) if wording else None)
 
@@ -2826,8 +2830,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         switching.discard(switching.view().revision)
 
         # The automatic completion condition belongs to the actual verified
-        # 1→0 transition, regardless of what an independent continuation does.
-        for verified in (True, False):
+        # 1→0 transition. An unrelated invalid assessment must not block it,
+        # and an independently verified continuation cannot resolve a task
+        # whose own supporting evidence failed.
+        for invalid_scope in (None, "reflection", "experience"):
+            verified = invalid_scope != "experience"
             completion_help = OutlineHelp(original, provider)
             view = completion_help.open_preview(completion_help.view().revision)
             responses.append(guide(assessment, new_todos=[
@@ -2845,10 +2852,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             topic = "Choose the baker and move to the optional detail task."
             resolution = {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}
             dispositions = {choice.id: resolution, optional_work.id: None}
-            uncertain = [dict(judgment("Invented invalid evidence."), section="reflection", related_evidence=[])]
-            responses.append(guide(todo_dispositions=dispositions, scope_assessments=[] if verified else uncertain,
+            uncertain = [] if invalid_scope is None else [
+                dict(judgment("Invented invalid evidence."), section=invalid_scope, related_evidence=[])]
+            responses.append(guide(todo_dispositions=dispositions, scope_assessments=uncertain,
                 work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": topic}))
-            responses.append(guide({} if verified else {"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
+            responses.append(guide({"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
             if verified:
                 responses.append(guide(assessment, todo_dispositions={choice.id: resolution,
                     optional_work.id: {"disposition": "continuing", "reason": "Retain optional work.", "evidence": None}}))
@@ -2856,7 +2864,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             await completion_help.discuss(view.revision, view.state_revision, topic)
             view = completion_help.view()
             self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"] + (["review"] if verified else []))
-            self.assertEqual((view.required_remaining, view.current_todo_id), (0, optional_work.id))
+            self.assertEqual((view.required_remaining, view.current_todo_id),
+                             (0 if verified else 1, optional_work.id))
             self.assertEqual(view.evaluation_state, "current" if verified else "stale")
             completion_help.discard(view.revision)
 
@@ -2933,7 +2942,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotIn("evaluation", calls[-1].output_schema["properties"])
         self.assertNotIn("assessment", calls[-1].output_schema["properties"])
         self.assertIsNone(calls[-1].payload["author_input"])
-        self.assertNotIn("Listen carefully.", plot_fixture_source(calls[-1], "outline/draft"))
+        self.assertIn("Listen carefully.", plot_fixture_source(calls[-1], "outline/draft"))
         self.assertEqual(view.guidance.question, "Which relationship changed during the walk?")
         self.assertIsNone(view.proposed_edit)
         self.assertEqual(view.review.evaluation, original_review)
@@ -3095,7 +3104,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             raise OutlineUnavailable("Fixture feedback interrupted.")
 
         responses.append(interrupted_feedback)
-        await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
+        with self.assertRaisesRegex(OutlineUnavailable, "Fixture feedback interrupted"):
+            await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
         view = helper.view()
         self.assertEqual(view.feedback.state, "failed")
         self.assertEqual({item.proposal_id for item in view.pending_feedback}, {second.id, independent.id})
