@@ -29,10 +29,10 @@ _WORKER_CLEANUP_SECONDS = 10
 _PLOT_READ_INSTRUCTIONS = (
     "Each story-read result must reach the model as a complete, separate tool output item. "
     "Use the actual approved source IDs and a fresh read ID from read_ids.pattern with its allowed ordinal range. "
-    "Use inclusive authorized line ranges with this native exec example: "
-    'const results = await Promise.allSettled([tools.exec_command({cmd:"./story-read READ_ID SOURCE_ID START END",'
-    "max_output_tokens:12000})]); results.forEach(text); "
-    "Several independent commands may be sent in one tool request; use separate output items for each. "
+    "Use inclusive authorized line ranges. For a page, a complete native exec input is: "
+    'text(await tools.exec_command({cmd:"./story-read READ_ID SOURCE_ID START END",max_output_tokens:12000})); '
+    "End this tool invocation after that page. Several small independent reads can be sent together as separate output items "
+    "when their combined output fits; for long sources use a new tool invocation for each page, not a loop of large outputs. "
     "Do not concatenate or summarize frames. A result's status and actual range identify complete or partial output. "
     "When status is partial, continue at next_line using a fresh read ID for the same document and version as needed. "
     "If status is error, correct the requested range/source or consult another admitted source; no contents were returned for that read. "
