@@ -3973,7 +3973,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 "story_writing_agents/writing_outline/field_specs.json",
                 "story_writing_agents/writing_outline/_author_edit.py",
                 *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js", "editor.css", "editor.js", "editor-flows.js", "advice.js",
-                   "outline-help.js", "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
+                   "outline-help.js", "outline-editor.js", "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
                 *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono", "literata")
                   for suffix in (".ttf", "-OFL.txt")),
                 *(f"story_writing_agents/writing_editor_{module}.py"

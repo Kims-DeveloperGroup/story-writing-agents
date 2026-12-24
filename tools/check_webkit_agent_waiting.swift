@@ -1,5 +1,126 @@
 import AppKit
+import CryptoKit
 import WebKit
+
+private struct AuthorFixture {
+    static let group = "characters/r:character:"
+    static let lead = group + "가 › 나"
+    static let other = group + "다~1~0라"
+    static let initialGoal = "항구의 기록을 지킨다.\n폭풍이 오기 전 등대를 살핀다.\n\n친구에게 계획을 설명한다.\n새벽에 돌아온다."
+    static let raw = "> 작품 메모 🧭\n\n| 항목 | 메모 |\n| --- | --- |\n| 항구 | 원문 유지 |\n\n"
+    static let fallbackReason = "같은 이름의 필드가 중복되었습니다."
+    static let refusedValue = "표현 불가\n## 새 구역"
+    static let fields = [("name", "이름", "required"), ("goal", "목표", "required"),
+                         ("motivation", "동기", "optional"), ("identity", "신분 및 정체", "optional")]
+
+    struct Record {
+        var title: String
+        var values: [String: String]
+        var key: String {
+            AuthorFixture.group + title.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
+        }
+    }
+
+    var records = [Record(title: "가 › 나", values: ["name": "온", "goal": Self.initialGoal, "motivation": "기록을 지켜야 한다."]),
+                   Record(title: "다/~라", values: ["name": "온", "motivation": "친구를 지키고 싶다."])]
+    var theme = ""
+    var rawOverride: String?
+    var currentTodo: String?
+    var paused = false
+
+    func document() -> (buffer: String, nodes: [[String: Any]]) {
+        var buffer = "# 전체 개요\n\n- 기본 조합: 소설\n- 개요 형식: 구조화 1\n\n"
+        var nodes: [[String: Any]] = []
+        func add(_ key: String, _ parent: String, _ label: String, _ kind: String,
+                 need: String? = nil, value: String? = nil, title: String? = nil,
+                 recordKind: String? = nil, source: String? = nil, content: Bool? = nil) {
+            let start = buffer.unicodeScalars.count
+            if let source { buffer += source }
+            nodes.append([
+                "key": key, "parent": parent, "label": label, "kind": kind,
+                "need": need as Any? ?? NSNull(), "local_need": need as Any? ?? NSNull(),
+                "required": need == "required", "present": source != nil || content == true,
+                "has_content": content ?? !(value ?? "").isEmpty,
+                "start": source == nil ? NSNull() as Any : start,
+                "end": source == nil ? NSNull() as Any : buffer.unicodeScalars.count,
+                "value": value as Any? ?? NSNull(), "title": title as Any? ?? NSNull(),
+                "record_kind": recordKind as Any? ?? NSNull(),
+            ])
+        }
+        func field(_ key: String, _ parent: String, _ label: String, _ need: String, _ value: String?) {
+            let source = value.map { "- \(label): " + $0.replacingOccurrences(of: "\n", with: "\n  ") + "\n" }
+            add(key, parent, label, "field", need: need, value: value ?? "", source: source)
+        }
+        add("work", "overall", "작품 기본 정보", "section", need: "required", source: "## 작품 기본 정보\n\n", content: true)
+        add("work/g:title", "work", "작품명", "fixed_group", content: true)
+        field("work/f:title", "work/g:title", "작품명", "optional", "항구의 기록")
+        let raw = Self.raw
+        buffer += "\n"
+        add("raw:\(buffer.unicodeScalars.count):\(buffer.unicodeScalars.count + raw.unicodeScalars.count)",
+            "work", "미분류 원문", "unclassified", value: raw, source: raw)
+        add("intent", "overall", "주제 및 창작 의도", "section", need: "required",
+            source: theme.isEmpty ? nil : "## 주제 및 창작 의도\n\n", content: !theme.isEmpty)
+        field("intent/f:theme", "intent", "핵심 주제", "required", theme.isEmpty ? nil : theme)
+        if !theme.isEmpty { buffer += "\n" }
+        add("characters", "overall", "주요 인물", "section", need: "required", source: "## 주요 인물\n\n", content: true)
+        add(Self.group, "characters", "인물", "group", recordKind: "character", content: !records.isEmpty)
+        for record in records {
+            add(record.key, Self.group, record.title, "record", title: record.title,
+                recordKind: "character", source: "### \(record.title)\n\n", content: true)
+            for (name, label, need) in Self.fields {
+                field(record.key + "/f:" + name, record.key, label, need, record.values[name])
+            }
+            buffer += "\n"
+        }
+        add("ending", "overall", "결말", "section", need: "required", source: "## 결말\n\n", content: true)
+        field("ending/f:destination", "ending", "도달점", "required", "항구를 떠난다.")
+        return (rawOverride ?? buffer, rawOverride == nil ? nodes : [])
+    }
+
+    var todos: [[String: Any]] {
+        let goal = records[0].key + "/f:goal"
+        let related = [goal, Self.other + "/f:motivation", "ending/f:destination"]
+        return [("fixture-active", goal, "첫 인물의 목표 정리", related),
+                ("fixture-idle", "ending/f:destination", "결말 보완", ["ending/f:destination"])].map { id, scope, task, targets in
+            ["id": id, "scope": scope, "task": task, "related_sections": targets,
+             "status": "open", "importance": "required", "reason": "작업 근거를 확인합니다.",
+             "evidence": [], "actions": ["start", "complete", "defer", "exclude"]]
+        }
+    }
+
+    mutating func edit(_ change: [String: Any]) -> String? {
+        guard rawOverride == nil, let kind = change["kind"] as? String, let key = change["key"] as? String else {
+            return Self.fallbackReason
+        }
+        let index = records.firstIndex { $0.key == key }
+        let title = change["title"] as? String ?? ""
+        switch kind {
+        case "set-field":
+            guard let value = change["value"] as? String, value != Self.refusedValue else { return "이 값을 표현할 수 없습니다." }
+            if key == "intent/f:theme" { theme = value; return nil }
+            guard let record = records.firstIndex(where: { key.hasPrefix($0.key + "/f:") }),
+                  let field = Self.fields.first(where: { key == records[record].key + "/f:" + $0.0 }) else { return "현재 필드를 찾을 수 없습니다." }
+            records[record].values[field.0] = value.isEmpty ? nil : value
+        case "add-record":
+            guard key == Self.group, !title.isEmpty, !records.contains(where: { $0.title == title }) else { return "같은 구분 제목이 이미 있습니다." }
+            records.append(Record(title: title, values: [:]))
+        case "move-record":
+            guard let index, let direction = change["direction"] as? String, ["up", "down"].contains(direction) else { return "현재 기록을 찾을 수 없습니다." }
+            let destination = index + (direction == "up" ? -1 : 1)
+            guard records.indices.contains(destination) else { return "이 방향으로 이동할 수 없습니다." }
+            records.swapAt(index, destination)
+        case "rename-record", "delete-record":
+            guard let index, change["confirmed"] as? Bool == true else { return "같은 기록의 변경을 확인하세요." }
+            if kind == "delete-record" { records.remove(at: index) }
+            else {
+                guard !title.isEmpty, !records.contains(where: { $0.title == title }) else { return "같은 구분 제목이 이미 있습니다." }
+                records[index].title = title
+            }
+        default: return "지원하지 않는 직접 편집입니다."
+        }
+        return nil
+    }
+}
 
 // Run production WKWebView assets behind a deterministic, held-response bridge.
 final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -123,7 +244,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var stateRevision = 1
     var draftBuffer: String?
     var recovering = false
+    private var author: AuthorFixture?
+    private var authorStartBuffer: String?
+    private var authorRequests: [[String: Any]] = []
+    private var staleNextAuthorEdit = false
+    private var holdNextAuthorView = false
+    private var heldAuthorView: [String: Any]?
+    private var authorMilestone = "navigation"
     var outline: String {
+        if let authorStartBuffer { return authorStartBuffer }
         if groupedFixture { return groupedOutline }
         if legacyNamesFixture { return legacyOutline }
         guard sectionFixture, sectionCount > 0 else { return legacyOutline }
@@ -203,6 +332,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var checkingDialogueOrder: Bool { scenario.hasPrefix("outline-dialogue-order") }
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
+        if scenario == "outline-structured-editor" {
+            let fixture = AuthorFixture()
+            author = fixture
+            authorStartBuffer = fixture.document().buffer
+        }
     }
     func start() {
         if scenario == "advice-scroll" {
@@ -229,23 +363,27 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         window.orderFront(nil)
-        if sectionFixture {
+        if sectionFixture || author != nil {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
         }
         web.navigationDelegate = self
         web.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { print("fixture timeout"); exit(2) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            if self.author != nil { print("author stage", self.authorMilestone, "bridge requests", self.keys) }
+            print("fixture timeout"); exit(2)
+        }
         app.run()
     }
     func state() -> [String: Any] {
-        let startsCurrent = sectionFixture || checkingDialogueOrder || ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
-        let requestID = checkingDialogueOrder ? "plot-fixture-request-\(keys["outline.guide", default: 0] + keys["outline.reevaluate", default: 0])" : "plot-fixture-request"
+        let startsCurrent = sectionFixture || author != nil || checkingDialogueOrder || ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
+        let requestCount = keys["outline.guide", default: 0] + keys["outline.reevaluate", default: 0] + keys["outline.start-todo", default: 0]
+        let requestID = checkingDialogueOrder || author != nil ? "plot-fixture-request-\(requestCount)" : "plot-fixture-request"
         let finished = phase != "pending" || (startsCurrent && pending == nil)
         let evaluating = !finished && (pending == "reevaluate" || pending == "guide")
         let active = finished ? nil : pending
-        return [
+        var snapshot: [String: Any] = [
             "history_group_id": "plot-fixture-group",
             "pending": active as Any? ?? NSNull(),
             "request_id": active == nil ? NSNull() as Any : requestID,
@@ -278,6 +416,39 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "has_conversion_original": false, "notice": NSNull()
             ] as [String:Any]
         ]
+        if let author, var state = snapshot["outline"] as? [String: Any] {
+            let document = author.document()
+            let known = document.nodes.filter { $0["kind"] as? String != "unclassified" }
+            state["draft_sha256"] = SHA256.hash(data: Data(document.buffer.utf8)).map { String(format: "%02x", $0) }.joined()
+            state["structured"] = true
+            state["sections"] = known.compactMap { node -> [String: Any]? in
+                guard let key = node["key"] as? String, let start = node["start"] as? Int, let end = node["end"] as? Int else { return nil }
+                return ["key": key, "start": start, "end": end]
+            }
+            state["section_states"] = known.map { node -> [String: Any] in
+                let key = node["key"] as! String
+                return ["section": key, "parent": node["parent"]!, "label": node["label"]!,
+                        "status": "required_met", "review_state": "current", "need": node["need"]!,
+                        "required": node["required"]!, "content_status": node["has_content"] as? Bool == true ? "present" : "missing",
+                        "counts": ["required_remaining": 0, "improvement_remaining": 0, "deferred_remaining": 0],
+                        "related_todo_ids": author.todos.compactMap { todo in
+                            (todo["related_sections"] as? [String])?.contains(key) == true ? todo["id"] as? String : nil
+                        }]
+            }
+            state["todos"] = author.todos
+            state["current_todo_id"] = (author.currentTodo as Any?) ?? NSNull()
+            state["current_section"] = author.todos.first { $0["id"] as? String == author.currentTodo }?["scope"] ?? NSNull()
+            state["recommended_todo_id"] = "fixture-active"
+            state["required_remaining"] = author.todos.count
+            state["work_paused"] = author.paused
+            state["feedback_pending"] = false
+            state["feedback"] = NSNull()
+            state["pending_feedback"] = []
+            state["proposal_history"] = []
+            state["history_refs"] = []
+            snapshot["outline"] = state
+        }
+        return snapshot
     }
     func refreshAdvice(index: Int) {
         guard let requestID = requests[index]["request_id"] as? String,
@@ -307,9 +478,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             requests[index]["reasoning_observed"] = true
         }
     }
+    func authorObservation() -> [String: Any] {
+        ["buffer": author?.document().buffer ?? "", "original": authorStartBuffer ?? "",
+         "revision": revision, "state_revision": stateRevision, "requests": authorRequests, "counts": keys,
+         "current_todo_id": (author?.currentTodo as Any?) ?? NSNull(), "held_view": heldAuthorView != nil]
+    }
     func fixtureCommand(_ data: [String:Any]) {
         guard let command = data["command"] as? String, let serial = data["serial"] as? Int else { return }
-        let done = { self.web.evaluateJavaScript("window.fixtureDone = \(serial)") }
+        let done = {
+            self.web.evaluateJavaScript(self.author == nil ? "window.fixtureDone = \(serial)" : "window.authorFixtureAck(\(serial))")
+        }
         switch command {
         case "resize":
             guard let width = data["width"] as? Int, let height = data["height"] as? Int else { exit(2) }
@@ -331,13 +509,68 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "snapshot":
             guard let suffix = data["suffix"] as? String else { exit(2) }
             capture(to:output.deletingPathExtension().appendingPathExtension(suffix+".png"),completion:done)
+        case "author-observe" where author != nil:
+            guard let encoded = try? JSONSerialization.data(withJSONObject: authorObservation()) else { exit(2) }
+            web.evaluateJavaScript("window.authorFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
+                guard error == nil else { print(error as Any); exit(2) }
+            }
+        case "author-stage" where author != nil:
+            authorMilestone = data["stage"] as? String ?? "unknown"
+            done()
+        case "author-hold-view" where author != nil:
+            holdNextAuthorView = true
+            done()
+        case "author-release-view" where author != nil:
+            guard var reply = heldAuthorView else { print("No held author view"); exit(2) }
+            heldAuthorView = nil
+            stateRevision += 1
+            reply["result"] = state()
+            receive(reply)
+            done()
+        case "author-stale-next" where author != nil:
+            staleNextAuthorEdit = true
+            done()
+        case "author-settle" where author != nil:
+            phase = "complete"
+            stateRevision += 1
+            done()
         default: print("unknown probe command", command); exit(2)
         }
+    }
+    func authorEdit(_ operation: String, arguments: [String: Any]) -> String? {
+        guard var fixture = author else { return "편집할 개요가 없습니다." }
+        let before = fixture.document().buffer
+        let reason: String?
+        if operation == "edit-structured" {
+            if staleNextAuthorEdit {
+                stateRevision += 1
+                staleNextAuthorEdit = false
+            }
+            if Set(arguments.keys) == ["revision", "state_revision", "change"],
+               arguments["revision"] as? Int == revision, arguments["state_revision"] as? Int == stateRevision,
+               let change = arguments["change"] as? [String: Any] {
+                reason = fixture.edit(change)
+            } else { reason = "개요 상태가 변경되었습니다. 현재 초안을 다시 확인하세요." }
+        } else if Set(arguments.keys) == ["revision", "buffer"], arguments["revision"] as? Int == revision,
+                  let buffer = arguments["buffer"] as? String {
+            fixture.rawOverride = nil
+            if fixture.document().buffer != buffer { fixture.rawOverride = buffer }
+            reason = nil
+        } else { reason = "현재 원문을 다시 확인하세요." }
+        authorRequests.append(["operation": operation, "arguments": arguments, "accepted": reason == nil])
+        if reason == nil {
+            author = fixture
+            if fixture.document().buffer != before {
+                revision += 1
+                stateRevision += 1
+            }
+        }
+        return reason
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture { fixtureCommand(data) }
+            else if sectionFixture || author != nil { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -389,9 +622,46 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             case "document":
                 let arguments = args["arguments"] as? [String:Any] ?? [:]
                 let source = arguments["source"] as? String ?? "draft"
-                reply["result"] = ["buffer": source == "draft" || source == "recovered" ? draftBuffer ?? outline : outline,
-                                   "revision": revision, "state_revision": stateRevision, "source": source,
-                                   "draft_sha256": String(repeating:"1",count:64)]
+                var document: [String: Any] = ["buffer": source == "draft" || source == "recovered" ? draftBuffer ?? outline : outline,
+                                               "revision": revision, "state_revision": stateRevision]
+                if source == "draft" {
+                    let projection = author?.document()
+                    let available = projection != nil && author?.rawOverride == nil
+                    if let projection { document["buffer"] = projection.buffer }
+                    document["structured_editor"] = ["available": available,
+                        "reason": available ? NSNull() as Any : author == nil ? "기존 개요 형식입니다." : AuthorFixture.fallbackReason,
+                        "problem_scope": available ? NSNull() as Any : "overall",
+                        "revision": revision, "state_revision": stateRevision, "nodes": projection?.nodes ?? []]
+                }
+                reply["result"] = document
+            case let operation? where author != nil && ["edit-structured", "edit"].contains(operation):
+                let arguments = args["arguments"] as? [String: Any] ?? [:]
+                if let reason = authorEdit(operation, arguments: arguments) {
+                    reply["ok"] = false
+                    reply["error"] = reason
+                } else { reply["result"] = state() }
+            case "start-todo" where author != nil:
+                let arguments = args["arguments"] as? [String: Any] ?? [:]
+                guard Set(arguments.keys) == ["revision", "state_revision", "todo_id"],
+                      arguments["revision"] as? Int == revision, arguments["state_revision"] as? Int == stateRevision,
+                      let todo = arguments["todo_id"] as? String,
+                      author?.todos.contains(where: { $0["id"] as? String == todo }) == true else {
+                    print("invalid fixture work start", arguments); exit(2)
+                }
+                author?.currentTodo = todo
+                author?.paused = false
+                phase = "pending"
+                pending = "start-todo"
+                stateRevision += 1
+                reply["result"] = state()
+            case let operation? where author != nil && ["finish-work", "resume-work"].contains(operation):
+                let arguments = args["arguments"] as? [String: Any] ?? [:]
+                guard arguments["revision"] as? Int == revision, arguments["state_revision"] as? Int == stateRevision else {
+                    print("invalid fixture pause/resume", arguments); exit(2)
+                }
+                author?.paused = operation == "finish-work"
+                stateRevision += 1
+                reply["result"] = state()
             case "edit" where sectionFixture:
                 let arguments = args["arguments"] as? [String:Any] ?? [:]
                 guard arguments["revision"] as? Int == revision, let buffer = arguments["buffer"] as? String else {
@@ -414,11 +684,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             case "close" where sectionFixture:
                 reply["result"] = ["closed":true]
             case "reevaluate", "guide", "propose":
-                if checkingDialogueOrder { phase = "pending"; tick = 0; dialogueAccepted = false }
+                if checkingDialogueOrder || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
                 pending = args["operation"] as? String
                 reply["result"] = state()
             case "view":
                 tick += 1
+                if holdNextAuthorView {
+                    holdNextAuthorView = false
+                    heldAuthorView = reply
+                    return
+                }
                 reply["result"] = state()
             case "close":
                 pending = nil; phase = "pending"; preview = false
@@ -467,8 +742,431 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             completion()
         }
     }
+    func finishObservations(_ value: Any) {
+        guard let observations = value as? [String: Any],
+              let json = try? JSONSerialization.data(withJSONObject: ["observations": observations, "bridge_requests": keys],
+                                                     options: [.prettyPrinted, .sortedKeys]) else {
+            print("invalid observations", value); exit(2)
+        }
+        do { try json.write(to: output.deletingPathExtension().appendingPathExtension("json")) }
+        catch { print(error); exit(2) }
+        capture(to: output) { exit(0) }
+    }
+    private var authorScript: String { #"""
+        const q = selector => document.querySelector(selector);
+        const find = (attribute, value, container = document) =>
+            [...container.querySelectorAll(`[${attribute}]`)].find(item => item.getAttribute(attribute) === value);
+        const visible = item => Boolean(item && !item.closest('[hidden]') && item.getBoundingClientRect().width &&
+            item.getBoundingClientRect().height && getComputedStyle(item).visibility !== 'hidden');
+        function assert(condition, message) { if (!condition) throw new Error(message); }
+        const frame = () => new Promise(resolve => {
+            const fallback = setTimeout(resolve, 50);
+            requestAnimationFrame(() => { clearTimeout(fallback); resolve(); });
+        });
+        async function until(predicate, description) {
+            const deadline = performance.now() + 4000;
+            do {
+                const value = await predicate();
+                if (value) return value;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            } while (performance.now() < deadline);
+            throw new Error(`Timed out: ${description}; ${document.body.innerText.slice(-800)}`);
+        }
+        let serial = 0;
+        const awaiting = new Map();
+        window.authorFixtureAck = (id, observation) => {
+            const finish = awaiting.get(id);
+            awaiting.delete(id);
+            finish?.(observation);
+        };
+        const command = (command, details = {}) => new Promise(resolve => {
+            const id = ++serial;
+            awaiting.set(id, resolve);
+            window.webkit.messageHandlers.fixture.postMessage({command, serial: id, ...details});
+        });
+        const observe = () => command('author-observe');
+        const milestone = stage => command('author-stage', {stage});
+        const requests = count => until(async () => {
+            const stage = await observe();
+            return stage.requests.length >= count && stage;
+        }, `${count} author requests`);
+        const check = (stage, index, expected, accepted = true) => {
+            const request = stage.requests[index];
+            assert(request?.operation === 'edit-structured' && request.accepted === accepted &&
+                Object.keys(request.arguments).sort().join(',') === 'change,revision,state_revision' &&
+                Object.entries(expected).every(([key, value]) => request.arguments.change[key] === value) &&
+                Object.keys(request.arguments.change).length === Object.keys(expected).length,
+                `Unexpected structured request ${index}: ${JSON.stringify(request)}`);
+        };
+        const action = name => find('data-outline-action', name);
+        const tab = name => find('data-outline-view', name);
+        const row = key => find('data-outline-editor-key', key);
+        const field = key => find('data-outline-field-key', key);
+        const todo = id => find('data-outline-todo-id', id);
+        const editor = q('#outline-structured-editor'), scroll = q('#outline-structured-scroll');
+        const raw = q('#outline-draft'), banner = q('#outline-scope-banner');
+        const related = q('#outline-related-toggle'), relatedTargets = q('#outline-related-targets');
+        const group = 'characters/r:character:', lead = group + '가 › 나', other = group + '다~1~0라';
+        const goal = lead + '/f:goal', motivation = other + '/f:motivation', ending = 'ending/f:destination';
+        const theme = 'intent/f:theme', unsent = q('#outline-editor-unsent');
+        const checks = [], geometry = {};
+        let inspected = 0;
+        async function expect(change, accepted = true) {
+            const stage = await requests(inspected + 1);
+            assert(stage.requests.length === inspected + 1, 'A single operation sent multiple author requests');
+            check(stage, inspected++, change, accepted);
+            return stage;
+        }
+        async function expectRaw(value) {
+            const stage = await requests(inspected + 1);
+            const request = stage.requests[inspected++];
+            assert(stage.requests.length === inspected && request.operation === 'edit' && request.accepted &&
+                request.arguments.buffer === value && stage.buffer === value, 'Raw edit did not send the exact shared buffer');
+            return stage;
+        }
+        const click = item => {
+            assert(visible(item) && !item.disabled, `Missing/disabled visible control ${item?.outerHTML}`);
+            item.click();
+        };
+        async function choose(name) {
+            if (!visible(action(name))) click(action('more'));
+            click(await until(() => visible(action(name)) && action(name), name));
+        }
+        async function openHelp() {
+            await until(() => visible(q('#editor-tools')) && q('#core-choices [aria-current="page"]'), 'editor ready');
+            click(q('#editor-tools'));
+            const item = await until(() => [...q('#editor-dropdown').querySelectorAll('button')]
+                .find(button => button.textContent.trim() === '전체 개요 작성' && visible(button)), 'Korean Outline Help action');
+            click(item);
+            await until(() => q('#outline-help').open && !action('close').disabled, 'open Outline Help');
+        }
+        async function pane(name) {
+            const target = q(`#outline-${name === 'draft' ? 'document' : name}-panel`);
+            if (!visible(target) && visible(tab(name))) click(tab(name));
+            await until(() => visible(target), `${name} pane`);
+        }
+        function input(key, value, composing = false) {
+            const item = field(key);
+            assert(visible(item) && !item.readOnly && !item.disabled, `Uneditable ${key}`);
+            item.focus();
+            item.value = value;
+            item.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: value, isComposing: composing}));
+            return item;
+        }
+        function inScroll(item) {
+            if (!visible(item)) return false;
+            const box = item.getBoundingClientRect(), viewport = scroll.getBoundingClientRect();
+            return box.bottom > viewport.top + 1 && box.top < viewport.bottom - 1;
+        }
+        function scope(kind, key) {
+            return visible(banner) && banner.dataset.outlinePrimaryKind === kind && banner.dataset.outlinePrimaryKey === key;
+        }
+        function noCompositionWarning() {
+            assert(!q('#outline-status').textContent.includes('계속하기 전에 개요 작성을 마치세요.'),
+                'Implicit Plot refresh reported an author action during composition');
+        }
+        function box(item) {
+            const {left, top, right, bottom, width, height} = item.getBoundingClientRect();
+            return {left, top, right, bottom, width, height};
+        }
+        function fieldBox(key) {
+            const control = field(key), parent = row(key);
+            const label = control?.labels?.[0] || parent?.querySelector('label');
+            assert(label && label.textContent.trim(), `No associated field label: ${key}`);
+            const fieldRect = box(control), labelRect = box(label), rowRect = box(parent);
+            const fieldStyle = getComputedStyle(control), labelStyle = getComputedStyle(label);
+            const vertical = getComputedStyle(parent, '::before'), horizontal = getComputedStyle(parent, '::after');
+            const marker = parent.querySelector('.outline-editor-marker');
+            const markerRect = visible(marker) ? box(marker) : null;
+            const fieldStart = markerRect?.top ?? fieldRect.top + parseFloat(fieldStyle.paddingTop) + parseFloat(fieldStyle.borderTopWidth);
+            const labelStart = labelRect.top + parseFloat(labelStyle.paddingTop) + parseFloat(labelStyle.borderTopWidth);
+            assert(Math.abs(fieldStart - labelStart) <= 5 && labelRect.right <= fieldRect.left + 1,
+                `Field label and top of value column do not align: ${key} (${labelStart}, ${fieldStart})`);
+            assert(rowRect.height >= 44 && fieldRect.bottom <= rowRect.bottom + 1,
+                `Field exceeds its row: ${key}`);
+            assert(parseFloat(fieldStyle.lineHeight) === 23, `Unexpected authored line height: ${key}`);
+            assert(vertical.width === '1px' && horizontal.height === '1px' &&
+                vertical.backgroundColor === horizontal.backgroundColor && horizontal.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                parseFloat(vertical.height) >= rowRect.height - 10 && parseFloat(horizontal.width) > rowRect.width - 28,
+                'Column/row separators do not extend with the field');
+            return {row: rowRect, label: labelRect, value: fieldRect, marker: markerRect, line: parseFloat(fieldStyle.lineHeight),
+                horizontal: {height: horizontal.height, width: horizontal.width, color: horizontal.backgroundColor},
+                vertical: {width: vertical.width, height: vertical.height, color: vertical.backgroundColor}};
+        }
+        async function recordAction(key, name) {
+            assert(visible(row(key)), `Missing visible record owner: ${key}`);
+            const control = () => find('data-outline-record-action', name, row(key));
+            if (!visible(control())) click(find('data-outline-record-action', 'manage', row(key)));
+            click(await until(() => visible(control()) && !control().disabled && control(), `${name} ${key}`));
+        }
+        async function recordForm(title, confirm) {
+            await until(() => visible(q('#outline-record-form')), 'record confirmation');
+            if (title !== undefined) {
+                const control = q('#outline-record-title');
+                assert(visible(control), 'title entry missing');
+                control.value = title;
+                control.dispatchEvent(new Event('input', {bubbles: true}));
+            }
+            const selector = confirm ? '#outline-record-confirm' : '#outline-record-cancel';
+            click(await until(() => visible(q(selector)) && !q(selector).disabled && q(selector), 'record form available'));
+        }
+
+        await milestone('open');
+        await openHelp();
+        await pane('draft');
+        await until(() => visible(editor) && visible(field(goal)), 'document-style default');
+        await milestone('fonts');
+        const fonts = await Promise.race([document.fonts.ready.then(() => 'ready'),
+            new Promise(resolve => setTimeout(() => resolve('loading'), 800))]);
+        await milestone(`initial geometry; fonts ${fonts}`);
+        assert(innerWidth === expectedWidth && innerHeight === expectedHeight &&
+            document.documentElement.dataset.theme === expectedTheme, 'Unexpected fixture viewport or theme');
+        assert(!visible(raw) && !visible(banner), 'Raw mode or automatic TODO selection replaced the default document');
+        const original = await observe();
+        const multiline = field(goal).value;
+        assert(multiline.split('\n').length === 5 && multiline.includes('\n\n'), 'Authored paragraph breaks changed');
+        assert(visible(field(other + '/f:goal')) && field(other + '/f:goal').value === '' && visible(field(motivation)) &&
+            !visible(field(lead + '/f:identity')), 'Required blanks and authored optionals must precede other empty fields');
+        const depth = key => Number(row(key).style.getPropertyValue('--outline-editor-depth'));
+        assert(depth(goal) > depth(lead) && depth(motivation) > depth(other) &&
+            field(goal).getAttribute('aria-label').includes('가 › 나') && field(motivation).getAttribute('aria-label').includes('다/~라') &&
+            row(lead).textContent.includes('가 › 나') && row(other).textContent.includes('다/~라'), 'Record hierarchy or titles lost');
+        assert(editor.textContent.includes('작품 메모 🧭') && editor.textContent.includes('| 항구 | 원문 유지 |'), 'Unclassified source is missing');
+        const optional = find('data-outline-optional-toggle', lead);
+        click(optional);
+        await until(() => visible(field(lead + '/f:identity')), 'optional fields are reachable');
+        click(optional);
+        const status = q('#outline-section-toggle');
+        click(status);
+        await frame();
+        assert(status.getAttribute('aria-expanded') === 'true' && !visible(field(lead + '/f:identity')), 'Status disclosure changed body disclosure');
+        const area = q('#outline-working-area'), working = box(area), statusBox = box(q('#outline-section-review'));
+        const editorBox = box(editor);
+        const available = working.height - parseFloat(getComputedStyle(area).rowGap);
+        geometry.columns = {available, status: statusBox.height, editor: editorBox.height};
+        assert(statusBox.height <= available / 3 + 1 && editorBox.height >= available * 2 / 3 - 1,
+            `Working-area 1/3 and 2/3 ratio lost: ${JSON.stringify(geometry.columns)}`);
+        assert(scroll.scrollHeight > scroll.clientHeight, 'Long document does not have its own scroll area');
+        click(status);
+        row(goal).scrollIntoView({block: 'start'});
+        await milestone(`multiline layout client=${field(goal).clientHeight} scroll=${field(goal).scrollHeight} ` +
+            `inline=${field(goal).style.height || 'unset'} visibility=${document.visibilityState}`);
+        await until(() => inScroll(row(goal)) && field(goal).clientHeight >= 113, 'multiline field laid out in draft viewport');
+        geometry.multiline = fieldBox(goal);
+        geometry.next = fieldBox(lead + '/f:motivation');
+        assert(geometry.multiline.value.height >= geometry.multiline.line * 5 - 2 &&
+            geometry.multiline.row.height > geometry.next.row.height && geometry.multiline.row.bottom <= geometry.next.row.top + 1,
+            `Multiline growth or next row overlap: ${JSON.stringify({multiline: geometry.multiline, next: geometry.next})}`);
+        await command('snapshot', {suffix: 'multiline'});
+        checks.push('SC-01 hierarchy, blanks, separate disclosures, multiline and inner scroll');
+
+        await milestone('no-op Markdown and original');
+        await choose('markdown-mode');
+        await until(() => visible(raw) && !raw.readOnly && raw.value === original.buffer, 'same raw buffer');
+        await choose('structured-mode');
+        await until(() => visible(editor), 'return to structured mode');
+        const roundtrip = await observe();
+        assert(roundtrip.revision === original.revision && roundtrip.buffer === original.buffer && roundtrip.requests.length === 0 &&
+            !roundtrip.counts['outline.reevaluate'] && !roundtrip.counts['outline.guide'], 'No-op mode roundtrip changed the draft or evaluated it');
+        await choose(visible(action('original')) ? 'original' : 'more-original');
+        await until(() => visible(q('#outline-original')) && q('#outline-original').value === original.original, 'read-only original');
+        assert(q('#outline-original').readOnly && q('#outline-original').value === original.original, 'Original was editable or changed');
+        click(action('return-draft'));
+        await until(() => visible(editor), 'return from original');
+
+        await milestone('idle selection and active work');
+        await pane('todo');
+        click(todo('fixture-idle'));
+        await pane('draft');
+        await until(() => scope('selection', ending) && inScroll(row(ending)), 'explicit idle target visible');
+        assert(!visible(related) && (await observe()).requests.length === 0, 'Idle selection fabricated related work or authored');
+        await pane('todo');
+        click(todo('fixture-active'));
+        await pane('todo');
+        click(q('[data-outline-todo-action="start"]'));
+        await until(async () => (await observe()).current_todo_id === 'fixture-active', 'Plot start accepted');
+        if (visible(tab('guide'))) await until(() => tab('guide').getAttribute('aria-pressed') === 'true', 'Plot pane after start');
+        await pane('draft');
+        await until(() => scope('work', goal) && inScroll(row(goal)), 'active Plot target visible');
+        assert(visible(related) && related.getAttribute('aria-expanded') === 'false' && relatedTargets.hidden,
+            'Related targets are not independently collapsed');
+        click(related);
+        const relatedLink = key => find('data-outline-related-key', key, relatedTargets);
+        assert(!relatedTargets.hidden && relatedTargets.querySelectorAll('[data-outline-related-key]').length === 2,
+            'Wrong related count or inclusion of primary target');
+        click(relatedLink(motivation));
+        await until(() => inScroll(row(motivation)) && row(motivation).hasAttribute('data-outline-related-focus'), 'related jump');
+        assert(scope('work', goal) && relatedLink(motivation).getAttribute('aria-pressed') === 'true', 'Related jump replaced active work');
+        geometry.related = fieldBox(motivation);
+        await command('snapshot', {suffix: 'related'});
+        relatedLink(ending).focus();
+        await command('key', {code: 36, characters: String.fromCharCode(13)});
+        await until(() => inScroll(row(ending)) && relatedLink(ending).getAttribute('aria-pressed') === 'true', 'keyboard related jump');
+        click(q('#outline-primary-jump'));
+        await until(() => inScroll(row(goal)), 'return to primary');
+        geometry.active = fieldBox(goal);
+        if (!relatedTargets.hidden) click(related);
+        await pane('todo');
+        click(todo('fixture-idle'));
+        await pane('draft');
+        assert(scope('work', goal), 'Inspecting a different TODO replaced active work');
+        const afterNavigation = await observe();
+        assert(afterNavigation.requests.length === 0 && afterNavigation.buffer === original.buffer &&
+            afterNavigation.counts['outline.start-todo'] === 1 && !afterNavigation.counts['outline.guide'] &&
+            !afterNavigation.counts['outline.reevaluate'], 'Navigation changed draft or Plot work');
+        checks.push('SC-05/06 explicit jump, active-work precedence, related exact scopes and return without writes');
+
+        await milestone('controlled composition');
+        row(motivation).scrollIntoView({block: 'center'});
+        await until(() => inScroll(row(motivation)), 'field visible before entering composition');
+        await command('author-hold-view');
+        const prior = await until(async () => {
+            const snapshot = await observe();
+            return snapshot.held_view && snapshot;
+        }, 'in-flight Plot poll');
+        const target = field(motivation);
+        target.focus();
+        target.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: ''}));
+        input(motivation, 'ㅎ', true);
+        target.setSelectionRange(0, 1);
+        await command('author-release-view');
+        await frame();
+        assert(document.activeElement === target && target.value === 'ㅎ' && scope('work', goal) &&
+            target.selectionStart === 0 && target.selectionEnd === 1 &&
+            (await observe()).requests.length === 0, 'Composition lost focus/value or submitted before commit');
+        noCompositionWarning();
+        const committed = '한글 조합 완료';
+        input(motivation, committed, true);
+        target.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: committed}));
+        input(motivation, committed);
+        let stage = await expect({kind: 'set-field', key: motivation, value: committed});
+        assert(stage.requests[0].arguments.state_revision > prior.state_revision &&
+            stage.buffer === original.buffer.replace('친구를 지키고 싶다.', committed), 'State-only refresh did not preserve exact committed bytes');
+        assert(document.activeElement === target && row(motivation).hasAttribute('data-outline-edit-focus') && scope('work', goal),
+            'Other field focus replaced primary Plot scope');
+        noCompositionWarning();
+        geometry.focus = fieldBox(motivation);
+        const focusedViewport = box(scroll);
+        assert(geometry.focus.row.top >= focusedViewport.top - 1 && geometry.focus.row.bottom <= focusedViewport.bottom + 1,
+            'Focused row was clipped outside the visible draft during composition refresh');
+        await command('snapshot', {suffix: 'focus'});
+        await command('author-settle');
+        await until(() => !q('[data-outline-todo-action="start"]').disabled, 'Plot settles');
+        checks.push('SC-03/07 CompositionEvent guard, state refresh, qualified commit, independent focus');
+
+        await choose(visible(action('finish-work')) ? 'finish-work' : 'more-finish-work');
+        await until(() => scope('selection', motivation), 'paused work exposes last directly edited field');
+        await choose(visible(action('resume-work')) ? 'resume-work' : 'more-resume-work');
+        await until(() => scope('work', goal), 'resume restores actual work');
+        assert((await observe()).counts['outline.reevaluate'] === undefined, 'Resume launched an unsolicited evaluation');
+
+        await milestone('stale edit and explicit retry');
+        await command('author-stale-next');
+        input(motivation, '재시도할 입력');
+        stage = await expect({kind: 'set-field', key: motivation, value: '재시도할 입력'}, false);
+        await until(() => visible(unsent) || q('#outline-status').textContent.includes('변경되었습니다'), 'stale input reported');
+        const retry = () => find('data-outline-retry-field', motivation);
+        assert(stage.buffer.includes(committed) && !stage.buffer.includes('재시도할 입력') &&
+            (field(motivation)?.value === '재시도할 입력' || unsent.textContent.includes('재시도할 입력')), 'Stale rejected value was lost or committed');
+        await milestone(`retained value shown, retry disabled=${retry()?.disabled}`);
+        click(await until(() => visible(retry()) && !retry().disabled && retry(), 'retry retained field after synchronization'));
+        await milestone('retry clicked; awaiting exact accepted bridge request');
+        stage = await expect({kind: 'set-field', key: motivation, value: '재시도할 입력'});
+        assert(stage.buffer.includes('재시도할 입력'), 'Explicit retry failed to store retained value');
+
+        const refused = '표현 불가\n## 새 구역';
+        input(motivation, refused);
+        stage = await expect({kind: 'set-field', key: motivation, value: refused}, false);
+        await until(() => visible(unsent) && unsent.textContent.includes('이 값을 표현할 수 없습니다.'), 'unrepresentable value error');
+        assert(field(motivation).value === refused && !stage.buffer.includes('## 새 구역'), 'Rejected multiline value changed existing draft');
+        const discardPending = () => [...unsent.querySelectorAll('button')].find(button => button.textContent === '이 입력 버리기');
+        click(await until(() => visible(discardPending()) && !discardPending().disabled && discardPending(), 'discard rejected input available'));
+        await until(() => !visible(unsent) && field(motivation).value === '재시도할 입력', 'discard rejected local value only');
+
+        input(theme, '책임의 의미');
+        stage = await expect({kind: 'set-field', key: theme, value: '책임의 의미'});
+        assert(stage.buffer.includes('## 주제 및 창작 의도\n\n- 핵심 주제: 책임의 의미'), 'Missing parent was not created by explicit edit');
+        input(theme, '');
+        stage = await expect({kind: 'set-field', key: theme, value: ''});
+        assert(!stage.buffer.includes('책임의 의미'), 'Cleared field stayed authored');
+
+        await milestone('record operations');
+        await recordAction(group, 'add');
+        await recordForm('새 기록', true);
+        const added = group + '새 기록';
+        await expect({kind: 'add-record', key: group, title: '새 기록'});
+        await until(() => visible(row(added)), 'new record displayed');
+        await recordAction(group, 'add');
+        await recordForm('새 기록', true);
+        await expect({kind: 'add-record', key: group, title: '새 기록'}, false);
+        await until(() => visible(q('#outline-record-form')) && q('#outline-record-form').textContent.includes('같은 구분 제목이 이미 있습니다.'),
+            'duplicate-title explanation');
+        await recordForm(undefined, false);
+        assert((await observe()).requests.length === inspected, 'Cancel sent a record mutation');
+        await recordAction(added, 'move-up');
+        await expect({kind: 'move-record', key: added, direction: 'up'});
+        await until(() => row(added).compareDocumentPosition(row(other)) & Node.DOCUMENT_POSITION_FOLLOWING, 'record reordered');
+        await recordAction(added, 'rename');
+        await recordForm('항해사', true);
+        const renamed = group + '항해사';
+        await expect({kind: 'rename-record', key: added, title: '항해사', confirmed: true});
+        await until(() => visible(row(renamed)) && !row(added), 'confirmed rename displayed');
+        await recordAction(renamed, 'delete');
+        await recordForm(undefined, false);
+        assert((await observe()).requests.length === inspected && visible(row(renamed)), 'Cancel deleted record or sent a mutation');
+        await recordAction(renamed, 'delete');
+        await recordForm(undefined, true);
+        await expect({kind: 'delete-record', key: renamed, confirmed: true});
+        await until(() => !row(renamed) && visible(row(lead)) && visible(row(other)), 'only confirmed record removed');
+        checks.push('SC-04 exact revision-qualified record add, move, confirmed rename and cancel/delete');
+
+        await milestone('raw ambiguity and repair');
+        const clean = (await observe()).buffer;
+        await choose('markdown-mode');
+        await until(() => visible(raw) && raw.value === clean, 'edited raw buffer');
+        const duplicate = clean.replace('- 이름: 온', '- 이름: 온\n- 이름: 중복');
+        const editRaw = value => {
+            raw.focus(); raw.value = value;
+            raw.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: value}));
+        };
+        editRaw(duplicate);
+        await expectRaw(duplicate);
+        assert(visible(raw), 'Raw ambiguity auto-switched mode');
+        await choose('structured-mode');
+        await until(() => q('#outline-help').innerText.includes('같은 이름의 필드가 중복되었습니다.'), 'full raw fallback explanation');
+        assert(visible(raw) && !visible(editor) && raw.value === duplicate, 'Fallback hid raw buffer');
+        await command('snapshot', {suffix: 'fallback'});
+        editRaw(clean);
+        await expectRaw(clean);
+        assert(visible(raw), 'Repair auto-switched mode');
+        await choose('structured-mode');
+        await until(() => visible(editor), 'explicit structured return after repair');
+        checks.push('SC-02 exact original, shared draft, explicit mode roundtrip and ambiguous source fallback');
+
+        await milestone('evaluation and re-entry');
+        await choose(visible(action('reevaluate')) ? 'reevaluate' : 'more-reevaluate');
+        await until(() => visible(q('#outline-evaluation-overlay')) && scope('evaluation', 'overall'), 'whole evaluation lock and scope');
+        assert(field(goal).readOnly || field(goal).disabled || field(goal).closest('[inert]'), 'Field editable during evaluation');
+        await command('author-settle');
+        await until(() => !visible(q('#outline-evaluation-overlay')) && !field(goal).readOnly && !field(goal).disabled,
+            'evaluation protection released');
+        click(action('close'));
+        await until(() => !q('#outline-help').open, 'ordinary close');
+        await openHelp();
+        await pane('draft');
+        await until(() => visible(editor) && field(motivation)?.value === '재시도할 입력', 'working draft re-entry');
+        const final = await observe();
+        assert(q('#outline-section-toggle').getAttribute('aria-expanded') === 'false' && !visible(field(lead + '/f:identity')),
+            'Re-entry kept a disclosure from the previous session');
+        assert(final.buffer === clean && final.original === original.original && final.requests.length === inspected &&
+            !final.counts['editor-save'] && !final.counts['outline.apply'] && !final.counts['outline.discard'], 'Temporary edits crossed file/Apply/discard boundary');
+        checks.push('SC-07/08 whole evaluation protection and close/reopen without file writes');
+        return {checks, geometry, dimensions: [innerWidth, innerHeight], theme: expectedTheme, bridge: final};
+        """# }
+
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        let script = """
+        if author != nil { authorMilestone = "page loaded" }
+        let script = author != nil ? authorScript : """
         async function waitFor(fn) {
             for(let i=0;i<240;i++) { let result=fn(); if(result) return result; await new Promise(r=>setTimeout(r,25)); }
             throw new Error("Timed out waiting for pending renderer: "+String(fn)+" body: "+document.body.innerText.slice(0,1000));
@@ -601,7 +1299,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             async function openHelp() {
                 q('#editor-tools').click();
-                const menu=await waitFor(()=>Array.from(document.querySelectorAll('#editor-dropdown button')).find(b=>b.textContent.includes('Get outline help')));
+                const menu=await waitFor(()=>Array.from(document.querySelectorAll('#editor-dropdown button')).find(b=>b.textContent.includes('전체 개요 작성')));
                 menu.click();
                 await waitFor(()=>dialog.open && !action('close').disabled);
             }
@@ -1161,7 +1859,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(draft.selectionStart===end&&draft.selectionEnd===end+5,'Dirty draft selection moved to unrelated field');
             assert(draft.value===buffer+'Added local text.','Dirty draft overwritten');
             draft.focus();
-            await waitFor(()=>q('#outline-draft-status').textContent.includes('kept automatically')&&!draft.readOnly);
+            await waitFor(()=>q('#outline-draft-status').textContent.includes('자동 보존')&&!draft.readOnly);
             assert(opened()&&active()===draft&&draft.value===buffer+'Added local text.'&&draft.selectionStart===end,'State refresh lost edit, focus, or expansion');
             await expand(false);
             await expand(true);
@@ -1199,7 +1897,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await document.fonts.ready;
         if (scenario.startsWith("outline")) {
             q('#editor-tools').click();
-            const menu = await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('Get outline help')));
+            const menu = await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('전체 개요 작성')));
             menu.click();
             if (scenario.startsWith("outline-sections")) {
                 await waitFor(()=>q('#outline-help').open&&!q('[data-outline-action=close]').disabled);
@@ -1227,8 +1925,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const late=scenario.endsWith("-late");
                 const history=[];
                 for(let n=hasHistory?9:0;n>=1;n--) {
-                    if(n!==6) history.push('You: History question '+n);
-                    if(n!==2) history.push('Plot: History answer '+n);
+                    if(n!==6) history.push('나: History question '+n);
+                    if(n!==2) history.push('플롯 및 구성 설계: History answer '+n);
                 }
                 const shortText=text=>text.length>100 ? text.slice(0,100)+'…' : text;
                 const assertMessages=(expected,label)=>assert(JSON.stringify(messages())===JSON.stringify(expected),label+': '+JSON.stringify(messages().map(shortText)));
@@ -1251,7 +1949,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     reply.value=text;
                     reply.dispatchEvent(new Event('input',{bubbles:true}));
                     q('[data-outline-action=guide]').click();
-                    await waitFor(()=>transcript.firstElementChild?.dataset.state==='sending' && messages()[0]==='You: '+text);
+                    await waitFor(()=>transcript.firstElementChild?.dataset.state==='sending' && messages()[0]==='나: '+text);
                     assertStart(transcript.firstElementChild,'New authored message start not visible');
                     assert(transcript.firstElementChild.clientHeight>scroll.clientHeight,'Long question fixture did not exceed viewport');
                     await waitFor(()=>reply.disabled && q('[data-outline-action=guide]').disabled);
@@ -1264,13 +1962,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 };
                 await submit(longQuestion,hasHistory && !late);
                 if (late) {
-                    assertMessages(['You: '+longQuestion],'Live question before history restoration');
+                    assertMessages(['나: '+longQuestion],'Live question before history restoration');
                     const beforeHistory=scroll.scrollTop;
                     window.webkit.messageHandlers.fixture.postMessage({releaseHistory:true});
                     await waitFor(()=>messages().length===history.length+1);
                     exactTop(beforeHistory,'Late history restoration moved reading position');
                 }
-                assertMessages(['You: '+longQuestion,...history],'Live question order');
+                assertMessages(['나: '+longQuestion,...history],'Live question order');
                 scroll.scrollTop=scroll.scrollHeight;
                 const beforeResponse=scroll.scrollTop;
                 const hideGuide=scenario.endsWith('-hidden');
@@ -1279,14 +1977,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     await waitFor(()=>!visible(scroll));
                 }
                 window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
-                await waitFor(()=>!reply.disabled && messages()[1]?.startsWith('Plot: The goal'));
+                await waitFor(()=>!reply.disabled && messages()[1]?.startsWith('플롯 및 구성 설계: The goal'));
                 if (hideGuide) {
                     assert(!visible(scroll),'Plot result unexpectedly navigated from the draft');
                     q('[data-outline-view=guide]').click();
                     await waitFor(()=>visible(scroll));
                 }
-                const response='Plot: The goal and stakes are clear.\\nWhat does Mara fear losing?';
-                assertMessages(['You: '+longQuestion,response,...history],'Completed question and response order');
+                const response='플롯 및 구성 설계: The goal and stakes are clear.\\nWhat does Mara fear losing?';
+                assertMessages(['나: '+longQuestion,response,...history],'Completed question and response order');
                 assertStart(transcript.children[1],'New response start not visible');
                 if (hasHistory) assert(scroll.scrollTop<beforeResponse,'Response did not return from older history');
                 const responseTop=scroll.scrollTop;
@@ -1298,12 +1996,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 q('[data-outline-action=more]').click();
                 await new Promise(r=>setTimeout(r,350));
                 exactTop(userTop,'Repeated completed snapshot or render moved reading position');
-                const completed=['You: '+longQuestion,response,...history];
+                const completed=['나: '+longQuestion,response,...history];
                 await submit(failingQuestion,true);
                 scroll.scrollTop=scroll.scrollHeight;
                 window.webkit.messageHandlers.fixture.postMessage({phase:'failed'});
                 await waitFor(()=>!reply.disabled && messages()[1]==='Error: Fixture evaluation timed out');
-                const failed=['You: '+failingQuestion,'Error: Fixture evaluation timed out',...completed];
+                const failed=['나: '+failingQuestion,'Error: Fixture evaluation timed out',...completed];
                 assertStart(transcript.children[1],'New error start not visible');
                 const errorTop=scroll.scrollTop;
                 assert(draft.value.includes("A lighthouse keeper finds a ledger"),'History availability changed the working draft');
@@ -1331,7 +2029,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 q('[data-outline-action=close]').click();
                 await waitFor(()=>!q('#outline-help').open && visible(q('#editor-tools')));
                 q('#editor-tools').click();
-                const reopen=await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('Get outline help')));
+                const reopen=await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('전체 개요 작성')));
                 reopen.click();
                 await waitFor(()=>q('#outline-help').open && !reply.disabled && !draft.hidden && draft.value.length>0);
                 if (!visible(scroll)) {
@@ -1391,7 +2089,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>q('#manuscript-choices [aria-current="page"]'));
                 assert(!visible(editorOverlay),"Evaluation overlay appears on unrelated manuscript");
                 q('#editor-documents').click();
-                const global=await waitFor(()=>q('#editor-dropdown [title="core_documents/global_outline.md"]')||[...q('#editor-dropdown').querySelectorAll('button')].find(b=>b.textContent.includes('Global outline')));
+                const global=await waitFor(()=>q('#editor-dropdown [title="core_documents/global_outline.md"]')||[...q('#editor-dropdown').querySelectorAll('button')].find(b=>b.textContent.includes('전체 개요')));
                 global.click();
                 await waitFor(()=>visible(editorOverlay));
                 editorOverlay.querySelector('button').click();
@@ -1436,7 +2134,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>q('.advice-transcript')?.textContent.includes('What is the chapter pacing?'));
             assert(!q('.advice-transcript').textContent.includes('strengthen Mara'),"Wrong document advice visible");
             q('#editor-documents').click();
-            const global=await waitFor(()=>q('#editor-dropdown [title="core_documents/global_outline.md"]')||[...q('#editor-dropdown').querySelectorAll('button')].find(b=>b.textContent.includes('Global outline')));
+            const global=await waitFor(()=>q('#editor-dropdown [title="core_documents/global_outline.md"]')||[...q('#editor-dropdown').querySelectorAll('button')].find(b=>b.textContent.includes('전체 개요')));
             global.click();
             await waitFor(()=>q('#core-choices .rail-row[aria-current="page"]'));
             q('#editor-ask').click();
@@ -1445,7 +2143,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
         const pending=await waitFor(()=>visible(q('.advice-composer-pending'))&&q('.advice-composer-pending'));
         const transcript=await waitFor(()=>q('.advice-transcript')?.textContent.includes('How can I strengthen Mara')&&q('.advice-transcript'));
-        await waitFor(()=>[...transcript.querySelectorAll('.advice-message.author')].at(-1)?.textContent.toLowerCase().includes('sent'));
+        await waitFor(()=>[...transcript.querySelectorAll('.advice-message.author')].at(-1)?.textContent.includes('전송됨'));
         await new Promise(r=>setTimeout(r,700));
         assert(!q('#operation-wait').open,"Advice still uses blocking modal");
         assert(!Array.from(transcript.querySelectorAll('textarea,input,[contenteditable=true]')).some(e=>!e.disabled&&!e.readOnly),"Submitted text is editable");
@@ -1458,10 +2156,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(Math.abs(first-after)<=1,"Pending indicator moves when transcript scrolls");
         return {scenario,pending:[rect.x,rect.y,rect.width,rect.height],text:pending.textContent.trim(),submitted:transcript.textContent.trim(),modal:q('#operation-wait').open,animation:await animation(pending)};
         """
-        view.callAsyncJavaScript(script, arguments:["scenario":scenario], in:nil, in:.page) { result in
+        view.callAsyncJavaScript(script, arguments:["scenario":scenario, "expectedTheme":theme,
+                                                   "expectedWidth":width, "expectedHeight":height], in:nil, in:.page) { result in
             switch result {
             case .success(let value):
                 print("observations:", value)
+                if self.author != nil {
+                    self.finishObservations(value)
+                    return
+                }
                 if self.scenario == "outline-suspend" && self.keys["outline.start",default:0] != 1 {
                     print("Reentry launched a second outline session",self.keys); exit(2)
                 }
@@ -1481,13 +2184,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                         if self.keys["outline."+operation,default:0] != 0 { print("unexpected write",operation); exit(2) }
                     }
                     if self.keys["editor-save",default:0] != 0 { print("unexpected save"); exit(2) }
-                    guard let observations = value as? [String:Any],
-                          let json = try? JSONSerialization.data(withJSONObject:["observations":observations,"bridge_requests":self.keys],options:[.prettyPrinted,.sortedKeys]) else {
-                        print("invalid observations",value); exit(2)
-                    }
-                    do { try json.write(to:self.output.deletingPathExtension().appendingPathExtension("json")) }
-                    catch { print(error); exit(2) }
-                    self.capture(to:self.output){exit(0)}
+                    self.finishObservations(value)
                     return
                 }
                 self.capture(to:self.output) {
@@ -1527,7 +2224,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                         }
                     }
                 }
-            case .failure(let error): print("JS",error,"bridge requests",self.keys); self.capture(to:self.output.deletingPathExtension().appendingPathExtension("failed.png")){exit(2)}
+            case .failure(let error):
+                if self.author != nil { print("author stage", self.authorMilestone) }
+                print("JS",error,"bridge requests",self.keys)
+                self.capture(to:self.output.deletingPathExtension().appendingPathExtension("failed.png")){exit(2)}
             }
         }
     }

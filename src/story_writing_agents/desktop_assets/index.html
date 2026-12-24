@@ -15,6 +15,7 @@
   <script src="shared-flows.js" defer></script>
   <script src="advice.js" defer></script>
   <script src="editor-flows.js" defer></script>
+  <script src="outline-editor.js" defer></script>
   <script src="outline-help.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="workspace-flows.js" defer></script>
@@ -260,7 +261,32 @@
             <p>전체 개요를 편집하려면 초안을 여세요.</p>
             <button type="button" data-outline-action="preview" hidden>초안 열기</button>
           </div>
-          <textarea id="outline-draft" aria-label="작업 중인 개요" spellcheck="false" hidden></textarea>
+          <div id="outline-markdown-tools" class="outline-markdown-tools" hidden>
+            <strong>Markdown 편집</strong>
+            <button type="button" id="outline-structured-return">문서형 보기로 돌아가기</button>
+          </div>
+          <p id="outline-markdown-notice" class="outline-warning" role="status" hidden></p>
+          <textarea id="outline-draft" aria-label="작업 중인 개요 Markdown" spellcheck="false" hidden></textarea>
+          <div id="outline-structured-editor" hidden>
+            <div id="outline-scope-banner" hidden>
+              <div class="outline-scope-bar">
+                <strong id="outline-primary-scope"></strong>
+                <button type="button" class="quiet" id="outline-primary-jump">작업 위치로 이동</button>
+                <button type="button" id="outline-related-toggle" aria-controls="outline-related-targets"
+                        aria-expanded="false" hidden>관련 항목</button>
+              </div>
+              <div id="outline-related-targets" class="outline-related-targets" hidden></div>
+            </div>
+            <div id="outline-editor-unsent" class="outline-editor-unsent" role="status" hidden></div>
+            <section class="outline-editor-document" aria-labelledby="outline-structured-title">
+              <header id="outline-structured-title" class="outline-structured-title" tabindex="-1" data-outline-editor-key="overall">
+                <h4>전체 개요</h4><span id="outline-structured-preset"></span>
+              </header>
+              <div id="outline-structured-scroll" aria-label="개요 본문" role="region">
+                <div id="outline-editor-rows"></div>
+              </div>
+            </section>
+          </div>
         </div>
         <div id="outline-reader-controls" class="outline-reader-controls" hidden>
           <select id="outline-original-source" aria-label="원본 버전" hidden>
@@ -420,6 +446,8 @@
             <button type="button" class="quiet outline-compact-action" data-outline-action="more-confirm-completion">완성 확인</button>
             <button type="button" class="quiet outline-compact-action" data-outline-action="more-finish-work">현재 작업 마치기</button>
             <button type="button" class="quiet outline-compact-action" data-outline-action="more-resume-work" hidden>현재 작업 재개</button>
+            <button type="button" class="quiet" data-outline-action="markdown-mode" hidden>Markdown 편집</button>
+            <button type="button" class="quiet" data-outline-action="structured-mode" hidden>문서형 편집</button>
             <button type="button" class="quiet" data-outline-action="choose-preset">유형 선택 / 변환</button>
             <button type="button" class="quiet" data-outline-action="request-edit">수정 요청</button>
             <button type="button" class="quiet" data-outline-action="interrupt" hidden>플롯 설계 요청 중단</button>
