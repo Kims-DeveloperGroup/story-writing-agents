@@ -2363,6 +2363,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(invalid.view().complete)
         self.assertEqual(invalid.view().guidance.focus.section, "ending")
         self.assertEqual(invalid.view().guidance.question, "마지막 장면을 이야기해 주세요.")
+        ending_entry = session.list_history(activity="outline_guide").entries[0]
+        ending_record = session.read_history(ending_entry.record_id)
+        self.assertEqual(ending_record.response["displayed"]["question"], "마지막 장면을 이야기해 주세요.")
         deferred_reply = guide(invalid_assessment, question="다음 줄거리를 이야기해 주세요.", focus="plot")
         responses.append(deferred_reply)
         await invalid.guide(invalid.view().revision)
@@ -2375,7 +2378,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(raw_reply, plot_fixture_reply(calls[-1], deferred_reply))
         self.assertEqual(deferred_record.response["displayed"], {"message": guidance.message, "question": None})
         self.assertEqual(deferred_record.response["text"], guidance.message)
-        self.assertEqual(deferred_record.response["question"], deferred_reply["question"])
+        self.assertEqual(deferred_record.response["question"], raw_reply["question"])
         previous = invalid.view()
         for section, evidence in (("intent", None), ("characters", "작성 예정")):
             responses.append(guide({

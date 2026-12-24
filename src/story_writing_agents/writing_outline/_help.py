@@ -622,7 +622,7 @@ class OutlineHelp:
             return None
         return reason + " 현재 작업에서 새 제안을 요청하세요."
 
-    def _activate_proposal(self) -> None:
+    def _activate_proposal(self, *, except_id: str | None = None) -> None:
         self._proposal = None
         if self._work_paused:
             return
@@ -631,6 +631,8 @@ class OutlineHelp:
             record = self._proposal_history[index]
             if record.work_key != key or record.status != "pending":
                 continue
+            if record.id == except_id:
+                return
             problem = self._proposal_problem(record)
             if problem is None:
                 # Recovery resets runtime revision while retaining the exact
@@ -670,7 +672,7 @@ class OutlineHelp:
             if record.status == "pending" and record.id != except_id and (problem := self._proposal_problem(record))
             else record for record in self._proposal_history
         ]
-        self._activate_proposal()
+        self._activate_proposal(except_id=except_id)
 
     def _history_for_request(
         self, answer: str | None, action: dict[str, object] | None,
@@ -1282,19 +1284,38 @@ class OutlineHelp:
                 chosen = self._preset_suggestion.preset
             proposal = self._proposal
             if self._structure.blank and chosen is not None and chosen != self._structure.preset:
+                before_scaffold = self._structure
+                matching_id = None
+                if preset is not None and proposal is not None and proposal[0].preset == chosen:
+                    record = next((item for item in self._proposal_history if item.id == proposal[0].id), None)
+                    if record is not None:
+                        if any(key.startswith("reference:") for key, _ in record.continuity_basis):
+                            self._capture_reference_selections()
+                        if self._proposal_problem(record) is None:
+                            matching_id = record.id
                 scaffold = blank_outline_with_preset(self._text, chosen)
-                if not self._structure.structured and (
+                if not before_scaffold.structured and (
                     proposal is None or proposal[0].kind in ("create_section", "create_group", "create_record", "set_field")
                 ):
                     scaffold = upgrade_outline(scaffold)
-                self._replace(scaffold, keep_guidance=True, keep_proposal_id=proposal[0].id if proposal is not None and proposal[0].preset == chosen else None)
-                if proposal is not None and proposal[0].preset == chosen:
-                    edit, replacement = proposal
-                    updated = replace(edit, basis_revision=self._revision, basis_sha256=_digest(self._text))
-                    self._proposal = updated, replacement
-                    self._proposal_history = [replace(record, edit=updated, status="pending", candidate=replacement,
-                                                       decision_sha256=self._decision_digest(edit.section)) if record.id == edit.id else record
-                                              for record in self._proposal_history]
+                self._replace(scaffold, keep_guidance=True, keep_proposal_id=matching_id)
+                if matching_id is not None:
+                    for index, record in enumerate(self._proposal_history):
+                        if record.id != matching_id or record.status != "pending":
+                            continue
+                        # The writer approved the deterministic blank scaffold for
+                        # this exact card. Only its unchanged draft scopes advance.
+                        basis = []
+                        for key, version in record.continuity_basis:
+                            kind, _, scope = key.partition(":")
+                            if (kind == "scope" and is_current_scope(scope, self._structure)
+                                    and before_scaffold.scope_text(scope) == self._structure.scope_text(scope)):
+                                version = _scope_version(self._structure, scope)
+                            basis.append((key, version))
+                        updated = replace(record.edit, basis_revision=self._revision, basis_sha256=_digest(self._text))
+                        self._proposal_history[index] = replace(record, edit=updated, continuity_basis=tuple(basis))
+                        break
+                    self._activate_proposal()
             elif preset is not None and self._structure.preset is not None and preset != self._structure.preset:
                 raise OutlineError("Use the outline conversion to change a written preset.")
             if not self._preview:
