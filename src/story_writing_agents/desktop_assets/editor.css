@@ -1088,6 +1088,9 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-reference-range-modes button[aria-pressed="true"] { border-color: var(--focus); background: var(--accent-soft); }
 .outline-reference-range-modes button[aria-pressed="true"]::before { content: "✓ "; }
 .outline-reference-range-fields .advice-field { margin-top: 0; }
+.outline-reference-range-fields .advice-field input[aria-invalid="true"] {
+  border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger);
+}
 .outline-reference-actions {
   grid-template-columns: minmax(0, 103px) minmax(0, 1fr); flex: none;
   border-top: 1px solid var(--line); padding-top: 12px;

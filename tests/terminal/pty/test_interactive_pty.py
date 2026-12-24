@@ -2457,7 +2457,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         transition_source = _WRITING_WAIT_GATE + "\n".join(inspect.getsource(function) for function in (
             plot_fixture_source, plot_fixture_json, plot_fixture_index, plot_fixture_payload, plot_fixture_reply, plot_fixture_result
         )) + """
-import asyncio
+import asyncio, json
 from story_writing_agents import writing_session as writing_session_module
 from story_writing_agents.agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from story_writing_agents.cli import main
@@ -3965,7 +3965,7 @@ raise SystemExit(main())
         focus_weather()
         select(change_range, "참고 자료 범위")
         select(b"2", "줄:")
-        select(b"4-2", "유효한 범위")
+        select(b"4-2", "끝 줄을 시작 줄 이상으로.")
         process.send_bytes(confirm)
         select(b"\x152-4", "2-4")
         select(confirm, "1 선택됨")

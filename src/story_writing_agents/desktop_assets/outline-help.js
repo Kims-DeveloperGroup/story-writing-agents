@@ -1045,6 +1045,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const error = span?.error || (duplicate ? "이미 선택한 참고 자료 범위입니다." : "");
       range.valid = !error;
       range.choice = choice;
+      controls.start.setAttribute("aria-invalid", String(Boolean(span?.startInvalid)));
+      controls.end.setAttribute("aria-invalid", String(Boolean(span?.endInvalid)));
       put("outline-reference-error", error);
       syncReferencePicker(s);
     }

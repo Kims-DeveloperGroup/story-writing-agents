@@ -308,7 +308,8 @@ class InlineAdvice:
                 if paged:
                     count_y = submit_y - 1
                 panel.line(count_y, f"{len(marked)} 선택됨", col=int(not compact), role="muted")
-                panel.button(submit_y, "참고 자료 사용", "use", "F9", enabled=not read_only,
+                label = "참고 자료 변경 불가" if read_only else "참고 자료 사용"
+                panel.button(submit_y, label, "use", None if read_only else "F9", enabled=not read_only,
                              height=footer_h, primary=True)
             can_range = range_actions and reference_picker.focus in reference_picker.range_rows
             can_add_range = can_range and len(marked) < limit
@@ -526,7 +527,17 @@ class InlineAdvice:
                 panel.controls.append((field_y, col, bounds.width - col, "field"))
                 if focus == "field" and rendered.cursor is not None and field_y < bounds.height:
                     panel.cursor = field_y, min(bounds.width - 1, x + rendered.cursor[1])
-                if expanded and value.text and not valid:
+                if reference and not valid:
+                    if not line_count:
+                        error = "저장된 줄이 없습니다."
+                    elif start is not None and end is not None and start > end:
+                        error = "끝 줄을 시작 줄 이상으로."
+                    elif match:
+                        error = f"{limits} 안에서 줄을 선택하세요."
+                    else:
+                        error = "줄 범위를 숫자로 입력하세요."
+                    panel.line(4 if expanded else field_y + 1, error, col=col, role="warning")
+                elif expanded and value.text and not valid:
                     panel.line(4, f"유효 범위 · {limits}" if limits else "유효한 줄 범위를 입력하세요", role="warning")
                 elif value.text and not valid:
                     message = ("유효 범위 · " + limits) if compact else "저장된 줄에서 유효한 범위를 선택하세요."
@@ -542,9 +553,12 @@ class InlineAdvice:
                 else:
                     panel.button(refs_y, "참고 자료 선택", "refs", "F6", height=slot, label_row=0, key_row=slot - 1)
             confirm = self._confirm_scope and not bounds.compact and not reference
-            submit = "범위 적용" if reference else "계속" if confirm else "저장본 검토"
-            panel.button(submit_y, submit, "review", "F9", enabled=not ranged or valid,
-                         height=footer_h, primary=True)
+            invalid_reference = reference and ranged and not valid
+            submit = "계속" if confirm else "저장본 검토"
+            if reference:
+                submit = "범위 적용 불가" if invalid_reference else "범위 적용"
+            panel.button(submit_y, submit, "review", None if invalid_reference else "F9",
+                         enabled=not ranged or valid, height=footer_h, primary=True)
             panel.button(back_y, "취소" if compact else "뒤로", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
             if event in _CANCEL or target == "back":

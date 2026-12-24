@@ -37,10 +37,12 @@ function savedReferenceRangeFields(saved, range, node, field) {
   end.value = String(range?.end ?? saved.lines);
   const read = () => {
     const a = start.valueAsNumber, b = end.valueAsNumber;
-    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < 1 || a > saved.lines || b > saved.lines) {
-      return { error: "줄 번호는 1부터 다음 값 사이의 정수로 선택하세요: " + saved.lines + "." };
+    const outside = value => !Number.isInteger(value) || value < 1 || value > saved.lines;
+    const startInvalid = outside(a), endInvalid = outside(b);
+    if (startInvalid || endInvalid) {
+      return { error: "줄 번호는 1부터 다음 값 사이의 정수로 선택하세요: " + saved.lines + ".", startInvalid, endInvalid };
     }
-    if (b < a) return { error: "끝 줄은 시작 줄과 같거나 그 이후여야 합니다." };
+    if (b < a) return { error: "끝 줄은 시작 줄과 같거나 그 이후여야 합니다.", endInvalid: true };
     return { start: a, end: b };
   };
   return { start, end, fields: [field("시작 줄", start), field("끝 줄", end)], read };
