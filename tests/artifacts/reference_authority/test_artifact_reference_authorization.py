@@ -245,6 +245,10 @@ class ReferenceAuthorizationValueTests(unittest.TestCase):
             "ArtifactSourceIdentity",
             "AuthorizedArtifactReference",
             "ReferenceAuthorizationError",
+            "ArtifactReferenceSelection",
+            "ArtifactSelectionAccess",
+            "ArtifactSelectionCapture",
+            "ArtifactSelectionStatus",
             "ReferenceAuthorizationErrorCode",
             "ReferenceEvidence",
             "ReferenceInvocationCorrelation",
@@ -261,7 +265,7 @@ class ReferenceAuthorizationValueTests(unittest.TestCase):
         self.assertTrue(supported.issubset(artifact_facade.__all__))
         self.assertTrue(transient.isdisjoint(artifact_facade.__all__))
         self.assertNotIn("CanonicalArtifactFilesystem", artifact_facade.__all__)
-        self.assertEqual(len(artifact_facade.__all__), 80)
+        self.assertEqual(len(artifact_facade.__all__), 84)
         self.assertTrue(
             (supported | transient).isdisjoint(story_writing_agents.__all__)
         )
