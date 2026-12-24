@@ -3551,15 +3551,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         # The model can locate a particular historic TODO or independent scope
         # review without reading the entire retained review document.
         index_rows = [json.loads(row) for row in plot_fixture_source(request, "outline/index").splitlines()]
-        groups = index_rows[0]["groups"]
-        self.assertEqual(groups["todos"]["start_line"], 2)
-        todo_span = groups["todos"]
+        index_groups = index_rows[0]["groups"]
+        self.assertEqual(index_groups["todos"]["start_line"], 2)
+        todo_span = index_groups["todos"]
         todo_rows = index_rows[todo_span["start_line"] - 1:todo_span["end_line"]]
         self.assertEqual({row["todo_id"] for row in todo_rows}, {todo.id for todo in accumulated.todos})
         last_todo, = (row for row in todo_rows if row["todo_id"] == accumulated.todos[-1].id)
         self.assertEqual(last_todo["issue_key"], accumulated.todos[-1].issue_key)
         self.assertFalse(last_todo["resolved"])
-        scope_span = groups["scope_reviews"]
+        scope_span = index_groups["scope_reviews"]
         scope_rows = index_rows[scope_span["start_line"] - 1:scope_span["end_line"]]
         self.assertEqual({row["scope_review"] for row in scope_rows},
                          {row.assessment.section for row in accumulated.scope_reviews})
