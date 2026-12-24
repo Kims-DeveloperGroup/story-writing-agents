@@ -662,6 +662,7 @@ class WritingEditor:
                 screen = OutlineTerminalSession(
                     help_, lambda: self._state.buffer.text, self._set_history_warning,
                     history_reader=lambda: self._outline_transcript(help_),
+                    reference_inventory=self._workspace.available_references,
                 )
                 self._outline_screen = screen
             else:

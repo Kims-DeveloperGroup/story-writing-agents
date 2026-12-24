@@ -3709,7 +3709,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual((following["id"], following["ok"], following["state"]["session"]), ("follow", True, "proof"))
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
 
-            self._assert_graphical_outline_help(request, exchange, frame, path)
+            self._assert_graphical_outline_help(request, exchange, frame, path, worktree)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
             outline_entries = history(agent_id=PLOT_ARCHITECT)["entries"]
             self.assertEqual({entry["activity"] for entry in outline_entries},
@@ -4362,7 +4362,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(reviewed["outcome"]["advice"]["response_text"], "Fixture saved review.")
         return first["request_id"], named["request_id"]
 
-    def _assert_graphical_outline_help(self, request, exchange, frame, path: str) -> None:
+    def _assert_graphical_outline_help(self, request, exchange, frame, path: str, worktree: Path) -> None:
         import asyncio
         from threading import Event
         from time import monotonic, sleep
@@ -4384,6 +4384,9 @@ class CliTests(unittest.TestCase):
         semantic_answer = "Fixture active proposal"
         natural_review = "Please reevaluate the whole outline now."
         outline_phases = []
+        reference_turns = []
+        reference_topic = "Fixture reference comparison"
+        reference_pending = "Fixture reference pending"
         semantic_evidence = [{"section": "intent", "quote": "산책의 의미."},
                              {"section": "reflection", "quote": "새로운 관점."}]
         structured_text = (
@@ -4411,7 +4414,9 @@ class CliTests(unittest.TestCase):
                 if action.get("kind") == "rejected" and action.get("reason") == "Change the wording." and not feedback_failed:
                     feedback_failed = True
                     raise RuntimeError("Fixture interruption after rejection")
-                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review):
+                if payload["author_input"] in (reference_topic, reference_pending):
+                    reference_turns.append(turn)
+                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review, reference_pending):
                     ready.set()
                     while not release.is_set():
                         await asyncio.sleep(0.01)
@@ -4532,6 +4537,9 @@ class CliTests(unittest.TestCase):
                         reply["focus"] = structured_scope
                         reply["proposal"] = {"operation": "set_field", "target": structured_scope,
                                              "value": structured_value, "reason": "Complete the chosen intention."}
+                if payload["author_input"] == reference_topic:
+                    reply["proposal"] = {"operation": "append", "section": "experience", "detail": None,
+                                         "replacement": "A watchman sees the clouds.", "reason": "Compare the observation."}
                 return plot_fixture_result(turn, reply)
             if turn.phase == "placement":
                 selected, = turn.payload["answers"]
@@ -5105,6 +5113,150 @@ class CliTests(unittest.TestCase):
                     self.assertTrue(outline("document", source="draft")["structured_editor"]["available"])
                     active = repaired
                 outline("discard", **revisions(active))
+
+            from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
+            from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_UTF8_BYTES
+
+            weather_path = "manuscript/reference-weather.md"
+            weather = worktree / weather_path
+            lines = [f"관측 자료 {number:02d}\r\n".encode() for number in range(1, 19)]
+            weather.write_bytes(b"".join(lines))
+            self.addCleanup(weather.unlink, missing_ok=True)
+            initial_sha = sha256(weather.read_bytes()).hexdigest()
+            saved_outline_sha = sha256((worktree / path).read_bytes()).hexdigest()
+            buffer = "# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\nA storm approaches.\n"
+            started = outline("start", path=path, buffer=buffer)
+            self.assertEqual(started["reference_selections"], [])
+            active = outline("preview", **revisions(started["outline"]), preset=None)["outline"]
+            self.assertIn(weather_path, request("editor-references")["paths"])
+            manual, = exchange(frame("manual-review-path", "editor-conversation-revision", path=weather_path))
+            self.assertFalse(manual["ok"], manual)
+            self.assertEqual(outline("reference-source", path=weather_path), {"sha256": initial_sha, "lines": 18})
+            self.assertEqual(outline("reference-source", path=path), {"sha256": saved_outline_sha, "lines": 1800})
+
+            def reference(source, start=None, end=None):
+                return {"path": source, "line_range": None if start is None else {"start": start, "end": end}}
+
+            def replace_references(view, references, *, reselect=(), expected_versions=()):
+                return outline("replace-references", **revisions(view), references=references,
+                               reselect=list(reselect), expected_versions=list(expected_versions))
+
+            def rejected_reference_update(view, references, **options):
+                rejected, = exchange(frame("reference-rejection", "editor-outline", operation="replace-references",
+                                           arguments={**revisions(view), "references": references, **options}))
+                self.assertFalse(rejected["ok"], rejected)
+
+            whole = reference(weather_path)
+            first, second = reference(weather_path, 2, 4), reference(weather_path, 10, 15)
+            saved_range = reference(path, 1, 2)
+            before_count = len(outline_phases)
+            selected = replace_references(active, [whole])
+            self.assertEqual([(row["path"], row["line_range"], row["status"]) for row in selected["reference_selections"]],
+                             [(weather_path, None, "ready")])
+            active = selected["outline"]
+            spans = [first, second, saved_range]
+            versions = [{**first, "sha256": initial_sha}, {**second, "sha256": initial_sha},
+                        {**saved_range, "sha256": saved_outline_sha}]
+            selected = replace_references(active, [first, second, first, saved_range], expected_versions=versions)
+            self.assertEqual([{"path": row["path"], "line_range": row["line_range"]}
+                              for row in selected["reference_selections"]], spans)
+            self.assertEqual(len(outline_phases), before_count)
+            self.assertEqual(outline("document", source="draft")["buffer"], buffer)
+            stale = active
+            active = selected["outline"]
+            rejected_reference_update(stale, [])
+            rejected_reference_update(active, [reference(weather_path, 15, 10)])
+            self.assertEqual(outline("references"), {"selections": selected["reference_selections"], "read_only": False})
+
+            outline("discuss", **revisions(active), topic=reference_topic, proposal_id=None)
+            active = settled()
+            card = active["proposed_edit"]
+            self.assertIsNotNone(card)
+            first_turn = reference_turns[-1]
+            self.assertEqual(first_turn.phase, "guide")
+            self.assertEqual(plot_fixture_payload(first_turn)["draft"], buffer)
+            advertised = first_turn.payload["reference_catalog"]["sources"]
+            self.assertEqual([(item["path"], item["start_line"], item["end_line"]) for item in advertised[:3]],
+                             [("saved/" + weather_path, 2, 4), ("saved/" + weather_path, 10, 15), ("saved/" + path, 1, 2)])
+            self.assertNotEqual(saved_outline_sha, next(item["sha256"] for item in advertised if item["path"] == "outline/draft"))
+            selected_refs = [item for item in first_turn.references if item.writer_selected]
+            with NativeReadInvocation.capture_virtual(tuple(
+                NativeVirtualSnapshot(item.path, item.text.encode(), item.start_line, item.end_line, writer_selected=True)
+                for item in selected_refs
+            ), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES) as invocation:
+                sources = invocation.approved_sources
+                for offset, (begin, end) in enumerate(((2, 4), (10, 15))):
+                    native_request = NativeReadRequest(invocation.read_ids[offset], sources[offset].source_id,
+                                                       ArtifactLineRange(begin, end))
+                    returned = invocation.serve(native_request).split("\n", 1)[1]
+                    self.assertEqual(returned.encode(), b"".join(lines[begin - 1:end]))
+                denied = NativeReadRequest(invocation.read_ids[2], sources[0].source_id, ArtifactLineRange(5, 9))
+                with self.assertRaisesRegex(ValueError, "approved source range"):
+                    invocation.serve(denied)
+
+            # A newly chosen span cannot commit against metadata from an older saved revision.
+            replacement_span = reference(weather_path, 16, 18)
+            lines[0] = b"Edited outside both selected ranges\r\n"
+            weather.write_bytes(b"".join(lines))
+            latest_sha = sha256(weather.read_bytes()).hexdigest()
+            rejected_reference_update(active, [replacement_span, second, saved_range],
+                                      expected_versions=[{**replacement_span, "sha256": initial_sha}])
+            retained = outline("references")["selections"]
+            self.assertEqual([{"path": row["path"], "line_range": row["line_range"]} for row in retained], spans)
+            self.assertEqual([row["current_sha256"] for row in retained[:2]], [latest_sha] * 2)
+            before_count = len(outline_phases)
+            before_history = active["history_refs"]
+            changed = replace_references(active, [replacement_span, second, saved_range],
+                                         expected_versions=[{**replacement_span, "sha256": latest_sha}])
+            active = changed["outline"]
+            self.assertEqual((active["proposed_edit"], len(outline_phases)), (card, before_count))
+            self.assertEqual(active["history_refs"], before_history)
+            self.assertEqual(outline("document", source="draft")["buffer"], buffer)
+
+            ready.clear()
+            release.clear()
+            pending = outline("discuss", **revisions(active), topic=reference_pending, proposal_id=None)
+            try:
+                admitted = outline("references")
+                self.assertTrue(admitted["read_only"])
+                self.assertEqual(admitted["selections"], changed["reference_selections"])
+                rejected_reference_update(pending["outline"], [])
+                self.assertTrue(ready.wait(5), "The reference request did not reach the gate.")
+                waiting = outline("view")
+                self.assertTrue(outline("references")["read_only"])
+                rejected_reference_update(waiting["outline"], [])
+                self.assertEqual([item.start_line for item in reference_turns[-1].references if item.writer_selected],
+                                 [16, 10, 1])
+                stopped = outline("interrupt", **revisions(waiting["outline"]), request_id=waiting["request_id"])
+                self.assertIsNone(stopped["pending"])
+            finally:
+                release.set()
+            active = stopped["outline"]
+
+            lines[9] = b"Changed inside selected range\r\n"
+            weather.write_bytes(b"".join(lines))
+            latest_sha = sha256(weather.read_bytes()).hexdigest()
+            statuses = outline("references")["selections"]
+            self.assertEqual([row["status"] for row in statuses], ["ready", "reselect", "ready"])
+            selected = replace_references(active, [replacement_span, second, saved_range], reselect=[second],
+                                          expected_versions=[{**second, "sha256": latest_sha}])
+            self.assertEqual([row["status"] for row in selected["reference_selections"]], ["ready"] * 3)
+            active = selected["outline"]
+            outline("close", **revisions(active))
+            restored = outline("start", path=path, buffer=buffer)
+            self.assertTrue(restored["outline"]["restored_work"])
+            self.assertEqual(restored["reference_selections"], selected["reference_selections"])
+            weather.unlink()
+            self.assertEqual(outline("reference-source", path=weather_path), {"sha256": None, "lines": None})
+            self.assertEqual([row["status"] for row in outline("references")["selections"]],
+                             ["unavailable", "unavailable", "ready"])
+            cleared = replace_references(restored["outline"], [])
+            self.assertEqual(cleared["reference_selections"], [])
+            outline("discard", **revisions(cleared["outline"]))
+            fresh = outline("start", path=path, buffer=buffer)
+            self.assertEqual(fresh["reference_selections"], [])
+            self.assertFalse(fresh["outline"]["restored_work"])
+            outline("discard", **revisions(fresh["outline"]))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

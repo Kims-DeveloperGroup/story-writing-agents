@@ -53,6 +53,20 @@ class _PromptAction:
     run: Callable[[], None]
 
 
+@dataclass(frozen=True, slots=True)
+class ReferenceChoice:
+    action: str
+    focus: str | None
+    selected: frozenset[str]
+
+
+@dataclass(slots=True)
+class _ReferencePicker:
+    range_rows: frozenset[str]
+    read_only: bool
+    focus: str | None = None
+
+
 class InlineAdvice:
     """Render one Advice surface at a time; nested forms keep their exact local state."""
 
@@ -181,11 +195,25 @@ class InlineAdvice:
         result = self._choices("참고 자료 선택", choices, None, frozenset(), {}, marked, limit, "")
         return frozenset(marked) if result == "use" else None
 
+    def ranged_references(
+        self, choices: tuple[tuple[str, str], ...], selected: frozenset[str], limit: int, *,
+        initial: str | None = None, secondary: dict[str, str], compact_labels: dict[str, str],
+        range_rows: frozenset[str], read_only: bool, note: str = "",
+    ) -> ReferenceChoice | None:
+        """Borrow the existing marked picker with two scoped row actions."""
+        picker = _ReferencePicker(range_rows, read_only)
+        marked = set(selected)
+        if read_only:
+            note = "진행 중 · 보기만 가능"
+        result = self._choices("참고 자료 선택", choices, initial, frozenset(), {}, marked, limit, note,
+                               secondary, compact_labels, reference_picker=picker)
+        return ReferenceChoice(result, picker.focus, frozenset(marked)) if result is not None else None
+
     def _choices(
         self, title: str, choices: tuple[tuple[str, str], ...], initial: str | None,
         disabled: frozenset[str], keys: dict[str, str], marked: set[str] | None, limit: int, note: str,
         secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
-        history_warning: str = "",
+        history_warning: str = "", *, reference_picker: _ReferencePicker | None = None,
     ) -> str | None:
         names = dict(choices)
         allowed = tuple(identity for identity in names if identity not in disabled)
@@ -193,12 +221,16 @@ class InlineAdvice:
         implicit_focus = True
         first = note_first = 0
         previous_bounds = None
+        read_only = reference_picker is not None and reference_picker.read_only
+        range_actions = reference_picker is not None and not read_only
         while True:
             bounds = self._host.advice_bounds()
+            if reference_picker is not None and focus in names:
+                reference_picker.focus = focus
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
             h, w = bounds.height, bounds.width
             compact, tall = bounds.short, not bounds.short and h >= 24
-            start = panel.heading("더 보기" if title == "에이전트 메뉴" else title)
+            start = panel.heading("더 보기" if title == "에이전트 메뉴" else title, outline=reference_picker is not None)
             footer_h, submit_y, back_y = _footer(bounds)
             if tall and (title == "전문가" or marked is not None):
                 button_h, stride = 4, 5
@@ -218,7 +250,7 @@ class InlineAdvice:
                 panel.line(2, "제공자 · Codex · " + status, role="muted")
                 panel.line(4, "최근 응답 · " + (latest or "응답 없음"), role="muted")
                 top = 5
-            bottom = submit_y - 1 if marked is not None else back_y
+            bottom = submit_y - 1 - int(range_actions) if marked is not None else back_y
             if history_warning:
                 col = int(not compact)
                 warnings = history_warning_lines(history_warning, w - col, max_rows=2 if tall else 1)
@@ -276,7 +308,17 @@ class InlineAdvice:
                 if paged:
                     count_y = submit_y - 1
                 panel.line(count_y, f"{len(marked)} 선택됨", col=int(not compact), role="muted")
-                panel.button(submit_y, "참고 자료 사용", "use", "F9", height=footer_h, primary=True)
+                panel.button(submit_y, "참고 자료 사용", "use", "F9", enabled=not read_only,
+                             height=footer_h, primary=True)
+            can_range = range_actions and reference_picker.focus in reference_picker.range_rows
+            can_add_range = can_range and len(marked) < limit
+            if range_actions:
+                left = int(not bounds.compact)
+                half = (w - left - 1) // 2
+                panel.button(submit_y - 2, "범위 변경", "change_range", "F4", column=left, width=half,
+                             enabled=can_range)
+                panel.button(submit_y - 2, "범위 추가", "add_range", "F5", column=left + half + 1, width=half,
+                             enabled=can_add_range)
             can_next_note = bool(note_count and note_first + note_count < len(note_lines))
             can_next = can_next_note or first + count < len(choices)
             can_prev = bool(note_first or first)
@@ -314,9 +356,11 @@ class InlineAdvice:
                     if not first <= offset < first + count:
                         first = offset
                 continue
-            if target in ("use", "back"):
-                return target if target == "use" else None
-            if target in allowed:
+            if (target == "change_range" and can_range) or (target == "add_range" and can_add_range):
+                return target
+            if target == "use" and not read_only:
+                return target
+            if target in allowed and not read_only:
                 if marked is None:
                     return target
                 focus = target
@@ -414,20 +458,31 @@ class InlineAdvice:
             elif focus == "field" and event is not None:
                 _edit(value, event)
 
+    def reference_scope(
+        self, path: str, revision: str, line_count: int, *,
+        current: tuple[int, int] | None = None, adding: bool = False,
+    ) -> tuple[int | None, int | None] | None:
+        return self.review_scope(
+            path, revision, references=False, validate_range=lambda start, end: end <= line_count,
+            line_count=line_count, source_label=path.rsplit("/", 1)[-1],
+            reference=True, current=current, adding=adding,
+        )
+
     def review_scope(
         self, path: str, revision: str, *, references: bool, validate_range: Callable[[int, int], bool],
-        line_count: int | None = None, source_label: str | None = None,
+        line_count: int | None = None, source_label: str | None = None, reference: bool = False,
+        current: tuple[int, int] | None = None, adding: bool = False,
     ) -> tuple[int | None, int | None] | None:
         limits = "" if line_count is None else f"1–{line_count}" if line_count else "저장된 줄 없음"
-        ranged = False
-        value = TextInput(multiline=False)
-        focus = "whole"
+        ranged = current is not None or adding
+        value = TextInput(f"{current[0]}–{current[1]}" if current is not None else "", multiline=False)
+        focus = "field" if ranged else "whole"
         implicit_focus = True
         while True:
             bounds = self._host.advice_bounds()
             compact, tall = bounds.short, not bounds.short and bounds.height >= 24
             panel = AdvicePanel(bounds, focus, implicit_focus=implicit_focus)
-            top = panel.heading("저장본 검토")
+            top = panel.heading("참고 자료 범위" if reference else "저장본 검토", outline=reference)
             footer_h, submit_y, back_y = _footer(bounds)
             col = int(not compact)
             filename = path.rsplit("/", 1)[-1]
@@ -477,6 +532,8 @@ class InlineAdvice:
                     message = ("유효 범위 · " + limits) if compact else "저장된 줄에서 유효한 범위를 선택하세요."
                     for i, line in enumerate(split_cells(message, bounds.width - col)[:max(0, refs_y - field_y - 1)]):
                         panel.line(field_y + 1 + i, line, col=col, role="disabled")
+                elif reference and expanded and limits:
+                    panel.line(4, "저장된 줄 " + limits, role="muted")
                 elif limits and not expanded:
                     panel.line(field_y + 1, "저장된 줄 " + limits, col=col, role="muted")
             if references:
@@ -484,9 +541,10 @@ class InlineAdvice:
                     panel.button(refs_y, "참고 자료 선택", "refs", "F6", height=2, label_row=0, key_row=1)
                 else:
                     panel.button(refs_y, "참고 자료 선택", "refs", "F6", height=slot, label_row=0, key_row=slot - 1)
-            confirm = self._confirm_scope and not bounds.compact
-            panel.button(submit_y, "계속" if confirm else "저장본 검토", "review", "F9",
-                         enabled=not ranged or valid, height=footer_h, primary=True)
+            confirm = self._confirm_scope and not bounds.compact and not reference
+            submit = "범위 적용" if reference else "계속" if confirm else "저장본 검토"
+            panel.button(submit_y, submit, "review", "F9", enabled=not ranged or valid,
+                         height=footer_h, primary=True)
             panel.button(back_y, "취소" if compact else "뒤로", "back", "Esc", height=footer_h)
             event, target = self._event(panel, typing=focus == "field")
             if event in _CANCEL or target == "back":

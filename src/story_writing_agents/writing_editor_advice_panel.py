@@ -12,6 +12,7 @@ from .interactive_terminal import sanitize_terminal_text
 from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_commands import AskSpecialist
+from .writing_editor_canvas import EditorCanvas
 from .writing_history_presentation import WARNING_LABELS, warning_text
 from .writing_ui_text import command_message, progress_label, role_label, status_label
 
@@ -314,7 +315,7 @@ class AdvicePanel:
     def hit(self, row: int, col: int) -> str | None:
         return next((key for y, x, span, key in self.controls if row == y and x <= col < x + span), None)
 
-    def heading(self, title: str) -> int:
+    def heading(self, title: str, *, outline: bool = False) -> int:
         """Draw the form header and return the first available detail row."""
         h, w = self.bounds.height, self.bounds.width
         if self.bounds.bottom:
@@ -324,8 +325,10 @@ class AdvicePanel:
         if self.bounds.compact or h < 10:
             self.line(0, title, role="heading")
             return 1
-        self.line(1, "에이전트", col=self.bounds.title_column, role="heading", width=8)
-        self.button(0, self.bounds.hide_label, "advice", "F7", column=self.bounds.position_column + 4, width=self.bounds.hide_width, height=3)
+        self.line(1, "플롯" if outline else "에이전트", col=self.bounds.title_column, role="heading", width=8)
+        if not outline:
+            self.button(0, self.bounds.hide_label, "advice", "F7", column=self.bounds.position_column + 4,
+                        width=self.bounds.hide_width, height=3)
         self.line(4, title, col=1, role="heading")
         self.line(5, "─" * max(0, w - 1), col=1, role="rule")
         return 7
@@ -333,6 +336,31 @@ class AdvicePanel:
     @property
     def rows(self) -> list[str]:
         return ["".join(value for _, value, _ in self.segments(row)).rstrip() for row in range(self.bounds.height)]
+
+
+def paint_advice_panel(canvas: EditorCanvas, panel: AdvicePanel) -> None:
+    bounds = panel.bounds
+    styles = {
+        "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"), "edge": ("edge", "side"),
+        "accent": ("accent", "side"), "accent-strong": ("accent", "side"),
+        "paper": ("ink", "paper"), "key": ("accent", "paper"),
+        "strong-paper": ("ink", "paper"), "secondary": ("ink", "surface"), "secondary-key": ("accent", "surface"),
+        "primary": ("white", "accent"), "primary-key": ("white", "accent"), "primary-bold-key": ("white", "accent"),
+        "selected": ("accent", "accentSoft"), "selected-key": ("accent", "accentSoft"),
+        "selected-ink": ("ink", "accentSoft"), "hover-strong": ("ink", "accentSoft"),
+        "pressed": ("white", "accent"), "focus": ("accent", "accentSoft"),
+        "disabled": ("subtle", "surface"), "disabled-strong": ("subtle", "surface"), "status": ("success", "successSoft"),
+        "heading": ("ink", "side"), "caption": ("muted", "side"), "warning": ("warning", "side"),
+    }
+    bold_roles = {"primary", "primary-bold-key", "pressed", "focus", "status", "heading", "caption",
+                  "strong-paper", "disabled-strong", "hover-strong", "accent-strong"}
+    for row in range(bounds.height):
+        for col, text, role in panel.segments(row, color=canvas.color):
+            ink, bg = styles.get(role, styles["ink"])
+            canvas.put(bounds.top + row, bounds.left + col, text, ink=ink, surface=bg,
+                       bold=role in bold_roles)
+    for row, col, width, name in panel.controls:
+        canvas.hit(bounds.top + row, bounds.left + col, width, name)
 
 
 def ready_advice(

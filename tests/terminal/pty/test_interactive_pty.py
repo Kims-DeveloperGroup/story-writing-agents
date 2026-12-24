@@ -2546,6 +2546,9 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
     if turn.phase in ("guide", "review"):
         payload = plot_fixture_payload(turn)
         deadline = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"]).with_suffix(".timeout")
+        if payload["author_input"] == "Fixture reference pending":
+            selected = [(item.path, item.start_line, item.end_line) for item in turn.references if item.writer_selected]
+            deadline.with_suffix(".references").write_text(json.dumps([str(turn.phase), selected]), encoding="utf-8")
         mark_request_accepted()
         previous = payload["previous_review"] or {}
         if payload["structured_format"]:
@@ -3711,6 +3714,7 @@ raise SystemExit(main())
         select(b"Develop the observation.\r", "편집 제안")
         settled()
         self._wait_pty_pane(process, plot_text, "Warm bread.")
+        self._exercise_plot_reference_picker_pty(process, document, gate)
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
         self.assertEqual((wide[22], wide[62]), ("│", "│"))
@@ -3919,6 +3923,100 @@ raise SystemExit(main())
         select(b"\x1b[B", "> 임시 작업 폐기")
         self._resume_writing_editor(process, lambda: process.send_bytes(b"\r"), wait)
         process.resize(112, 24)
+
+    def _exercise_plot_reference_picker_pty(self, process, document: Path, gate: Path) -> None:
+        weather = document.parent.parent / "manuscript/reference-weather.md"
+        weather.write_text("".join(f"Weather marker {line:02d}\n" for line in range(1, 19)), encoding="utf-8")
+        self.addCleanup(weather.unlink, missing_ok=True)
+        topic = "Fixture reference pending"
+        tools, confirm, change_range, add_range = b"\x1b[19~", b"\x1b[20~", b"\x1bOS", b"\x1b[15~"
+        wait, select, _, rows = self._v3_pty_controls(process, columns=100, height=30)
+
+        def picker(count, *, pending=False):
+            select(tools, "개요 작업")
+            if pending:
+                select(b"\x1b[B", "참고 자료 선택")
+            select(b"\r", f"{count} 선택됨")
+
+        def focus_weather(*, checked=False):
+            for _ in range(24):
+                if any("manuscript/reference-we" in row and ">" in row[63:] and (not checked or "[x]" in row)
+                       for row in rows()):
+                    return
+                mark = process.output_mark()
+                before = rows()
+                process.send_bytes(b"\x1b[B")
+                process.wait_for_text("", after=mark, readiness=lambda: rows() != before)
+            self.fail(f"The reference-only manuscript was not reachable by keyboard: {rows()}")
+
+        select(topic.encode(), topic)
+        picker(0)
+        select(b" ", "1 선택됨")
+        select(b"\x1b", topic)
+        wait("참고 자료 0개")
+        self._wait_pty_pane(process, lambda: "\n".join(rows()), "Warm bread.")
+
+        picker(0)
+        focus_weather()
+        select(b" ", "1 선택됨")
+        select(confirm, "참고 자료 1개")
+        self._wait_pty_pane(process, lambda: "\n".join(rows()), topic)
+        picker(1)
+        focus_weather()
+        select(change_range, "참고 자료 범위")
+        select(b"2", "줄:")
+        select(b"4-2", "유효한 범위")
+        process.send_bytes(confirm)
+        select(b"\x152-4", "2-4")
+        select(confirm, "1 선택됨")
+        wait("2–4")
+        select(add_range, "참고 자료 범위")
+        select(b"10-15", "10-15")
+        select(confirm, "2 선택됨")
+        wait("10–15")
+        mark = process.output_mark()
+        process.resize(38, 12)
+        narrow_wait, narrow_select, _, narrow_rows = self._v3_pty_controls(process, columns=38, height=12)
+        narrow_wait("참고 자료 선택", after=mark)
+        narrow_wait("2 선택됨")
+        self.assertTrue(all(len(row) == 38 for row in narrow_rows()))
+        narrow_select(confirm, "참고 자료 2개")
+        mark = process.output_mark()
+        process.resize(100, 30)
+        wait(topic, after=mark)
+        self._wait_pty_pane(process, lambda: "\n".join(rows()), "Warm bread.")
+
+        gate.with_suffix(".started").unlink(missing_ok=True)
+        gate.write_text("outline-review-guide", encoding="utf-8")
+        try:
+            mark = process.output_mark()
+            process.send_bytes(b"\r")
+            process.wait_for_text("답변까지 입력 잠김", after=mark, readiness=gate.with_suffix(".started").exists)
+            picker(2, pending=True)
+            wait("보기만 가능")
+            process.send_bytes(confirm)
+            select(b"\x1b", "답변까지 입력 잠김")
+        finally:
+            gate.unlink(missing_ok=True)
+            gate.with_suffix(".started").unlink(missing_ok=True)
+        process.wait_for_text("", readiness=lambda: any(_cell_text("참고 자료 2개") in row for row in rows())
+                              and all(_cell_text("답변까지 입력 잠김") not in row for row in rows()))
+        observed = json.loads(gate.with_suffix(".references").read_text(encoding="utf-8"))
+        self.assertEqual(observed, ["guide", [["saved/manuscript/reference-weather.md", 2, 4],
+                                              ["saved/manuscript/reference-weather.md", 10, 15]]])
+
+        weather.write_text("Inserted line\n" + weather.read_text(encoding="utf-8"), encoding="utf-8")
+        picker(2)
+        wait("재선택 필요")
+        weather.unlink()
+        select(b"\x1b", "참고 자료 2개")
+        picker(2)
+        wait("접근 불가")
+        for count in (1, 0):
+            focus_weather(checked=True)
+            select(b" ", f"{count} 선택됨")
+        select(confirm, "참고 자료 0개")
+        self._wait_pty_pane(process, lambda: "\n".join(rows()), "Warm bread.")
 
     def _exercise_structured_outline_pty(self, process: PtyCliProcess, document: Path, original: str, gate: Path) -> None:
         """Select structured field work in the real terminal and apply its Plot proposal."""

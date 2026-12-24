@@ -1,5 +1,51 @@
 "use strict";
 
+// Advice and Outline select saved paths through the same accessible checkbox
+// and range controls. Each caller owns staged choices and its focus lifecycle.
+function savedReferenceCheckbox(makeOption, label, path, checked, change, description = "") {
+  const row = makeOption(label, change);
+  row.setAttribute("role", "checkbox");
+  row.setAttribute("aria-checked", String(checked));
+  row.title = path;
+  if (description) {
+    const title = document.createElement("strong");
+    title.textContent = label;
+    const details = document.createElement("span");
+    details.textContent = description;
+    row.replaceChildren(title, details);
+  }
+  return row;
+}
+
+function savedReferenceUsage(count) {
+  return {
+    summary: count ? count + "개의 저장 파일을 선택했습니다." : "추가 파일을 보내지 않습니다.",
+    action: count ? "참고 자료 " + count + "개 사용" : "참고 자료 사용 안 함",
+  };
+}
+
+function savedReferenceRangeFields(saved, range, node, field) {
+  const start = node("input");
+  const end = node("input");
+  for (const input of [start, end]) {
+    input.type = "number";
+    input.min = "1";
+    input.max = String(saved.lines);
+    input.step = "1";
+  }
+  start.value = String(range?.start ?? 1);
+  end.value = String(range?.end ?? saved.lines);
+  const read = () => {
+    const a = start.valueAsNumber, b = end.valueAsNumber;
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < 1 || a > saved.lines || b > saved.lines) {
+      return { error: "줄 번호는 1부터 다음 값 사이의 정수로 선택하세요: " + saved.lines + "." };
+    }
+    if (b < a) return { error: "끝 줄은 시작 줄과 같거나 그 이후여야 합니다." };
+    return { start: a, end: b };
+  };
+  return { start, end, fields: [field("시작 줄", start), field("끝 줄", end)], read };
+}
+
 function createAdvicePanel({ element, button, request, getDocument, openDocument, documentName,
   captureFocus, focusWriter, reveal, visible, updateControls, clearHistoryWarning }) {
   const rail = element("editor-advice");
@@ -300,15 +346,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const chosen = new Set([...references].filter(path => inventory.paths.includes(path)));
       const summary = note("");
       const rows = inventory.paths.map(path => {
-        const row = option(nameOf(path), () => {
+        const row = savedReferenceCheckbox(option, nameOf(path), path, chosen.has(path), () => {
           if (chosen.has(path)) chosen.delete(path);
           else chosen.add(path);
           row.setAttribute("aria-checked", String(chosen.has(path)));
           refresh();
         });
-        row.setAttribute("role", "checkbox");
-        row.setAttribute("aria-checked", String(chosen.has(path)));
-        row.title = path;
         return row;
       });
       const apply = page({ view: "references", title: "참고 자료 선택",
@@ -318,9 +361,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           back();
         }] });
       function refresh() {
-        const n = chosen.size;
-        summary.textContent = n ? n + "개의 저장 파일을 선택했습니다." : "추가 파일을 보내지 않습니다.";
-        apply.textContent = n ? "참고 자료 " + n + "개 사용" : "참고 자료 사용 안 함";
+        const usage = savedReferenceUsage(chosen.size);
+        summary.textContent = usage.summary;
+        apply.textContent = usage.action;
       }
       refresh();
     });
@@ -369,28 +412,6 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     display();
   }
 
-  function rangeFields(saved, range) {
-    const start = node("input");
-    const end = node("input");
-    for (const input of [start, end]) {
-      input.type = "number";
-      input.min = "1";
-      input.max = String(saved.lines);
-      input.step = "1";
-    }
-    start.value = String(range?.start ?? 1);
-    end.value = String(range?.end ?? saved.lines);
-    const read = () => {
-      const a = start.valueAsNumber, b = end.valueAsNumber;
-      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < 1 || a > saved.lines || b > saved.lines) {
-        return { error: "줄 번호는 1부터 다음 값 사이의 정수로 선택하세요: " + saved.lines + "." };
-      }
-      if (b < a) return { error: "끝 줄은 시작 줄과 같거나 그 이후여야 합니다." };
-      return { start: a, end: b };
-    };
-    return { start, end, fields: [field("시작 줄", start), field("끝 줄", end)], read };
-  }
-
   function review(thread, prior, retry) {
     const active = getDocument();
     const target = thread?.conversation;
@@ -415,7 +436,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
       const range = retry ? retry.target_range : old?.target_range;
       let selectedRange = range && range.end <= saved.lines ? range : null;
-      const controls = rangeFields(saved, selectedRange);
+      const controls = savedReferenceRangeFields(saved, selectedRange, node, field);
       function send(span) {
         const data = { agent_id: target?.agent_id || selected.id, path, expected_sha256: saved.sha256,
           sources: [...references], line_range: span };
