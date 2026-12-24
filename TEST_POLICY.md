@@ -88,6 +88,10 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 이 승인은 기존 Case·subTest 범위, 시간·worker 상한 또는 실제 성능 회귀의 면제를 허용하지 않는다.
 기존 개별 이슈의 소스 배정 이력은 보존하고, 새 행 추가는 해당 이슈에서 별도로 계상한다.
 
+### #1410 구조화 편집 직접 수정 검증 소스 배정
+
+[#1410](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1410)의 기존 collaboration, CLI, packaging 경계 사례에서 손실 없는 대상 투영·직접 수정, 여러 줄 및 반복 기록 정체성, 기존 결정·근거·권한의 보존, 보관 실패 및 복원·기존 응답 계약을 검증한다. 통합 기준 d6e74788의 실제 유효 테스트 소스 172,528행에서 초기 172,984행에 이전 제목 재사용 후의 GUIDE 입력 검증 11행과 기존 평가의 참조 조건을 분리한 fixture 보완 10행을 더했다. 실제 유효 소스의 최종 증가량은 477행으로 정규 테스트 163,423행, 등록 지원 8,032행, 레거시 1,550행의 합계 173,005행이다. 포괄 승인은 정확한 172532 → 173005 전이에 적용하며 기존 2,544개 ID, subTest, 실행 시간 및 worker 상한은 유지한다.
+
 ### #1226 네이티브 읽기 증거 소스 배정
 
 [#1226](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1226)의 기존 두 읽기 권한 사례에 승인 범위, 성공 영수증, 누락·잘린·위조된 전달 기록 검사를 추가한다. `b70f1a55`의 실측 161,392행에서 161,498행으로 106행 늘었다. 기존 여유 1행을 사용해 소스 상한의 단조 증가 예외를 `161393 → 161498`로 한정한다. 기존 사례 및 subTest 한도와 시간·worker 한도는 유지한다.

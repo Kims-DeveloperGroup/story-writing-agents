@@ -182,6 +182,11 @@ class OutlineReviewState:
     review_recommendation: str | None = None
     last_scope_revision: int = 0
     evaluation_failed: bool = False
+    # Historical identity-bound authority is retained for recovery and saved
+    # review, outside the active work and provider projection.
+    retired_todos: tuple[OutlineTodo, ...] = ()
+    retired_scope_reviews: tuple[OutlineScopeReview, ...] = ()
+    retired_ideas: tuple[OutlineIdea, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -733,6 +738,8 @@ def review_payload(review: OutlineReviewState | None) -> dict[str, object] | Non
     if review is None:
         return None
     payload = asdict(review)
+    for key in ("retired_todos", "retired_scope_reviews", "retired_ideas"):
+        del payload[key]
     # Only the Plot request omits the legacy default to conserve its byte budget.
     if payload["evaluation"] is not None and payload["evaluation"]["rule_version"] is None:
         del payload["evaluation"]["rule_version"]
@@ -1397,6 +1404,109 @@ def _resolve_recommendation(
         candidates = tuple(dict.fromkeys(item for item in candidates_for_key or ()
                                          if item in actual_ids and item not in prior_ids))
     return (candidates[0], recommendation["reason"]) if len(candidates) == 1 else (None, None)
+
+
+def retire_record_work(
+    review: OutlineReviewState, structure: OutlineStructure, retired: frozenset[str],
+    renamed: tuple[str, str] | None,
+) -> tuple[OutlineReviewState, frozenset[str]]:
+    """Keep old work and evidence historical; transfer only an explicit identity match."""
+    def affected(scope: str | None) -> bool:
+        return scope is not None and any(within_scope(scope, record) for record in retired)
+
+    def mapped(scope: str | None) -> str | None:
+        if scope is None or not affected(scope):
+            return scope
+        if renamed is not None and within_scope(scope, renamed[0]):
+            target = renamed[1] + scope[len(renamed[0]):]
+            return target if is_current_scope(target, structure) else None
+        return None
+
+    def evidence_affected(evidence: OutlineTodoEvidence) -> bool:
+        return isinstance(evidence, tuple) and any(affected(item.section) for item in evidence)
+
+    active, historical = [], []
+    identities = {}
+    for todo in review.todos:
+        changed = (affected(todo.scope) or any(affected(scope) for scope in todo.related_sections)
+                   or any(affected(scope) for scope, _ in todo.basis_sources)
+                   or evidence_affected(todo.evidence)
+                   or (todo.reopen_suggestion is not None and evidence_affected(todo.reopen_suggestion.evidence)))
+        if not changed:
+            active.append(todo)
+            continue
+        historical.append(todo)
+        scope = mapped(todo.scope)
+        if scope is None or todo.scope_excess or todo.optional_omission:
+            continue
+        related = related_sections(scope, (new for key in todo.related_sections if (new := mapped(key)) is not None))
+        identity = todo.id
+        if identity.startswith("structure:") and scope != todo.scope:
+            identity = ("structure:raw:" if identity.startswith("structure:raw:") else "structure:") + scope
+        decision = todo.author_decision
+        if decision is not None and decision.action in ("keep_detail", "omit_optional"):
+            decision = None
+        # Preserve the ordinary work disposition, as with any direct edit.
+        # Old evidence and reconsideration do not authorize the new scope;
+        # current structural and review checks still govern completion.
+        changed_todo = replace(todo, id=identity, scope=scope, related_sections=related,
+                               evidence=None, basis_sources=(), reopen_suggestion=None,
+                               author_decision=decision)
+        active.append(changed_todo)
+        identities[todo.id] = identity
+    # A task depending on a removed decision must also await new review.
+    # Otherwise its old prerequisite would be missing or silently bypassed.
+    while True:
+        by_key = {_normalize(todo.issue_key) for todo in active if todo.decision_origin or todo.work_type == "decision"}
+        retired_keys = {_normalize(todo.issue_key) for todo in historical if todo.decision_origin or todo.work_type == "decision"} - by_key
+        invalid = [todo for todo in active if any(_normalize(key) in retired_keys for key in todo.prerequisite_issue_keys)]
+        if not invalid:
+            break
+        for todo in invalid:
+            active.remove(todo)
+            if original := next((item for item in review.todos if item.id == todo.id or identities.get(item.id) == todo.id), None):
+                if original not in historical:
+                    historical.append(original)
+                identities.pop(original.id, None)
+    historical_ids = frozenset(todo.id for todo in historical)
+    active_ids = {todo.id for todo in active}
+
+    def selection(identity: str | None) -> str | None:
+        if identity in historical_ids:
+            return identities.get(identity)
+        return identity if identity in active_ids else None
+
+    def assessment_affected(item: OutlineScopeReview) -> bool:
+        return any(within_scope(scope, record) or within_scope(record, scope)
+                   for record in retired for scope in (item.assessment.section, *(key for key, _ in item.source_versions)))
+
+    identity_changed = "작성 대상의 기록 구분이 변경되어 다시 검토해야 합니다."
+    historical_scopes = tuple(item for item in review.scope_reviews if affected(item.assessment.section) or (
+        assessment_affected(item) and item.invalidated_reason != identity_changed))
+    scope_reviews = tuple(
+        replace(item, invalidated_reason=identity_changed) if assessment_affected(item) else item
+        for item in review.scope_reviews if not affected(item.assessment.section)
+    )
+    historical_ideas = tuple(item for item in review.working_context.ideas if affected(item.source_scope))
+    ideas = [item for item in review.working_context.ideas if not affected(item.source_scope)]
+    for idea in historical_ideas:
+        scope = mapped(idea.source_scope)
+        if scope is not None and idea.status != "pending" and idea.author_evidence is not None:
+            ideas.append(replace(idea, source_scope=scope))
+    current_section = mapped(review.current_section)
+    current_todo = selection(review.current_todo_id)
+    if current_todo is None and review.current_todo_id in historical_ids:
+        current_section = None if affected(review.current_section) else current_section
+    updated = replace(
+        review, todos=tuple(active), current_todo_id=current_todo,
+        recommended_todo_id=selection(review.recommended_todo_id), current_section=current_section,
+        working_context=replace(review.working_context, ideas=tuple(ideas)),
+        scope_reviews=scope_reviews,
+        retired_todos=(*review.retired_todos, *historical),
+        retired_scope_reviews=(*review.retired_scope_reviews, *historical_scopes),
+        retired_ideas=(*review.retired_ideas, *historical_ideas),
+    )
+    return updated, historical_ids
 
 
 def refresh_structure(review: OutlineReviewState, structure: OutlineStructure) -> OutlineReviewState:

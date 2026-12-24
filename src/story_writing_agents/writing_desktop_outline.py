@@ -28,6 +28,7 @@ _OPERATIONS = {
     "guide": {"revision", "answer", "focus"},
     "preview": {"revision", "preset"},
     "edit": {"revision", "buffer"},
+    "edit-structured": {"revision", "state_revision", "change"},
     "defer": {"revision", "section", "deferred"},
     "add": {"revision", "answer_ids"},
     "propose": {"revision", "request"},
@@ -208,6 +209,8 @@ class DesktopOutline:
                 help_session.open_preview(revision, _preset(args["preset"]) if args["preset"] is not None else None, **expected)
             case "edit":
                 help_session.edit(revision, _text(args["buffer"]), **expected)
+            case "edit-structured":
+                help_session.edit_structured(revision, state_revision, args["change"])
             case "defer":
                 help_session.defer(revision, _text(args["section"]), args["deferred"], **expected)
             case "add":
@@ -460,7 +463,8 @@ class DesktopOutline:
                 "pending_feedback": [asdict(item) for item in view.pending_feedback],
                 "proposal_history": [
                     {"edit": asdict(item.edit), "status": item.status, "reason": item.reason,
-                     "work_key": item.work_key, "history_record_id": item.history_record_id}
+                     "work_key": item.work_key, "history_record_id": item.history_record_id,
+                     **({"historical": True} if item.historical else {})}
                     for item in view.proposal_history
                 ],
                 "history_refs": [asdict(ref) for ref in view.history_refs],
@@ -526,7 +530,11 @@ def _document(view: OutlineView, source: str) -> dict[str, object]:
         buffer = view.conversion_original
     else:
         raise OutlineError("사용 가능한 개요 문서를 선택하세요.")
-    return {"buffer": buffer, "revision": view.revision, "state_revision": view.state_revision}
+    result = {"buffer": buffer, "revision": view.revision, "state_revision": view.state_revision}
+    if source == "draft":
+        result["structured_editor"] = {**asdict(view.editor_projection()), "revision": view.revision,
+                                       "state_revision": view.state_revision}
+    return result
 
 
 def _text(value: object) -> str:
