@@ -1867,6 +1867,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             calls.append(request)
             if observer is not None:
                 observer("prompt", {"text": json.dumps({"purpose": request.phase, **request.payload})})
+                if request.payload.get("author_input") == "The earliest retained writer observation.":
+                    observer("tool_result", {"call_id": "old-history-tool", "output": "private tool-only marker"})
             response = responses.popleft()
             reply = await response(request) if callable(response) else response
             from story_writing_agents.writing_outline._references import OutlineProviderResult
@@ -2122,8 +2124,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             scope_assessments=[dict(judgment(second_answer), section="reflection", related_evidence=[])],
             question="어떤 느낌이 남았나요?", focus="experience",
         ))
-        with self.assertRaises(OutlineError):
-            await empty.guide(empty.view().revision, second_answer, focus="experience")
+        await empty.guide(empty.view().revision, second_answer, focus="experience")
+        self.assertEqual(empty.view().guidance.question, "어떤 느낌이 남았나요?")
+        self.assertIn("reflection", empty.view().notice)
+        self.assertNotEqual(empty.view().evaluation_state, "current")
         self.assertEqual(empty.take_history_warnings(), ())
         self.assertEqual(calls[-1].payload["focus_requested"], "experience")
         self.assertEqual(calls[-1].payload["required"]["reflection"]["status"], "missing")
@@ -2295,6 +2299,50 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual({item.activity for item in empty_entries}, {"outline_guide", "outline_review", "outline_placement", "outline_edit"})
         self.assertTrue(any(item.status == "failed" for item in empty_entries))
         empty.discard(empty.view().revision)
+
+        # Exceed the former recent-24 boundary through real session records,
+        # persist the logical conversation, and re-open it. Accepted Plot
+        # guidance with and without an author answer must remain readable.
+        old_author = "The earliest retained writer observation."
+        old_message = "An earlier Plot observation with no author answer."
+        old_reply = "Plot's response to the earliest writer observation."
+        history_help = session.open_outline_help(unsaved)
+        responses.append(guide(message=old_message))
+        await history_help.guide(history_help.view().revision, focus="experience")
+        responses.append(guide(message=old_reply))
+        await history_help.discuss(history_help.view().revision, history_help.view().state_revision, old_author)
+        for number in range(25):
+            responses.append(guide(message=f"Later accepted dialogue {number}."))
+            view = history_help.view()
+            await history_help.discuss(view.revision, view.state_revision, f"Later writer observation {number}.")
+        frame = history_help._frame()
+        self.assertGreater(len(frame.history_refs), 24)
+        self.assertTrue(frame.history_refs[0].plot_accepted)
+        self.assertIsNone(frame.history_refs[0].answer_id)
+        original_detail = session.read_history(frame.history_refs[1].record_id)
+        self.assertTrue(any(event.kind == "tool_result" and "private tool-only marker" in str(event.content)
+                            for event in original_detail.events))
+        view = history_help.view()
+        history_help.leave(view.revision, view.state_revision)
+        history_help = session.open_outline_help(unsaved)
+        self.assertTrue(history_help.view().restored_work)
+
+        async def old_dialogue_comparison(request):
+            self.assertEqual(request.payload["author_input"], "Revisit the first observation and Plot's earlier response.")
+            history = plot_fixture_json(request, "outline/history")
+            accepted = [row["text"] for row in history["dialogue"]]
+            self.assertIn(old_author, accepted)
+            self.assertIn(old_message, accepted)
+            self.assertIn(old_reply, accepted)
+            self.assertNotIn("private tool-only marker", json.dumps(request.payload, ensure_ascii=False))
+            self.assertFalse(any("private tool-only marker" in ref.text for ref in request.references))
+            return guide(question="Which part of the earlier observation should guide the essay?")
+
+        responses.append(old_dialogue_comparison)
+        view = history_help.view()
+        await history_help.discuss(view.revision, view.state_revision, "Revisit the first observation and Plot's earlier response.")
+        self.assertEqual(history_help.view().text, unsaved)
+        history_help.discard(history_help.view().revision)
 
         invalid = session.open_outline_help(
             "# 전체 개요\n\n- 기본 조합: 소설\n- 보류 항목: 줄거리 전개\n"
@@ -2971,19 +3019,64 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(view.feedback.proposal_id, independent.id)
         self.assertEqual(view.pending_feedback, checkpoint.pending_feedback)
 
-        async def read_feedback(request, identity):
-            history, = (ref for ref in request.references if ref.path == "outline/history")
-            self.assertGreater(len(history.text.encode()), MAX_REFERENCE_TOTAL_BYTES)
+        def read_proposal(request, identity):
             span = request.reference_index.proposal_ranges[identity]
             self.assertEqual(plot_fixture_index(request)["proposal_ranges"][identity], dataclasses.asdict(span))
+            source_ref, = (ref for ref in request.references if ref.path == span.path)
             with NativeReadInvocation.capture_virtual(
-                (NativeVirtualSnapshot(history.path, history.text.encode()),), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
+                (NativeVirtualSnapshot(source_ref.path, source_ref.text.encode()),),
+                max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
             ) as invocation:
                 source, = invocation.approved_sources
                 selected = ArtifactLineRange(span.start_line, span.end_line)
                 body = invocation.serve(NativeReadRequest(invocation.read_ids[0], source.source_id, selected)).split("\n", 1)[1]
             card = json.loads(body.replace("\n", ""))
             self.assertEqual(card["edit"]["id"], identity)
+            self.assertLess(span.end_line - span.start_line + 1, source_ref.last_line)
+            return card, source_ref, span
+
+        # Writers can refer to an older identifiable proposal in ordinary
+        # language from another TODO, without knowing its internal identifier.
+        compare_topic = "Compare the earlier bread-offer proposal that I rejected because I wanted to avoid gifts."
+        async def natural_comparison(request):
+            self.assertEqual(request.payload["author_input"], compare_topic)
+            self.assertIsNone(request.payload["action"]["proposal_id"])
+            self.assertNotIn(second.id, compare_topic)
+            self.assertEqual(request.payload["previous_review"]["current_todo_id"], todos["intent work"].id)
+            indexed = plot_fixture_index(request)["proposal_rows"][second.id]
+            self.assertEqual((indexed["section"], indexed["status"], indexed["work_key"], indexed["availability"]),
+                             (earlier_action.edit.section, "rejected", earlier_action.work_key, "ready"))
+            card, _, _ = read_proposal(request, second.id)
+            self.assertEqual(card["edit"]["replacement"], earlier_action.edit.replacement)
+            self.assertEqual((card["status"], card["reason"]), ("rejected", "Avoid gifts."))
+            self.assertNotIn(earlier_action.edit.replacement, json.dumps(request.payload, ensure_ascii=False))
+            return guide(question="How could the earlier offer be compared without adopting it?")
+
+        responses.append(natural_comparison)
+        await helper.discuss(view.revision, view.state_revision, compare_topic)
+        view = helper.view()
+        self.assertEqual(view.text, original)
+        self.assertEqual({item.proposal_id for item in view.pending_feedback}, {second.id, independent.id})
+
+        async def isolated_comparison(request):
+            self.assertEqual(request.payload["author_input"], compare_topic)
+            self.assertNotIn(second.id, plot_fixture_index(request)["proposal_ranges"])
+            self.assertFalse(any(second.id in ref.text for ref in request.references))
+            return guide(question="Which earlier proposal do you mean?")
+
+        isolated = OutlineHelp(original, provider)
+        fresh = isolated.view()
+        responses.append(isolated_comparison)
+        await isolated.discuss(fresh.revision, fresh.state_revision, compare_topic)
+        self.assertEqual(isolated.view().text, original)
+        isolated.discard(isolated.view().revision)
+        before = len(calls)
+
+        async def read_feedback(request, identity):
+            history_paths = {span.path for span in request.reference_index.proposal_ranges.values()}
+            self.assertGreater(sum(len(ref.text.encode()) for ref in request.references if ref.path in history_paths),
+                               MAX_REFERENCE_TOTAL_BYTES)
+            card, history, span = read_proposal(request, identity)
             if identity == second.id:
                 self.assertEqual(card["edit"]["replacement"], earlier_action.edit.replacement)
                 self.assertEqual(card["reason"], earlier_action.reason)
@@ -2994,7 +3087,6 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 OutlineDeliveredRange(history.path, history.sha256, span.start_line, span.end_line, "fixture-card-read"),
             )
             request.reference_index.validate_delivered(delivered)
-            self.assertLess(span.end_line - span.start_line + 1, history.last_line)
             self.assertEqual(card["edit"]["id"] == second.id, identity == second.id)
             return OutlineProviderResult(result.response, delivered)
 
@@ -3011,8 +3103,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         await helper.follow_up(view.revision, view.state_revision, proposal_id=second.id)
         view = helper.view()
         self.assertEqual(len(calls), before + 2)
-        admitted_history = plot_fixture_json(calls[-1], "outline/history")
-        selected, = (record for record in admitted_history["proposals"] if record["edit"]["id"] == second.id)
+        selected, _, _ = read_proposal(calls[-1], second.id)
         self.assertEqual(selected, {"edit": json.loads(json.dumps(dataclasses.asdict(earlier_action.edit))),
                                    "status": earlier_action.status, "reason": earlier_action.reason, "work_key": earlier_action.work_key})
         self.assertEqual(view.current_todo_id, todos["writing"].id)
@@ -3447,6 +3538,40 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotIn("targets", request.payload)
         self.assertEqual(set(request.payload["reference_catalog"]), {"sources"})
         self.assertEqual(len(request.payload["previous_review"]["working_context"]["ideas"]), 10)
+        # The model can locate a particular historic TODO or independent scope
+        # review without reading the entire retained review document.
+        index_rows = [json.loads(row) for row in plot_fixture_source(request, "outline/index").splitlines()]
+        groups = index_rows[0]["groups"]
+        self.assertEqual(groups["todos"]["start_line"], 2)
+        todo_span = groups["todos"]
+        todo_rows = index_rows[todo_span["start_line"] - 1:todo_span["end_line"]]
+        self.assertEqual({row["todo_id"] for row in todo_rows}, {todo.id for todo in accumulated.todos})
+        last_todo, = (row for row in todo_rows if row["todo_id"] == accumulated.todos[-1].id)
+        self.assertEqual(last_todo["issue_key"], accumulated.todos[-1].issue_key)
+        self.assertFalse(last_todo["resolved"])
+        scope_span = groups["scope_reviews"]
+        scope_rows = index_rows[scope_span["start_line"] - 1:scope_span["end_line"]]
+        self.assertEqual({row["scope_review"] for row in scope_rows},
+                         {row.assessment.section for row in accumulated.scope_reviews})
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeVirtualSnapshot, NativeReadRequest
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_UTF8_BYTES
+        review_ref, = (item for item in request.references if item.path == "outline/review")
+        with NativeReadInvocation.capture_virtual((NativeVirtualSnapshot(review_ref.path, review_ref.text.encode()),),
+                                                  max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES) as invocation:
+            review_source, = invocation.approved_sources
+            for read_id, row in zip(invocation.read_ids, (last_todo, scope_rows[0])):
+                location = row["location"]
+                self.assertEqual(location["path"], review_ref.path)
+                data = invocation.serve(NativeReadRequest(read_id, review_source.source_id,
+                                                          ArtifactLineRange(location["start_line"], location["end_line"])))
+                observed = json.loads(data.split("\n", 1)[1].replace("\n", ""))
+                if "todo_id" in row:
+                    expected = next(item for item in plot_fixture_payload(request)["previous_review"]["todos"]
+                                    if item["id"] == row["todo_id"])
+                else:
+                    expected = next(item for item in plot_fixture_payload(request)["previous_review"]["scope_reviews"]
+                                    if item["assessment"]["section"] == row["scope_review"])
+                self.assertEqual(observed, expected)
         grown.discard(grown.view().revision)
 
         completed_novel = novel.replace("- 이름: 미정", "- 이름: 테오", 1)
@@ -3638,15 +3763,50 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         group_version = _scope_version(original_structure, actor_group)
         self.assertEqual(dict(pending["missing dragon ruler"].basis_sources)[actor_group], group_version)
         field_version = _scope_version(original_structure, plot_field)
-        changed_value = inspect_outline(view.text.replace("- 이름: 솔", "- 이름: 새 이름", 1))
+        changed_value = inspect_outline(view.text.replace("여행자를 지지한다.", "여행자의 탈출을 돕는다.", 1))
         self.assertNotEqual(_scope_version(changed_value, actor_group), group_version)
         self.assertEqual(_scope_version(changed_value, plot_field), field_version)
+        independent_child = actor_group + "소년/f:role"
+        self.assertEqual(_scope_version(changed_value, independent_child),
+                         _scope_version(original_structure, independent_child))
         start = view.text.index("### 소년")
         middle = view.text.index("### 친구/동료~2:")
         end = view.text.index("## 줄거리 전개")
         changed_order = inspect_outline(view.text[:start] + view.text[middle:end] + view.text[start:middle] + view.text[end:])
         self.assertNotEqual(_scope_version(changed_order, actor_group), group_version)
         self.assertEqual(_scope_version(changed_order, plot_field), field_version)
+
+        def actor_count(structure):
+            return sum(item.kind == "record" and item.key.startswith(actor_group) for item in structure.targets)
+
+        one_actor = inspect_outline(view.text[:middle] + view.text[end:])
+        self.assertEqual((actor_count(one_actor), actor_count(original_structure)), (1, 3))
+        self.assertNotEqual(_scope_version(one_actor, actor_group), group_version)
+        next_actor = view.text.index("### 친구/동료~2:형")
+        deleted = inspect_outline(view.text[:middle] + view.text[next_actor:])
+        self.assertEqual(actor_count(deleted), 2)
+        self.assertNotEqual(_scope_version(deleted, actor_group), group_version)
+        substituted = inspect_outline(view.text.replace("### 친구/동료~2:", "### 새로운 동료", 1))
+        self.assertEqual(actor_count(substituted), 3)
+        self.assertNotEqual(_scope_version(substituted, actor_group), group_version)
+        for changed_members in (one_actor, deleted, substituted):
+            self.assertEqual(_scope_version(changed_members, independent_child),
+                             _scope_version(original_structure, independent_child))
+
+        # A prior version computed without ordered member data is historic
+        # evidence, not a current independent group-dependent judgment.
+        from story_writing_agents.writing_outline._review import _scope_review_status, text_digest
+        group_target = original_structure.target(actor_group)
+        legacy_digest = text_digest(repr((original_structure.preset, original_structure.structural_status(actor_group),
+                                          group_target.need, original_structure.scope_text(actor_group))))
+        child_review = next(row for row in view.review.scope_reviews if row.assessment.section == independent_child)
+        legacy_child = replace(child_review, source_versions=((actor_group, legacy_digest),))
+        legacy_review = replace(view.review, scope_reviews=tuple(
+            legacy_child if row.assessment.section == independent_child else row for row in view.review.scope_reviews))
+        state, retained, _ = _scope_review_status(legacy_review, original_structure, independent_child, current=True)
+        self.assertEqual((state, retained), ("stale", legacy_child))
+        independent_state, retained, _ = _scope_review_status(view.review, changed_value, independent_child, current=False)
+        self.assertEqual((independent_state, retained), ("previous", child_review))
         actor_values = dict.fromkeys(("name", "role", "goal", "motivation", "relationship",
                                      "identity", "change", "additional_traits"))
         actor_values.update(name="루온", role="통로를 막아 원정의 방향을 바꾼다.")
@@ -5111,6 +5271,42 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                       ))]
         self.assertEqual("".join(bodies), history.text)
         self.assertEqual(plot_fixture_payload(request)["answers"], list(dialogue))
+
+        # Partition a real card across the native source limit, and prove
+        # complete reassembly using its actual indexed document-local ranges.
+        from story_writing_agents.writing_outline import _references
+        cards = tuple({"edit": {"id": f"{number:032x}", "replacement": "Earlier wording " + "x" * 7000},
+                       "status": "rejected", "reason": "Writer chose a different direction.", "work_key": "experience"}
+                      for number in (1, 2))
+        serialized, proposal_ranges = _references.history_reference_json(list(dialogue[:1]), cards)
+        with patch.object(_references, "MAX_VIEWER_UTF8_BYTES", 8192):
+            partitioned = build_reference_index(structure, source, allowed, full=False, history=serialized,
+                                                proposal_ranges=proposal_ranges)
+        parts = tuple(ref for ref in partitioned.references
+                      if ref.path == _references.HISTORY or ref.path.startswith(_references.HISTORY + "/"))
+        self.assertGreater(len(parts), 1)
+        self.assertEqual("".join(ref.text for ref in parts), serialized)
+        self.assertIsNone(partitioned.history_notice)
+        identity = cards[1]["edit"]["id"]
+        locations = partitioned.proposal_locations[identity]
+        self.assertGreaterEqual(len(locations), 2)
+        with NativeReadInvocation.capture_virtual(tuple(NativeVirtualSnapshot(ref.path, ref.text.encode()) for ref in parts),
+                                                  max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES) as invocation:
+            bodies = []
+            sources = {item.reference.path: item for item in invocation.approved_sources}
+            for read_id, span in zip(invocation.read_ids, locations):
+                data = invocation.serve(NativeReadRequest(read_id, sources[span.path].source_id,
+                                                          ArtifactLineRange(span.start_line, span.end_line)))
+                header, body = data.split("\n", 1)
+                self.assertEqual(json.loads(header)["sha256"], next(ref.sha256 for ref in parts if ref.path == span.path))
+                bodies.append(body)
+        self.assertEqual(json.loads("".join(bodies).replace("\n", "")), cards[1])
+        with patch.multiple(_references, MAX_VIEWER_UTF8_BYTES=8192, MAX_VIRTUAL_SOURCE_COUNT=5):
+            partial = build_reference_index(structure, source, allowed, full=False, history=serialized,
+                                            proposal_ranges=proposal_ranges)
+        self.assertEqual(partial.history_notice["reason"], "native_source_count_limit")
+        self.assertLess(partial.history_notice["available_through_line"], partial.history_notice["total_lines"])
+        self.assertNotIn(identity, partial.proposal_locations)
 
         # Existing ideas are now object keys. Exercise the actual Guide
         # recommendation enum and isolate the total enum guard separately.

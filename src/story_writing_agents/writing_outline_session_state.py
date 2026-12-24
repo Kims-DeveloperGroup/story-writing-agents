@@ -37,7 +37,6 @@ from .writing_outline import (
 _CHECKPOINT_NAME = "checkpoint.json"
 _MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
 _MAX_HISTORY_BYTES = 64 * 1024 * 1024
-_RECENT_DIALOGUE = 24
 _ID = re.compile(r"[a-f0-9]{32}")
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _STORAGE_ERRORS = (
@@ -531,13 +530,12 @@ class OutlineGuidePersistence:
 def _hydrate_history(
     history: WritingHistoryStore, frame: OutlineCheckpointFrame,
 ) -> tuple[tuple[OutlineRestoredTurn, ...], bool]:
-    """Recover selectable verbatim answers and bounded recent accepted messages."""
-    recent = {ref.record_id for ref in frame.history_refs[-_RECENT_DIALOGUE:]}
+    """Recover authorized answers and accepted discussion within the actual byte limit."""
     turns: list[OutlineRestoredTurn] = []
     incomplete = False
     total = 0
     for ref in frame.history_refs:
-        if ref.answer_id is None and ref.record_id not in recent:
+        if ref.answer_id is None and (not ref.plot_accepted or ref.work_key == "evaluation"):
             turns.append(OutlineRestoredTurn(ref, None, None, None))
             continue
         if total >= _MAX_HISTORY_BYTES:
@@ -564,7 +562,7 @@ def _hydrate_history(
                 author = _history_text(detail.request.get("answer"), required=True)
             elif entry.activity == "outline_edit":
                 author = _history_text(detail.request.get("directive"), required=True)
-            if ref.plot_accepted and ref.record_id in recent:
+            if ref.plot_accepted and ref.work_key != "evaluation":
                 if entry.status != "completed" or detail.response is None:
                     raise ValueError("Unqualified outline response reference.")
                 displayed = detail.response.get("displayed")

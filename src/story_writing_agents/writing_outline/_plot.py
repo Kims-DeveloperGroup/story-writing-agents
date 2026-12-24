@@ -37,7 +37,7 @@ from ._document import (
 )
 from ._references import (
     OutlineProviderResult, OutlineReference, OutlineReferenceIndex, build_reference_index,
-    history_reference_json, reference_json, relevant_scopes,
+    history_reference_json, review_reference_json, relevant_scopes,
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
@@ -410,10 +410,16 @@ def plot_instructions(phase: OutlinePhase) -> str:
         common += (
             " This is an explicit whole-outline REVIEW, not a creative conversation. Evaluate all supplied scopes "
             "and existing or missing required fields. For complete coverage, fill every required key of evaluation.scope_assessments "
-            "with its own assessment and concise reason, including blank fields. If a target or rule remains unverified, return "
-            "coverage insufficient with evaluation.scope_assessments null and identify the missing evidence in reason. "
-            "Do not produce proposals or modify author decisions. Retain existing working context. Establish enough information "
-            "to judge every applicable required scope and relevant relation, using additional reads when needed. "
+            "with its own assessment and concise reason, including blank fields. Coverage means completion of the evaluation, "
+            "not completion of the outline. If the available draft lacks necessary content or leaves a conditional field unclear, "
+            "evaluate that field as unsatisfied with its concrete reason and keep it open for the author; this is a valid completed judgment. "
+            "If necessary reference information remains unavailable so a target cannot be assessed, return coverage insufficient "
+            "with evaluation.scope_assessments null and identify the missing evidence in reason. "
+            "Do not produce proposals or modify author decisions. Retain existing working context. Use the groups in the first line of outline/index "
+            "to locate existing TODO IDs, their issue keys and exact review ranges, and the needed draft and rule locations. "
+            "When the current page leaves specific necessary material missing and an authorized continuation or other matching range exists, read it "
+            "in this same turn before returning insufficient. You may return insufficient if the actual input or remaining allowed material "
+            "cannot support an evaluation judgment, including genuinely unavailable evidence or a read limit. Decide which materials suffice. "
         )
     return " ".join((_BASE_INSTRUCTIONS, common, (
         "The request contains reference_catalog.sources: logical paths, content SHA-256, authorized inclusive ranges, "
@@ -434,6 +440,8 @@ def plot_instructions(phase: OutlinePhase) -> str:
         "In REVIEW account for all offered TODO IDs; if you cannot, report insufficient coverage and keep new judgments tentative. "
         "Read exact draft evidence before marking a written task resolved; a repeat group may use its actual named child quotes. "
         "History and prior review are JSON formatted across physical lines; long serialized lines may continue on the next line. "
+        "Find older cards by their scope, work key and status in outline/index. A large history may have numbered document parts; "
+        "read each listed proposal location in order, and check history_notice or the index availability if genuine limits prevent a complete comparison. "
         "Join physical lines without LF to reconstruct the JSON; newlines inside original string values are escaped. "
         "Current author's words and explicitly supplied metadata are direct input. If a retained turn lists unchanged_working_context_fields, "
         "use their previous values or consult the current outline/review document. "
@@ -1107,10 +1115,19 @@ def guide_request(
     } for target in structure.targets}
     editable_sources = [{"id": unit.id, "kind": unit.kind, "section": unit.section,
                          "start": unit.start, "end": unit.end} for unit in units if unit.section in allowed]
+    review_source, todo_ranges, scope_review_ranges = (review_reference_json(review_context)
+                                                       if review_context is not None else ("", {}, {}))
     index = build_reference_index(
         structure, text, allowed, full=reevaluate, foreign_sections=foreign_sections,
         history=history, proposal_ranges=proposal_ranges,
-        review=reference_json(review_context) if review_context else "",
+        proposal_details={item["edit"]["id"]: {"work_key": item["work_key"], "status": item["status"],
+                                             "section": item["edit"]["section"], "kind": item["edit"]["kind"]}
+                          for item in proposal_history},
+        review=review_source, todo_ranges=todo_ranges, scope_review_ranges=scope_review_ranges,
+        todo_details={todo["id"]: {"issue_key": todo["issue_key"], "scope": todo["scope"], "importance": todo["importance"],
+                                    "resolved": todo["resolved"], "withdrawn": todo.get("withdrawn", False),
+                                    "author_decision": todo["author_decision"] is not None}
+                      for todo in review_context["todos"]} if review_context is not None else {},
         target_details=targets, editable_sources=editable_sources, selected_references=selected_references,
     )
     payload = {

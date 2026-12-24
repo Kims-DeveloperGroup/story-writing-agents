@@ -203,7 +203,6 @@ _EVALUATION_MESSAGE = "Plot is evaluating the outline. You can continue editing 
 _FIRST_MESSAGE = "Write a line about your idea to get started."
 _MANUAL_REVIEW_MESSAGE = "전체 개요 재평가를 직접 선택하거나 대화에서 요청할 수 있습니다."
 _MAX_TURN_INPUT = 32_768
-_RECENT_DIALOGUE = 24
 
 
 class _OutlineRecording(Protocol):
@@ -356,11 +355,11 @@ class OutlineHelp:
             self._initial_evaluation_started = frame.initial_evaluation_started
         self._activate_proposal()
         by_record = {turn.ref.record_id: turn for turn in self._restored_history}
-        recent = {ref.record_id for ref in frame.history_refs[-_RECENT_DIALOGUE:]}
+        legacy_guidance = None
         for ref in frame.history_refs:
             if ref.applied and ref.answer_id is not None:
                 self._applied.add(ref.answer_id)
-            if ref.answer_id is None and ref.record_id not in recent:
+            if ref.answer_id is None and (not ref.plot_accepted or ref.work_key == "evaluation"):
                 continue
             turn = by_record.get(ref.record_id)
             if turn is None or turn.ref != ref:
@@ -379,8 +378,10 @@ class OutlineHelp:
                         self._applied.add(ref.answer_id)
                 self._dialogue.append(author)
             if ref.plot_accepted and turn.plot_message is not None:
-                if ref.work_key == self._work_key() or (ref.work_key is None and self._guidance is None):
+                if ref.work_key == self._work_key():
                     self._guidance = OutlineGuidance(turn.plot_message, turn.plot_question)
+                elif ref.work_key is None:
+                    legacy_guidance = OutlineGuidance(turn.plot_message, turn.plot_question)
                 if ref.work_key == "evaluation":
                     continue
                 message = {"role": "plot", "text": turn.plot_message + (
@@ -389,7 +390,8 @@ class OutlineHelp:
                 if ref.work_key is not None:
                     message["work_key"] = ref.work_key
                 self._dialogue.append(message)
-        self._dialogue = self._dialogue[-_RECENT_DIALOGUE:]
+        if self._guidance is None:
+            self._guidance = legacy_guidance
         self._restored_history = ()
         self._recovery = None
         self._restored_work = True
@@ -518,26 +520,15 @@ class OutlineHelp:
                                   else record for record in self._proposal_history]
         self._activate_proposal()
 
-    def _history_for_request(self, answer: str | None, action: dict[str, object] | None) -> tuple[tuple[dict[str, str], ...], tuple[dict[str, object], ...]]:
+    def _history_for_request(self, action: dict[str, object] | None) -> tuple[tuple[dict[str, str], ...], tuple[dict[str, object], ...]]:
         action_id = str(action["proposal_id"]) if action and action.get("proposal_id") else None
-        chosen = {action_id} if action_id is not None else set()
-        if answer:
-            # Explicit prior proposal IDs remain pinned even outside the recent
-            # window. Every proposal here belongs to this logical conversation.
-            chosen.update(record.id for record in self._proposal_history if record.id in answer)
-        records = self._proposal_history
-        if action_id is not None and not any(record.id == action_id for record in records):
+        if action_id is not None and not any(record.id == action_id for record in self._proposal_history):
             raise OutlineStale("선택한 이전 제안을 확인할 수 없습니다.")
-        # Pin the exact action and other explicitly selected cards before recent
-        # related history. Keep the same admission bound and chronological order.
-        priority_ids = [action_id] if action_id is not None else []
-        priority_ids.extend(record.id for record in reversed(records) if record.id in chosen and record.id != action_id)
-        priority_ids.extend(record.id for record in reversed(records) if record.id not in chosen)
-        admitted_ids = set(priority_ids[:_RECENT_DIALOGUE])
+        # The proposal history belongs to the logical outline conversation.
+        # Its actual transport capacity is managed when serializing references,
+        # not by a guess about which older proposal is relevant to this turn.
         proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
-                           "work_key": record.work_key} for record in records if record.id in admitted_ids)
-        # Current conversation material is admitted as an on-demand history
-        # document. Plot can locate comparison candidates across TODOs.
+                           "work_key": record.work_key} for record in self._proposal_history)
         return tuple(self._dialogue), proposals
 
     def _evaluation_state(self) -> str:
@@ -711,16 +702,12 @@ class OutlineHelp:
                 self._activate_proposal()
                 self._state_revision += 1
                 answer_id = None if answer is None else self._next_answer_id()
-                dialogue = list(self._dialogue)
-                related, proposals = self._history_for_request(answer, action)
-                if answer_id is not None:
-                    author = {"role": "author", "id": answer_id, "text": answer, "work_key": self._work_key()}
-                    dialogue.append(author)
+                related, proposals = self._history_for_request(action)
                 units = source_units(self._text, sentences=False)
                 captured = self._state_revision
                 selected_references, selection_notices = self._selected_reference_snapshots()
                 request = guide_request(
-                    self._structure, self._text, related[-_RECENT_DIALOGUE:], focus,
+                    self._structure, self._text, related, focus,
                     tuple({"preset": preset, "evidence": item.evidence} for preset, item in self._declined.items()),
                     answer=answer, answer_id=answer_id, review=self._review, units=units, reevaluate=reevaluate,
                     action=action, work_id=self._provider_work_id, proposal_history=proposals,
@@ -728,7 +715,8 @@ class OutlineHelp:
                 )
                 if answer_id is not None:
                     self._answers[answer_id] = answer
-                    self._dialogue = dialogue[-_RECENT_DIALOGUE:]
+                    self._dialogue.append({"role": "author", "id": answer_id, "text": answer,
+                                           "work_key": self._work_key()})
                     self._state_revision += 1
                 self._notice = None
                 captured = self._state_revision
@@ -1832,7 +1820,6 @@ class OutlineHelp:
             message += "\n\n" + self._notice
         self._guidance = OutlineGuidance(message, question, destination_)
         self._dialogue.append({"role": "plot", "text": message + ("\n" + question if question else ""), "work_key": self._work_key()})
-        self._dialogue = self._dialogue[-_RECENT_DIALOGUE:]
         self._preset_suggestion = suggestion
         self._switch = switch
 

@@ -8,7 +8,12 @@ def plot_fixture_source(turn, path):
 
 def plot_fixture_json(turn, path):
     import json
-    source = plot_fixture_source(turn, path)
+    if path == "outline/history":
+        paths = tuple(item.path for item in turn.references
+                      if item.path == path or item.path.startswith(path + "/"))
+        source = "".join(plot_fixture_source(turn, part) for part in paths)
+    else:
+        source = plot_fixture_source(turn, path)
     return json.loads(source.replace("\n", "")) if source else None
 
 
@@ -19,7 +24,9 @@ def plot_fixture_index(turn):
     return {
         "targets": {row["scope"]: row["target"] for row in rows if "target" in row},
         "editable_sources": [row["editable_source"] for row in rows if "editable_source" in row],
-        "proposal_ranges": {row["proposal_id"]: row["location"] for row in rows if "proposal_id" in row},
+        "proposal_ranges": {row["proposal_id"]: row["location"] for row in rows
+                            if "proposal_id" in row and "location" in row and row.get("availability", "ready") == "ready"},
+        "proposal_rows": {row["proposal_id"]: row for row in rows if "proposal_id" in row},
     }
 
 

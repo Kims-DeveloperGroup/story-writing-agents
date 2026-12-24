@@ -36,7 +36,10 @@ _PLOT_READ_INSTRUCTIONS = (
     "Do not concatenate or summarize frames. A result's status and actual range identify complete or partial output. "
     "When status is partial, continue at next_line using a fresh read ID for the same document and version as needed. "
     "If status is error, correct the requested range/source or consult another admitted source; no contents were returned for that read. "
-    "If the native tool output is clipped, re-read a smaller interval with a fresh ID. Decide when you have sufficient context."
+    "For large pages, request one read command per tool invocation within the same turn. Combine multiple commands only when "
+    "their expected total output is small enough to fit the tool result. In particular, do not batch many full rule pages. "
+    "Inspect the actual returned frames; if the tool output is clipped, repeat only the missing interval independently with a fresh ID "
+    "before judging it unavailable. Decide when you have sufficient context."
 )
 
 

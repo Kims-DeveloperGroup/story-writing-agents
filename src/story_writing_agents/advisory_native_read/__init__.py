@@ -5,6 +5,7 @@ from ._codex import CodexNativeReadStream
 from ._codex_app_server import CodexNativeAdviceResult, CodexNativeAdviceThread, run_codex_native_advice
 from ._invocation import NativeReadInvocation, NativeReadReceipt, NativeReadRequest
 from ._snapshot import (
+    MAX_VIRTUAL_SOURCE_COUNT,
     NativeReadRevisionMismatch,
     NativeReadSource,
     NativeReadSourceProof,
@@ -25,5 +26,6 @@ __all__ = [
     "NativeReadSourceProof",
     "NativeReadSourceReader",
     "NativeVirtualSnapshot",
+    "MAX_VIRTUAL_SOURCE_COUNT",
     "run_codex_native_advice",
 ]
