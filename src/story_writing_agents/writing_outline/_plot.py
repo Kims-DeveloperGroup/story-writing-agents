@@ -39,6 +39,9 @@ from ._references import (
     OutlineProviderResult, OutlineReference, OutlineReferenceIndex, build_reference_index,
     history_reference_json, review_reference_json, relevant_scopes,
 )
+from ._work import (
+    MAX_BASIS_IDEAS, MAX_BASIS_REFERENCES, MAX_BASIS_SCOPES, MAX_BASIS_UNAVAILABLE, QUESTION_KINDS,
+)
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
     OutlineReviewState, OutlineTodoStatus, evaluation_keys, is_current_scope, omitted_optional_scopes,
@@ -365,9 +368,42 @@ def plot_instructions(phase: OutlinePhase) -> str:
         common = common.replace("In structured mode do not send dispositions", "In structured mode do not send dispositions")
         common += (
             " On Start, determine whether confirmed information is enough for a writing task or a creative decision remains. "
-            "Discuss one important creative issue before drafting when needed; give a reason, an opinion and one question. "
-            "Do not repeat Start. For discuss with no topic, identify a useful issue yourself. If author_input gives a topic, "
-            "give it priority. For applied or rejected feedback, the author action has already succeeded. Read the exact "
+            "If a plausible author choice would change the proposal's central choice, cause, result or intent, first explain "
+            "why it matters and ask one concrete question (kind decision). Only draft a part that keeps its value and exact "
+            "meaning across the plausible answers. When the direction is settled, or the writer explicitly asks to write the "
+            "settled part now, propose it immediately without another confirmation or filling any open premise. "
+            "For a partial reply distinguish a broad preference, motive or intended result from the still-unanswered "
+            "question of what changes the characters' actions. For example, if the question is what causes separate groups "
+            "to cooperate and the writer answers that they need each other, carry forward mutual dependence and ask what "
+            "development, discovery or choice makes them recognize it and begin to cooperate. A statement of need does "
+            "not supply that turning point. Do not present the open causal chain as settled wording or mark the decision "
+            "ready for writing. A distinct established part may still be drafted. Keep the turning point at outline level "
+            "without writing scene details. Follow the writer's own idea even when it was not an option; explain its effect rather than presenting "
+            "the old choices again. Discuss the effect of their own wording without silently applying it. An unambiguous correction "
+            "is the latest direction; do not rewrite the draft automatically. If draft and settled intent conflict materially "
+            "and the intended correction is unclear, ask just that question and withhold the dependent proposal. "
+            "When offering creative wording give an optional concrete question or guide to explore a different expression, "
+            "revisit its premise or send the writer's own wording (kind proposal_guide). Keep it brief for a wording-only change. "
+            "If an independent partial proposal accompanies a decision question, put its optional guidance in message. "
+            "Ordinary continuation questions use follow_up. Use null when there is no question or invitation; optional guidance "
+            "never requires an answer before applying a valid card. "
+            "For discuss with no topic, identify a useful issue yourself. Give a supplied topic priority. Discussing a hypothetical "
+            "does not alter existing decisions, draft or valid card; do not offer a replacement unless writing is wanted. "
+            "Use continuity.prior and the exact work history to carry the earlier question, answer and unapplied proposal. "
+            "When the basis changed, consult the latest exact sources and settled intent first. If it supplies the entire answer, "
+            "use it without repeating the question or existing copy; if partial, explain the new fact and ask only the remaining "
+            "judgment. If unavailable identify the gap and withhold conclusions and proposals relying on it. "
+            "In continuity_basis include only the few sources materially used. For scopes, use the exact outline key "
+            "and kind scope for draft facts or blank fields, or kind decisions for a scoped settled/open premise whose "
+            "future confirmation matters. In ideas cite exact currently confirmed/rejected IDs for particular decisions. "
+            "In references copy exact keys from continuity.references for selected saved ranges. In unavailable keep exact "
+            "prior keys listed in that output field when an old source is no longer offered and still affects the judgment. "
+            "Do not cite overall unless overall content itself is a premise. Technical read activity does not decide "
+            "the basis. Carry previous still-relevant keys from continuity.prior.basis, including unavailable used keys. "
+            "An unavailable source listed there is not an available read grant. Drop a former key only when the current "
+            "question or independently usable suggestion no longer relies on it. If continuity.unavailable_overflow is "
+            "nonzero, retain the previous basis, explain the recovery needed, and withhold a new candidate. "
+            "For applied or rejected feedback, the author action has already succeeded. Read the exact "
             "proposal identified by action.proposal_id using the proposal locations in outline/index and outline/history, and the current draft and "
             "rule ranges for each action.required_scopes target. For an explicitly selected past proposal, read that exact range first. "
             "Read other related history only as needed; the entire history is not a required feedback source. "
@@ -379,15 +415,28 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "not a question about recommendation. State why a recommendation helps. Return work_transition only when "
             "the current author clearly chooses another known open TODO or directly chooses a valid outline scope. Use its "
             "actual work_key (todo:<ID> for a specific task, scope:<key> for direct scope work) and exact current author's "
-            "direct-request statement as author_evidence. Choose a scope without arbitrarily selecting a TODO when the author "
-            "asks to work on that scope generally. Use null for hypothetical, negated or merely quoted choices, "
+            "direct-request statement as author_evidence. If the writer names a specific available TODO, locate its exact "
+            "title and identity in outline/index and outline/review and use todo:<ID>, even if the scope also matches. "
+            "Use a scope when the writer selects that outline target generally without naming a specific task. "
+            "For a request to return to an earlier ongoing TODO, use its existing identity from the dialogue and TODO records. "
+            "Use null for hypothetical, negated or merely quoted choices, "
             "questions about recommendation, unclear directions, prior dialogue or your own recommendation. Keep the "
             "current work and its proposal while answering such questions. If the requested work is closed, withdrawn, "
             "deferred or otherwise unavailable, explain why and what the writer can select. Never claim that work switched "
-            "without a non-null work_transition. If switching, acknowledge the selected work "
-            "without proposing unrelated changes; the app starts its continuation with the selected scope and references. "
-            "On an author_transition start, the writer already selected the work; continue directly, without asking them "
-            "to Start or repeating the transition. Use the relevant history and the recorded transition answer as context. "
+            "without a non-null work_transition. A transition response only routes; Story displays selection status. "
+            "Set continuation_input to an exact current-author quote carrying a concrete topic, opinion, direction or answer "
+            "for the destination, or null for a selection by itself. Include the full exact sentence where selection and "
+            "substantive meaning are joined. Do not produce a creative answer, question, or proposal in the routing turn. "
+            "If the author separately completed a decision in the current TODO before switching, preserve its explicit "
+            "originating disposition with exact current draft evidence and a confirmed or rejected context update whose "
+            "author_evidence quotes the independently explicit origin choice. Quote the choice itself separately from the "
+            "selection statement and any destination direction. A bare selection provides no origin decision authority. "
+            "Do not invent a task or decide an unrelated issue here. "
+            "On an author_transition start, the writer already selected the work; continue directly without repeating the "
+            "transition. The original author_input, if present, is the recorded transition author turn. Its "
+            "action.continuation_excerpt identifies the destination direction. Use the full clauses that belong to this "
+            "work, connect them to its exact previous question and answers, and avoid reapplying any settled origin choice. "
+            "Set evaluation_request to none here because the source response already classified it. "
             "On that continuation, propose only within the selected scope, including a legacy section whose content is still absent. "
             "When a core established premise or accumulated changes materially affect prior whole-outline judgments, "
             "return a non-null review_recommendation naming the concrete reason and the wider judgments that need a whole review. "
@@ -698,12 +747,26 @@ def _new_todo_schema(
     return {"anyOf": variants} if len(variants) > 1 else ordinary
 
 
+def _available_keys(keys: tuple[str, ...], limit: int) -> dict[str, object]:
+    return _array(_enum(keys), min(limit, len(keys))) if keys else _array(_NULL, 0)
+
+
+def continuity_keys(basis: dict[str, object]) -> tuple[str, ...]:
+    return (
+        *(f"{item['kind']}:{item['key']}" for item in basis["scopes"]),
+        *(f"idea:{key}" for key in basis["ideas"]),
+        *basis["references"],
+        *basis["unavailable"],
+    )
+
+
 def _guide_schema(
     structure: OutlineStructure, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
     author_input: str | None, focus: str | None = None, draft_sha256: str | None = None,
     foreign_sections: tuple[str, ...] = (), *, local: bool = False,
     allowed: frozenset[str] | None = None, author_sections: tuple[str, ...] = (),
-    author_transition: bool = False,
+    author_transition: bool = False, basis_ideas: tuple[str, ...] = (),
+    basis_references: tuple[str, ...] = (), basis_unavailable: tuple[str, ...] = (),
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -946,7 +1009,7 @@ def _guide_schema(
     )
     if local:
         no_evaluation_request = _object(kind=_enum(("none",)), author_evidence={"type": "string", "maxLength": 0})
-        evaluation_request = no_evaluation_request if author_input is None else {"anyOf": [
+        evaluation_request = no_evaluation_request if author_input is None or author_transition else {"anyOf": [
             no_evaluation_request,
             _object(kind=_enum(("reevaluate", "confirm_completion")),
                     author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)),
@@ -961,11 +1024,20 @@ def _guide_schema(
         )
         transition_keys = tuple(key for key in dict.fromkeys(transition_keys) if key != current_work)
         work_transition = _NULL
-        if author_input is not None and transition_keys:
-            work_transition = _nullable(_object(work_key=_enum(transition_keys),
-                                                author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)))
+        if author_input is not None and transition_keys and not author_transition:
+            work_transition = _nullable(_object(
+                work_key=_enum(transition_keys), author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE),
+                continuation_input=_nullable(_guide_text(_MAX_EVALUATION_EVIDENCE)),
+            ))
         body = _object(
-            **common, question=_nullable(_guide_text()), focus=_nullable(scope_schema), detail=_detail(),
+            **common, question=_nullable(_object(kind=_enum(QUESTION_KINDS), text=_guide_text())),
+            continuity_basis=_object(
+                scopes=_array(_object(kind=_enum(("scope", "decisions")), key=scope_schema), MAX_BASIS_SCOPES),
+                ideas=_available_keys(basis_ideas, MAX_BASIS_IDEAS),
+                references=_available_keys(basis_references, MAX_BASIS_REFERENCES),
+                unavailable=_available_keys(basis_unavailable, MAX_BASIS_UNAVAILABLE),
+            ),
+            focus=_nullable(scope_schema), detail=_detail(),
             suggested_preset=suggested_preset, switch=_NULL if structure.preset is None else _nullable(switch),
             proposal=proposal,
             context_updates=_object(
@@ -1081,6 +1153,8 @@ def guide_request(
     proposal_history: tuple[dict[str, object], ...] = (),
     selected_references: tuple[NativeVirtualSnapshot, ...] = (),
     selection_notices: tuple[dict[str, object], ...] = (),
+    continuation: dict[str, object] | None = None,
+    continuity_references: tuple[dict[str, str], ...] = (),
 ) -> OutlineRequest:
     required = {key: {"status": structure.structural_status(key)} for key in evaluation_keys(structure)}
     current_focus = focus or (review.current_section if review else None)
@@ -1155,12 +1229,30 @@ def guide_request(
         payload["sections"] = dict(ALL_SECTION_TITLES)
         payload["unclassified_scopes"] = tuple(dict.fromkeys(item.scope for item in structure.unclassified))
     phase = OutlinePhase.REVIEW if reevaluate else OutlinePhase.GUIDE
-    task = {"answer": answer, "answer_id": answer_id, "focus": focus, "reevaluate": reevaluate, "work_id": work_id,
-            "action": action or {"kind": "guide"}}
+    continued = not reevaluate and action is not None and action.get("source") == "author_transition"
+    basis_ideas = basis_references = basis_unavailable = ()
+    if not reevaluate:
+        basis_ideas = tuple(idea.id for idea in (() if review is None else review.working_context.ideas)
+                            if idea.status in ("confirmed", "rejected"))
+        basis_references = tuple(entry["key"] for entry in continuity_references)
+        available = frozenset((
+            *(f"{kind}:{key}" for key in (*scope_keys(structure), "overall") for kind in ("scope", "decisions")),
+            *(f"idea:{key}" for key in basis_ideas),
+            *basis_references,
+        ))
+        basis_unavailable = tuple(entry["key"] for entry in (() if continuation is None else continuation["basis"])
+                                  if entry["key"] not in available)
+        payload["continuity"] = {
+            "prior": continuation, "references": continuity_references,
+            "unavailable_overflow": max(0, len(basis_unavailable) - MAX_BASIS_UNAVAILABLE),
+        }
+    task = {"answer": None if continued else answer, "answer_id": None if continued else answer_id,
+            "focus": focus, "reevaluate": reevaluate, "work_id": work_id, "action": action or {"kind": "guide"}}
     request = _request(phase, payload, _guide_schema(
         structure, review, units, answer, current_focus, sha256(text.encode("utf-8")).hexdigest(), foreign_sections,
         local=not reevaluate, allowed=None, author_sections=author_sections,
-        author_transition=not reevaluate and action is not None and action.get("source") == "author_transition",
+        author_transition=continued, basis_ideas=basis_ideas,
+        basis_references=basis_references, basis_unavailable=basis_unavailable,
     ), task)
     return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
                           index.references, index)
@@ -1330,7 +1422,10 @@ def validate_response(request: OutlineRequest, response: object) -> None:
         author_input = request.payload["author_input"]
         transition = response["work_transition"]
         if (not _valid_evaluation_request(response["evaluation_request"], author_input)
-                or transition is not None and not _valid_current_author_quote(transition["author_evidence"], author_input)):
+                or transition is not None and (
+                    not _valid_current_author_quote(transition["author_evidence"], author_input)
+                    or transition["continuation_input"] is not None and transition["continuation_input"] not in author_input
+                )):
             raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
 
 

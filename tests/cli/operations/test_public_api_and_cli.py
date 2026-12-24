@@ -4383,6 +4383,12 @@ class CliTests(unittest.TestCase):
         )
         semantic_answer = "Fixture active proposal"
         natural_review = "Please reevaluate the whole outline now."
+        reflection_route = "Switch to reflection now."
+        reflection_topic = "Discuss how the walk changes the visitor's attitude."
+        reflection_input = f"{reflection_route} {reflection_topic}"
+        reflection_return = "Return to the experience."
+        routing_message = "Intermediate routing must be hidden."
+        destination_message = "The attitude changes because the baker accepts help."
         outline_phases = []
         reference_turns = []
         reference_topic = "Fixture reference comparison"
@@ -4466,7 +4472,8 @@ class CliTests(unittest.TestCase):
                     }
                 if not payload["structured_format"] and any(quote in payload["draft"] for quote in ("산책의 의미.", "빵 냄새.", "새로운 관점.")):
                     initial_evaluation = payload["reevaluate"] and not (payload["previous_review"] or {}).get("todos")
-                    self.assertIn(payload["author_input"], (None, semantic_answer, natural_review))
+                    self.assertIn(payload["author_input"],
+                                  (None, semantic_answer, natural_review, reflection_input, reflection_return))
                     if initial_evaluation:
                         ready.set()
                         while not release.is_set():
@@ -4494,6 +4501,20 @@ class CliTests(unittest.TestCase):
                         }]
                     if payload["author_input"] == natural_review:
                         reply["evaluation_request"] = {"kind": "reevaluate", "author_evidence": natural_review}
+                    if payload["author_input"] == reflection_input:
+                        if action.get("source") == "author_transition":
+                            reply.update(focus="reflection", message=destination_message,
+                                         question="What does the visitor do differently?")
+                        else:
+                            reply.update(message=routing_message, work_transition={
+                                "work_key": "scope:reflection", "author_evidence": reflection_route,
+                                "continuation_input": reflection_topic,
+                            })
+                    if payload["author_input"] == reflection_return:
+                        reply.update(message=routing_message, work_transition={
+                            "work_key": "scope:experience", "author_evidence": reflection_return,
+                            "continuation_input": None,
+                        })
                     for todo in (payload["previous_review"] or {}).get("todos", ()):
                         if todo["id"] not in turn.output_schema["properties"]["todo_dispositions"]["properties"]:
                             continue
@@ -4871,6 +4892,42 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             outline("reevaluate", **revisions(rejected))
             rejected = settled()
+
+            # The live JSON bridge must project one writer turn and one
+            # substantive destination response, including in dialogue History.
+            outline("guide", **revisions(rejected), answer=None, focus="experience")
+            origin = settled()
+            prior_question = origin["guidance"]["question"]
+            phase_start = len(outline_phases)
+            outline("discuss", **revisions(origin), topic=reflection_input, proposal_id=None)
+            reflected = settled()
+            self.assertEqual(outline_phases[phase_start:], ["guide", "guide"])
+            self.assertEqual((reflected["current_section"], reflected["guidance"]["message"]),
+                             ("reflection", destination_message))
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            writer, = (turn for turn in turns if turn["text"] == reflection_input)
+            response, = (turn for turn in turns if turn["message"] == destination_message)
+            self.assertEqual((writer["work_key"], response["work_key"]),
+                             ("scope:reflection", "scope:reflection"))
+            self.assertIsNone(writer["response"])
+            self.assertFalse(any(routing_message in (turn["response"] or "") for turn in turns))
+
+            phase_start = len(outline_phases)
+            outline("discuss", **revisions(reflected), topic=reflection_return, proposal_id=None)
+            rejected = settled()
+            self.assertEqual(outline_phases[phase_start:], ["guide"])
+            self.assertTrue(rejected["discussion_restored"])
+            self.assertEqual((rejected["current_section"], rejected["guidance"]["question"]),
+                             ("experience", prior_question))
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            outline("close", **revisions(rejected))
+            rejected = outline("start", path=path, buffer=semantic_text)["outline"]
+            self.assertTrue(rejected["restored_work"])
+            self.assertTrue(rejected["discussion_restored"])
+            self.assertEqual((rejected["current_section"], rejected["guidance"]["question"]),
+                             ("experience", prior_question))
+            self.assertEqual(outline_phases[phase_start:], ["guide"])
+
             outline("start-todo", **revisions(rejected), todo_id=todo["id"])
             active = settled()
             self.assertEqual(active["current_todo_id"], todo["id"])

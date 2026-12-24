@@ -508,6 +508,7 @@ class DesktopOutline:
                 ],
                 "history_refs": [asdict(ref) for ref in view.history_refs],
                 "work_paused": view.work_paused,
+                "discussion_restored": view.discussion_restored,
                 "review_recommendation": view.review_recommendation,
                 "recommendation_reason": view.recommendation_reason,
                 "has_conversion_original": view.conversion_original is not None,
