@@ -76,6 +76,12 @@ from .references import (
     ArtifactReferenceDirectiveError,
     ArtifactSourceIdentity,
 )
+from .selection import (
+    ArtifactReferenceSelection,
+    ArtifactSelectionAccess,
+    ArtifactSelectionCapture,
+    ArtifactSelectionStatus,
+)
 from .read_actions import (
     ReferenceReadAction,
     ReferenceReadActionKind,
@@ -139,6 +145,10 @@ __all__ = (
     "ArtifactReference",
     "ArtifactReferenceBatch",
     "ArtifactReferenceDirectiveError",
+    "ArtifactReferenceSelection",
+    "ArtifactSelectionAccess",
+    "ArtifactSelectionCapture",
+    "ArtifactSelectionStatus",
     "ArtifactRelationshipEdge",
     "ArtifactRelationshipError",
     "ArtifactRelationshipErrorCode",

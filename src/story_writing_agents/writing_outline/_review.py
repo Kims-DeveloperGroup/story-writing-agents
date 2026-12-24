@@ -10,7 +10,7 @@ import re
 import unicodedata
 from uuid import uuid4
 
-from ._references import ReferenceCoverage, text_digest
+from ._references import text_digest
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
     SECTION_TITLES, OutlinePreset, OutlineStructure, required_sections, scope_label,
@@ -391,6 +391,14 @@ def _scope_version(structure: OutlineStructure, key: str) -> str:
     value = structure.scope_text(key)
     context = (structure.preset, structure.structural_status(key),
                target.need if target is not None else None, value)
+    if target is not None and target.kind in ("group", "fixed_group"):
+        # Abstract repeat/fixed groups have no synthetic own prose. Their
+        # version covers the actual ordered membership and each child's own
+        # source; unrelated siblings retain their previous independent digest.
+        members = tuple((item.key, item.kind, item.text, item.need, item.has_content)
+                        for item in structure.targets
+                        if item.key != key and within_scope(item.key, key))
+        context = (*context, members)
     return text_digest(repr(context))
 
 
@@ -1299,7 +1307,7 @@ def _validate_prerequisites(todos: tuple[OutlineTodo, ...]) -> None:
 
 def _scope_entries(
     rows: list[dict[str, object]], structure: OutlineStructure, draft: str,
-    coverage: ReferenceCoverage, *, partial: bool, revision: int,
+    *, partial: bool, revision: int,
 ) -> tuple[tuple[OutlineScopeReview, ...], tuple[str, ...]]:
     entries: list[OutlineScopeReview] = []
     skipped: list[str] = []
@@ -1325,8 +1333,6 @@ def _scope_entries(
                 raise ValueError("Plot marked an unwritten target as satisfied.")
             if refs:
                 _todo_evidence(list(refs), structure, draft, None)
-            if not all(coverage.scope(scope) for scope in (key, *related)):
-                raise ValueError("Required outline reference evidence was not delivered.")
         except ValueError:
             if not partial:
                 raise
@@ -1359,7 +1365,7 @@ def _scope_entries(
 
 
 def _new_tasks(
-    rows: list[dict[str, object]], structure: OutlineStructure, draft: str, coverage: ReferenceCoverage,
+    rows: list[dict[str, object]], structure: OutlineStructure, draft: str,
     *, partial: bool,
 ) -> tuple[tuple[OutlineTodo, ...], tuple[str, ...], dict[str, list[str]]]:
     accepted: list[OutlineTodo] = []
@@ -1372,8 +1378,6 @@ def _new_tasks(
         try:
             todo = _new_todo(row, structure, draft)
             checks = todo.related_sections or (() if scope == "overall" else (scope,))
-            if not checks or not all(coverage.scope(key) for key in checks):
-                raise ValueError("Task reference evidence was not delivered.")
             if isinstance(todo.evidence, str) and not any(todo.evidence in (structure.scope_text(key) or "") for key in checks):
                 raise ValueError("Legacy quote is outside the admitted related target.")
         except ValueError:
@@ -1529,22 +1533,22 @@ def _impact_question(scope: str) -> str:
 def update_review(
     previous: OutlineReviewState, structure: OutlineStructure, draft: str,
     reply: dict[str, object], author_text: str | None, *, requested_focus: str | None = None,
-    coverage: ReferenceCoverage, full: bool = False, revision: int = 0,
+    full: bool = False, revision: int = 0,
 ) -> tuple[OutlineReviewState, tuple[str, ...]]:
     """Validate a full evaluation atomically or reconcile independent local findings."""
+    if full and (reply["evaluation"]["coverage"] != "complete" or structure.preset is None):
+        return replace(previous, evaluation_needs_refresh=True, evaluation_failed=True), ("overall",)
     previous = refresh_optional_omissions(previous, structure)
     if full:
         evaluation = reply["evaluation"]
-        if evaluation["coverage"] != "complete" or structure.preset is None or not coverage.full():
-            return replace(previous, evaluation_needs_refresh=True, evaluation_failed=True), ("overall",)
         assessments = _judge_sections(structure, reply["assessment"])
-        scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft, coverage,
+        scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft,
                                         partial=False, revision=revision)
         mandatory_unmet = {item.assessment.section for item in scoped if not item.assessment.satisfied
                            and (target := structure.target(item.assessment.section)) is not None and target.required}
         assessments = tuple(replace(item, satisfied=False) if item.satisfied and any(
             within_scope(key, item.section) for key in mandatory_unmet) else item for item in assessments)
-        new, _, new_targets = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=False)
+        new, _, new_targets = _new_tasks(reply["new_todos"], structure, draft, partial=False)
         if structure.structured and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft):
             for todo in previous.todos:
                 disposition = reply["todo_dispositions"].get(todo.id)
@@ -1581,9 +1585,9 @@ def update_review(
     if source_scope is not None and not is_current_scope(source_scope, structure):
         source_scope = None
     context = _update_context(previous.working_context, reply["context_updates"], author_text, source_scope)
-    scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft, coverage,
+    scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft,
                                     partial=True, revision=revision)
-    new, skipped_tasks, new_targets = _new_tasks(reply["new_todos"], structure, draft, coverage, partial=True)
+    new, skipped_tasks, new_targets = _new_tasks(reply["new_todos"], structure, draft, partial=True)
     insufficient = [*skipped, *skipped_tasks]
     assessed = {item.assessment.section: item for item in scoped}
     def depends_on_skipped(keys: Iterable[str]) -> bool:
@@ -1604,11 +1608,17 @@ def update_review(
         if todo is None or todo.scope_excess or todo.optional_omission or todo.author_protected and judgment["disposition"] in ("corrected", "withdrawn"):
             raise ValueError("Invalid local task disposition or protected decision.")
         quotes = judgment.get("evidence")
+        unchanged = (judgment["disposition"] == "continuing" and quotes is None
+                     and not todo.resolved and not todo.withdrawn)
+        if unchanged:
+            # Retaining an unresolved task does not replace its established
+            # evidence, reason or author decision with an empty restatement.
+            continue
         quote_sections = tuple(entry["section"] for entry in quotes) if isinstance(quotes, list) else ()
         relevant = tuple(dict.fromkeys((*todo.related_sections, *judgment.get("related_sections", ()), *quote_sections)))
         try:
-            if (not relevant or depends_on_skipped(relevant) or not all(coverage.scope(key) for key in relevant)):
-                raise ValueError("Related task reference evidence is missing.")
+            if depends_on_skipped(relevant):
+                raise ValueError("Related task judgment depends on an invalid finding.")
             if isinstance(quotes, str) and not any(quotes in (structure.scope_text(key) or "") for key in relevant):
                 raise ValueError("Legacy quote not within admitted related target.")
             if judgment["disposition"] == "resolved" and todo.work_type == "writing" and not todo.resolved:
@@ -1619,12 +1629,7 @@ def update_review(
                     raise ValueError("Required writing issue still has unwritten mandatory content.")
             _reconcile_semantic(todo, judgment, structure, draft)
         except ValueError:
-            # An unverified request to retain an already unresolved task has
-            # no new judgment to apply. Preserve its exact reason, evidence and
-            # author decision without blocking an independently checked proposal.
-            unchanged = judgment["disposition"] == "continuing" and quotes is None and not todo.resolved and not todo.withdrawn
-            if not unchanged:
-                insufficient.append(todo.scope)
+            insufficient.append(todo.scope)
             continue
         accepted_dispositions[identity] = judgment
     impact: dict[str, str] = {}
@@ -1639,8 +1644,8 @@ def update_review(
         if not evidence:
             raise ValueError("Affected scope requires evidence.")
         try:
-            if depends_on_skipped((scope, *(entry["section"] for entry in evidence))) or not all(coverage.scope(key) for key in (scope, *(entry["section"] for entry in evidence))):
-                raise ValueError("Related impact evidence is missing.")
+            if depends_on_skipped((scope, *(entry["section"] for entry in evidence))):
+                raise ValueError("Related impact depends on an invalid finding.")
             _todo_evidence(evidence, structure, draft, None)
         except ValueError:
             insufficient.append(scope)

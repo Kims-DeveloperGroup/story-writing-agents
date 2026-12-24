@@ -17,7 +17,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from ..writing_artifacts.references import MAX_REFERENCE_COUNT
-from ._invocation import NativeReadInvocation, NativeReadRequest
+from ._invocation import MAX_VIRTUAL_READ_COUNT, NativeReadInvocation, NativeReadRequest, _NativeReadRejected
 from ._observation import ExchangeObserver, observe_exchange
 from ._wire import decode_evidence_line
 
@@ -35,6 +35,8 @@ class CodexVirtualRead:
     process_id: str
     execution_id: str
     stdout: str
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 class CodexReadExecutor:
@@ -105,9 +107,10 @@ class CodexReadExecutor:
     async def _exchange(self, connection: ServerConnection) -> None:
         handshake = 0
         count = 0
+        request_limit = 2 * _MAX_REQUESTS if self._invocation.is_virtual else _MAX_REQUESTS
         async for message in connection:
             count += 1
-            if self._revoked or type(message) is not str or count > _MAX_REQUESTS:
+            if self._revoked or type(message) is not str or count > request_limit:
                 await connection.close(1008, "Codex executor request limit")
                 return
             try:
@@ -160,12 +163,21 @@ class CodexReadExecutor:
                 })
 
     def _observe_tool_return(self, read: CodexVirtualRead, transport: str) -> None:
-        if self._observer is not None:
+        if self._observer is None:
+            return
+        if read.error_code is not None:
             observe_exchange(self._observer, "tool_return", {
-                **self._invocation._read_observation(read.request),
-                "execution_id": read.execution_id, "transport": transport, "status": "returned",
+                **self._invocation._denied_virtual_read(read.request),
+                "execution_id": read.execution_id, "transport": transport, "status": "denied",
+                "error": {"code": read.error_code, "message": read.error_message},
                 "output": read.stdout,
             })
+            return
+        observe_exchange(self._observer, "tool_return", {
+            **self._invocation._read_observation(read.request),
+            "execution_id": read.execution_id, "transport": transport, "status": "returned",
+            "output": read.stdout,
+        })
 
     def _dispatch(
         self, method: str, params: dict[str, object], *, initializing: bool
@@ -216,6 +228,7 @@ class CodexReadExecutor:
         argv = params.get("argv")
         process_id = params.get("processId")
         metadata = params.get("metadata")
+        process_limit = 2 * MAX_VIRTUAL_READ_COUNT if self._invocation.is_virtual else MAX_REFERENCE_COUNT
         if (
             self._thread_id is None
             or params.get("cwd") != f"file://{self.cwd}"
@@ -226,7 +239,7 @@ class CodexReadExecutor:
             or type(process_id) is not str
             or not _identifier(process_id)
             or process_id in self._processes
-            or len(self._processes) >= MAX_REFERENCE_COUNT
+            or len(self._processes) >= process_limit
             or type(metadata) is not dict
             or metadata.get("threadId") != self._thread_id
         ):
@@ -242,9 +255,17 @@ class CodexReadExecutor:
             return None
         try:
             output = self._invocation.serve(request)
+        except _NativeReadRejected as error:
+            if not self._invocation.is_virtual:
+                return None
+            # A completed helper command can carry an application error.
+            # Witness it as an error, never as a successful source receipt.
+            output = self._invocation._virtual_error_frame(request, error)
+            read = CodexVirtualRead(request, process_id, execution_id, output, error.code, str(error))
         except ValueError:
             return None
-        read = CodexVirtualRead(request, process_id, execution_id, output)
+        else:
+            read = CodexVirtualRead(request, process_id, execution_id, output)
         self._processes[process_id] = read
         self._by_execution[execution_id] = read
         return read
