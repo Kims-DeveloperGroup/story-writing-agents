@@ -1498,6 +1498,12 @@ def update_review(
         if todo is None or todo.scope_excess or todo.optional_omission or todo.author_protected and judgment["disposition"] in ("corrected", "withdrawn"):
             raise ValueError("Invalid local task disposition or protected decision.")
         quotes = judgment.get("evidence")
+        unchanged = (judgment["disposition"] == "continuing" and quotes is None
+                     and not todo.resolved and not todo.withdrawn)
+        if unchanged:
+            # Retaining an unresolved task does not replace its established
+            # evidence, reason or author decision with an empty restatement.
+            continue
         quote_sections = tuple(entry["section"] for entry in quotes) if isinstance(quotes, list) else ()
         relevant = tuple(dict.fromkeys((*todo.related_sections, *judgment.get("related_sections", ()), *quote_sections)))
         try:
@@ -1513,12 +1519,7 @@ def update_review(
                     raise ValueError("Required writing issue still has unwritten mandatory content.")
             _reconcile_semantic(todo, judgment, structure, draft)
         except ValueError:
-            # An unverified request to retain an already unresolved task has
-            # no new judgment to apply. Preserve its exact reason, evidence and
-            # author decision without blocking an independently checked proposal.
-            unchanged = judgment["disposition"] == "continuing" and quotes is None and not todo.resolved and not todo.withdrawn
-            if not unchanged:
-                insufficient.append(todo.scope)
+            insufficient.append(todo.scope)
             continue
         accepted_dispositions[identity] = judgment
     impact: dict[str, str] = {}
