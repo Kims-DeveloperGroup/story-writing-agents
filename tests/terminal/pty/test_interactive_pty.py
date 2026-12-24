@@ -2580,7 +2580,7 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                 "context_updates": {"intent": None, "ideas": [], "existing_ideas": {}, "open_questions": [], "next_direction": None},
             }
         review_fixture = payload["preset"] == "essay" and any(phrase in payload["draft"] for phrase in ("Walk slowly.", "Bread scent.", "Awareness grew."))
-        if review_fixture:
+        if review_fixture or payload["author_input"] == "Fixture reference pending":
             if payload["author_input"] in {"Keep the walk.", "Fixture failure"}:
                 reasoning_activity_observer()()
                 request_progress_observer().append_reasoning_summary("Plot summary")
@@ -3714,14 +3714,12 @@ raise SystemExit(main())
         select(b"Develop the observation.\r", "편집 제안")
         settled()
         self._wait_pty_pane(process, plot_text, "Warm bread.")
-        self._exercise_plot_reference_picker_pty(process, document, gate)
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
         self.assertEqual((wide[22], wide[62]), ("│", "│"))
-        select(todos, "작업 개요")
-        collapsed = next(row for row in rows() if _cell_text("작업 개요") in row and _cell_text("플롯") in row)
-        self.assertEqual((collapsed.index(_cell_text("작업 개요")), collapsed.index(_cell_text("플롯"))), (1, 63))
-        self.assertEqual(collapsed[62], "│")
+        process.send_bytes(todos)
+        process.wait_for_text("", readiness=lambda: any(row[1:].startswith(_cell_text("작업 개요")) and row[62] == "│"
+                                                       and row[63:].startswith(_cell_text("플롯")) for row in rows()))
         click("할 일 <F6>", "항목과 할 일")
         click("[할 일] <F6>", "작업 개요")
         select(todos, "항목과 할 일")
@@ -3918,6 +3916,10 @@ raise SystemExit(main())
         action("유형 변경", "기본 조합: 논평")
         action("변환 전 보기", "변환 전 · 읽기 전용")
         self._wait_pty_pane(process, outline_text, "Warm bread.")
+        # Keep the reference request after the independent proposal/transcript checks.
+        select(draft, "작업 개요")
+        select(guide, "[플롯]")
+        self._exercise_plot_reference_picker_pty(process, document, gate)
         self.assertEqual(document.read_bytes(), saved_after_apply)
         self._choose_outline_action_pty("임시 작업 폐기", "임시 작업을 폐기할까요?", wait=wait, select=select, rows=rows)
         select(b"\x1b[B", "> 임시 작업 폐기")
@@ -3927,7 +3929,6 @@ raise SystemExit(main())
     def _exercise_plot_reference_picker_pty(self, process, document: Path, gate: Path) -> None:
         weather = document.parent.parent / "manuscript/reference-weather.md"
         weather.write_text("".join(f"Weather marker {line:02d}\n" for line in range(1, 19)), encoding="utf-8")
-        self.addCleanup(weather.unlink, missing_ok=True)
         topic = "Fixture reference pending"
         tools, confirm, change_range, add_range = b"\x1b[19~", b"\x1b[20~", b"\x1bOS", b"\x1b[15~"
         wait, select, _, rows = self._v3_pty_controls(process, columns=100, height=30)
