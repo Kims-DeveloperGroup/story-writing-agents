@@ -3940,7 +3940,7 @@ raise SystemExit(main())
 
         def focus_weather(*, checked=False):
             for _ in range(24):
-                if any("manuscript/reference-we" in row and ">" in row[63:] and (not checked or "[x]" in row)
+                if any("manuscript/reference-we" in row and row[63:].lstrip().startswith(">") and (not checked or "[x]" in row)
                        for row in rows()):
                     return
                 mark = process.output_mark()
