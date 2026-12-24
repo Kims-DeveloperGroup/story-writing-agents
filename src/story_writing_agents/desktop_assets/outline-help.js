@@ -48,6 +48,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const automaticWrites = new Set(["add", "transform"]);
   const evaluations = new Set(["reevaluate", "transform"]);
   const reviewActions = new Set(["reevaluate", "confirm-completion"]);
+  const checkpointFailureCodes = new Set(["unavailable", "unsaved_checkpoint", "checkpoint_changed", "checkpoint_unavailable"]);
   const providerAction = (s, action) => providerActions.has(action) ||
     (action === "confirm-completion" && (s.view?.evaluation_state !== "current" || hasLocal(s) || s.edit));
   const documentPanel = element("outline-document-panel");
@@ -1090,12 +1091,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-document-title", recovering ? "개요 복구" : isContext ? "작업 맥락" :
       isComparison ? "제안 비교" : isOriginal ? "원본 개요" : "작업 중인 개요");
     const storageWarning = s.recoveryWarning || s.reviewWarning;
+    const showStructured = draftReader && s.draftLoaded && opened && !recovering && structuredMode(s) && s.draftProjection?.available;
+    const notices = s.persistenceNotices || [];
+    const checkpoint = showStructured && (!compact.matches || s.pane === "draft") ? notices.find(notice =>
+      notice.area === "checkpoint" && notice.retryable && checkpointFailureCodes.has(notice.code)) : null;
     put("outline-draft-status", recovering ? "" : isContext ? "" : isComparison ?
       (s.comparison?.historical ? "이전 제안 · 읽기 전용" : s.comparison?.stale ? "이전 제안 · 초안 변경됨" : "읽기 전용 · 초안 변경은 명시적으로 적용") :
       isOriginal ? "읽기 전용" :
       (view?.restored_work ? "복원된 임시 초안" : "임시 초안") +
         ([...s.fieldEdits.values()].some(entry => entry.error) ? " · 미반영 입력 있음" :
-          storageWarning ? " · 자동 보존 상태 확인 필요" : hasLocal(s) || s.edit ? " · 로컬 변경 사항 보존 중…" : " · 자동 보존") + " · 편집기에서 저장");
+          checkpoint ? " · 미보관" : storageWarning ? " · 자동 보존 상태 확인 필요" :
+            hasLocal(s) || s.edit ? " · 로컬 변경 사항 보존 중…" : " · 자동 보존") + " · 편집기에서 저장");
     const reviewFocused = sectionReview.contains(document.activeElement);
     workingArea.hidden = !draftReader || recovering;
     const sectionCount = view?.section_states?.length || 0;
@@ -1105,7 +1111,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const sectionLabel = "항목 상태 " + (s.sectionsExpanded ? "숨기기" : "표시") + " (" + sectionCount + ")";
     if (sectionToggle.textContent !== sectionLabel) sectionToggle.textContent = sectionLabel;
     sectionToggle.setAttribute("aria-expanded", String(s.sectionsExpanded));
-    const showStructured = draftReader && s.draftLoaded && opened && !recovering && structuredMode(s) && s.draftProjection?.available;
     draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened || showStructured;
     draft.readOnly = !opened || !loaded || protectedTarget || s.loadingDraft || recovering ||
       ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery", "interrupt"].includes(s.action);
@@ -1269,8 +1274,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.close.disabled = !view || s.opening || s.loadingDraft || (locked && !waiting);
     controls.close.textContent = waiting ? "편집기로 돌아가기" : "닫기";
     controls.apply.disabled = locked || !opened || !loaded || recovering || s.confirmDiscard;
-    controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
-    controls["retry-checkpoint"].disabled = locked || recovering;
+    const retryCheckpoint = controls["retry-checkpoint"];
+    const localCheckpoint = element("outline-checkpoint-local");
+    localCheckpoint.hidden = !checkpoint;
+    if (checkpoint && retryCheckpoint.parentElement !== localCheckpoint) localCheckpoint.append(retryCheckpoint);
+    else if (!checkpoint && retryCheckpoint.parentElement === localCheckpoint) element("outline-recovery-warning").after(retryCheckpoint);
+    retryCheckpoint.hidden = recovering || !view || !notices.some(notice => notice.retryable);
+    retryCheckpoint.disabled = locked || recovering;
 
     const observedActivity = writingProgressLabel(s.progress?.activity) || (s.progress?.reasoning_observed ? "추론 확인됨" : "");
     const observation = observedActivity ? " " + observedActivity + "." : "";
@@ -1315,7 +1325,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !protectedTarget));
     put("outline-review-warning", s.reviewWarning);
-    put("outline-recovery-warning", s.recoveryWarning);
+    const recoveryWarning = checkpoint ? notices.filter(notice => notice !== checkpoint && notice.area !== "saved_review")
+      .map(notice => notice.message).join(" ") : s.recoveryWarning;
+    put("outline-recovery-warning", recoveryWarning);
     put("outline-history-warning", s.historyWarning);
     if (protectedTarget) draft.setAttribute("aria-describedby", overlay.id);
     else draft.removeAttribute("aria-describedby");
@@ -2165,11 +2177,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       await flushDraft(s);
       if (!live(s) || !editorNode(s, key) || protectedDraft(s) || s.loadedRevision !== s.view.revision) return;
       const currentItem = editorNode(s, key);
-      s.record = { kind, key, revision: s.view.revision, title: "", oldTitle: currentItem.title,
+      s.record = { kind, key, revision: s.view.revision, title: "", oldTitle: currentItem.title, label: currentItem.label,
         group: kind === "add-record" ? key : currentItem.parent,
         contents: kind === "delete-record" ? [...s.raw].slice(currentItem.start, currentItem.end).join("") : "" };
       render(s);
-      structuredEditor.focusRecord();
     } catch (error) {
       if (live(s)) { s.error = error.message; render(s); }
     }
@@ -2177,7 +2188,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function cancelRecord() {
     const s = current;
-    if (!s?.record || s.action) return;
+    if (!s?.record || s.action || draftComposition(s)) return;
     const { key, kind } = s.record;
     s.record = undefined;
     render(s);

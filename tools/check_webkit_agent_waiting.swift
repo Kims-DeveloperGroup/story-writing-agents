@@ -10,6 +10,7 @@ private struct AuthorFixture {
     static let raw = "> 작품 메모 🧭\n\n| 항목 | 메모 |\n| --- | --- |\n| 항구 | 원문 유지 |\n\n"
     static let fallbackReason = "같은 이름의 필드가 중복되었습니다."
     static let refusedValue = "표현 불가\n## 새 구역"
+    static let checkpointError = "임시 작업을 보존하지 못했습니다. 입력을 유지합니다."
     static let fields = [("name", "이름", "required"), ("goal", "목표", "required"),
                          ("motivation", "동기", "optional"), ("identity", "신분 및 정체", "optional")]
 
@@ -65,12 +66,14 @@ private struct AuthorFixture {
         add("characters", "overall", "주요 인물", "section", need: "required", source: "## 주요 인물\n\n", content: true)
         add(Self.group, "characters", "인물", "group", recordKind: "character", content: !records.isEmpty)
         for record in records {
+            let recordNode = nodes.count
             add(record.key, Self.group, record.title, "record", title: record.title,
                 recordKind: "character", source: "### \(record.title)\n\n", content: true)
             for (name, label, need) in Self.fields {
                 field(record.key + "/f:" + name, record.key, label, need, record.values[name])
             }
             buffer += "\n"
+            nodes[recordNode]["end"] = buffer.unicodeScalars.count
         }
         add("ending", "overall", "결말", "section", need: "required", source: "## 결말\n\n", content: true)
         field("ending/f:destination", "ending", "도달점", "required", "항구를 떠난다.")
@@ -246,6 +249,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var recovering = false
     private var author: AuthorFixture?
     private var authorStartBuffer: String?
+    private var authorCheckpointBuffer: String?
+    private var authorCheckpointFailed = false
+    private var failNextAuthorCheckpoint = false
     private var authorRequests: [[String: Any]] = []
     private var staleNextAuthorEdit = false
     private var holdNextAuthorView = false
@@ -332,10 +338,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var checkingDialogueOrder: Bool { scenario.hasPrefix("outline-dialogue-order") }
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
-        if scenario == "outline-structured-editor" {
+        if scenario == "outline-structured-editor" || scenario == "outline-structured-small" {
             let fixture = AuthorFixture()
             author = fixture
             authorStartBuffer = fixture.document().buffer
+            authorCheckpointBuffer = authorStartBuffer
         }
     }
     func start() {
@@ -447,6 +454,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             state["proposal_history"] = []
             state["history_refs"] = []
             snapshot["outline"] = state
+            let notice: [String: Any] = ["area": "checkpoint", "code": "unavailable",
+                                         "message": AuthorFixture.checkpointError, "retryable": true]
+            snapshot["persistence_notices"] = authorCheckpointFailed ? [notice] : []
+            snapshot["recovery_warning"] = authorCheckpointFailed ? AuthorFixture.checkpointError : ""
         }
         return snapshot
     }
@@ -480,6 +491,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
     func authorObservation() -> [String: Any] {
         ["buffer": author?.document().buffer ?? "", "original": authorStartBuffer ?? "",
+         "checkpoint": authorCheckpointBuffer ?? "", "checkpoint_failed": authorCheckpointFailed,
          "revision": revision, "state_revision": stateRevision, "requests": authorRequests, "counts": keys,
          "current_todo_id": (author?.currentTodo as Any?) ?? NSNull(), "held_view": heldAuthorView != nil]
     }
@@ -530,6 +542,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "author-stale-next" where author != nil:
             staleNextAuthorEdit = true
             done()
+        case "author-fail-checkpoint" where author != nil:
+            failNextAuthorCheckpoint = true
+            done()
         case "author-settle" where author != nil:
             phase = "complete"
             stateRevision += 1
@@ -563,6 +578,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if fixture.document().buffer != before {
                 revision += 1
                 stateRevision += 1
+                authorCheckpointFailed = failNextAuthorCheckpoint
+                failNextAuthorCheckpoint = false
+                if !authorCheckpointFailed { authorCheckpointBuffer = fixture.document().buffer }
             }
         }
         return reason
@@ -661,6 +679,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 }
                 author?.paused = operation == "finish-work"
                 stateRevision += 1
+                reply["result"] = state()
+            case "retry-checkpoint" where author != nil:
+                let arguments = args["arguments"] as? [String: Any] ?? [:]
+                guard authorCheckpointFailed, Set(arguments.keys) == ["revision", "state_revision"],
+                      arguments["revision"] as? Int == revision, arguments["state_revision"] as? Int == stateRevision else {
+                    print("invalid fixture checkpoint retry", arguments); exit(2)
+                }
+                authorCheckpointFailed = false
+                authorCheckpointBuffer = author?.document().buffer
                 reply["result"] = state()
             case "edit" where sectionFixture:
                 let arguments = args["arguments"] as? [String:Any] ?? [:]
@@ -869,6 +896,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const {left, top, right, bottom, width, height} = item.getBoundingClientRect();
             return {left, top, right, bottom, width, height};
         }
+        const near = (actual, expected, allowance = 1) => Math.abs(actual - expected) <= allowance;
+        const sameLine = (a, b) => a.top < b.bottom && b.top < a.bottom;
         function fieldBox(key) {
             const control = field(key), parent = row(key);
             const label = control?.labels?.[0] || parent?.querySelector('label');
@@ -885,13 +914,68 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(rowRect.height >= 44 && fieldRect.bottom <= rowRect.bottom + 1,
                 `Field exceeds its row: ${key}`);
             assert(parseFloat(fieldStyle.lineHeight) === 23, `Unexpected authored line height: ${key}`);
+            const gap = fieldRect.left - labelRect.right;
+            const divider = rowRect.left + parseFloat(getComputedStyle(parent).borderLeftWidth) + parseFloat(vertical.left);
+            assert(near(labelRect.width, 112) && near(gap, 24) && near(divider - labelRect.right, 12) &&
+                near(fieldRect.left - divider - parseFloat(vertical.width), 12),
+                `Incorrect label width, value gap or divider alignment: ${key} (${labelRect.width}, ${gap}, ${divider})`);
             assert(vertical.width === '1px' && horizontal.height === '1px' &&
                 vertical.backgroundColor === horizontal.backgroundColor && horizontal.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
                 parseFloat(vertical.height) >= rowRect.height - 10 && parseFloat(horizontal.width) > rowRect.width - 28,
                 'Column/row separators do not extend with the field');
-            return {row: rowRect, label: labelRect, value: fieldRect, marker: markerRect, line: parseFloat(fieldStyle.lineHeight),
+            return {row: rowRect, label: labelRect, value: fieldRect, marker: markerRect, gap, divider, line: parseFloat(fieldStyle.lineHeight),
                 horizontal: {height: horizontal.height, width: horizontal.width, color: horizontal.backgroundColor},
                 vertical: {width: vertical.width, height: vertical.height, color: vertical.backgroundColor}};
+        }
+        function placeholderColors(control) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const paint = canvas.getContext('2d');
+            const pixel = () => [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3);
+            const palette = getComputedStyle(control);
+            const token = name => {
+                paint.clearRect(0, 0, 1, 1);
+                paint.fillStyle = palette.getPropertyValue(name).trim();
+                paint.fillRect(0, 0, 1, 1);
+                return pixel();
+            };
+            const foreground = token('--subtle'), surface = token('--surface');
+            paint.clearRect(0, 0, 1, 1);
+            const backgrounds = [];
+            for (let node = control; node; node = node.parentElement) backgrounds.unshift(getComputedStyle(node).backgroundColor);
+            for (const color of backgrounds) {
+                paint.fillStyle = color;
+                paint.fillRect(0, 0, 1, 1);
+            }
+            const background = pixel();
+            const linear = value => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4;
+            const luminance = ([red, green, blue]) => 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+            const tones = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+            const contrast = (tones[0] + 0.05) / (tones[1] + 0.05);
+            assert(control.placeholder && contrast >= (expectedTheme === 'light' ? 5.2 : 4.5) &&
+                background.every((value, index) => near(value, surface[index])),
+                `Empty-field placeholder colors or contrast differ from theme tokens: ${foreground} / ${background} (${contrast})`);
+            return {foreground, background, contrast, bounds: box(control)};
+        }
+        function relatedLayout(links) {
+            const container = box(relatedTargets), toggle = box(related);
+            const scope = box(q('#outline-primary-scope')), jump = box(q('#outline-primary-jump'));
+            const [first, second] = links.map(box);
+            assert(sameLine(scope, jump), 'Scope and primary jump do not share the first row');
+            assert(expectedWidth === 650 ? toggle.top >= Math.max(scope.bottom, jump.bottom) - 1 : sameLine(scope, toggle),
+                `Related toggle placement differs at ${expectedWidth}px`);
+            assert(near(first.top, second.top) && near(first.width, second.width) && first.right < second.left &&
+                first.left >= container.left - 1 && second.right <= container.right + 1 && container.top >= toggle.bottom - 1,
+                `Related path buttons are not paired below the toggle at ${expectedWidth}px`);
+            const borders = links.map(link => {
+                const style = getComputedStyle(link);
+                assert(style.borderTopWidth === '1px' && style.borderTopStyle !== 'none' &&
+                    style.borderTopColor !== 'transparent' && style.borderTopColor !== 'rgba(0, 0, 0, 0)' &&
+                    link.scrollWidth <= link.clientWidth + 1 && link.scrollHeight <= link.clientHeight + 1,
+                    'Related path lacks a visible border or its text overflows');
+                return {width: style.borderTopWidth, color: style.borderTopColor};
+            });
+            return {scope, jump, toggle, container, links: [first, second], borders};
         }
         async function recordAction(key, name) {
             assert(visible(row(key)), `Missing visible record owner: ${key}`);
@@ -910,6 +994,60 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const selector = confirm ? '#outline-record-confirm' : '#outline-record-cancel';
             click(await until(() => visible(q(selector)) && !q(selector).disabled && q(selector), 'record form available'));
         }
+        const recordDialog = () => q('#outline-record-form')?.closest('dialog');
+        async function checkRecordModal(kind) {
+            const modal = await until(() => recordDialog()?.open && recordDialog(), `${kind} modal open`);
+            const rect = box(modal);
+            const title = q('#outline-record-title');
+            const focus = await until(() => modal.contains(document.activeElement) && visible(document.activeElement) && document.activeElement,
+                `${kind} modal owns visible focus`);
+            const accessibleName = modal.getAttribute('aria-label') ||
+                (modal.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.textContent).join(' ');
+            assert(modal.matches(':modal') && accessibleName.trim() &&
+                near(rect.left + rect.right, innerWidth, 2) && near(rect.top + rect.bottom, innerHeight, 2) &&
+                rect.left >= 12 && rect.right <= innerWidth - 12 && rect.top >= 12 && rect.bottom <= innerHeight - 12 &&
+                (expectedWidth !== 1360 || near(rect.width, 440)), `Uncentered or inaccessible record modal: ${kind}`);
+            assert(kind === 'delete' ? !visible(title) && focus === q('#outline-record-cancel') : visible(title) && focus === title,
+                `Unexpected initial focus in ${kind} modal`);
+            const behind = action('close'), target = box(behind);
+            behind.focus();
+            const hit = document.elementFromPoint((target.left + target.right) / 2, (target.top + target.bottom) / 2);
+            assert(document.activeElement === focus && hit !== behind && !behind.contains(hit) && q('#outline-help').open,
+                'A background Outline Help action receives focus or pointer hits while the record modal is open');
+            geometry[`record-${kind}`] = {rect, accessibleName, focus: focus.id, backdropHit: hit?.id || null};
+            if (kind === 'add') {
+                await command('key', {code: 48, characters: String.fromCharCode(9)});
+                await until(() => modal.contains(document.activeElement) && document.activeElement !== focus && visible(document.activeElement),
+                    'Tab stays inside the record modal');
+                focus.focus();
+            }
+            await command('snapshot', {suffix: `record-${kind}`});
+        }
+        async function tinyLayout() {
+            async function reach(control, description) {
+                control.scrollIntoView({block: 'center', inline: 'nearest'});
+                return until(() => {
+                    const bounds = box(control);
+                    const x = (bounds.left + bounds.right) / 2;
+                    const top = Math.max(0, bounds.top), bottom = Math.min(innerHeight, bounds.bottom);
+                    return top < bottom && [0.15, 0.5, 0.85].some(fraction =>
+                        control.contains(document.elementFromPoint(x, top + (bottom - top) * fraction))) && bounds;
+                }, `tiny reachable ${description}`);
+            }
+            const toggle = q('#outline-section-toggle');
+            await reach(toggle, 'status control');
+            click(toggle);
+            assert(toggle.getAttribute('aria-expanded') === 'true', 'Tiny status did not open');
+            const first = q('#outline-section-states [data-outline-section]');
+            const status = await reach(first, 'expanded status row');
+            await command('snapshot', {suffix: 'tiny-status'});
+            const draft = await reach(field(goal), 'authored draft field');
+            await command('snapshot', {suffix: 'tiny-draft'});
+            const close = await reach(action('close'), 'footer Close action');
+            assert((await observe()).requests.length === 0, 'Tiny view navigation authored the draft');
+            return {checks: ['AC-93/99 tiny status, authored draft and footer are reachable'], dimensions: [innerWidth, innerHeight],
+                theme: expectedTheme, geometry: {status, draft, close}};
+        }
 
         await milestone('open');
         await openHelp();
@@ -921,6 +1059,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await milestone(`initial geometry; fonts ${fonts}`);
         assert(innerWidth === expectedWidth && innerHeight === expectedHeight &&
             document.documentElement.dataset.theme === expectedTheme, 'Unexpected fixture viewport or theme');
+        if (scenario === 'outline-structured-small') return await tinyLayout();
         assert(!visible(raw) && !visible(banner), 'Raw mode or automatic TODO selection replaced the default document');
         const original = await observe();
         const multiline = field(goal).value;
@@ -958,7 +1097,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             geometry.multiline.row.height > geometry.next.row.height && geometry.multiline.row.bottom <= geometry.next.row.top + 1,
             `Multiline growth or next row overlap: ${JSON.stringify({multiline: geometry.multiline, next: geometry.next})}`);
         await command('snapshot', {suffix: 'multiline'});
-        checks.push('SC-01 hierarchy, blanks, separate disclosures, multiline and inner scroll');
+        const blank = field(other + '/f:goal');
+        row(other + '/f:goal').scrollIntoView({block: 'center'});
+        await until(() => inScroll(row(other + '/f:goal')), 'required blank visible for placeholder check');
+        geometry.placeholder = placeholderColors(blank);
+        await command('snapshot', {suffix: 'placeholder'});
+        checks.push('SC-01 hierarchy, blanks, separate disclosures, multiline, readable placeholders and inner scroll');
 
         await milestone('no-op Markdown and original');
         await choose('markdown-mode');
@@ -994,6 +1138,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const relatedLink = key => find('data-outline-related-key', key, relatedTargets);
         assert(!relatedTargets.hidden && relatedTargets.querySelectorAll('[data-outline-related-key]').length === 2,
             'Wrong related count or inclusion of primary target');
+        geometry.relatedPaths = relatedLayout([relatedLink(motivation), relatedLink(ending)]);
         click(relatedLink(motivation));
         await until(() => inScroll(row(motivation)) && row(motivation).hasAttribute('data-outline-related-focus'), 'related jump');
         assert(scope('work', goal) && relatedLink(motivation).getAttribute('aria-pressed') === 'true', 'Related jump replaced active work');
@@ -1083,19 +1228,45 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         click(await until(() => visible(discardPending()) && !discardPending().disabled && discardPending(), 'discard rejected input available'));
         await until(() => !visible(unsent) && field(motivation).value === '재시도할 입력', 'discard rejected local value only');
 
+        const beforeCheckpoint = await observe();
+        await command('author-fail-checkpoint');
         input(theme, '책임의 의미');
         stage = await expect({kind: 'set-field', key: theme, value: '책임의 의미'});
         assert(stage.buffer.includes('## 주제 및 창작 의도\n\n- 핵심 주제: 책임의 의미'), 'Missing parent was not created by explicit edit');
+        const checkpoint = q('#outline-checkpoint-local'), retryCheckpoint = action('retry-checkpoint');
+        await until(() => visible(checkpoint) && visible(retryCheckpoint) && !retryCheckpoint.disabled, 'draft-local checkpoint retry available');
+        assert(stage.checkpoint_failed && stage.checkpoint === beforeCheckpoint.buffer && stage.buffer !== stage.checkpoint &&
+            field(theme).value === '책임의 의미' && !visible(unsent) && !visible(q('#outline-recovery-warning')) &&
+            checkpoint.querySelector('[role="alert"]')?.textContent.includes('입력을 유지합니다') &&
+            checkpoint.contains(retryCheckpoint) && box(checkpoint).bottom <= box(banner).top + 1 &&
+            q('#outline-draft-status').textContent.includes('미보관'), 'Checkpoint failure escaped draft-local presentation or lost entered value');
+        await command('snapshot', {suffix: 'checkpoint-retry'});
+        click(retryCheckpoint);
+        await until(() => !visible(checkpoint) && !visible(retryCheckpoint), 'checkpoint warning cleared after retry');
+        const savedCheckpoint = await observe();
+        assert(!savedCheckpoint.checkpoint_failed && savedCheckpoint.checkpoint === stage.buffer &&
+            savedCheckpoint.revision === stage.revision && savedCheckpoint.requests.length === inspected &&
+            savedCheckpoint.counts['outline.retry-checkpoint'] === 1 && !savedCheckpoint.counts['editor-save'],
+            'Checkpoint retry changed the draft, repeated the edit or saved the file');
+        checks.push('SC-08 checkpoint copy stays draft-local, retains accepted input and retries only checkpoint');
         input(theme, '');
         stage = await expect({kind: 'set-field', key: theme, value: ''});
         assert(!stage.buffer.includes('책임의 의미'), 'Cleared field stayed authored');
 
         await milestone('record operations');
         await recordAction(group, 'add');
+        await checkRecordModal('add');
+        await command('key', {code: 53, characters: String.fromCharCode(27)});
+        await until(() => !recordDialog()?.open && q('#outline-help').open, 'Escape cancels only the record modal');
+        assert(row(group).contains(document.activeElement) && (await observe()).requests.length === inspected,
+            'Escape did not restore the owning control or sent a mutation');
+        await recordAction(group, 'add');
         await recordForm('새 기록', true);
         const added = group + '새 기록';
         await expect({kind: 'add-record', key: group, title: '새 기록'});
         await until(() => visible(row(added)), 'new record displayed');
+        input(added + '/f:name', '별빛 안내');
+        await expect({kind: 'set-field', key: added + '/f:name', value: '별빛 안내'});
         await recordAction(group, 'add');
         await recordForm('새 기록', true);
         await expect({kind: 'add-record', key: group, title: '새 기록'}, false);
@@ -1107,18 +1278,28 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await expect({kind: 'move-record', key: added, direction: 'up'});
         await until(() => row(added).compareDocumentPosition(row(other)) & Node.DOCUMENT_POSITION_FOLLOWING, 'record reordered');
         await recordAction(added, 'rename');
+        await checkRecordModal('rename');
+        const renameCopy = recordDialog().textContent;
+        assert(['새 기록', '실제 이름은 이름 필드에 보존', '유효한 작업과 결정은 이어집니다', '이전 근거·승인·제안은 당시 이력']
+            .every(fragment => renameCopy.includes(fragment)), 'Rename modal lacks record identity and history explanation');
         await recordForm('항해사', true);
         const renamed = group + '항해사';
         await expect({kind: 'rename-record', key: added, title: '항해사', confirmed: true});
-        await until(() => visible(row(renamed)) && !row(added), 'confirmed rename displayed');
+        await until(() => visible(row(renamed)) && !row(added) && field(renamed + '/f:name')?.value === '별빛 안내',
+            'confirmed rename displayed with actual name retained');
         await recordAction(renamed, 'delete');
+        await checkRecordModal('delete');
+        assert(recordDialog().textContent.includes('항해사') && recordDialog().textContent.includes('별빛 안내'),
+            'Delete modal does not identify the confirmed record and its content');
         await recordForm(undefined, false);
-        assert((await observe()).requests.length === inspected && visible(row(renamed)), 'Cancel deleted record or sent a mutation');
+        await until(() => !recordDialog()?.open && row(renamed).contains(document.activeElement), 'cancel restores record action');
+        assert((await observe()).requests.length === inspected && visible(row(renamed)) && field(renamed + '/f:name').value === '별빛 안내',
+            'Cancel deleted record content or sent a mutation');
         await recordAction(renamed, 'delete');
         await recordForm(undefined, true);
         await expect({kind: 'delete-record', key: renamed, confirmed: true});
         await until(() => !row(renamed) && visible(row(lead)) && visible(row(other)), 'only confirmed record removed');
-        checks.push('SC-04 exact revision-qualified record add, move, confirmed rename and cancel/delete');
+        checks.push('SC-04 centered record dialogs, focus and Escape isolation, exact author operations and cancel/delete');
 
         await milestone('raw ambiguity and repair');
         const clean = (await observe()).buffer;

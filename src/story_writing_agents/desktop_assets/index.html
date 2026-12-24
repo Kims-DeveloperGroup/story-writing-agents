@@ -268,6 +268,9 @@
           <p id="outline-markdown-notice" class="outline-warning" role="status" hidden></p>
           <textarea id="outline-draft" aria-label="작업 중인 개요 Markdown" spellcheck="false" hidden></textarea>
           <div id="outline-structured-editor" hidden>
+            <div id="outline-checkpoint-local" class="outline-checkpoint-local" hidden>
+              <strong role="alert">임시 작업을 보존하지 못했습니다. 입력을 유지합니다.</strong>
+            </div>
             <div id="outline-scope-banner" hidden>
               <div class="outline-scope-bar">
                 <strong id="outline-primary-scope"></strong>
@@ -468,6 +471,7 @@
       </div>
     </footer>
   </dialog>
+  <dialog id="outline-record-dialog" aria-labelledby="outline-record-heading" aria-describedby="outline-record-description"></dialog>
   <p id="app-notice" class="app-notice" role="alert" hidden></p>
   <dialog id="operation-wait" aria-labelledby="operation-wait-label" aria-describedby="operation-wait-detail">
     <div class="operation-wait-status" role="status" tabindex="-1" autofocus>

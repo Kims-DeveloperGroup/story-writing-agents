@@ -13,6 +13,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
   const relatedToggle = element("outline-related-toggle");
   const relatedTargets = element("outline-related-targets");
   const unsent = element("outline-editor-unsent");
+  const recordDialog = element("outline-record-dialog");
   const node = (tag, text, className) => {
     const control = document.createElement(tag);
     if (className) control.className = className;
@@ -254,6 +255,9 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
       const text = markerFor(item, primary) || (row.hasAttribute("data-outline-contains-primary") ? "펼쳐서 작업 위치 보기" : "");
       setText(marker, text);
       marker.hidden = !text;
+      const state = fieldState(item);
+      marker.toggleAttribute("data-outline-warning", !primary && (state?.deferred || state?.optional_action === "reopen" ||
+        item.kind === "field" && !written(item) && needed(item)));
     }
     if (input) {
       const value = model.pending.get(item.key)?.value ?? item.value ?? "";
@@ -317,25 +321,43 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     return toggle;
   }
 
+  function closeRecordForm() {
+    if (recordDialog.open) recordDialog.close();
+    recordDialog.replaceChildren();
+    recordForm = undefined;
+  }
+
+  function focusRecord() {
+    (recordForm?.input || recordForm?.cancel)?.focus({ preventScroll: true });
+  }
+
   function renderRecordForm(intent) {
     if (!intent) {
-      recordForm?.form.remove();
-      recordForm = undefined;
-      return null;
+      if (recordForm) closeRecordForm();
+      return;
     }
     if (recordForm?.intent !== intent) {
-      recordForm?.form.remove();
       const form = node("form", "", "outline-editor-record-form");
       form.id = "outline-record-form";
-      const name = { "add-record": "기록 추가", "rename-record": "같은 기록의 구분 제목 변경", "delete-record": "기록 삭제" }[intent.kind];
-      form.setAttribute("aria-label", name);
-      form.append(node("strong", name));
+      const name = { "add-record": `${intent.label} 추가`, "rename-record": "구분 제목 변경", "delete-record": "기록 삭제" }[intent.kind];
+      const heading = node("h2", name);
+      heading.id = "outline-record-heading";
+      const description = node("p", {
+        "add-record": "이 임시 초안에서 기록을 구별할 제목을 입력하세요.",
+        "rename-record": "같은 기록으로 이어가는지 확인합니다. 실제 이름은 이름 필드에 보존됩니다.",
+        "delete-record": `이 임시 초안에서 ‘${intent.oldTitle}’ 기록과 아래 내용을 삭제합니다.`
+      }[intent.kind], "outline-editor-record-description");
+      description.id = "outline-record-description";
+      form.append(heading, description);
       let input;
       if (intent.kind === "delete-record") {
-        form.append(node("p", `‘${intent.oldTitle}’ 및 아래 내용을 이 초안에서 삭제합니다.`));
         if (intent.contents) form.append(node("pre", intent.contents));
       } else {
-        if (intent.oldTitle) form.append(node("p", `현재 구분 제목 · ${intent.oldTitle}`));
+        if (intent.oldTitle) {
+          const old = node("div", "", "outline-editor-record-old");
+          old.append(node("span", "이전 구분 제목"), node("strong", intent.oldTitle));
+          form.append(old);
+        }
         const label = node("label", "새 구분 제목");
         input = node("input");
         input.id = "outline-record-title";
@@ -353,29 +375,36 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
         });
         label.append(input);
         form.append(label);
+        if (intent.kind === "rename-record") form.append(node("p",
+          "같은 기록의 유효한 작업과 결정은 이어집니다. 이전 근거·승인·제안은 당시 이력에 남습니다.",
+          "outline-editor-record-note"));
       }
       const error = node("p", "", "outline-warning");
       error.setAttribute("role", "status");
-      const actions = node("div", "", "outline-actions");
+      const actions = node("div", "", "outline-editor-record-actions");
       const confirm = node("button", intent.kind === "rename-record" ? "같은 기록으로 변경" : intent.kind === "delete-record" ? "삭제" : "추가", "primary");
       confirm.type = "submit";
       confirm.id = "outline-record-confirm";
-      const cancel = button("취소", onCancelRecord, "quiet");
+      const cancel = button("취소", onCancelRecord);
       cancel.id = "outline-record-cancel";
-      actions.append(confirm, cancel);
+      actions.append(cancel, confirm);
       form.append(error, actions);
       form.addEventListener("submit", event => {
         event.preventDefault();
         if (!model.readOnly && !intent.composing) onRecord(intent.kind, intent.key, undefined, true);
       });
-      recordForm = { intent, form, input, error, confirm, cancel };
+      recordForm = { intent, input, error, confirm, cancel };
+      recordDialog.replaceChildren(form);
+      if (!recordDialog.open) recordDialog.showModal();
+      recordDialog.scrollTop = 0;
+      focusRecord();
     }
     recordForm.confirm.disabled = model.readOnly;
     recordForm.cancel.disabled = model.readOnly;
     if (recordForm.input) recordForm.input.readOnly = model.readOnly;
     setText(recordForm.error, intent.error || "");
     recordForm.error.hidden = !intent.error;
-    return recordForm.form;
+    if (!model.readOnly && !recordDialog.contains(document.activeElement)) focusRecord();
   }
 
   function renderRows() {
@@ -390,16 +419,11 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
       if (!ending.has(tail)) ending.set(tail, []);
       ending.get(tail).push(control);
     }
-    const form = renderRecordForm(model.record);
     const previousFocus = document.activeElement;
     for (const item of ordered) {
       const refs = rowFor(item);
       updateRow(item, refs);
       desired.push(refs.row);
-      if (form && item.key === model.record.key) {
-        form.hidden = refs.row.hidden;
-        desired.push(form);
-      }
       desired.push(...(ending.get(item.key) || []));
     }
     for (const [index, row] of desired.entries()) {
@@ -434,7 +458,10 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
       relatedSignature = signature;
       const focused = document.activeElement?.dataset.outlineRelatedKey;
       relatedTargets.replaceChildren(...model.related.map(key => {
-        const control = button(path(key), () => onRelated(key), "quiet");
+        const control = button(path(key), () => onRelated(key));
+        const arrow = node("span", " ↗");
+        arrow.setAttribute("aria-hidden", "true");
+        control.append(arrow);
         control.dataset.outlineRelatedKey = key;
         control.setAttribute("aria-pressed", String(key === model.relatedFocus));
         return control;
@@ -482,11 +509,15 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
   function render(next) {
     model = next;
     frame.hidden = !model.visible;
-    if (!model.visible) return;
+    if (!model.visible) {
+      if (recordForm) closeRecordForm();
+      return;
+    }
     if (model.projection !== projection && !model.composing) syncProjection(model.projection);
     if (!projection) return;
     setText(element("outline-structured-preset"), model.preset ? `기본 조합 · ${model.preset}` : "");
     if (!model.composing) renderRows();
+    renderRecordForm(model.record);
     renderBanner();
     renderUnsent();
   }
@@ -517,6 +548,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
 
   function reset() {
     rows.replaceChildren();
+    closeRecordForm();
     for (const map of [controls, optionalControls, unsentActions, existing, children]) map.clear();
     for (const set of [collapsed, optionalOpen, revealed]) set.clear();
     ordered = [];
@@ -524,13 +556,17 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     scroll.scrollTop = 0;
   }
 
+  recordDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    if (!model?.composing && !model?.readOnly) onCancelRecord();
+  });
   primaryJump.addEventListener("click", onPrimary);
   relatedToggle.addEventListener("click", () => {
     if (relatedTargets.contains(document.activeElement)) relatedToggle.focus({ preventScroll: true });
     onToggleRelated();
   });
-  return { render, jump, focus, path, reset, focusRecord: () => (recordForm?.input || recordForm?.confirm)?.focus(),
-    focusRecordControl: (key, action) => controls.get(key)?.[action === "add-record" ? "add" : "manage"]?.focus(),
+  return { render, jump, focus, path, reset,
+    focusRecordControl: (key, action) => controls.get(key)?.[action === "add-record" ? "add" : "manage"]?.focus({ preventScroll: true }),
     closeMenu: () => {
       if (!menu) return false;
       const manage = controls.get(menu)?.manage;
