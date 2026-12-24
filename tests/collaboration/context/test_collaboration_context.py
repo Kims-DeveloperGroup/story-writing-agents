@@ -2964,7 +2964,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         # 1→0 transition. An unrelated invalid assessment must not block it,
         # and an independently verified continuation cannot resolve a task
         # whose own supporting evidence failed.
-        for invalid_scope, authored in ((None, True), ("reflection", True), ("experience", True), (None, False)):
+        direction, route = "Choose the baker.", "Move to the optional detail task."
+        cases = ((None, direction), ("reflection", direction), ("experience", direction),
+                 (None, None), (None, "optional detail task."))
+        for invalid_scope, claimed_evidence in cases:
+            authored = claimed_evidence == direction
             verified = authored and invalid_scope != "experience"
             completion_help = OutlineHelp(original, provider)
             view = completion_help.open_preview(completion_help.view().revision)
@@ -2980,17 +2984,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = completion_help.view()
             view = completion_help.edit(view.revision, original + "\nA delivery arrives.\n")
             self.assertEqual((view.required_remaining, view.evaluation_state), (1, "stale"))
-            direction = "Choose the baker"
-            topic = f"{direction} and move to the optional detail task." if authored else "Move to the optional detail task."
+            topic = f"{direction} {route}" if authored else route
             resolution = {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}
             context = {"intent": None, "existing_ideas": {}, "open_questions": [], "next_direction": None,
                        "ideas": [{"idea_id": None, "text": "Use the baker as the main observation.", "status": "confirmed",
-                                  "reason": "The writer chose the baker.", "author_evidence": direction}] if authored else []}
+                                  "reason": "The writer chose the baker.", "author_evidence": claimed_evidence}]
+                       if claimed_evidence is not None else []}
             dispositions = {choice.id: resolution, optional_work.id: None}
             uncertain = [] if invalid_scope is None else [
                 dict(judgment("Invented invalid evidence."), section=invalid_scope, related_evidence=[])]
             responses.append(guide(todo_dispositions=dispositions, scope_assessments=uncertain, context_updates=context,
-                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": topic,
+                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": route,
                                  "continuation_input": None}))
             responses.append(guide({"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
             if verified:
@@ -3003,6 +3007,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual((view.required_remaining, view.current_todo_id),
                              (0 if verified else 1, optional_work.id))
             self.assertEqual(view.evaluation_state, "current" if verified else "stale")
+            if not authored:
+                self.assertFalse(view.working_context.ideas)
             completion_help.discard(view.revision)
 
         for direct in (True, False):

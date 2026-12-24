@@ -429,8 +429,9 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "substantive meaning are joined. Do not produce a creative answer, question, or proposal in the routing turn. "
             "If the author separately completed a decision in the current TODO before switching, preserve its explicit "
             "originating disposition with exact current draft evidence and a confirmed or rejected context update whose "
-            "author_evidence quotes the independently explicit origin choice. Quote the choice itself separately from the "
-            "selection statement and any destination direction. A bare selection provides no origin decision authority. "
+            "author_evidence quotes the complete, separate author statement making that origin choice. Its words must not "
+            "overlap the selection statement or the destination direction. An origin clause inside the selection statement "
+            "does not provide separate decision authority. A bare selection provides no origin decision authority. "
             "Do not invent a task or decide an unrelated issue here. "
             "On an author_transition start, the writer already selected the work; continue directly without repeating the "
             "transition. The original author_input, if present, is the recorded transition author turn. Its "
@@ -1382,20 +1383,31 @@ def _valid_guide_text(value: object) -> bool:
     return True
 
 
-def _valid_current_author_quote(evidence: str, author_input: str | None) -> bool:
+def _valid_current_author_quote(
+    evidence: str, author_input: str | None, *, independent_of: tuple[str, ...] = (),
+) -> bool:
     if author_input is None or not evidence.strip():
         return False
+    other_spans = tuple(
+        (match.start(), match.start() + len(quote))
+        for quote in independent_of
+        for match in re.finditer(r"(?=" + re.escape(quote) + ")", author_input)
+    )
     # A complete statement may be unpunctuated or part of a longer author
     # message. An extracted fragment cannot turn a containing negation into
     # a directive. Semantic classification still belongs to Plot.
     boundaries = ".!?。！？\r\n"
     for match in re.finditer(re.escape(evidence), author_input):
+        if any(match.start() < end and start < match.end() for start, end in other_spans):
+            continue
         before = author_input[:match.start()].rstrip(" \t")
         after = author_input[match.end():].lstrip(" \t")
         starts = not before or before[-1] in boundaries or evidence.startswith(("\r", "\n"))
         ends = not after or after[0] in boundaries or evidence.rstrip(" \t")[-1] in boundaries
         if starts and ends:
             return True
+        if independent_of:
+            continue
         # A single unusually long statement cannot fit the bounded response
         # quote. Permit an exact excerpt only when that containing statement
         # itself exceeds the bound, leaving its full semantics to Plot.

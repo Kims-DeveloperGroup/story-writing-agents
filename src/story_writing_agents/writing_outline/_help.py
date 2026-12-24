@@ -79,6 +79,7 @@ from ._plot import (
     placement_request,
     transform_request,
     validate_response,
+    _valid_current_author_quote,
 )
 
 
@@ -2108,12 +2109,13 @@ class OutlineHelp:
             return
         routing = reply["work_transition"]
         updates = reply["context_updates"]
+        routing_quotes = tuple(filter(None, (routing["author_evidence"], routing["continuation_input"])))
 
         def records_origin_choice(update: dict[str, object] | None) -> bool:
             if update is None or update["status"] not in ("confirmed", "rejected"):
                 return False
             evidence = update["author_evidence"]
-            return (evidence is not None and evidence not in (routing["author_evidence"], routing["continuation_input"])
+            return (evidence is not None and _valid_current_author_quote(evidence, answer, independent_of=routing_quotes)
                     and _explicit_author_evidence(evidence, answer))
 
         # Scope-qualified explicit decision evidence is independent of routing.
@@ -2129,9 +2131,14 @@ class OutlineHelp:
             ) else None
         if not new and not any(changed.values()):
             return
+        supporting_scopes = tuple(scope for scope in (origin.scope, *origin.related_sections) if scope != "overall")
+        assessments = [entry for entry in reply["scope_assessments"]
+                       if any(within_scope(entry["section"], scope) for scope in supporting_scopes)]
         checked = {
             **reply, "work_transition": None, "focus": previous.current_section,
             "todo_dispositions": {key: value if key == origin.id else None for key, value in dispositions.items()},
+            "scope_assessments": assessments,
+            "affected_scopes": [],
             "context_updates": {"intent": None, "ideas": new, "existing_ideas": changed,
                                 "open_questions": list(context.open_questions), "next_direction": None},
             "new_todos": [], "recommendation": None, "review_recommendation": previous.review_recommendation,
