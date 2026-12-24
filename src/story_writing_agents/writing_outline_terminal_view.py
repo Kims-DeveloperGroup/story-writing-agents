@@ -290,7 +290,11 @@ class OutlinePresentation:
             lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")
             lines += wrapped(message, width)
             lines.append(OutlineLine())
-        if self.submitted is None and not self.transcript and not self.dialogue and view.guidance is not None:
+        if self.submitted is None and view.guidance is not None and (
+            view.discussion_restored or not self.transcript and not self.dialogue
+        ):
+            if view.discussion_restored:
+                lines += wrapped("이전 논의 이어가기", width, ink="muted")
             lines += wrapped(view.guidance.message, width)
             if view.guidance.question:
                 lines += wrapped(view.guidance.question, width)

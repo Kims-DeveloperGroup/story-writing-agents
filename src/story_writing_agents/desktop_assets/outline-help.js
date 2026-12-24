@@ -682,8 +682,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     card.dataset.outlineProposalId = edit.id;
     card.append(node("strong", proposalStates[record.status] || "이전 제안"));
     if (edit.section) card.append(node("small", "대상 · " + sectionName(s, edit.section)));
-    if (record.reason) card.append(node("p", "작가 이유 · " + record.reason));
-    if (record.status === "expired") card.append(node("p", "작성 기준이 변경되었습니다. 새 제안을 요청하세요."));
+    if (record.status === "expired") {
+      card.append(node("p", "반영 제한 · " + (record.reason || "작성 기준이 변경되었습니다. 새 제안을 요청하세요.")));
+    } else if (record.reason) card.append(node("p", "작가 이유 · " + record.reason));
     if (!correlated) card.append(node("small", "대화 기록 연결 정보 없음"));
     if (edit.message) card.append(node("p", edit.message));
     if (edit.original) card.append(node("div", edit.original, "outline-prior-before"));
@@ -1231,8 +1232,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     element("outline-work-paused").hidden = !view?.work_paused;
     const recordedGuidance = s.turns.some(turn => turn.response) || s.localTurns.some(turn => turn.response);
     put("outline-dialogue-warning", s.historyUnavailable ? "현재 응답 · 대화 기록 조회 불가" : "");
-    put("outline-message", recordedGuidance && !s.historyUnavailable ? "" : s.guidance?.message);
-    put("outline-question", recordedGuidance && !s.historyUnavailable ? "" : s.guidance?.question);
+    const showGuidance = view?.discussion_restored || !recordedGuidance || s.historyUnavailable;
+    put("outline-message", view?.discussion_restored && s.guidance ?
+      "이전 논의 이어가기 · " + s.guidance.message : showGuidance ? s.guidance?.message : "");
+    put("outline-question", showGuidance ? s.guidance?.question : "");
     put("outline-edit-label", currentProposal ? "수정 제안" : s.lastProposalState ||
       (proposal && (s.dirty || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
     put("outline-edit-target", proposal?.section ?
