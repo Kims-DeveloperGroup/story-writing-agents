@@ -30,6 +30,7 @@ class OutlineProposalRecord:
     rule_version: str = ""
     reason: str | None = None
     history_record_id: str | None = None
+    historical: bool = False
 
     @property
     def id(self) -> str:
