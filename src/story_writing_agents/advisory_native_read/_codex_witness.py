@@ -7,7 +7,7 @@ import re
 
 from ..writing_request_progress import request_progress_observer
 from ._codex_executor import CodexReadExecutor, CodexVirtualRead
-from ._invocation import NativeReadInvocation, NativeReadReceipt
+from ._invocation import MAX_VIRTUAL_READ_COUNT, NativeReadInvocation, NativeReadReceipt
 from ._observation import ExchangeObserver, observe_exchange
 from ._wire import decode_evidence_line
 
@@ -35,6 +35,7 @@ class CodexTurnWitness:
         self._thread_id = thread_id
         self._turn_id = turn_id
         self._invocation = invocation
+        self._max_offers = 2 * MAX_VIRTUAL_READ_COUNT if invocation.is_virtual else _MAX_OFFERS
         self._executor = executor
         self._calls: set[str] = set()
         self._active_call: str | None = None
@@ -208,10 +209,11 @@ class CodexTurnWitness:
             or item.get("aggregatedOutput") != read.stdout
         ):
             raise RuntimeError("Codex native read completion evidence did not match")
-        self._invocation._observe_completion(read.request, identifier, read.stdout, success=True)
+        if read.error_code is None:
+            self._invocation._observe_completion(read.request, identifier, read.stdout, success=True)
+            self._mark_activity("Source read")
         self._call_reads[identifier] = read
         self._observed_executions.add(identifier)
-        self._mark_activity("Source read")
 
     def _observe_model_item(self, item: dict[str, object]) -> None:
         kind = item.get("type")
@@ -225,7 +227,7 @@ class CodexTurnWitness:
                 item.get("name") == "exec"
                 and self._active_call is None
                 and call not in self._calls
-                and len(self._calls) < _MAX_OFFERS
+                and len(self._calls) < self._max_offers
             )
             content = {"call_id": call, "name": item.get("name"), "admitted": admitted}
             for field in ("arguments", "input"):
@@ -264,6 +266,8 @@ class CodexTurnWitness:
             if identifier in matched:
                 raise RuntimeError("Codex native tool output repeated a read frame")
             matched.add(identifier)
+            if self._call_reads[identifier].error_code is not None:
+                continue
             receipt = self._invocation._observe_model_delivery(
                 self._invocation.call_id, identifier, observed.encode("utf-8"),
             )
@@ -299,7 +303,13 @@ class CodexTurnWitness:
                     "response_id": response_id,
                 }
                 if self._invocation.is_virtual:
-                    delivery.update(kind="virtual_outline", call_id=receipt.call_id)
+                    requested = receipt.requested_range
+                    delivery.update(
+                        kind="virtual_outline", call_id=receipt.call_id,
+                        requested_range=[requested.start, requested.end] if requested is not None else None,
+                        partial=receipt.next_line is not None,
+                        next_line=receipt.next_line, limit_reason=receipt.limit_reason,
+                    )
                 observe_exchange(self._observer, "source_delivery", delivery)
         self._pending_deliveries.clear()
 

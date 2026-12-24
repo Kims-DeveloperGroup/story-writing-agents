@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..writing_artifacts.references import MAX_REFERENCE_COUNT, MAX_REFERENCE_UTF8_BYTES
+from ..writing_artifacts.references import MAX_REFERENCE_UTF8_BYTES
 from ._invocation import NativeReadInvocation, NativeReadRequest
 from ._wire import decode_evidence_line
 
@@ -98,7 +98,7 @@ class CodexNativeReadStream:
             if (
                 execution_id in self._pending
                 or execution_id in self._completed
-                or len(self._pending) + len(self._completed) >= MAX_REFERENCE_COUNT
+                or len(self._pending) + len(self._completed) >= len(self._invocation.read_ids)
                 or item.get("status") != "in_progress"
                 or "exit_code" not in item
                 or item["exit_code"] is not None

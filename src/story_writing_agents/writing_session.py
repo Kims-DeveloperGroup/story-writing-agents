@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
-from .errors import StoryWritingAgentsError, WorkspaceFormatError
+from .errors import StoryWritingAgentsError, WorkspaceFormatError, WorkspaceSecurityError
 from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
 from .git.session_contracts import GitSessionResourceInventory, GitSessionResourceState
 from .interactive_terminal import InteractiveTerminal, MenuTheme
@@ -43,7 +43,7 @@ from .writing_advisory_host import (
     WritingAdvisoryHost,
 )
 from .writing_advice_requests import AdviceRequestSnapshot, WritingAdviceRequests
-from .writing_artifacts import ArtifactReference, canonical_artifact_kind
+from .writing_artifacts import (ArtifactContentSnapshot, ArtifactReference, ArtifactSelectionAccess, canonical_artifact_kind)
 from .writing_artifacts.outline_review import SavedOutlineReviewSnapshot
 from .writing_commands import (
     AuthoringTarget,
@@ -276,6 +276,8 @@ class WritingSession:
                 sources = [{
                     "path": reference.path, "sha256": reference.sha256,
                     "kind": "virtual_outline", "line_range": [reference.start_line, reference.last_line],
+                    "writer_selected": reference.writer_selected,
+                    "source": "saved" if reference.writer_selected else "outline",
                 } for reference in request.references]
                 with history.record(
                     agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
@@ -323,8 +325,23 @@ class WritingSession:
             require_current(call)
             return response
 
+        def read_selected_sources(paths: tuple[str, ...]) -> tuple[ArtifactContentSnapshot, ...]:
+            binding = persistence.operation_binding()
+            with binding.open_ready_resources() as access:
+                snapshots: list[ArtifactContentSnapshot] = []
+                for path in paths:
+                    try:
+                        snapshots.extend(access.repository.read_current((path,)))
+                    except (OSError, WorkspaceFormatError, WorkspaceSecurityError):
+                        # A saved selection may disappear, become inaccessible
+                        # or contain unsupported bytes. Keep other selections
+                        # readable; the binding itself still postvalidates.
+                        continue
+            return tuple(snapshots)
+
         self._outline_help = OutlineHelp(
             buffer, request_outline, record_call=record_call,
+            reference_access=ArtifactSelectionAccess(read_selected_sources),
             take_history_warnings=lambda: history.take_warnings(group_id=group_id),
             restore=restore, persistence=persistence,
             invalidate_provider=self._plot_conversation.invalidate,

@@ -406,11 +406,18 @@ async def _launch_thread_process(
 
 
 def _prompt(user_request: str, invocation: NativeReadInvocation) -> str:
+    read_ids: object = invocation.read_ids
+    if invocation.is_virtual:
+        read_ids = {
+            "pattern": f"rNN_{invocation.call_id}",
+            "ordinal_range": f"01-{len(invocation.read_ids):02d}",
+            "usage": "Replace NN with an unused two-digit ordinal in the indicated range.",
+        }
     return json.dumps(
         {
             "user_request": user_request,
             "approved_sources": [source.describe() for source in invocation.approved_sources],
-            "read_ids": invocation.read_ids,
+            "read_ids": read_ids,
         },
         ensure_ascii=False, separators=(",", ":"),
     )

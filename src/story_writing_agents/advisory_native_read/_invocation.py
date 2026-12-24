@@ -15,6 +15,7 @@ from ..writing_artifacts.references import (
     MAX_REFERENCE_COUNT,
     MAX_REFERENCE_TOTAL_BYTES,
     MAX_REFERENCE_UTF8_BYTES,
+    MAX_VIEWER_UTF8_BYTES,
     ArtifactLineRange,
     ArtifactReference,
 )
@@ -31,10 +32,14 @@ from ._snapshot import (
 from ._wire import armor_frame
 
 READ_IDS = tuple(f"r{ordinal:02d}" for ordinal in range(1, MAX_REFERENCE_COUNT + 1))
+MAX_VIRTUAL_READ_COUNT = 64
+_VIRTUAL_READ_IDS = tuple(f"r{ordinal:02d}" for ordinal in range(1, MAX_VIRTUAL_READ_COUNT + 1))
 _ORDINAL = r"(?:0[1-9]|1[0-6])"
-_SCOPE = r"(?:_[a-f0-9]{32})?"
-_READ_ID = re.compile(rf"r{_ORDINAL}{_SCOPE}")
-_SOURCE_ID = re.compile(rf"s{_ORDINAL}{_SCOPE}")
+_VIRTUAL_ORDINAL = r"(?:0[1-9]|[1-5][0-9]|6[0-4])"
+_SCOPE = r"_[a-f0-9]{32}"
+_READ_ID = re.compile(rf"r(?:{_ORDINAL}(?:{_SCOPE})?|{_VIRTUAL_ORDINAL}{_SCOPE})")
+_SOURCE_ID = re.compile(rf"s(?:{_ORDINAL}(?:{_SCOPE})?|{_VIRTUAL_ORDINAL}{_SCOPE})")
+_LINES = re.compile(rb"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+\Z")
 _READ_COMMAND = re.compile(
     rf"\./story-read ({_READ_ID.pattern}) ({_SOURCE_ID.pattern})(?: ([1-9][0-9]{{0,7}}) ([1-9][0-9]{{0,7}}))?"
 )
@@ -89,6 +94,9 @@ class NativeReadReceipt:
     selected_sha256: str
     selected_utf8_bytes: int
     execution_id: str
+    requested_range: ArtifactLineRange | None = None
+    next_line: int | None = None
+    limit_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +107,29 @@ class _ServedRead:
     selected_utf8_bytes: int
     line_range: ArtifactLineRange | None
     whole: bool
+    requested_range: ArtifactLineRange | None = None
+    next_line: int | None = None
+    limit_reason: str | None = None
+
+
+class _NativeReadRejected(ValueError):
+    """Content-free reason for a recoverable native read denial."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _FramedRead:
+    selected: bytes
+    line_range: ArtifactLineRange | None
+    whole: bool
+    frame: bytes
+    output: bytes
+    requested_range: ArtifactLineRange | None = None
+    next_line: int | None = None
+    limit_reason: str | None = None
 
 
 class NativeReadInvocation:
@@ -165,10 +196,10 @@ class NativeReadInvocation:
             raise ValueError("native read source policy does not match its captured sources")
         self._call_id = uuid4().hex
         self._virtual = virtual_only
-        self._read_ids = READ_IDS
+        self._read_ids = _VIRTUAL_READ_IDS if virtual_only else READ_IDS
         if unique_ids:
             suffix = f"_{self._call_id}"
-            self._read_ids = tuple(f"{read_id}{suffix}" for read_id in READ_IDS)
+            self._read_ids = tuple(f"{read_id}{suffix}" for read_id in self._read_ids)
             captured = tuple(
                 replace(item, source=replace(item.source, source_id=f"{item.source.source_id}{suffix}"))
                 for item in captured
@@ -262,46 +293,131 @@ class NativeReadInvocation:
         with self._lock:
             self._require_active()
             if request.read_id not in self._read_ids:
-                raise ValueError("native read is outside the current invocation")
+                raise _NativeReadRejected("read_id_outside_invocation", "native read is outside the current invocation")
             if self._native_finished or request.read_id in self._used_ids:
-                raise ValueError("native read already consumed")
+                raise _NativeReadRejected("read_id_consumed", "native read already consumed")
             self._used_ids.add(request.read_id)
             source = self._sources.get(request.source_id)
             if source is None:
-                raise ValueError("native source was not approved")
-            limit = min(
-                self._max_output_utf8_bytes,
-                MAX_REFERENCE_TOTAL_BYTES - self._total_output_utf8_bytes,
-            )
-            selected, line_range, whole = source.select(request.line_range, max_bytes=limit)
-            header = json.dumps(
-                {
-                    "call_id": self.call_id,
-                    "read_id": request.read_id,
-                    "source_id": request.source_id,
-                    "start": line_range.start if line_range is not None else None,
-                    "end": line_range.end if line_range is not None else None,
-                    "whole": whole,
-                },
-                separators=(",", ":"),
-            ).encode("ascii")
-            body = selected
-            if not selected and not armored:
-                body = b"NO CONTENT\n"
-            framed = header + b"\n" + body
-            output = armor_frame(framed) if armored else framed
-            if len(output) > limit:
-                raise ValueError("native read exceeds its output limit")
-            self._total_output_utf8_bytes += len(output)
+                raise _NativeReadRejected("source_not_approved", "native source was not approved")
+            aggregate_remaining = MAX_REFERENCE_TOTAL_BYTES - self._total_output_utf8_bytes
+            limit = min(self._max_output_utf8_bytes, aggregate_remaining)
+            if self._virtual:
+                result = self._virtual_page(
+                    request, source, limit=limit, aggregate_remaining=aggregate_remaining, armored=armored,
+                )
+            else:
+                selected, line_range, whole = source.select(request.line_range, max_bytes=limit)
+                result = self._frame_read(request, source, selected, line_range, whole, armored=armored)
+                if len(result.output) > limit:
+                    raise ValueError("native read exceeds its output limit")
+            self._total_output_utf8_bytes += len(result.output)
             self._served[request.read_id] = _ServedRead(
                 request,
-                hashlib.sha256(framed).digest(),
-                hashlib.sha256(selected).hexdigest(),
-                len(selected),
-                line_range,
-                whole,
+                hashlib.sha256(result.frame).digest(),
+                hashlib.sha256(result.selected).hexdigest(),
+                len(result.selected),
+                result.line_range,
+                result.whole,
+                result.requested_range,
+                result.next_line,
+                result.limit_reason,
             )
-            return output.decode("utf-8", errors="strict")
+            return result.output.decode("utf-8", errors="strict")
+
+    def _frame_read(
+        self, request: NativeReadRequest, source: CapturedNativeSource, selected: bytes,
+        line_range: ArtifactLineRange | None, whole: bool, *, armored: bool,
+        requested_range: ArtifactLineRange | None = None, next_line: int | None = None,
+        limit_reason: str | None = None,
+    ) -> _FramedRead:
+        fields: dict[str, object] = {
+            "call_id": self.call_id,
+            "read_id": request.read_id,
+            "source_id": request.source_id,
+            "start": line_range.start if line_range is not None else None,
+            "end": line_range.end if line_range is not None else None,
+            "whole": whole,
+        }
+        if self._virtual:
+            fields.update(
+                sha256=source.source_sha256,
+                requested_start=requested_range.start if requested_range is not None else None,
+                requested_end=requested_range.end if requested_range is not None else None,
+                status="partial" if next_line is not None else "complete",
+                next_line=next_line,
+                limit_reason=limit_reason,
+            )
+        header = json.dumps(fields, separators=(",", ":")).encode("ascii")
+        body = selected
+        if not selected and not armored and not self._virtual:
+            body = b"NO CONTENT\n"
+        framed = header + b"\n" + body
+        output = armor_frame(framed) if armored else framed
+        return _FramedRead(
+            selected, line_range, whole, framed, output, requested_range, next_line, limit_reason,
+        )
+
+    def _virtual_page(
+        self, request: NativeReadRequest, source: CapturedNativeSource, *, limit: int,
+        aggregate_remaining: int, armored: bool,
+    ) -> _FramedRead:
+        try:
+            selected, span, whole = source.select(request.line_range, max_bytes=MAX_VIEWER_UTF8_BYTES)
+        except ValueError as error:
+            raise _NativeReadRejected("range_not_approved", "native read falls outside the approved source range") from error
+        if len(selected) <= limit:
+            complete = self._frame_read(
+                request, source, selected, span, whole, armored=armored, requested_range=span,
+            )
+            if len(complete.output) <= limit:
+                return complete
+
+        # The size bound includes the actual return header and transport encoding.
+        # Find the greatest prefix of complete original lines that still fits.
+        reason = (
+            "aggregate_byte_limit" if aggregate_remaining < self._max_output_utf8_bytes else "return_byte_limit"
+        )
+        if span is not None:
+            page = self._partial_virtual_page(
+                request, source, selected, span, limit=limit, reason=reason, armored=armored,
+            )
+            if page is not None:
+                return page
+        if reason == "aggregate_byte_limit":
+            raise _NativeReadRejected(reason, "native read aggregate output limit cannot fit the requested frame")
+        if span is None:
+            raise _NativeReadRejected(reason, "native read output limit cannot fit the empty source frame")
+        raise _NativeReadRejected(
+            "line_exceeds_return_limit", "native read output limit cannot fit a complete original line",
+        )
+
+    def _partial_virtual_page(
+        self, request: NativeReadRequest, source: CapturedNativeSource, selected: bytes,
+        span: ArtifactLineRange, *, limit: int, reason: str, armored: bool,
+    ) -> _FramedRead | None:
+        ends: list[int] = []
+        for match in _LINES.finditer(selected):
+            # A partial return must omit at least one requested line.
+            if match.end() > limit or match.end() == len(selected):
+                break
+            ends.append(match.end())
+        lower, upper = 0, len(ends)
+        best: _FramedRead | None = None
+        while lower < upper:
+            count = (lower + upper + 1) // 2
+            page_span = ArtifactLineRange(span.start, span.start + count - 1)
+            candidate = self._frame_read(
+                request, source, selected[:ends[count - 1]], page_span, False,
+                armored=armored, requested_range=span, next_line=page_span.end + 1,
+                limit_reason=reason,
+            )
+            if len(candidate.output) <= limit:
+                best = candidate
+                lower = count
+            else:
+                upper = count - 1
+        return best
 
     def _observe_completion(
         self,
@@ -338,6 +454,9 @@ class NativeReadInvocation:
                 selected_sha256=served.selected_sha256,
                 selected_utf8_bytes=served.selected_utf8_bytes,
                 execution_id=execution_id,
+                requested_range=served.requested_range,
+                next_line=served.next_line,
+                limit_reason=served.limit_reason,
             )
 
     def _read_observation(self, request: NativeReadRequest) -> dict[str, object]:
@@ -357,8 +476,11 @@ class NativeReadInvocation:
             }
             if self._virtual:
                 content["kind"] = "virtual_outline"
-                requested = request.line_range
+                requested = served.requested_range
                 content["requested_range"] = [requested.start, requested.end] if requested is not None else None
+                content["partial"] = served.next_line is not None
+                content["next_line"] = served.next_line
+                content["limit_reason"] = served.limit_reason
             return content
 
     def _denied_virtual_read(self, request: NativeReadRequest) -> dict[str, object]:
@@ -376,6 +498,13 @@ class NativeReadInvocation:
             if source is not None:
                 content.update(path=source.source.reference.path, sha256=source.source_sha256)
             return content
+
+    def _virtual_error_frame(self, request: NativeReadRequest, error: _NativeReadRejected) -> str:
+        """Return only metadata for an application-level rejection, never a source receipt."""
+        description = self._denied_virtual_read(request)
+        description.pop("path", None)
+        description.update(status="error", error_code=error.code, message=str(error))
+        return json.dumps(description, separators=(",", ":")) + "\n"
 
     def _observe_model_delivery(
         self, call_id: str, execution_id: str, output: bytes,

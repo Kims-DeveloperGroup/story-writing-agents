@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 541)
-        self.assertEqual(len(edges), 3397)
+        self.assertEqual(len(modules), 542)
+        self.assertEqual(len(edges), 3404)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2655,7 +2655,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ),
             ),
             'writing_outline._help': (
-                ('errors', 'writing_artifacts', 'writing_outline._assembly', 'writing_outline._document',
+                ('advisory_native_read', 'errors', 'writing_artifacts', 'writing_artifacts.selection', 'writing_outline._assembly', 'writing_outline._document',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
                  'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit'),
                 ('writing_outline',),
@@ -2679,7 +2679,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                  'writing_outline._work', 'writing_outline._author_edit'),
             ),
             'writing_outline._plot': (
-                ('provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly',
+                ('advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly',
                  'writing_outline._catalog', 'writing_outline._document', 'writing_outline._review', 'writing_outline._references'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline.codex'),
             ),
@@ -2693,8 +2693,11 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline', 'writing_outline._help'),
             ),
             'writing_outline._references': (
-                ('writing_artifacts', 'writing_outline._catalog', 'writing_outline._document'),
+                ('advisory_native_read', 'writing_artifacts', 'writing_outline._catalog', 'writing_outline._document'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline._plot', 'writing_outline._review', 'writing_outline.codex'),
+            ),
+            'writing_artifacts.selection': (
+                ('writing_artifacts.authorization', 'writing_artifacts.references'), ('writing_artifacts', 'writing_outline._help'),
             ),
             'writing_outline._work': (
                 ('writing_outline._document',), ('writing_outline', 'writing_outline._help', 'writing_outline._persistence'),
