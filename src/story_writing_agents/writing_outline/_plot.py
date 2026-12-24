@@ -1103,7 +1103,13 @@ def guide_request(
                 {key: value for key, value in idea.items() if key != "history"}
                 for idea in review_context["working_context"]["ideas"]
             ]},
-            "todos": [todo for todo in review_context["todos"] if todo["id"] in visible_todos],
+            "todos": [
+                {key: todo[key] for key in (
+                    "id", "issue_key", "scope", "related_sections", "task", "importance", "resolved",
+                    "author_decision", "work_type", "prerequisite_issue_keys",
+                ) if key in todo}
+                for todo in review_context["todos"] if todo["id"] in visible_todos
+            ],
         }
     history, proposal_ranges = history_reference_json(
         [entry for entry in answers if answer_id is None or entry.get("id") != answer_id], proposal_history,
