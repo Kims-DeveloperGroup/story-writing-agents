@@ -181,3 +181,24 @@ Advice와 Plot의 기존 WebKit 및 Terminal 대기 영역은 경과 시간과 �
 ### SPEC-12. 기존 UI의 대상 데이터와 실제 검증 (FR-57–63, AC-87–88, NFR-19, NFR-21)
 
 현재 WebKit과 Terminal의 Outline Help 항목 목록, 검토 근거, TODO, 대상 선택, Guide와 제안 카드의 기존 구성·조작을 사용한다. bridge와 terminal renderer는 같은 도메인 target path와 label, 실제 원문 범위, 상태·작성 규칙과 관련 TODO를 투영한다. 현재 선택 또는 caret의 구체적인 필드를 Guide에 전달하고 표시한다. 새 화면·배치·디자인 시스템 및 조작 방식을 추가할 필요가 없는 데이터/계약 개선이며, 기존 구성의 실동작을 확인한다. 실제 macOS WebKit 테스트에서 `gpt-6.1-sol` 및 `low`를 선택하여 확인된 소년 이야기 구상을 토대로 Plot 제안만 채택해 새 전체 개요를 만들고 저장·재개 및 실행 기록을 확인한다. 정규 CI에서는 결정론적 provider 응답을 이용한다.
+
+### SPEC-13. WebKit 문서형 직접 편집의 기술 인터페이스 (#1410, FR-70–76, AC-100–108·112–113)
+
+[전체 개요 작성 지원 v3.0.4](../requirements/overall-outline-assistance.md)의 [#1409 합의 문안](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1409#issuecomment-7981533930)과 [#1410 기술 기준](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1410#issuecomment-7981764476)을 적용한다. [#1411 승인된 Figma 프로토타입](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1411#issuecomment-8016020760)의 화면 구현은 후속 전달에서 검증한다. #1406과 #1407의 업무·평가·참조·UI 계약을 함께 적용하며 이 절은 직접 편집을 위한 기술 연결의 범위를 정의한다.
+
+- 현재 임시본 읽기는 기존 Outline Help의 문서 읽기이며, 구조화 편집용 투영은 현재 문서 리비전의 실제 parser 및 catalog 결과를 이용한다. 값, 부모, 대상 종류, 작성 필요도, 존재 여부, 원문 범위 및 미분류 원문을 포함한다. 안전하게 구분할 수 없는 이전 형식·불명확한 구조에서는 이유와 같은 임시본의 Markdown을 반환한다. 조회와 보기 전환은 문서나 평가를 변경하지 않는다. UI는 별도 Markdown parser를 가지지 않는다.
+- 작가의 직접 필드 쓰기·비우기 및 필요한 부모 생성, 반복 기록 추가·순서 이동·확인 삭제·동일 기록 명시 확인 개명을 해당 대상과 현재 document/state revision에 묶는다. 앱 소유 구조 변경 범위만 교체한다. 다른 필드·기존 개행·공백·미분류 원문을 보존하고 생성안용 Plot 검증의 기존 제약을 완화하지 않는다. 여러 줄 입력이 하나의 값으로 표현 불가하면 실패 이유를 반환하고 이전 초안은 보존한다.
+- 기존 FR-58의 명시 대응 확인에서만 정확한 전후 canonical record 및 소속 필드의 유효한 일반 작업과 작가 결정을 계승한다. 당시 평가·인용·approval·제안/History는 당시 이력이며 현재 scope·quote·rule·revision 및 reference SHA/range에 따라 다시 판정한다. 이전 제목을 다른 기록에 쓰거나 삭제한 기록을 다시 만들거나 raw Markdown으로 개명해도 오래된 작업·결정·승인이 새 기록에 연결되지 않도록 한다. 기존 세션 복원·저장 검토 상태의 호환성을 유지한다. 제공자 출력 스키마의 기존 형식과 key, 작업 생성·후속 검토·전체 평가의 정책, 실제 전달 근거 검증을 유지한다.
+- OutlineHelp가 기존 preview/write/revision/state_revision 보호와 checkpoint 및 제안 만료/평가 갱신을 소유하고, 검토 상태의 현 권한 및 이력의 역할을 도메인에서 구별한다. DesktopOutline은 화면용 명령·응답을 기존 도메인 facade에 연결한다. 작가 입력기·초점·표시/스크롤 상태는 화면의 책임이며 데이터 프로젝션과 직접 편집 명령은 글자 순서, 실제 값 및 범위의 변경을 정확하게 보존한다. 파일 반영·Undo·Save·Commit은 기존 경계를 적용한다.
+
+화면 인터페이스의 계약은 다음과 같다. 기존 문서 읽기 `document {source: "draft"}`는 동일 draft의 구조화 편집 투영(`structured_editor`)을 제공하며, 현재 revision-qualified 필드/기록을 수정하는 `edit-structured`의 `revision`, `state_revision`, `change`는 모두 명시적으로 제공한다. 투영은 현재 초안의 available/reason/revision/state_revision 및 flat nodes로 제공하며 각 node의 key/parent/label/kind, need/local_need/required, present/has_content, start/end, value/title/record_kind를 사용한다. 적용하지 않는 필드는 null이며 미분류 node는 실제 부모와 정확한 원문을 가진다. 문서 source offset은 Python 문자열의 문자 위치이며 UI는 대상 key를 사용해 변경을 요청한다. 현재 평가에 따른 적용 조건과 작성 상태는 동일 state_revision의 기존 section_states를 참조한다. 구조화 명령의 반환 및 기존 읽기는 동일한 임시 초안 상태를 사용한다.
+
+| change.kind | 대상 및 입력 |
+| --- | --- |
+| set-field | 필드 key, 작성한 value |
+| add-record | 반복군 key, 구분 title |
+| move-record | 반복 기록 key, direction up/down |
+| delete-record | 반복 기록 key, confirmed=true |
+| rename-record | 반복 기록 key, title, confirmed=true |
+
+실제 변경을 하지 않는 상태 변경, 구조 오류, 오래된 대상, 보호 상태 및 확인 없는 구조 변경은 기존 권한과 해당 조작의 정확한 조건을 검증한다. 화면에는 입력 보존·재확인·재시도 경로를 제공하며 임시 초안과 저장본을 구별한다. 현재 상태와 연동한 실제 검증은 #1410과 #1411의 독립 인수 기준을 따른다.

@@ -47,6 +47,7 @@ class OutlineHistoryRef:
     plot_accepted: bool
     applied: bool
     work_key: str | None = None
+    historical_scope: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,7 +387,8 @@ def _review(value: object) -> OutlineReviewState | None:
             "evaluation_needs_refresh")
     # The first semantic version can also contain the earlier review shape.
     has_section = type(value) is dict and "current_section" in value
-    optional = ("current_section", "scope_reviews", "recommendation_reason", "review_recommendation", "last_scope_revision", "evaluation_failed")
+    optional = ("current_section", "scope_reviews", "recommendation_reason", "review_recommendation", "last_scope_revision", "evaluation_failed",
+                "retired_todos", "retired_scope_reviews", "retired_ideas")
     item = _object(value, *keys, *(key for key in optional if type(value) is dict and key in value))
     todos = tuple(_todo(entry) for entry in _list(item["todos"]))
     ids = {todo.id for todo in todos}
@@ -428,7 +430,10 @@ def _review(value: object) -> OutlineReviewState | None:
                               current, recommended, _bool(item["evaluation_needs_refresh"]), section, scope_reviews,
                               _optional_text(item.get("recommendation_reason")), _optional_text(item.get("review_recommendation")),
                               _number(item.get("last_scope_revision", 0)),
-                              _bool(item.get("evaluation_failed", False)))
+                              _bool(item.get("evaluation_failed", False)),
+                              tuple(_todo(row) for row in _list(item.get("retired_todos", []))),
+                              tuple(_scope_review(row) for row in _list(item.get("retired_scope_reviews", []))),
+                              tuple(_idea(row) for row in _list(item.get("retired_ideas", []))))
 
 
 def _declined(value: object) -> OutlineDeclinedPreset:
@@ -439,19 +444,22 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 def _history_ref(value: object) -> OutlineHistoryRef:
     item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
-                   *(("work_key",) if type(value) is dict and "work_key" in value else ()))
+                   *(key for key in ("work_key", "historical_scope") if type(value) is dict and key in value))
     answer = item["answer_id"]
     if answer is not None:
         _text(answer, limit=128)
     applied = _bool(item["applied"])
     if applied and answer is None:
         raise ValueError("Applied outline answer has no identity.")
-    return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied, _optional_text(item.get("work_key")))
+    historical = item.get("historical_scope")
+    return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied,
+                             _optional_text(item.get("work_key")),
+                             None if historical is None else _scope(historical, overall=True))
 
 
 def _proposal(value: object) -> OutlineProposalRecord:
     row = _object(value, "edit", "work_key", "status", "candidate", "decision_sha256", "rule_version", "reason",
-                  *(("history_record_id",) if type(value) is dict and "history_record_id" in value else ()))
+                  *(key for key in ("history_record_id", "historical") if type(value) is dict and key in value))
     item = _object(row["edit"], "id", "message", "original", "replacement", "section", "kind", "basis_sha256", "basis_revision", "preset")
     edit = OutlineEdit(_id(item["id"]), _text(item["message"]), _text(item["original"], empty=True),
                        _text(item["replacement"], empty=True), None if item["section"] is None else _scope(item["section"], overall=True),
@@ -467,7 +475,8 @@ def _proposal(value: object) -> OutlineProposalRecord:
         raise ValueError("Saved proposal lacks writing rules.")
     return OutlineProposalRecord(edit, _text(row["work_key"]), state, candidate, _digest(row["decision_sha256"]),
                                  version, _optional_text(row["reason"]),
-                                 None if row.get("history_record_id") is None else _id(row["history_record_id"]))
+                                 None if row.get("history_record_id") is None else _id(row["history_record_id"]),
+                                 _bool(row.get("historical", False)))
 
 
 def _feedback(value: object) -> OutlineFeedback | None:
@@ -496,11 +505,25 @@ def _reference_selection(value: object) -> ArtifactReferenceSelection:
     )
 
 
+def _omit_empty_retirement(review: dict[str, object] | None) -> None:
+    if review is not None:
+        for key in ("retired_todos", "retired_scope_reviews", "retired_ideas"):
+            if not review[key]:
+                del review[key]
+
+
 def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     """Return a lossless JSON object without dialogue bodies or transient proposals."""
     # asdict preserves tuples and enums. JSON round-trip canonicalizes both
     # into ordinary JSON values and checks every persisted field on the way.
     value = asdict(frame)
+    _omit_empty_retirement(value["review"])
+    for ref in value["history_refs"]:
+        if ref["historical_scope"] is None:
+            del ref["historical_scope"]
+    for proposal in value["proposal_history"]:
+        if not proposal["historical"]:
+            del proposal["historical"]
     if frame.initial_evaluation_started is None:
         del value["initial_evaluation_started"]
     for key in ("original_utf8", "draft_utf8", "conversion_original_utf8"):
@@ -578,8 +601,10 @@ def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: 
         OutlineReviewState(), OutlineReviewState(evaluation_needs_refresh=True),
     ):
         return None
+    review = asdict(frame.review)
+    _omit_empty_retirement(review)
     payload = (json.dumps({
-        "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": asdict(frame.review),
+        "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": review,
     }, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
     decode_saved_review(payload)
     return payload

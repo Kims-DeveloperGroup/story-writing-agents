@@ -3746,6 +3746,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotEqual(new_task.id, missing.id)
         self.assertIsNone(new_task.author_decision)
         self.assertFalse(helper.view().complete)
+        raw_reused = renamed.replace("## 줄거리 전개", "### 소년\n\n- 이름: 미정\n- 역할: 새 기록.\n\n## 줄거리 전개", 1)
+        helper.edit(helper.view().revision, raw_reused)
+        queue(evidence, focus=name)
+        await helper.guide(helper.view().revision, focus=name)
+        reused = helper.view()
+        self.assertTrue(reused.actual_required_unmet)
+        self.assertTrue(any(todo.scope == name and todo.importance == "required" and todo.author_decision is None
+                            for todo in reused.todos))
+        self.assertFalse(any(todo.scope == name and todo.author_decision is not None for todo in reused.todos))
         helper.discard(helper.view().revision)
 
         actor_line = "붉은 용왕이 통로를 봉쇄하고 대장장이 라온이 길을 열어 원정의 방향을 바꾼다."
@@ -4064,6 +4073,420 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIn("- 핵심 주제: 책임의 의미.", migration.view().text)
         self.assertIn("> 보존할 원문.", migration.view().text)
         migration.discard(migration.view().revision)
+
+        await self._exercise_direct_structured_outline(session, provider, responses, guide, queue, header, novel, evidence)
+
+    async def _exercise_direct_structured_outline(self, session, provider, responses, guide, queue, header, novel, evidence) -> None:
+        import asyncio
+        from story_writing_agents.writing_desktop_outline import _document
+        from story_writing_agents.writing_outline import (
+            OutlineError, OutlineHelp, OutlineRestore, OutlineReviewState, OutlineStale, OutlineTodoStatus,
+            decode_checkpoint, encode_checkpoint,
+        )
+
+        def projection(view):
+            editor = _document(view, "draft")["structured_editor"]
+            self.assertTrue(editor["available"], editor["reason"])
+            self.assertEqual((editor["revision"], editor["state_revision"]), (view.revision, view.state_revision))
+            self.assertEqual(len({item["key"] for item in editor["nodes"]}), len(editor["nodes"]))
+            return {item["key"]: item for item in editor["nodes"]}
+
+        def change(helper, **operation):
+            before = helper.view()
+            return helper.edit_structured(before.revision, before.state_revision, operation)
+
+        def rejected(helper, **operation):
+            before = helper.view()
+            with self.assertRaises(OutlineError):
+                change(helper, **operation)
+            self.assertEqual(helper.view(), before)
+
+        theme, intention = "intent/f:theme", "intent/f:intention"
+        for preset, expected in (("소설", "characters"), ("에세이", "reflection"), ("논평", "evidence")):
+            helper = OutlineHelp(header(preset), provider)
+            before = helper.open_preview(helper.view().revision)
+            nodes = projection(before)
+            self.assertIn(expected, nodes)
+            self.assertEqual((nodes[theme]["parent"], nodes[theme]["present"], nodes[theme]["has_content"]),
+                             ("intent", False, False))
+            self.assertTrue(nodes[theme]["required"])
+            self.assertEqual(helper.view(), before)
+            written = change(helper, kind="set-field", key=theme, value="첫 주제")
+            self.assertIn("## 주제 및 창작 의도", written.text)
+            self.assertEqual(projection(written)[theme]["value"], "첫 주제")
+            self.assertTrue(written.text.startswith(header(preset)))
+            cleared = change(helper, kind="set-field", key=theme, value="")
+            self.assertIsNotNone(cleared.structure.section("intent"))
+            self.assertFalse(projection(cleared)[theme]["has_content"])
+            self.assertEqual(cleared.original, header(preset))
+            helper.discard(cleared.revision)
+
+        mixed = novel.replace("- 주 장르: 판타지", "- 주 장르: 판타지 🧭").replace(
+            "## 주요 인물", "> 보관할 인용.\n\n| 항목 | 메모 |\n| --- | --- |\n| 원문 | 내용 |\n\n"
+            "### 자유 메모\n\n기존 문장을 보존한다.\n\n## 주요 인물",
+        ).replace("\n", "\r\n")
+        helper = OutlineHelp(mixed, provider)
+        before = helper.open_preview(helper.view().revision)
+        nodes = projection(before)
+        genre = "work/f:main_genre"
+        first = "characters/r:character:소년"
+        second = "characters/r:character:친구~1동료~02:"
+        third = second + "형"
+        self.assertEqual(nodes[genre]["parent"], "work/g:genre")
+        for scope in (first, second, third):
+            self.assertEqual(nodes[scope + "/f:name"]["parent"], scope)
+            self.assertIn("- 이름:", mixed[nodes[scope + "/f:name"]["start"]:nodes[scope + "/f:name"]["end"]])
+        raw = [item for item in nodes.values() if item["kind"] == "unclassified"]
+        self.assertTrue(raw)
+        self.assertEqual([item["value"] for item in raw], [mixed[item["start"]:item["end"]] for item in raw])
+        self.assertIn("### 자유 메모", "".join(item["value"] for item in raw))
+        changed = change(helper, kind="set-field", key=genre, value="판타지, 모험")
+        expected = mixed.replace("판타지 🧭", "판타지, 모험", 1)
+        self.assertEqual(changed.text, expected)
+        self.assertFalse(changed.structure.target(genre).has_content)
+        with self.assertRaises(OutlineStale):
+            helper.edit_structured(before.revision, before.state_revision, {"kind": "set-field", "key": genre, "value": "오래된 값"})
+        multiline = "첫 번째 문장.\n두 번째 문장."
+        changed = change(helper, kind="set-field", key=intention, value=multiline)
+        self.assertEqual(projection(changed)[intention]["value"].replace("\r\n", "\n"), multiline)
+        self.assertEqual(changed.text.replace("\r\n", "").count("\n"), 0)
+        self.assertEqual([item["value"] for item in projection(changed).values() if item["kind"] == "unclassified"],
+                         [item["value"] for item in raw])
+        self.assertEqual(changed.structure.scope_text(second + "/f:role"), "여행자를 지지한다.")
+        rejected(helper, kind="set-field", key=intention, value="입력\0불가")
+        before = helper.view()
+        hostile = "한 값\n## 결말\n- 이름: 다른 인물"
+        try:
+            changed = change(helper, kind="set-field", key=intention, value=hostile)
+        except OutlineError:
+            self.assertEqual(helper.view(), before)
+        else:
+            self.assertEqual(projection(changed)[intention]["value"].replace("\r\n", "\n"), hostile)
+            self.assertEqual({item.key for item in changed.structure.targets}, {item.key for item in before.structure.targets})
+            self.assertEqual(changed.structure.scope_text(second + "/f:name"), "솔")
+            self.assertEqual(changed.structure.scope_text("ending/f:destination"), before.structure.scope_text("ending/f:destination"))
+
+        # Reorder existing records, including similar canonical scope prefixes,
+        # by their original source ranges and verify their exact bytes.
+        before = helper.view()
+        a, b = before.structure.target(first), before.structure.target(second)
+        self.assertEqual(a.end, b.start)
+        swapped = before.text[:a.start] + before.text[b.start:b.end] + before.text[a.start:a.end] + before.text[b.end:]
+        moved = change(helper, kind="move-record", key=first, direction="down")
+        self.assertEqual(moved.text, swapped)
+        self.assertEqual(change(helper, kind="move-record", key=first, direction="up").text, before.text)
+        group = "characters/r:character:"
+        rejected(helper, kind="add-record", key=group, title="소년")
+        rejected(helper, kind="add-record", key=group, title="")
+        added = change(helper, kind="add-record", key=group, title="새 인물")
+        added_key = group + "새 인물"
+        self.assertTrue(projection(added)[added_key]["present"])
+        self.assertFalse(projection(added)[added_key + "/f:name"]["present"])
+        authored = change(helper, kind="set-field", key=added_key + "/f:name", value="새 이름")
+        rejected(helper, kind="delete-record", key=added_key, confirmed=False)
+        deleted = change(helper, kind="delete-record", key=added_key, confirmed=True)
+        self.assertIsNone(deleted.structure.target(added_key))
+        self.assertIn("새 이름", authored.text)
+        self.assertNotIn("새 이름", deleted.text)
+        self.assertEqual(deleted.structure.scope_text(third + "/f:name"), "아람")
+        self.assertEqual([item["value"] for item in projection(deleted).values() if item["kind"] == "unclassified"],
+                         [item["value"] for item in raw])
+        helper.discard(deleted.revision)
+
+        # Older frames can remember an explicit scope without a TODO or a
+        # dialogue/proposal reference. Recreating that title cannot revive it.
+        old = OutlineHelp(header("소설"), provider)
+        old.open_preview(old.view().revision)
+        checkpoint = old._frame()
+        orphan_scope = first + "/f:goal"
+        checkpoint = decode_checkpoint(encode_checkpoint(replace(
+            checkpoint, review=OutlineReviewState(current_section=orphan_scope),
+        )))
+        old.close()
+        orphan = OutlineHelp(header("소설"), provider, restore=OutlineRestore(
+            None, None, checkpoint, checkpoint.history_group_id, (), (),
+        ))
+        self.assertFalse(orphan.view().todos)
+        self.assertFalse(orphan.view().history_refs)
+        revived = change(orphan, kind="add-record", key=group, title="소년")
+        self.assertIsNotNone(revived.structure.target(orphan_scope))
+        self.assertNotEqual(revived.current_section, orphan_scope)
+        self.assertIsNone(revived.current_todo_id)
+        orphan.discard(revived.revision)
+
+        # Exercise explicit identity confirmation on durable real review state:
+        # ordinary decisions and active work carry forward, exact-scope authority does not.
+        text = novel.replace("- 이름: 미정", "- 이름: 테오", 1)
+        helper = session.open_outline_help(text)
+        view = helper.open_preview(helper.view().revision)
+        name, role = first + "/f:name", first + "/f:role"
+        name_quote, role_quote = "테오", "여행의 중심 인물."
+        ending = "ending/f:destination"
+        ending_evidence = {"section": ending, "quote": evidence["ending"]}
+        queue(evidence, new_todos=[{
+            "issue_key": "writer-name-review", "scope": name, "related_sections": [name],
+            "task": "이름의 의미를 검토한다.", "importance": "improvement", "reason": "이름의 의미를 살펴봅니다.",
+            "evidence": [{"section": name, "quote": name_quote}],
+        }, {
+            "issue_key": "writer-role-review", "scope": role, "related_sections": [role, name],
+            "task": "여행에서의 역할을 논의한다.", "importance": "improvement", "reason": "역할을 살펴봅니다.",
+            "evidence": [{"section": role, "quote": role_quote}],
+        }, {
+            "issue_key": "resolved-role-review", "scope": role, "related_sections": [role],
+            "task": "확인한 역할을 기록한다.", "importance": "required", "reason": "이 인물의 역할을 확인합니다.",
+            "evidence": [{"section": role, "quote": role_quote}],
+        }, {
+            "issue_key": "resolved-cross-review", "scope": ending, "related_sections": [ending, role],
+            "task": "역할과 결말의 연관성을 확인한다.", "importance": "required", "reason": "기존 결말의 의미를 확인합니다.",
+            "evidence": [ending_evidence, {"section": role, "quote": role_quote}],
+        }, {
+            "issue_key": "scope_excess.role_detail", "scope": role, "related_sections": [role],
+            "task": "현재 세부 설명을 유지할지 결정한다.", "importance": "required",
+            "reason": {"purpose_and_range": "역할을 작성한다.", "why": "세부 설명이 있다.",
+                       "later_document": "본문", "condensed_version": "중심 인물."},
+            "evidence": [role_quote],
+        }])
+        await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        decided = next(todo for todo in view.todos if todo.issue_key == "writer name review")
+        active = next(todo for todo in view.todos if todo.issue_key == "writer role review")
+        resolved = next(todo for todo in view.todos if todo.issue_key == "resolved role review")
+        cross = next(todo for todo in view.todos if todo.issue_key == "resolved cross review")
+        approval = next(todo for todo in view.todos if todo.scope_excess)
+        # Required writing work cannot be resolved against an unchanged draft.
+        change(helper, kind="set-field", key=role, value=role_quote + " 여행을 이끈다.")
+        view = change(helper, kind="set-field", key=ending, value=evidence["ending"] + " 여행의 결과를 확인한다.")
+
+        async def resolve_work(request):
+            dispositions = {identity: {"disposition": "continuing", "reason": "Keep existing work.", "evidence": None}
+                            for identity in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+            dispositions[resolved.id] = {"disposition": "resolved", "reason": "The role is recorded.",
+                                         "evidence": [{"section": role, "quote": role_quote}]}
+            dispositions[cross.id] = {"disposition": "resolved", "reason": "The current ending is verified.",
+                                      "evidence": [ending_evidence, {"section": role, "quote": role_quote}]}
+            reply = guide({key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Verified."}
+                           for key in request.payload["required"]}, todo_dispositions=dispositions)
+            result = plot_fixture_result(request, reply)
+            result.response["evaluation"]["scope_assessments"][ending]["related_evidence"] = [
+                {"section": role, "quote": role_quote},
+            ]
+            return result
+
+        responses.append(resolve_work)
+        await helper.reevaluate(view.revision, view.state_revision)
+        view = helper.view()
+        for task in (resolved, cross):
+            recorded = next(todo for todo in view.todos if todo.id == task.id)
+            self.assertTrue(recorded.resolved)
+            self.assertIsNone(recorded.author_decision)
+        inspected_cross = next(item for item in view.review.scope_reviews if item.assessment.section == ending)
+        self.assertIn(role, dict(inspected_cross.source_versions))
+        helper.decide_todo(view.revision, view.state_revision, decided.id, "excluded", "작가가 결정한 이름")
+        view = helper.view()
+        helper.decide_todo(view.revision, view.state_revision, approval.id, "keep_detail", "이 역할의 원문 승인")
+        view = helper.view()
+        helper.defer(view.revision, second + "/f:name", True, state_revision=view.state_revision)
+        view = helper.view()
+        helper.defer(view.revision, first + "/f:goal", True, state_revision=view.state_revision)
+        view = helper.view()
+        queue(evidence, focus=role, proposal={"operation": "set_field", "target": role,
+              "value": "여행을 이끄는 인물.", "reason": "작업 중인 제안."})
+        await helper.start_todo(view.revision, view.state_revision, active.id)
+        view = helper.view()
+        self.assertEqual(view.current_todo_id, active.id)
+        self.assertIsNotNone(view.proposed_edit)
+        prior_proposal = view.proposed_edit.id
+        prior_history = view.history_refs
+        before = view
+        new_key = group + "항해사"
+        rejected(helper, kind="rename-record", key=first, title="친구/동료~2:", confirmed=True)
+        rejected(helper, kind="rename-record", key=first, title="항해사", confirmed=False)
+
+        # The external provider cleanup can fail. A failed author command must
+        # leave every draft and authority field intact; a successful command
+        # must complete the same transition coherently despite that failure.
+        frame = helper._frame()
+        invalidations = []
+
+        def fail_invalidation():
+            invalidations.append(True)
+            raise OSError("Fixture provider cleanup failure")
+
+        probe = OutlineHelp(text, provider, restore=OutlineRestore(
+            frame.saved_source_sha256, None, frame, frame.history_group_id, (), (),
+        ), invalidate_provider=fail_invalidation)
+        probe_before = probe.view()
+        self.assertTrue(probe_before.history_refs)
+        try:
+            probe_after = change(probe, kind="rename-record", key=first, title="항해사", confirmed=True)
+        except (OutlineError, OSError, RuntimeError):
+            self.assertEqual(probe.view(), probe_before)
+            self.assertEqual(probe._frame().provider_work_id, frame.provider_work_id)
+        else:
+            self.assertIsNone(probe_after.structure.target(first))
+            self.assertEqual(probe_after.current_todo_id, active.id)
+            self.assertGreater(probe_after.revision, probe_before.revision)
+            self.assertGreater(probe_after.state_revision, probe_before.state_revision)
+            self.assertEqual(next(todo for todo in probe_after.todos if todo.id == decided.id).scope, new_key + "/f:name")
+            self.assertTrue(any(item.historical_scope is not None for item in probe_after.history_refs))
+            self.assertFalse(probe_after.actions_for_todo(approval.id))
+        self.assertEqual(invalidations, [True])
+        probe.close()
+
+        started, release = asyncio.Event(), asyncio.Event()
+        old_requests = []
+
+        async def delayed(request):
+            old_requests.append(request)
+            started.set()
+            await release.wait()
+            return guide(focus=role)
+
+        responses.append(delayed)
+        pending = asyncio.create_task(helper.discuss(before.revision, before.state_revision, "이 인물의 역할을 계속 검토하자."))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            renamed = change(helper, kind="rename-record", key=first, title="항해사", confirmed=True)
+        finally:
+            release.set()
+            with self.assertRaises(OutlineStale):
+                await asyncio.wait_for(pending, timeout=5)
+        self.assertEqual(renamed.text, before.text.replace("### 소년\n", "### 항해사\n", 1).replace(
+            "- 보류 항목: " + first + "/f:goal", "- 보류 항목: " + new_key + "/f:goal", 1))
+        self.assertEqual(helper.view().text, renamed.text)
+        self.assertEqual(helper.view().todos, renamed.todos)
+        self.assertEqual(renamed.current_todo_id, active.id)
+        self.assertEqual(renamed.current_section, new_key + "/f:role")
+        tasks = {todo.id: todo for todo in renamed.todos}
+        self.assertEqual(tasks[decided.id].scope, new_key + "/f:name")
+        self.assertEqual(tasks[decided.id].author_decision.action, "excluded")
+        self.assertEqual(tasks[active.id].scope, new_key + "/f:role")
+        self.assertEqual(tasks[resolved.id].scope, new_key + "/f:role")
+        self.assertEqual(tasks[cross.id].scope, ending)
+        for task in (resolved, cross):
+            self.assertTrue(tasks[task.id].resolved)
+            self.assertIsNone(tasks[task.id].author_decision)
+        self.assertLessEqual(renamed.required_remaining, before.required_remaining)
+        cross_review = next(item for item in renamed.review.scope_reviews if item.assessment.section == ending)
+        self.assertEqual(cross_review.assessment, inspected_cross.assessment)
+        self.assertEqual(cross_review.source_versions, inspected_cross.source_versions)
+        self.assertEqual(next(item for item in renamed.section_states if item.section == ending).review_state, "stale")
+        self.assertTrue(renamed.structure.is_deferred(second + "/f:name"))
+        self.assertTrue(renamed.structure.is_deferred(new_key + "/f:goal"))
+        self.assertFalse(renamed.structure.is_deferred(first + "/f:goal"))
+        self.assertEqual(tuple(replace(item, historical_scope=prior.historical_scope)
+                               for item, prior in zip(renamed.history_refs, prior_history)), prior_history)
+        self.assertTrue(any(item.historical_scope is not None for item in renamed.history_refs))
+        with self.assertRaises(OutlineStale):
+            helper.apply_edit(renamed.revision, prior_proposal, state_revision=renamed.state_revision)
+        self.assertFalse(renamed.actions_for_todo(approval.id))
+        self.assertNotIn(approval.id, tasks)
+        historical = next(todo for todo in renamed.review.retired_todos if todo.id == approval.id)
+        self.assertEqual((historical.scope, historical.evidence, historical.author_decision.action),
+                         (approval.scope, approval.evidence, "keep_detail"))
+        self.assertEqual(decode_checkpoint(encode_checkpoint(helper._frame())).review, renamed.review)
+
+        async def check_renamed_request(request):
+            self.assertIn(new_key + "/f:role", request.reference_index.draft_ranges)
+            self.assertNotIn(role, request.reference_index.draft_ranges)
+            dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
+            self.assertIn(active.id, dispositions)
+            self.assertNotIn(approval.id, dispositions)
+            self.assertNotIn("이 인물의 역할을 계속 검토하자.", plot_fixture_source(request, "outline/history"))
+            old_refs = {item.sha256 for item in old_requests[0].references if item.path == "outline/draft"}
+            self.assertTrue(old_refs)
+            self.assertTrue({item.sha256 for item in request.references if item.path == "outline/draft"} - old_refs)
+            return guide(focus=new_key + "/f:role")
+
+        responses.append(check_renamed_request)
+        current = helper.view()
+        await helper.discuss(current.revision, current.state_revision, "항해사의 역할을 검토한다.")
+        self.assertEqual(helper.view().text, renamed.text)
+
+        async def stale_reference(request):
+            dispositions = {identity: None if {"type": "null"} in schema.get("anyOf", ()) else {
+                "disposition": "continuing", "reason": "Keep the current work.", "evidence": None,
+            } for identity, schema in request.output_schema["properties"]["todo_dispositions"]["properties"].items()}
+            reply = guide(focus=new_key + "/f:role", todo_dispositions=dispositions)
+            delivery = plot_fixture_result(request, reply)
+            old_sha = next(item.sha256 for item in old_requests[0].references if item.path == "outline/draft")
+            return replace(delivery, delivered=tuple(replace(item, sha256=old_sha) if item.path == "outline/draft" else item
+                                                      for item in delivery.delivered))
+
+        responses.append(stale_reference)
+        current = helper.view()
+        with self.assertRaisesRegex(OutlineError, "different source version"):
+            await helper.discuss(current.revision, current.state_revision, "옛 원문 근거를 사용해 보자.")
+        self.assertEqual((helper.view().text, helper.view().todos), (current.text, current.todos))
+
+        # Recreate the old title with the same evidence. Historical approvals
+        # cannot acquire authority on this new record just because the key matches.
+        change(helper, kind="add-record", key=group, title="소년")
+        change(helper, kind="set-field", key=name, value=name_quote)
+        reused = change(helper, kind="set-field", key=role, value=role_quote)
+        self.assertFalse(reused.actions_for_todo(approval.id))
+        self.assertIn(dict(reused.todo_statuses).get(approval.id), (None, OutlineTodoStatus.WITHDRAWN))
+        self.assertEqual(next(item for item in reused.section_states if item.section == ending).review_state, "stale")
+        self.assertEqual(next(todo for todo in reused.todos if todo.id == decided.id).scope, new_key + "/f:name")
+        # Old request and state revisions must not admit a new change.
+        with self.assertRaises(OutlineStale):
+            helper.edit_structured(renamed.revision, renamed.state_revision,
+                                   {"kind": "set-field", "key": role, "value": "늦은 응답"})
+        kept = helper.view()
+        helper.leave(kept.revision, kept.state_revision)
+        helper = session.open_outline_help(text)
+        reopened = helper.view()
+        self.assertTrue(reopened.restored_work)
+        self.assertEqual((reopened.text, reopened.todos, reopened.history_refs), (kept.text, kept.todos, kept.history_refs))
+        self.assertFalse(reopened.actions_for_todo(approval.id))
+        self.assertEqual(reopened.current_todo_id, active.id)
+
+        # Delete and recreate a confirmed record, then exercise the legacy raw
+        # rename path without creating a new identity association.
+        change(helper, kind="delete-record", key=new_key, confirmed=True)
+        change(helper, kind="add-record", key=group, title="항해사")
+        replaced_record = change(helper, kind="set-field", key=new_key + "/f:name", value=name_quote)
+        self.assertNotEqual(replaced_record.current_todo_id, active.id)
+        self.assertFalse(replaced_record.actions_for_todo(decided.id))
+        self.assertFalse(replaced_record.structure.is_deferred(new_key + "/f:goal"))
+        helper.edit(replaced_record.revision, replaced_record.text.replace("### 항해사\n", "### 새 항해사\n", 1))
+        raw_changed = helper.view()
+        self.assertIsNone(raw_changed.structure.target(new_key))
+        self.assertTrue(raw_changed.structure.is_deferred(second + "/f:name"))
+        self.assertFalse(any(todo.scope.startswith(group + "새 항해사/") and todo.author_decision for todo in raw_changed.todos))
+
+        async def inspect_reused_scope(request):
+            dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
+            self.assertNotIn(approval.id, dispositions)
+            self.assertNotIn(active.id, dispositions)
+            self.assertNotIn("이 인물의 역할을 계속 검토하자.", plot_fixture_source(request, "outline/history"))
+            return guide(focus=role)
+
+        responses.append(inspect_reused_scope)
+        await helper.guide(raw_changed.revision, focus=role, state_revision=raw_changed.state_revision)
+        self.assertEqual(helper.view().text, raw_changed.text)
+        self.assertFalse(helper.view().actions_for_todo(approval.id))
+        from unittest.mock import patch
+        from story_writing_agents.writing_outline_session_state import OutlineSessionState
+
+        saved = session.load_document("core_documents/global_outline.md")
+        checkpoint = (session.root / ".git" / "story-outline-work-v1"
+                      / session.session_id / session._history._generation / "checkpoint.json")
+        durable = checkpoint.read_bytes()
+        with patch.object(OutlineSessionState, "_persist", side_effect=OSError("Fixture checkpoint failure")):
+            failed = change(helper, kind="set-field", key=theme, value="보존 실패 후 재시도")
+        self.assertEqual(projection(failed)[theme]["value"], "보존 실패 후 재시도")
+        self.assertTrue(any(notice.area == "checkpoint" and notice.retryable for notice in failed.persistence_notices))
+        self.assertEqual(checkpoint.read_bytes(), durable)
+        self.assertEqual(session.load_document(saved.path), saved)
+        helper.retry_checkpoint(failed.revision, failed.state_revision)
+        self.assertFalse(any(notice.area == "checkpoint" for notice in helper.view().persistence_notices))
+        self.assertNotEqual(checkpoint.read_bytes(), durable)
+        helper.close()
+        helper = session.open_outline_help(text)
+        self.assertEqual(helper.view().text, failed.text)
+        self.assertEqual(session.load_document(saved.path), saved)
+        helper.discard(helper.view().revision)
 
     async def _exercise_field_policy(self, session, provider, queue, reject_wire, essay, evidence) -> None:
         """Verify local completion, authored scope agreements and deliberate omission."""

@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 541)
-        self.assertEqual(len(edges), 3401)
+        self.assertEqual(len(modules), 542)
+        self.assertEqual(len(edges), 3404)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2657,12 +2657,16 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'writing_outline._help': (
                 ('advisory_native_read', 'errors', 'writing_artifacts', 'writing_artifacts.selection', 'writing_outline._assembly', 'writing_outline._document',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
-                 'writing_outline._catalog', 'writing_outline._work'),
+                 'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit'),
                 ('writing_outline',),
             ),
             'writing_outline._catalog': (
                 (), ('writing_outline._assembly', 'writing_outline._document',
-                     'writing_outline._plot', 'writing_outline._review', 'writing_outline._help', 'writing_outline._references'),
+                     'writing_outline._plot', 'writing_outline._review', 'writing_outline._help', 'writing_outline._references',
+                     'writing_outline._author_edit'),
+            ),
+            'writing_outline._author_edit': (
+                ('writing_outline._catalog', 'writing_outline._document'), ('writing_outline._help',),
             ),
             'writing_outline._assembly': (
                 ('writing_outline._catalog', 'writing_outline._document'),
@@ -2672,7 +2676,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline._catalog',),
                 ('writing_outline', 'writing_outline._assembly', 'writing_outline._help',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
-                 'writing_outline._work'),
+                 'writing_outline._work', 'writing_outline._author_edit'),
             ),
             'writing_outline._plot': (
                 ('advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly',
@@ -3970,6 +3974,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
             desktop_prefix = "story_writing_agents/desktop_assets/"
             group_package_paths = (
                 "story_writing_agents/writing_outline/field_specs.json",
+                "story_writing_agents/writing_outline/_author_edit.py",
                 *(desktop_prefix + name for name in ("host.js", "index.html", "story.css", "story.js", "editor.css", "editor.js", "editor-flows.js", "advice.js",
                    "outline-help.js", "archive.css", "archive-flows.js", "workspace.css", "workspace-flows.js", "shared.css", "shared-flows.js", "shortcuts.css", "shortcuts.js")),
                 *(f"{desktop_prefix}fonts/{font}{suffix}" for font in ("instrument-serif", "inter", "jetbrains-mono", "literata")

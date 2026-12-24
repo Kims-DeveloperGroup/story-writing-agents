@@ -4503,6 +4503,10 @@ class CliTests(unittest.TestCase):
                                 judgment.update(disposition="withdrawn", reason="The prior judgment was invalid.")
                         reply["todo_dispositions"][todo["id"]] = judgment
                 if payload["structured_format"]:
+                    if payload["reevaluate"] and "편집 보호 검사" in payload["draft"]:
+                        ready.set()
+                        while not release.is_set():
+                            await asyncio.sleep(0.01)
                     evidence = {"intent": "주의 깊은 삶", "experience": "빵 냄새.", "reflection": "새로운 관점."}
                     reply["assessment"] = {
                         key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Reviewed the draft."}
@@ -5004,6 +5008,103 @@ class CliTests(unittest.TestCase):
             self.assertEqual(next(item for item in active["section_states"]
                                   if item["section"] == "intent/f:reader_experience")["optional_action"], "omit_optional")
             outline("discard", **revisions(active))
+
+            # The document-shaped editor is a read projection and a qualified
+            # author mutation of the same working Markdown, not a second draft.
+            lock_source = structured_text.replace("주의 깊은 삶", "주의 깊은 삶 🧭").replace(
+                "## 경험 및 관찰", "> 편집 보호 검사\n\n| 항목 | 메모 |\n| --- | --- |\n| 산책 | 그대로 |\n\n## 경험 및 관찰",
+            )
+
+            def structured_change(view, **change):
+                return outline("edit-structured", **revisions(view), change=change)["outline"]
+
+            def reject_change(view, **change):
+                rejected, = exchange(frame("structured-rejection", "editor-outline", operation="edit-structured",
+                                           arguments={**revisions(view), "change": change}))
+                self.assertFalse(rejected["ok"], rejected)
+
+            theme_key = "intent/f:theme"
+            active = outline("start", path=path, buffer=lock_source)["outline"]
+            active = outline("preview", **revisions(active), preset=None)["outline"]
+            ready.clear()
+            release.clear()
+            outline("reevaluate", **revisions(active))
+            try:
+                self.assertTrue(ready.wait(5), "The structured evaluation did not reach its gate.")
+                waiting = outline("view")["outline"]
+                reject_change(waiting, kind="set-field", key=theme_key, value="평가 중 변경")
+                self.assertEqual(outline("document", source="draft")["buffer"], lock_source)
+            finally:
+                release.set()
+            active = settled()
+            self.assertEqual(active["evaluation_state"], "current")
+            changed = structured_change(active, kind="set-field", key=theme_key, value="주의 깊은 삶 🌱")
+            self.assertEqual(outline("document", source="draft")["buffer"], lock_source.replace("🧭", "🌱"))
+            self.assertNotEqual(changed["evaluation_state"], "current")
+            outline("discard", **revisions(changed))
+
+            source = lock_source.replace("\n", "\r\n")
+            phase_start = len(outline_phases)
+            active = outline("start", path=path, buffer=source)["outline"]
+            reject_change(active, kind="set-field", key=theme_key, value="편집 열기 전")
+            active = outline("preview", **revisions(active), preset=None)["outline"]
+            projected = outline("document", source="draft")
+            editor = projected["structured_editor"]
+            self.assertTrue(editor["available"], editor["reason"])
+            self.assertEqual(revisions(editor), revisions(active))
+            nodes = {item["key"]: item for item in editor["nodes"]}
+            theme = nodes[theme_key]
+            self.assertEqual((theme["kind"], theme["parent"], theme["value"], theme["present"]),
+                             ("field", "intent", "주의 깊은 삶 🧭", True))
+            self.assertIn("주의 깊은 삶 🧭", source[theme["start"]:theme["end"]])
+            self.assertFalse(nodes[structured_scope]["present"])
+            self.assertTrue(nodes[structured_scope]["required"])
+            raw_ranges = [source[item["start"]:item["end"]] for item in editor["nodes"] if item["kind"] == "unclassified"]
+            self.assertIn("| 산책 | 그대로 |", "".join(raw_ranges))
+            self.assertEqual(projected["buffer"], source)
+            self.assertEqual(outline("document", source="original")["buffer"], source)
+            self.assertEqual(outline("view")["outline"], active)
+            self.assertEqual(len(outline_phases), phase_start)
+
+            changed = structured_change(active, kind="set-field", key=theme_key, value="주의 깊은 삶 🌱")
+            expected = source.replace("주의 깊은 삶 🧭", "주의 깊은 삶 🌱")
+            self.assertEqual(outline("document", source="draft")["buffer"], expected)
+            self.assertEqual(outline("document", source="original")["buffer"], source)
+            self.assertGreater(changed["revision"], active["revision"])
+            self.assertNotEqual(changed["evaluation_state"], "current")
+            reject_change(active, kind="set-field", key=theme_key, value="오래된 요청")
+            reject_change({**changed, "state_revision": active["state_revision"]}, kind="set-field",
+                          key=theme_key, value="오래된 상태")
+            record = "experience/r:observation:산책"
+            reject_change(changed, kind="delete-record", key=record, confirmed=False)
+            reject_change(changed, kind="rename-record", key=record, title="새 제목", confirmed=False)
+            reject_change(changed, kind="set-field", key=theme_key, value="값", unexpected=True)
+            self.assertEqual(outline("document", source="draft")["buffer"], expected)
+            self.assertEqual(outline("view")["outline"], changed)
+            self.assertEqual(len(outline_phases), phase_start)
+            outline("close", **revisions(changed))
+            restored = outline("start", path=path, buffer=source)["outline"]
+            self.assertTrue(restored["restored_work"])
+            self.assertEqual(outline("document", source="draft")["buffer"], expected)
+            self.assertEqual(outline("document", source="original")["buffer"], source)
+            outline("discard", **revisions(restored))
+
+            # A free or ambiguous outline stays accessible as one raw buffer.
+            duplicate = source.replace("- 핵심 주제: 주의 깊은 삶 🧭", "- 핵심 주제: 주의 깊은 삶 🧭\r\n- 핵심 주제: 중복")
+            for invalid in ("자유 형식의 원고", duplicate):
+                active = outline("start", path=path, buffer=invalid)["outline"]
+                active = outline("preview", **revisions(active), preset=None)["outline"]
+                document = outline("document", source="draft")
+                self.assertFalse(document["structured_editor"]["available"])
+                self.assertTrue(document["structured_editor"]["reason"])
+                self.assertEqual(document["buffer"], invalid)
+                reject_change(active, kind="set-field", key=theme_key, value="변경 금지")
+                self.assertEqual(outline("document", source="draft")["buffer"], invalid)
+                if invalid == duplicate:
+                    repaired = outline("edit", **revisions(active), buffer=source)["outline"]
+                    self.assertTrue(outline("document", source="draft")["structured_editor"]["available"])
+                    active = repaired
+                outline("discard", **revisions(active))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()
