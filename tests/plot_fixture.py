@@ -12,9 +12,21 @@ def plot_fixture_json(turn, path):
     return json.loads(source.replace("\n", "")) if source else None
 
 
+def plot_fixture_index(turn):
+    """Decode the actual on-demand index retrieved by the synthetic provider."""
+    import json
+    rows = [json.loads(row) for row in plot_fixture_source(turn, "outline/index").splitlines()]
+    return {
+        "targets": {row["scope"]: row["target"] for row in rows if "target" in row},
+        "editable_sources": [row["editable_source"] for row in rows if "editable_source" in row],
+        "proposal_ranges": {row["proposal_id"]: row["location"] for row in rows if "proposal_id" in row},
+    }
+
+
 def plot_fixture_payload(turn):
     payload = dict(turn.payload)
     payload["draft"] = plot_fixture_source(turn, "outline/draft")
+    payload.update(plot_fixture_index(turn))
     history = plot_fixture_json(turn, "outline/history")
     payload["answers"] = history["dialogue"] if history else []
     if payload.get("author_input") is not None:
@@ -82,5 +94,6 @@ def plot_fixture_result(turn, reply):
     """Deliver the deterministic source ranges as the stub provider; no native claims."""
     from story_writing_agents.writing_outline._references import OutlineDeliveredRange, OutlineProviderResult
     delivered = tuple(OutlineDeliveredRange(item.path, item.sha256, item.start_line, item.last_line,
-                                           "fixture-provider-read") for item in turn.references)
+                                           "fixture-provider-read") for item in turn.references
+                      if item.start_line <= item.last_line)
     return OutlineProviderResult(plot_fixture_reply(turn, reply), delivered)

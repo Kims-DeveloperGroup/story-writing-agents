@@ -7,7 +7,7 @@ import json
 from collections import deque
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
-from dataclasses import asdict
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, RLock, Thread
 from typing import Any
@@ -21,29 +21,33 @@ from ..advisory_native_read import (
 )
 from ..writing_artifacts import MAX_REFERENCE_UTF8_BYTES
 from ._plot import OutlinePhase, OutlineRequest, OutlineUnavailable, plot_instructions, plot_session_instructions
-from ._references import OutlineDeliveredRange, OutlineProviderResult
+from ._references import OutlineDeliveredRange, OutlineProviderResult, text_digest
 
 _Observer = Callable[[str, dict[str, object]], None]
 _MAX_PRIOR_DELIVERIES = 256
 _WORKER_CLEANUP_SECONDS = 10
 _PLOT_READ_INSTRUCTIONS = (
     "Each story-read result must reach the model as a complete, separate tool output item. "
-    "In the native exec tool, use the actual approved IDs and inclusive range with this pattern: "
+    "Use the actual approved source IDs and a fresh read ID from read_ids.pattern with its allowed ordinal range. "
+    "Use inclusive authorized line ranges with this native exec example: "
     'const results = await Promise.allSettled([tools.exec_command({cmd:"./story-read READ_ID SOURCE_ID START END",'
     "max_output_tokens:12000})]); results.forEach(text); "
-    "Do not concatenate or summarize returned frames. For outline/rules, read at most ten "
-    "consecutive lines per read and use a separate exec call for each potentially large result. "
-    "Use smaller consecutive intervals for other large sources. If output is clipped, use a new "
-    "read ID with a smaller interval. Continue until all required intervals have been delivered."
+    "Several independent commands may be sent in one tool request; use separate output items for each. "
+    "Do not concatenate or summarize frames. A result's status and actual range identify complete or partial output. "
+    "When status is partial, continue at next_line using a fresh read ID for the same document and version as needed. "
+    "If status is error, correct the requested range/source or consult another admitted source; no contents were returned for that read. "
+    "If the native tool output is clipped, re-read a smaller interval with a fresh ID. Decide when you have sufficient context."
 )
+
 
 
 def _capture(request: OutlineRequest, observer: _Observer | None) -> NativeReadInvocation:
     return NativeReadInvocation.capture_virtual(
         tuple(NativeVirtualSnapshot(
             reference.path, reference.text.encode("utf-8"), reference.start_line, reference.end_line,
+            description=reference.label, index_path=reference.index_path, writer_selected=reference.writer_selected,
         ) for reference in request.references),
-        max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES, observer=observer,
+        max_output_utf8_bytes=min(10 * 1024, MAX_REFERENCE_UTF8_BYTES), observer=observer,
     )
 
 
@@ -111,11 +115,70 @@ def _session_instructions() -> str:
         plot_session_instructions() + "\n\n"
         "Only use facts from the current request and its current authorized source manifest. "
         "An earlier conversation is working context, not authority to use obsolete decisions "
-        "or sources outside this request. Previously delivered ranges are allowed only if listed "
-        "as previously_delivered for this turn; read missing necessary ranges using the native "
-        "story-read command. Read commands can access only the current logical snapshot.\n\n"
+        "or sources outside this request. The current document manifest and any version changes govern reuse of earlier information. "
+        "Previously delivered ranges are observation only; decide yourself whether retained context is sufficient or you need fresh source reads. "
+        "Read commands can access only the current logical snapshot.\n\n"
         + _PLOT_READ_INSTRUCTIONS
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _ReferenceVersion:
+    path: str
+    sha256: str
+    start: int
+    end: int | None
+    lines: tuple[str, ...]
+
+
+def _source_manifest(request: OutlineRequest) -> tuple[_ReferenceVersion, ...]:
+    # Only hashes of authorized line contents survive on the worker. Never
+    # retain the old manuscript or grant access to an unselected line.
+    return tuple(_ReferenceVersion(ref.path, ref.sha256, ref.start_line, ref.end_line,
+                                   tuple(text_digest(line) for line in ref.authorized_lines()))
+                 for ref in request.references)
+
+
+def _source_changes(
+    previous: tuple[_ReferenceVersion, ...], current: tuple[_ReferenceVersion, ...],
+) -> list[dict[str, object]]:
+    old = {(item.path, item.start, item.end): item for item in previous}
+    changes = []
+    for item in current:
+        earlier = old.get((item.path, item.start, item.end))
+        if earlier is not None and earlier.sha256 == item.sha256:
+            continue
+        row = {"path": item.path, "sha256": item.sha256}
+        if earlier is None:
+            row["location_status"] = "previous_location_unknown"
+        else:
+            row["previous_sha256"] = earlier.sha256
+            if earlier.lines == item.lines:
+                row["location_status"] = "authorized_content_unchanged"
+            else:
+                # The bounds surround all line changes, including insertions
+                # and deletions; unchanged middle lines may be in this window.
+                first = 0
+                common = min(len(earlier.lines), len(item.lines))
+                while first < common and earlier.lines[first] == item.lines[first]:
+                    first += 1
+                tail = 0
+                while tail < common - first and earlier.lines[-1 - tail] == item.lines[-1 - tail]:
+                    tail += 1
+                row.update(location_status="changed_window", after_line=item.start + first - 1,
+                           previous_lines=[item.start + first, item.start + len(earlier.lines) - tail - 1]
+                           if first < len(earlier.lines) - tail else None,
+                           current_lines=[item.start + first, item.start + len(item.lines) - tail - 1]
+                           if first < len(item.lines) - tail else None)
+        changes.append(row)
+    return changes
+
+
+def _observed_prior_ranges(prior: tuple[OutlineDeliveredRange, ...]) -> list[dict[str, object]]:
+    observed: dict[tuple[str, str], list[list[int]]] = {}
+    for row in prior:
+        observed.setdefault((row.path, row.sha256), []).append([row.start_line, row.end_line])
+    return [{"path": path, "sha256": digest, "ranges": ranges} for (path, digest), ranges in observed.items()]
 
 
 class _CallerObserver:
@@ -169,6 +232,8 @@ class PlotConversation:
         self._scope: tuple[object, ...] | None = None
         self._ledger: tuple[OutlineDeliveredRange, ...] = ()
         self._last_call: str | None = None
+        self._last_manifest: tuple[_ReferenceVersion, ...] = ()
+        self._last_working_context: dict[str, object] | None = None
 
     def _start_worker(self) -> asyncio.AbstractEventLoop:
         if self._worker is None:
@@ -213,6 +278,7 @@ class PlotConversation:
         self, invocation: NativeReadInvocation, payload: dict[str, object], schema: dict[str, object],
         *, scope: tuple[str, ...], executable: Path, model: str | None, effort: str | None,
         language: str | None, timeout_seconds: float, observer: _Observer | None,
+        manifest: tuple[_ReferenceVersion, ...] = (),
     ) -> OutlineProviderResult:
         caller = _CallerObserver(observer)
         with self._guard:
@@ -224,7 +290,7 @@ class PlotConversation:
             loop.call_soon_threadsafe(self._launch, lambda: self._turn(
                 invocation, payload, schema, scope=scope, executable=executable,
                 model=model, effort=effort, language=language, timeout_seconds=timeout_seconds,
-                observer=caller.offer,
+                observer=caller.offer, manifest=manifest,
             ), completion)
         wrapped = asyncio.wrap_future(completion)
         try:
@@ -246,6 +312,7 @@ class PlotConversation:
         self, invocation: NativeReadInvocation, payload: dict[str, object], schema: dict[str, object],
         *, scope: tuple[str, ...], executable: Path, model: str | None, effort: str | None,
         language: str | None, timeout_seconds: float, observer: _Observer,
+        manifest: tuple[_ReferenceVersion, ...],
     ) -> OutlineProviderResult:
         try:
             profile = (*scope, executable.resolve(strict=True), model, effort, language)
@@ -254,10 +321,20 @@ class PlotConversation:
                 self._connection = CodexNativeAdviceThread(virtual_sources_only=True)
                 self._scope = profile
             prior = _prior_delivery(invocation, self._ledger)
+            changes = _source_changes(self._last_manifest, manifest)
+            payload = {**payload, "source_changes": changes}
+            summary = payload.get("previous_review")
+            working = summary.get("working_context") if isinstance(summary, dict) else None
             if self._last_call is not None:
-                payload = {**payload, "previous_plot_call_id": self._last_call}
+                payload["previous_plot_call_id"] = self._last_call
+                if isinstance(working, dict) and self._last_working_context is not None:
+                    unchanged = [key for key, value in working.items() if self._last_working_context.get(key) == value]
+                    payload["previous_review"] = {**summary,
+                        "working_context": {key: value for key, value in working.items() if key not in unchanged},
+                        "unchanged_working_context_fields": unchanged,
+                    }
             if prior:
-                payload = {**payload, "previously_delivered": [asdict(row) for row in prior]}
+                payload["previously_delivered"] = _observed_prior_ranges(prior)
 
             def observe(kind: str, content: dict[str, object]) -> None:
                 observer(kind, content)
@@ -267,6 +344,7 @@ class PlotConversation:
                             "kind": "virtual_outline", "path": row.path, "sha256": row.sha256,
                             "line_range": [row.start_line, row.end_line],
                             "previous_call_id": row.call_id, "call_id": invocation.call_id,
+                            "observation": "previous_delivery_available_on_current_thread",
                         })
 
             result = await self._connection.run(
@@ -284,6 +362,8 @@ class PlotConversation:
             raise
         self._ledger = _remember(current, self._ledger)
         self._last_call = invocation.call_id
+        self._last_manifest = manifest
+        self._last_working_context = working if isinstance(working, dict) else None
         return OutlineProviderResult(result.response, (*current, *prior))
 
     async def _close_native(self) -> None:
@@ -291,6 +371,8 @@ class PlotConversation:
         self._scope = None
         self._ledger = ()
         self._last_call = None
+        self._last_manifest = ()
+        self._last_working_context = None
         if connection is not None:
             await connection.aclose()
 
@@ -374,11 +456,12 @@ async def run_plot_outline(
         return await conversation.run(
             invocation, payload, request.output_schema, scope=scope,
             executable=executable, model=model, effort=effort, language=language,
-            timeout_seconds=timeout_seconds, observer=observer,
+            timeout_seconds=timeout_seconds, observer=observer, manifest=_source_manifest(request),
         )
     # A caller outside a session with no stable work identity uses a fresh turn.
     if conversation is not None:
         conversation.invalidate()
+    payload["source_changes"] = _source_changes((), _source_manifest(request))
     result = await run_codex_native_advice(
         invocation, executable=executable, model=model, effort=effort,
         timeout_seconds=timeout_seconds, instructions=plot_instructions(request.phase) + "\n\n" + _PLOT_READ_INSTRUCTIONS,

@@ -276,8 +276,8 @@ class ArtifactApplicationSurfaceTests(ApplicationContractTestCase):
     def test_exact_public_surface_schemas_enums_signatures_and_facade(self) -> None:
         self.assertEqual(ARTIFACT_APPLICATION_SCHEMA_VERSION, 1)
         self.assertEqual(tuple(application_module.__all__), _MODULE_EXPORTS)
-        self.assertEqual(len(writing_artifacts.__all__), 80)
-        self.assertEqual(len(set(writing_artifacts.__all__)), 80)
+        self.assertEqual(len(writing_artifacts.__all__), 84)
+        self.assertEqual(len(set(writing_artifacts.__all__)), 84)
         for name in _MODULE_EXPORTS:
             with self.subTest(name=name):
                 self.assertIs(
@@ -287,6 +287,12 @@ class ArtifactApplicationSurfaceTests(ApplicationContractTestCase):
                 self.assertEqual(writing_artifacts.__all__.count(name), 1)
                 self.assertNotIn(name, story_writing_agents.__all__)
                 self.assertFalse(hasattr(story_writing_agents, name))
+        from story_writing_agents.writing_artifacts import selection
+        for name in ("ArtifactReferenceSelection", "ArtifactSelectionAccess",
+                     "ArtifactSelectionCapture", "ArtifactSelectionStatus"):
+            self.assertIs(getattr(writing_artifacts, name), getattr(selection, name))
+            self.assertEqual(writing_artifacts.__all__.count(name), 1)
+            self.assertNotIn(name, story_writing_agents.__all__)
         self.assertEqual(len(story_writing_agents.__all__), 107)
         self.assertEqual(
             tuple(state.value for state in ArtifactApplicationState),
@@ -818,7 +824,7 @@ from story_writing_agents.writing_artifacts import application_contracts
 assert writing_artifacts.ArtifactApplicationRequest is application_contracts.ArtifactApplicationRequest
 assert not hasattr(story_writing_agents, 'ArtifactApplicationRequest')
 assert tuple(application_contracts.__all__) == tuple(sys.argv[2].split(','))
-assert len(writing_artifacts.__all__) == len(set(writing_artifacts.__all__)) == 80
+assert len(writing_artifacts.__all__) == len(set(writing_artifacts.__all__)) == 84
 """
         completed = subprocess.run(
             (
@@ -837,8 +843,8 @@ assert len(writing_artifacts.__all__) == len(set(writing_artifacts.__all__)) == 
 
     def test_module_graph_matches_accepted_delta(self) -> None:
         modules, edges = module_graph(_SOURCE_ROOT)
-        self.assertEqual(len(modules), 540)
-        self.assertEqual(len(edges), 3394)
+        self.assertEqual(len(modules), 541)
+        self.assertEqual(len(edges), 3401)
         application_name = (
             "story_writing_agents.writing_artifacts.application_contracts"
         )

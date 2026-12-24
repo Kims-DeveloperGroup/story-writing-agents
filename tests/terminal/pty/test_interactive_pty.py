@@ -2662,14 +2662,14 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
             },
             "todo_dispositions": {
                 todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
-                for todo in (turn.payload["previous_review"] or {}).get("todos", ())
+                for todo in (payload["previous_review"] or {}).get("todos", ())
                 if todo["id"] in turn.output_schema["properties"]["todo_dispositions"]["properties"]
             },
             "new_todos": [], "recommended_todo_id": None,
             "context_updates": {
                 "intent": None, "ideas": [], "open_questions": [], "next_direction": None,
                 "existing_ideas": {
-                    idea["id"]: None for idea in (turn.payload["previous_review"] or {}).get("working_context", {}).get("ideas", ())
+                    idea["id"]: None for idea in (payload["previous_review"] or {}).get("working_context", {}).get("ideas", ())
                 },
             },
         }

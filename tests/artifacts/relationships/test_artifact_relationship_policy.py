@@ -296,7 +296,7 @@ class ArtifactRelationshipSurfaceTests(RelationshipTestCase):
         self.assertEqual(MAX_RELATIONSHIP_STATE_UTF8_BYTES, 64 * 1024 * 1024)
         self.assertEqual(MAX_RELATIONSHIP_EDGES, 65_536)
         self.assertEqual(tuple(relationship_module.__all__), _MODULE_EXPORTS)
-        self.assertEqual(len(writing_artifacts.__all__), 80)
+        self.assertEqual(len(writing_artifacts.__all__), 84)
         for name in (name for name in _MODULE_EXPORTS if name != 'artifact_source_operation_rule'):
             with self.subTest(name=name):
                 self.assertIs(
@@ -1750,8 +1750,8 @@ assert tuple(relationship_policy.__all__) == tuple(sys.argv[2].split(','))
                     yield from runtime_nodes(child)
 
         modules, edges = module_graph(_SOURCE_ROOT, runtime_nodes=runtime_nodes)
-        self.assertEqual(len(modules), 540)
-        self.assertEqual(len(edges), 3394)
+        self.assertEqual(len(modules), 541)
+        self.assertEqual(len(edges), 3401)
         relationship_name = "story_writing_agents.writing_artifacts.relationship_policy"
         lead = 'story_writing_agents.lead_provider_contracts'
         self.assertIn((lead, 'story_writing_agents.writing_artifacts.change_sets'), edges)

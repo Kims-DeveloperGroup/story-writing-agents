@@ -8,7 +8,9 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from typing import Literal, Protocol
 
-from ..writing_artifacts import MAX_VIEWER_UTF8_BYTES
+from ..writing_artifacts import (
+    MAX_REFERENCE_COUNT, MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference, ArtifactReferenceSelection,
+)
 from ..writing_artifacts.outline_review import OutlineReviewError, validate_outline_review
 from ._document import (
     ALL_SECTION_TITLES, REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text,
@@ -90,6 +92,7 @@ class OutlineCheckpointFrame:
     initial_evaluation_started: bool | None = None
     pending_feedback: tuple[OutlineFeedback, ...] = ()
     provider_work_id: str | None = None
+    reference_selections: tuple[ArtifactReferenceSelection, ...] = ()
 
     @property
     def original_sha256(self) -> str:
@@ -480,6 +483,19 @@ def _feedback(value: object) -> OutlineFeedback | None:
                            tuple(_scope(key, overall=True) for key in _list(row.get("scopes", []))))
 
 
+def _reference_selection(value: object) -> ArtifactReferenceSelection:
+    entry = _object(value, "reference", "source_sha256", "range_sha256")
+    data = _object(entry["reference"], "path", "line_range")
+    lines = None
+    if data["line_range"] is not None:
+        bounds = _object(data["line_range"], "start", "end")
+        lines = ArtifactLineRange(_number(bounds["start"]), _number(bounds["end"]))
+    return ArtifactReferenceSelection(
+        ArtifactReference(_text(data["path"]), lines), _digest(entry["source_sha256"]),
+        None if entry["range_sha256"] is None else _digest(entry["range_sha256"]),
+    )
+
+
 def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     """Return a lossless JSON object without dialogue bodies or transient proposals."""
     # asdict preserves tuples and enums. JSON round-trip canonicalizes both
@@ -500,7 +516,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     item = _object(value, "schema_version", "work_id", "original_utf8", "draft_utf8", "saved_source_sha256",
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
                    "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
-                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id")
+                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id", "reference_selections")
                      if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
@@ -523,6 +539,9 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
             pending_feedback = (legacy_feedback,)
         elif legacy_feedback not in pending_feedback:
             raise ValueError("Conflicting outline feedback history.")
+    selections = tuple(_reference_selection(row) for row in _list(item.get("reference_selections", []), limit=MAX_REFERENCE_COUNT))
+    if len({selection.reference for selection in selections}) != len(selections):
+        raise ValueError("Duplicate outline reference selection.")
     frame = OutlineCheckpointFrame(
         _id(item["work_id"]), original, draft, None if saved is None else _digest(saved),
         _number(item["draft_revision"]), _number(item["state_revision"]),
@@ -532,7 +551,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         tuple(_proposal(row) for row in _list(item.get("proposal_history", []))),
         legacy_feedback, _bool(item.get("work_paused", False)),
         None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
-        None if item.get("provider_work_id") is None else _id(item["provider_work_id"]),
+        None if item.get("provider_work_id") is None else _id(item["provider_work_id"]), selections,
     )
     proposals = {record.edit.id: record for record in frame.proposal_history}
     pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")

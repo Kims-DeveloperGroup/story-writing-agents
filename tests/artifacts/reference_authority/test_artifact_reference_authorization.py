@@ -741,6 +741,68 @@ class ReferenceCaptureAndEligibilityTests(ReferenceRepositoryTestCase):
             with _expect_error(self, ReferenceAuthorizationErrorCode.TOTAL_LIMIT_EXCEEDED):
                 authorization.project_alias_proofs((whole, whole, ranged(1, 1)))
 
+        self._exercise_saved_reference_selections()
+
+    def _exercise_saved_reference_selections(self) -> None:
+        from story_writing_agents.writing_artifacts import ArtifactReferenceSelection, ArtifactSelectionAccess
+
+        full = ArtifactReference(_CORE_PATH)
+        first = ArtifactReference(_MANUSCRIPT_PATH, ArtifactLineRange(1, 1))
+        third = ArtifactReference(_MANUSCRIPT_PATH, ArtifactLineRange(3, 3))
+        original = b"one\ntwo\nthree\nfour\n"
+        snapshots = {_MANUSCRIPT_PATH: _snapshot(_MANUSCRIPT_PATH, original),
+                     _CORE_PATH: _snapshot(_CORE_PATH, b"saved outline\n")}
+        reads = []
+
+        def read(paths):
+            reads.append(paths)
+            return tuple(snapshots[path] for path in paths if path in snapshots)
+
+        access = ArtifactSelectionAccess(read)
+        selected = access.replace((), (full, first, third, first))
+        self.assertEqual(tuple(item.reference for item in selected), (full, first, third))
+        self.assertEqual(reads, [(_CORE_PATH, _MANUSCRIPT_PATH)])
+        self.assertEqual(selected[1].range_sha256, hashlib.sha256(b"one\n").hexdigest())
+        self.assertEqual(selected[2].range_sha256, hashlib.sha256(b"three\n").hexdigest())
+        self.assertIsNone(selected[0].range_sha256)
+        self.assertTrue(all(item.status.status == "ready" for item in access.capture(selected)))
+
+        # Outside-range edits update the source version without changing the
+        # approved coordinates. Whole document choices follow the current version.
+        snapshots[_MANUSCRIPT_PATH] = _snapshot(_MANUSCRIPT_PATH, original.replace(b"two", b"changed"))
+        snapshots[_CORE_PATH] = _snapshot(_CORE_PATH, b"latest saved outline\n")
+        captures = access.capture(selected)
+        self.assertEqual(tuple(item.status.status for item in captures), ("ready",) * 3)
+        self.assertTrue(all(item.status.previous_sha256 == old.source_sha256
+                            for item, old in zip(captures, selected)))
+        self.assertEqual(captures[0].snapshot.content, b"latest saved outline\n")
+        selected = tuple(item.status.selection for item in captures)
+
+        # A moved or changed range requires the writer to choose again. Adding
+        # another choice does not authorize different bytes at prior coordinates.
+        snapshots[_MANUSCRIPT_PATH] = _snapshot(_MANUSCRIPT_PATH, b"added\n" + original)
+        captures = access.capture(selected)
+        self.assertEqual(tuple(item.status.status for item in captures), ("ready", "reselect", "reselect"))
+        self.assertTrue(all(item.snapshot is None for item in captures[1:]))
+        self.assertEqual(access.replace(selected, (full, first, third)), selected)
+        renewed = access.replace(selected, (full, first, third), reselect=(first,))
+        self.assertEqual(tuple(item.status.status for item in access.capture(renewed)),
+                         ("ready", "ready", "reselect"))
+        self.assertNotEqual(selected[1].range_sha256, renewed[1].range_sha256)
+        unknown = ArtifactReferenceSelection(first, renewed[1].source_sha256)
+        self.assertEqual(access.capture((unknown,))[0].status.status, "reselect")
+        del snapshots[_MANUSCRIPT_PATH]
+        self.assertEqual(tuple(item.status.status for item in access.capture(renewed)),
+                         ("ready", "unavailable", "unavailable"))
+        self.assertTrue(all(item.snapshot is None for item in access.capture(renewed)[1:]))
+        self.assertEqual(access.replace(renewed, (full,)), renewed[:1])
+        self.assertEqual(access.replace(renewed, ()), ())
+        with self.assertRaises(ValueError):
+            access.replace((), (first,))
+        snapshots[_CORE_PATH] = _snapshot(_CORE_PATH, b"")
+        empty = access.replace((), (full,))
+        self.assertEqual(access.capture(empty)[0].snapshot.content, b"")
+
     def test_manual_empty_missing_invalid_and_nul_sources_are_coded_exactly(
         self,
     ) -> None:
@@ -1259,6 +1321,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             NativeReadInvocation.capture_virtual(
                 (NativeVirtualSnapshot("outline/draft", new_draft, 9, 9),), max_output_utf8_bytes=1024,
             )
+
+        self._exercise_virtual_paging()
 
         (self.root / _CORE_PATH).write_bytes(b"x" * 1100 + b"\n")
         async def consecutive_turns():
@@ -1851,6 +1915,82 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         with mock.patch(boundary) as api, self.assertRaises(AdviceUnavailable):
             asyncio.run(disabled.advise(review))
         api.assert_not_called()
+
+    def _exercise_virtual_paging(self) -> None:
+        from story_writing_agents.advisory_native_read import NativeVirtualSnapshot
+
+        # Each physical line retains its terminator and UTF-8 bytes. The same
+        # invocation can read several independent documents and disjoint ranges.
+        first = "가나다".encode() * 40 + b"\r\n"
+        middle = b"PRIVATE-GAP\n"
+        third = b"third\n"
+        saved_path = "saved/" + _MANUSCRIPT_PATH
+        content = first + middle + third
+        pages = first * 3 + third
+        with NativeReadInvocation.capture_virtual((
+            NativeVirtualSnapshot(saved_path, content, 1, 1, writer_selected=True),
+            NativeVirtualSnapshot(saved_path, content, 3, 3, writer_selected=True),
+            NativeVirtualSnapshot("outline/draft", pages),
+            NativeVirtualSnapshot("outline/rules", b"rule one\n"),
+        ), max_output_utf8_bytes=850) as native:
+            sources = native.approved_sources
+            self.assertEqual([item.reference.path for item in sources],
+                             [saved_path, saved_path, "outline/draft", "outline/rules"])
+            self.assertEqual(len(native.read_ids), 64)
+            requests = iter(native.read_ids)
+
+            def serve(source, span=None):
+                request = NativeReadRequest(next(requests), source.source_id, span)
+                header, body = native.serve(request).split("\n", 1)
+                return request, json.loads(header), body.encode()
+
+            with self.assertRaisesRegex(ValueError, "approved source range"):
+                serve(sources[0], ArtifactLineRange(1, 3))
+            _, first_header, first_body = serve(sources[0])
+            _, third_header, third_body = serve(sources[1], ArtifactLineRange(3, 3))
+            _, rule_header, rule_body = serve(sources[3])
+            self.assertEqual((first_body, third_body, rule_body), (first, third, b"rule one\n"))
+            self.assertNotIn(middle, first_body + third_body)
+            self.assertEqual((first_header["start"], third_header["start"]), (1, 3))
+            self.assertEqual(first_header["sha256"], third_header["sha256"])
+            self.assertNotEqual(first_header["sha256"], rule_header["sha256"])
+            request, header, body = serve(sources[2], ArtifactLineRange(1, 4))
+            self.assertEqual(header["status"], "partial")
+            self.assertEqual((header["requested_start"], header["requested_end"]), (1, 4))
+            self.assertEqual((header["start"], header["end"], header["next_line"]), (1, 1, 2))
+            self.assertEqual(header["limit_reason"], "return_byte_limit")
+            self.assertEqual(body, first)
+            self.assertEqual(header["sha256"], hashlib.sha256(pages).hexdigest())
+            all_bytes = body
+            next_line = header["next_line"]
+            while next_line is not None:
+                _, header, body = serve(sources[2], ArtifactLineRange(next_line, 4))
+                self.assertEqual(header["sha256"], hashlib.sha256(pages).hexdigest())
+                all_bytes += body
+                next_line = header["next_line"]
+            self.assertEqual(all_bytes, pages)
+            self.assertEqual(header["status"], "complete")
+            with self.assertRaisesRegex(ValueError, "already consumed"):
+                native.serve(request)
+
+        with NativeReadInvocation.capture_virtual((
+            NativeVirtualSnapshot("outline/draft", b"x" * 1000 + b"\n"),
+        ), max_output_utf8_bytes=850) as native:
+            with self.assertRaisesRegex(ValueError, "complete original line"):
+                native.serve(NativeReadRequest(native.read_ids[0], native.approved_sources[0].source_id))
+
+        # Exhaust the *aggregate* transport bound without assuming how much
+        # metadata fits per page. Previously completed body bytes remain exact.
+        large = (b"a" * 40000 + b"\n") * 6
+        with NativeReadInvocation.capture_virtual((
+            NativeVirtualSnapshot("outline/draft", large),
+        ), max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES) as native:
+            source, = native.approved_sources
+            for index, read_id in enumerate(native.read_ids[:3]):
+                value = native.serve(NativeReadRequest(read_id, source.source_id, ArtifactLineRange(1, 2)))
+                self.assertEqual(value.split("\n", 1)[1].encode(), large[:80002])
+            with self.assertRaisesRegex(ValueError, "aggregate output limit"):
+                native.serve(NativeReadRequest(native.read_ids[3], source.source_id, ArtifactLineRange(3, 3)))
 
     def test_exact_request_is_one_use_even_when_delivery_validation_fails(self) -> None:
         references = (
