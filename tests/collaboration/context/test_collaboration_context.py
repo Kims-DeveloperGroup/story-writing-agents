@@ -3383,6 +3383,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
     async def _exercise_outline_continuity_basis(self, provider, responses, guide, calls) -> None:
         """Exercise common basis checks with only author-controlled document and decision changes."""
+        from story_writing_agents.structured_output_validation import diagnose_value
         from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, OutlineUnavailable
         from story_writing_agents.writing_outline._document import scope_label
 
@@ -3433,7 +3434,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     basis_schema = schema["properties"]["continuity_basis"]["properties"]
                     scope_key = basis_schema["scopes"]["items"]["properties"]["key"]
                     self.assertEqual(scope_key, {"$ref": "#/$defs/outlineScope"})
-                    self.assertNotIn(used, schema["$defs"]["targetScope"]["enum"])
+                    self.assertTrue(diagnose_value(used, {**scope_key, "$defs": schema["$defs"]}))
                     self.assertEqual(set(basis_schema["unavailable"]["items"]["enum"]), unavailable)
                 if readable is not None:
                     self.assertIn(readable, plot_fixture_source(request, "outline/draft"))
