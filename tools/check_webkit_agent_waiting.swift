@@ -1201,6 +1201,47 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
         await choose(visible(action('finish-work')) ? 'finish-work' : 'more-finish-work');
         await until(() => scope('selection', motivation), 'paused work exposes last directly edited field');
+
+        await milestone('keyboard entry into a different empty field');
+        await pane('todo');
+        click(todo('fixture-active'));
+        await pane('draft');
+        await until(() => scope('selection', goal), 'previous direct target belongs to first record');
+        const keyboardGoal = other + '/f:goal', keyboardField = field(keyboardGoal);
+        row(keyboardGoal).scrollIntoView({block: 'center'});
+        assert(inScroll(keyboardField) && keyboardField.value === '', 'Keyboard target must start as a visible empty field');
+        keyboardField.focus();
+        assert(document.activeElement === keyboardField && scope('selection', goal), 'Focus alone changed the previous target');
+        const keyboardEvents = [];
+        keyboardField.addEventListener('input', event => keyboardEvents.push({
+            value: keyboardField.value, start: keyboardField.selectionStart, end: keyboardField.selectionEnd,
+            inputType: event.inputType,
+        }));
+        const keyboardBasis = await observe();
+        const otherHeading = '### 다/~라\n\n- 이름: 온\n';
+        assert(keyboardBasis.buffer.includes(otherHeading), 'Keyboard fixture record source is missing');
+        async function typeWithCaret(code, character, expected, basis) {
+            const eventIndex = keyboardEvents.length;
+            await command('key', {code, characters: character});
+            const seen = await until(() => keyboardEvents[eventIndex], `keyboard input ${character}`);
+            assert(seen.value === expected && seen.start === expected.length && seen.end === expected.length,
+                `Keyboard caret or typing order changed after ${character}: ${JSON.stringify(seen)}`);
+            const committed = await expect({kind: 'set-field', key: keyboardGoal, value: expected});
+            const sent = committed.requests.at(-1).arguments;
+            assert(sent.revision === basis.revision && sent.state_revision === basis.state_revision &&
+                committed.revision === basis.revision + 1 && committed.state_revision === basis.state_revision + 1 &&
+                committed.buffer === keyboardBasis.buffer.replace(otherHeading, `${otherHeading}- 목표: ${expected}\n`),
+                `Keyboard edit did not commit exactly one value at the expected revisions: ${JSON.stringify(sent)}`);
+            await until(() => q('#outline-draft-status').textContent.includes('자동 보존'), 'keyboard field reload settled');
+            assert(document.activeElement === keyboardField && keyboardField.selectionStart === expected.length &&
+                keyboardField.selectionEnd === expected.length, 'Accepted keyboard edit moved focus or caret');
+            return committed;
+        }
+        const firstKey = await typeWithCaret(0, 'a', 'a', keyboardBasis);
+        await typeWithCaret(11, 'b', 'ab', firstKey);
+        geometry.keyboardCaret = keyboardEvents;
+        checks.push('Keyboard focus on the next empty record field keeps first-character caret and commits ab in order');
+
         await choose(visible(action('resume-work')) ? 'resume-work' : 'more-resume-work');
         await until(() => scope('work', goal), 'resume restores actual work');
         assert((await observe()).counts['outline.reevaluate'] === undefined, 'Resume launched an unsolicited evaluation');

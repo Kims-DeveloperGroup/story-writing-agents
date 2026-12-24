@@ -237,7 +237,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.composingDraft = active;
     if (active) clearTimeout(s.editTimer);
     else {
-      if (s.directTarget?.key !== key) selectEditorField(s, key);
       fieldInput(s, key, value, false);
       if (s.pending) schedulePoll(s);
     }
@@ -248,21 +247,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const item = editorNode(s, key);
     if (!item) return;
     let entry = s.fieldEdits.get(key);
-    if (entry?.value === value) {
-      if (!composing && !s.composingDraft && !entry.error && !entry.applied) scheduleEdit(s);
-      return;
-    }
-    if (!composing && !s.composingDraft && s.directTarget?.key !== key) selectEditorField(s, key);
-    const basis = entry?.revision ?? s.loadedRevision;
-    if (!entry?.stale && !s.edit && !composing && !s.composingDraft && value === item.value) s.fieldEdits.delete(key);
-    else {
+    const committed = !composing && !s.composingDraft;
+    const changed = value !== item.value || (entry && value !== entry.value);
+    if (committed && !entry?.stale && !s.edit && value === item.value) {
+      s.fieldEdits.delete(key);
+      entry = undefined;
+    } else if (entry?.value !== value) {
+      const basis = entry?.revision ?? s.loadedRevision;
       const stale = entry?.stale || basis !== s.view.revision && !s.edit;
       entry = { value, revision: basis, label: editorPath(s, key), stale,
         error: stale ? "현재 초안이 변경되었습니다. 이 입력을 복사해 현재 대상에 붙여 넣을 수 있습니다." : "" };
       s.fieldEdits.set(key, entry);
     }
-    if (!composing && !s.composingDraft && !entry?.stale && s.fieldEdits.size) scheduleEdit(s);
-    render(s);
+    if (committed && !entry?.stale && !entry?.error && !entry?.applied && s.fieldEdits.size) scheduleEdit(s);
+    // Selecting a field redraws the document. Publish its native input first
+    // so that redraw keeps the value and caret in the focused textarea.
+    if (committed && changed && s.directTarget?.key !== key) selectEditorField(s, key);
+    else render(s);
   }
 
   function proposalCurrent(s, id = s.view?.proposed_edit?.id) {
