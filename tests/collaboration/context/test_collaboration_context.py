@@ -3384,6 +3384,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
     async def _exercise_outline_continuity_basis(self, provider, responses, guide, calls) -> None:
         """Exercise common basis checks with only author-controlled document and decision changes."""
         from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, OutlineUnavailable
+        from story_writing_agents.writing_outline._document import scope_label
 
         original = ("# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
                     "## 주제 및 창작 의도\n\n- 핵심 주제: 상호 의존\n\n"
@@ -3402,6 +3403,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = help_.view()
             return await help_.guide(view.revision, answer, focus=scope, state_revision=view.state_revision)
 
+        async def quiet_focus(scope=target):
+            view = help_.view()
+            before = len(calls)
+            returned = await help_.guide(view.revision, focus=scope, state_revision=view.state_revision)
+            self.assertEqual((len(calls), returned.current_section), (before, scope))
+            return returned
+
         def edit(**operation):
             view = help_.view()
             before = len(calls)
@@ -3409,7 +3417,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(len(calls), before)
             return updated
 
-        def prior_changes(expected, answer=None, *, readable=None, retain_basis=True):
+        def prior_changes(expected, question_text=None, *, readable=None, proposal=None):
             async def response(request):
                 prior = request.payload["continuity"]["prior"]
                 self.assertEqual(prior["question_kind"], "decision")
@@ -3429,41 +3437,72 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual(set(basis_schema["unavailable"]["items"]["enum"]), unavailable)
                 if readable is not None:
                     self.assertIn(readable, plot_fixture_source(request, "outline/draft"))
-                return guide(focus=target, question=answer or question,
-                             continuity_basis=basis if retain_basis else [])
+                reply_basis = basis if not unavailable else {
+                    "scopes": [{"kind": "decisions", "key": "reflection"}],
+                    "ideas": [], "references": [], "unavailable": sorted(unavailable),
+                }
+                return guide(focus=target, question=question_text or question,
+                             continuity_basis=reply_basis, proposal=proposal)
             return response
 
         offer = {"operation": "set_field", "target": target, "value": "도움의 계기를 탐구한다.",
                  "reason": "Develop the intention."}
-        view = await turn(guide(focus=target, question=question, continuity_basis=basis, proposal=offer))
+        await turn(guide(focus="reflection", question="성찰에서 무엇이 달라지나요?"), scope="reflection")
+        view = await turn(guide(focus=target, question=question, continuity_basis=basis, proposal=offer),
+                          answer="서로가 도움이 필요해진다는 것까지 정했어요.")
+        partial, = view.answers
         card = view.proposed_edit
         self.assertIsNotNone(card)
-        edited = edit(kind="set-field", key=independent, value="상호 의존과 공동체")
-        retained, = (record for record in edited.proposal_history if record.id == card.id)
-        self.assertEqual((retained.status, retained.edit.replacement), ("expired", offer["value"]))
-        self.assertTrue(retained.reason)
+        await quiet_focus("reflection")
+        edit(kind="set-field", key=independent, value="상호 의존과 공동체")
+        returned = await quiet_focus()
+        self.assertEqual(returned.guidance.question, question)
+        self.assertIn(partial, returned.answers)
+        self.assertIsNone(returned.proposed_edit)
+        retained, = (record for record in returned.proposal_history if record.id == card.id)
+        self.assertEqual((retained.status, retained.edit.replacement), ("expired", card.replacement))
+        self.assertIn("임시 초안이 바뀌어", retained.reason)
+        self.assertIn("새 제안을 요청하세요", retained.reason)
         with self.assertRaises(OutlineStale):
-            help_.apply_edit(edited.revision, card.id, state_revision=edited.state_revision)
+            help_.apply_edit(returned.revision, card.id, state_revision=returned.state_revision)
         await turn(prior_changes({}), answer="남은 질문을 계속 검토해요.")
 
         # An exploratory idea is not evidence that the confirmed direction
         # changed. An explicit choice in that same decision scope is.
-        def idea(status, author_evidence):
-            return {"intent": None, "open_questions": [], "next_direction": None, "existing_ideas": {},
-                    "ideas": [{"idea_id": None, "text": "먼저 피해를 확인하기 전에 돕는다.", "status": status,
-                               "reason": "Discuss the sequence.", "author_evidence": author_evidence}]}
+        def idea(status, author_evidence, identity=None, wording="먼저 피해를 확인하기 전에 돕는다."):
+            update = {"text": wording, "status": status,
+                      "reason": "Discuss the sequence.", "author_evidence": author_evidence}
+            return {"intent": None, "open_questions": [], "next_direction": None,
+                    "existing_ideas": {} if identity is None else {identity: update},
+                    "ideas": [{"idea_id": None, **update}] if identity is None else []}
 
-        await turn(guide(focus="reflection", context_updates=idea("pending", None)), scope="reflection",
-                   answer="What if they could help before confirming the damage?")
+        view = await turn(guide(focus="reflection", context_updates=idea("pending", None)), scope="reflection",
+                          answer="What if they could help before confirming the damage?")
+        pending, = view.working_context.ideas
         await turn(prior_changes({}), answer="같은 질문을 계속 다뤄요.")
         confirmed = "I confirm that they cooperate before confirming damage."
-        await turn(guide(focus="reflection", context_updates=idea("confirmed", confirmed)),
+        await turn(guide(focus="reflection", context_updates=idea("confirmed", confirmed, pending.id)),
                    scope="reflection", answer=confirmed)
+        returned = await quiet_focus()
+        self.assertIn(partial, returned.answers)
+        self.assertIn("확정 결정 · 근거가 바뀌었습니다", returned.notice)
+        self.assertIsNone(returned.guidance)
         narrowed = "피해를 확인하기 전에 어떤 선택이 함께 행동할 계기가 될까요?"
         view = await turn(prior_changes({"decisions:reflection": "changed"}, narrowed),
                           answer="바뀐 시점에서 남은 논의를 이어가요.")
-        self.assertTrue(any(item.status == "confirmed" for item in view.working_context.ideas))
+        settled, = view.working_context.ideas
+        self.assertEqual((settled.id, settled.status, settled.author_evidence), (pending.id, "confirmed", confirmed))
         self.assertEqual(view.guidance.question, narrowed)
+
+        await turn(guide(focus="reflection", context_updates=idea("pending", None, wording="피해를 확인한 뒤 협력한다.")),
+                   scope="reflection", answer="What if they waited until after confirming the damage?")
+        returned = await quiet_focus()
+        self.assertEqual(returned.guidance.question, narrowed)
+        self.assertIn(partial, returned.answers)
+        self.assertIn(settled, returned.working_context.ideas)
+        self.assertEqual([item for item in returned.working_context.ideas if item.status == "confirmed"], [settled])
+        self.assertNotIn("근거가 바뀌었습니다", returned.notice or "")
+        await turn(prior_changes({}, narrowed), answer="확정한 시점대로 남은 질문을 계속 다뤄요.")
 
         # A previously blank target and a concrete supporting field both
         # participate in the same version check. The field edit itself is local.
@@ -3472,12 +3511,28 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         await turn(prior_changes({f"scope:{target}": "changed"}, readable=written),
                    answer="직접 쓴 내용을 확인해 주세요.")
         edit(kind="set-field", key=used, value="바람의 방향을 관찰했다.")
-        await turn(prior_changes({f"scope:{used}": "changed"}, readable="바람의 방향을 관찰했다."),
-                   answer="새 원문을 근거로 이어가요.")
-        removed = edit(kind="delete-record", key=observation, confirmed=True)
-        self.assertIn("확인할 수 없습니다", removed.notice)
-        await turn(prior_changes({f"scope:{used}": "unavailable"}, retain_basis=False),
-                   answer="빠진 근거가 있는지 알려 주세요.")
+        dependent = {**offer, "value": "바람의 방향이 도움의 계기가 되는 과정을 탐구한다."}
+        view = await turn(prior_changes({f"scope:{used}": "changed"}, readable="바람의 방향을 관찰했다.",
+                                        proposal=dependent), answer="새 원문을 근거로 이어가요.")
+        dependent_card = view.proposed_edit
+        self.assertIsNotNone(dependent_card)
+        await quiet_focus("reflection")
+        edit(kind="delete-record", key=observation, confirmed=True)
+        removed = await quiet_focus()
+        unavailable_reason = f"{scope_label(used)} · 현재 원문 대상을 확인할 수 없습니다."
+        self.assertIn(unavailable_reason, removed.notice)
+        self.assertIsNone(removed.proposed_edit)
+        expired, = (record for record in removed.proposal_history if record.id == dependent_card.id)
+        self.assertEqual((expired.status, expired.edit.replacement), ("expired", dependent_card.replacement))
+        self.assertEqual(expired.reason, unavailable_reason + " 이 제안을 반영할 수 없습니다. 현재 작업에서 새 제안을 요청하세요.")
+        with self.assertRaisesRegex(OutlineStale, "확인할 수 없습니다"):
+            help_.apply_edit(removed.revision, dependent_card.id, state_revision=removed.state_revision)
+        blocked = await turn(prior_changes({f"scope:{used}": "unavailable"},
+                                           proposal={**offer, "value": "없어진 관찰로 협력의 계기를 설명한다."}),
+                             answer="빠진 근거가 있는지 알려 주세요.")
+        self.assertEqual((blocked.proposed_edit, blocked.text, blocked.proposal_history),
+                         (None, removed.text, removed.proposal_history))
+        self.assertIn(unavailable_reason, blocked.notice)
         with self.assertRaises(OutlineUnavailable):
             await turn(guide(focus=target, question=question, continuity_basis=[f"scope:{used}"]))
         help_.discard(help_.view().revision)
