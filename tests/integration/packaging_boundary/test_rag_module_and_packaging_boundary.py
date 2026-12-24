@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 542)
-        self.assertEqual(len(edges), 3404)
+        self.assertEqual(len(edges), 3409)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2712,11 +2712,13 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_session',),
             ),
             'writing_desktop_outline': (
-                ('writing_commands', 'writing_history_presentation', 'writing_outline', 'writing_request_progress', 'writing_ui_text'),
+                ('writing_artifacts', 'writing_commands', 'writing_history_presentation', 'writing_outline',
+                 'writing_request_progress', 'writing_ui_text'),
                 ('writing_desktop_editor',),
             ),
             'writing_outline_terminal': (
-                ('interactive_terminal', 'writing_history_presentation', 'writing_outline',
+                ('interactive_terminal', 'writing_artifacts', 'writing_editor_advice_panel', 'writing_editor_advice_view',
+                 'writing_history_presentation', 'writing_outline',
                  'writing_outline_terminal_layout', 'writing_outline_terminal_review', 'writing_outline_terminal_view',
                  'writing_request_progress', 'writing_ui_text'),
                 ('writing_editor', 'writing_editor_view'),

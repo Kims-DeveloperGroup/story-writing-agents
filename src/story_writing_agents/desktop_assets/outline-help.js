@@ -6,6 +6,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const original = element("outline-original");
   const originalSource = element("outline-original-source");
   const reply = element("outline-reply");
+  const referencePanel = element("outline-reference-picker");
+  const referenceOpen = element("outline-reference-picker-open");
+  const referenceFields = element("outline-reference-fields");
+  const referenceBack = element("outline-reference-back");
+  const referenceUse = element("outline-reference-use");
+  const referenceScroll = referencePanel.querySelector(".advice-panel-scroll");
   const status = element("outline-status");
   const chooser = element("outline-preset");
   const presetFields = element("outline-preset-fields");
@@ -51,6 +57,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const providerAction = (s, action) => providerActions.has(action) ||
     (action === "confirm-completion" && (s.view?.evaluation_state !== "current" || s.dirty || s.edit));
   const documentPanel = element("outline-document-panel");
+  const referenceBackground = [documentPanel, ...dialog.querySelectorAll(".outline-header, .outline-footer, .outline-todo")];
   const overlay = element("outline-evaluation-overlay");
   const composerPending = element("outline-composer-pending");
   const transcript = element("outline-transcript");
@@ -849,6 +856,264 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
+  const referenceKey = row => JSON.stringify([row.path, row.line_range?.start, row.line_range?.end]);
+  const referenceName = path => coreDocuments.find(([, key]) => key === path)?.[0] || path.split("/").at(-1);
+  const referenceChoice = ({ path, line_range }) => ({ path, line_range });
+  const referenceLabel = row => {
+    const span = row.line_range;
+    const label = span ? `${span.start}–${span.end}행` : "전체 문서";
+    if (row.status === "reselect") return label + " · 범위 재선택 필요";
+    if (row.status === "unavailable") return label + " · 사용 불가";
+    if (row.selected_sha256 && row.current_sha256 && row.selected_sha256 !== row.current_sha256) {
+      return label + " · 저장 버전 갱신";
+    }
+    return label;
+  };
+
+  function referenceReadOnly(s) {
+    return busy(s) || Boolean(s.pending) || conflict(s);
+  }
+
+  function syncReferencePicker(s) {
+    const picker = s.referencePicker;
+    const visible = Boolean(picker);
+    referencePanel.hidden = !visible;
+    dialog.toggleAttribute("data-reference-picker", visible);
+    for (const item of referenceBackground) item.inert = visible;
+    referenceOpen.setAttribute("aria-expanded", String(visible));
+    referenceOpen.textContent = `참고 자료 선택 · ${s.referenceSelections?.length || 0}개`;
+    referenceOpen.disabled = !s.view || s.opening || conflict(s);
+    if (!picker) return;
+    const readOnly = referenceReadOnly(s);
+    const disabled = readOnly || picker.saving || !picker.rows;
+    for (const control of referenceFields.querySelectorAll("[data-reference-edit]")) {
+      control.disabled = disabled || control.dataset.referenceUnavailable === "true";
+    }
+    referenceBack.disabled = Boolean(picker.saving);
+    referenceUse.disabled = disabled || Boolean(picker.range && !picker.range.valid);
+    const summary = element("outline-reference-read-only");
+    summary.hidden = !readOnly || picker.saving;
+  }
+
+  function closeReferencePicker(s, restore = true) {
+    const picker = s.referencePicker;
+    if (!picker) return;
+    s.referencePicker = undefined;
+    syncReferencePicker(s);
+    if (restore) {
+      const previous = picker.restore;
+      (previous?.isConnected && !previous.disabled && previous.getClientRects().length ? previous : referenceOpen)
+        .focus({ preventScroll: true });
+    }
+  }
+
+  async function openReferencePicker() {
+    const s = current;
+    if (!s?.view || conflict(s) || s.opening || s.referencePicker) return;
+    const picker = s.referencePicker = { restore: s.referenceFocus || document.activeElement };
+    s.referenceFocus = undefined;
+    s.more = false;
+    element("outline-reference-title").textContent = "참고 자료 선택";
+    referenceFields.replaceChildren(node("p", "불러오는 중…", "advice-note"));
+    referenceUse.textContent = "참고 자료 사용";
+    put("outline-reference-error", "");
+    render(s);
+    referenceBack.focus({ preventScroll: true });
+    try {
+      const [currentReferences, inventory] = await Promise.all([
+        call("references"), request("editor-references"),
+      ]);
+      if (!live(s) || s.referencePicker !== picker) return;
+      s.referenceSelections = currentReferences.selections;
+      picker.rows = currentReferences.selections.map(row => ({ ...row }));
+      picker.initial = new Set(picker.rows.map(referenceKey));
+      picker.paths = inventory.paths;
+      showReferenceList(s);
+    } catch (error) {
+      if (live(s) && s.referencePicker === picker) {
+        referenceFields.replaceChildren();
+        put("outline-reference-error", error.message);
+      }
+    }
+  }
+
+  function showReferenceList(s, focusKey, restoreScroll = false) {
+    const picker = s.referencePicker;
+    const top = restoreScroll ? picker.listTop : referenceScroll.scrollTop;
+    picker.range = undefined;
+    element("outline-reference-title").textContent = "참고 자료 선택";
+    put("outline-reference-error", "");
+    const choices = [];
+    const paths = new Set([...picker.paths, ...picker.rows.map(row => row.path)]);
+    for (const path of paths) {
+      const selected = picker.rows.filter(row => row.path === path);
+      const checked = selected.length > 0;
+      const rows = checked ? selected : [{ path, line_range: null }];
+      for (const row of rows) {
+        const key = referenceKey(row);
+        const group = node("div", undefined, "outline-reference-row");
+        group.toggleAttribute("data-checked", checked);
+        const choose = savedReferenceCheckbox((label, run) => button(label, run, "advice-option outline-reference-choice"),
+          referenceName(path), path, checked, () => {
+            if (referenceReadOnly(s)) return;
+            if (checked) picker.rows = picker.rows.filter(item => item !== row);
+            else if (picker.rows.length < 16) picker.rows.push(row);
+            else { put("outline-reference-error", "참고 자료는 최대 16개까지 선택할 수 있습니다."); return; }
+            showReferenceList(s, key);
+          }, referenceLabel(row));
+        choose.dataset.referenceEdit = "";
+        choose.dataset.referenceRow = key;
+        group.append(choose);
+        if (checked && picker.paths.includes(path)) {
+          const change = button(row.status === "reselect" ? "범위 재선택" : "범위 변경",
+            () => openReferenceRange(s, path, row), "quiet outline-reference-change");
+          change.dataset.referenceEdit = "";
+          change.setAttribute("aria-label", `${referenceName(path)} ${referenceLabel(row)} ${change.textContent}`);
+          group.append(change);
+        }
+        choices.push(group);
+      }
+    }
+    for (const path of new Set(picker.rows.map(row => row.path))) {
+      if (!picker.paths.includes(path)) continue;
+      const add = button(`+ ${referenceName(path)}에 줄 범위 추가`, () => openReferenceRange(s, path, null), "quiet outline-reference-add");
+      add.dataset.referenceEdit = "";
+      add.dataset.referenceUnavailable = String(picker.rows.length >= 16);
+      choices.push(add);
+    }
+    const usage = savedReferenceUsage(picker.rows.length);
+    referenceFields.replaceChildren(node("p", "저장된 문서", "advice-caption"), ...choices, node("p", usage.summary, "advice-note"));
+    referenceUse.textContent = picker.rows.length ? usage.action : "참고 자료 사용";
+    syncReferencePicker(s);
+    referenceScroll.scrollTop = top;
+    const rows = [...referenceFields.querySelectorAll("[data-reference-row]:not(:disabled)")];
+    (rows.find(row => row.dataset.referenceRow === focusKey) || rows[0] || referenceBack).focus({ preventScroll: true });
+  }
+
+  async function openReferenceRange(s, path, previous) {
+    if (referenceReadOnly(s)) return;
+    const picker = s.referencePicker;
+    picker.listTop = referenceScroll.scrollTop;
+    const range = picker.range = { path, previous, valid: false };
+    element("outline-reference-title").textContent = "참고 자료 범위";
+    referenceFields.replaceChildren(node("p", "저장된 문서", "advice-caption"),
+      node("strong", referenceName(path)), node("p", "불러오는 중…", "advice-note"));
+    referenceUse.textContent = "범위 확정";
+    put("outline-reference-error", "");
+    syncReferencePicker(s);
+    referenceScroll.scrollTop = 0;
+    referenceBack.focus({ preventScroll: true });
+    try {
+      const saved = await call("reference-source", { path });
+      if (!live(s) || s.referencePicker !== picker || picker.range !== range) return;
+      if (!saved.sha256) {
+        put("outline-reference-error", "저장된 문서를 사용할 수 없습니다. 돌아가서 참고 자료를 변경하세요.");
+        return;
+      }
+      showReferenceRange(s, range, saved);
+    } catch (error) {
+      if (live(s) && s.referencePicker === picker && picker.range === range) put("outline-reference-error", error.message);
+    }
+  }
+
+  function showReferenceRange(s, range, saved) {
+    const picker = s.referencePicker;
+    const existing = range.previous?.line_range;
+    let useLines = Boolean(saved.lines && (existing || !range.previous));
+    const field = (label, input) => {
+      const wrapper = node("label", undefined, "advice-field");
+      wrapper.append(node("span", label), input);
+      return wrapper;
+    };
+    const controls = savedReferenceRangeFields(saved, existing, node, field);
+    controls.start.id = "outline-reference-start";
+    controls.end.id = "outline-reference-end";
+    const inputs = node("div", undefined, "outline-reference-range-fields");
+    inputs.append(...controls.fields);
+    const whole = button("전체 문서", () => choose(false));
+    const lines = button("줄 범위", () => choose(true));
+    lines.dataset.referenceUnavailable = String(!saved.lines);
+    const modes = node("div", undefined, "outline-reference-range-modes");
+    modes.append(whole, lines);
+    for (const control of [whole, lines, controls.start, controls.end]) control.dataset.referenceEdit = "";
+    const hint = saved.lines ? `1–${saved.lines}행에서 선택할 수 있습니다.` : "저장된 문서에 줄이 없습니다.";
+    const limits = node("p", hint, "advice-note");
+    function update() {
+      const span = useLines ? controls.read() : null;
+      const choice = { path: range.path, line_range: span };
+      const duplicate = picker.rows.some(row => row !== range.previous && referenceKey(row) === referenceKey(choice));
+      const error = span?.error || (duplicate ? "이미 선택한 참고 자료 범위입니다." : "");
+      range.valid = !error;
+      range.choice = choice;
+      controls.start.setAttribute("aria-invalid", String(Boolean(span?.startInvalid)));
+      controls.end.setAttribute("aria-invalid", String(Boolean(span?.endInvalid)));
+      put("outline-reference-error", error);
+      syncReferencePicker(s);
+    }
+    function choose(partial) {
+      useLines = partial;
+      whole.setAttribute("aria-pressed", String(!partial));
+      lines.setAttribute("aria-pressed", String(partial));
+      inputs.hidden = !partial;
+      update();
+    }
+    range.confirm = () => {
+      const row = { ...range.choice, pending_sha256: useLines ? saved.sha256 : null };
+      if (range.previous) picker.rows[picker.rows.indexOf(range.previous)] = row;
+      else picker.rows.push(row);
+      showReferenceList(s, referenceKey(row), true);
+    };
+    controls.start.addEventListener("input", update);
+    controls.end.addEventListener("input", update);
+    referenceFields.replaceChildren(node("p", "저장된 문서", "advice-caption"), node("strong", referenceName(range.path)),
+      node("p", `저장본 ${saved.sha256.slice(0, 7)} · ${saved.lines}행`, "advice-note"), modes, inputs, limits);
+    choose(useLines);
+    (useLines ? controls.start : whole).focus({ preventScroll: true });
+  }
+
+  async function applyReferenceChoices() {
+    const s = current;
+    const picker = s?.referencePicker;
+    if (!picker?.rows || referenceUse.disabled || referenceReadOnly(s)) return;
+    if (picker.range) { picker.range.confirm(); return; }
+    picker.saving = true;
+    s.action = "replace-references";
+    put("outline-reference-error", "");
+    render(s);
+    const staged = picker.rows.filter(row => row.pending_sha256);
+    try {
+      await flushDraft(s);
+      if (!live(s) || s.referencePicker !== picker) return;
+      const result = await call("replace-references", {
+        ...qualified(s), references: picker.rows.map(referenceChoice),
+        reselect: staged.filter(row => picker.initial.has(referenceKey(row))).map(referenceChoice),
+        expected_versions: staged.map(row => ({ ...referenceChoice(row), sha256: row.pending_sha256 })),
+      });
+      if (!live(s) || s.referencePicker !== picker) return;
+      snapshot(s, result);
+      closeReferencePicker(s);
+    } catch (error) {
+      if (live(s) && s.referencePicker === picker) put("outline-reference-error", error.message);
+    } finally {
+      if (live(s)) {
+        picker.saving = false;
+        s.action = undefined;
+        render(s);
+        schedulePoll(s);
+      }
+    }
+  }
+
+  function backFromReferencePicker(s) {
+    const picker = s.referencePicker;
+    if (picker?.saving) return;
+    if (picker?.range) showReferenceList(s, picker.range.previous && referenceKey(picker.range.previous), true);
+    else {
+      closeReferencePicker(s);
+      render(s);
+    }
+  }
+
   function render(s) {
     const view = s.view;
     const locked = busy(s);
@@ -1059,7 +1324,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["confirm-discard"].disabled = locked || recovering;
     controls.close.disabled = !view || s.opening || s.loadingDraft || (locked && !waiting);
     controls.close.textContent = waiting ? "편집기로 돌아가기" : "닫기";
-    controls.apply.disabled = locked || !opened || !loaded || recovering || s.confirmDiscard;
+    controls.apply.disabled = locked || !opened || !loaded || recovering || s.confirmDiscard || Boolean(s.referencePicker);
+    syncReferencePicker(s);
     controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
     controls["retry-checkpoint"].disabled = locked || recovering;
 
@@ -1141,6 +1407,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         (s.requestId && result.request_id !== s.requestId && result.settled_request?.request_id !== s.requestId)) return false;
     retainPersistence(s, result);
     s.view = view;
+    if (result.reference_selections) s.referenceSelections = result.reference_selections;
     for (const [key, label] of Object.entries(view.scope_labels || {})) s.scopeLabels.set(key, label);
     const known = new Set(["overall", ...view.section_states.map(item => item.section), ...view.sections.map(item => item.key)]);
     if ((!view.structured && old && old.current_section !== view.current_section) || !known.has(s.requestedSection)) {
@@ -1297,7 +1564,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function settleRequest(s, prior) {
     if (s.pending) return;
     s.pendingFocus = undefined;
-    if (automaticWrites.has(prior) && !s.dirty) {
+    if (automaticWrites.has(prior) && !s.dirty && !s.referencePicker) {
       s.reader = "draft";
       s.pane = "draft";
     }
@@ -1452,6 +1719,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function perform(action, args = {}) {
     const s = current;
+    if (s?.referencePicker) return;
     if (s?.view && reviewActions.has(action) && s.pending && !protectedDraft(s) && !s.action && !s.queuedReview) {
       s.action = "queue-review";
       try {
@@ -1686,7 +1954,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function select(pane) {
     const s = current;
-    if (!s?.view || conflict(s)) return;
+    if (!s?.view || s.referencePicker || conflict(s)) return;
     s.pane = pane;
     if (pane === "draft" || pane === "context") s.reader = pane;
     if (pane === "todo" && !compact.matches) s.todosOpen = true;
@@ -1727,6 +1995,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function close(s, restore) {
+    closeReferencePicker(s, false);
     current = undefined;
     renderWaitingSummary(element("editor-outline-pending-summary"), "");
     renderWaitingSummary(element("outline-evaluation-summary"), "");
@@ -1793,6 +2062,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function normalClose() {
     const s = current;
     if (!s?.view) return;
+    if (s.referencePicker) { backFromReferencePicker(s); return; }
     if (s.rejectId) { clearReject(s); render(s); controls["reject-edit"].focus(); return; }
     if (s.more) { showMore(s, false); return; }
     if (s.confirmDiscard) { s.confirmDiscard = false; render(s); controls.more.focus(); return; }
@@ -1801,6 +2071,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     else perform("close");
   }
 
+  referenceOpen.addEventListener("pointerdown", () => { if (current) current.referenceFocus = document.activeElement; });
+  referenceOpen.addEventListener("click", openReferencePicker);
+  referenceBack.addEventListener("click", () => { if (current?.referencePicker) backFromReferencePicker(current); });
+  referenceUse.addEventListener("click", applyReferenceChoices);
   views.forEach(control => control.addEventListener("click", () => select(control.dataset.outlineView)));
   controls["toggle-todo"].addEventListener("click", () => {
     if (!current) return;
@@ -2090,6 +2364,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const s = current;
     if (!s?.view || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         s.composingDraft || s.composingReply || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (s.referencePicker) {
+      if (event.key === "Escape" || /^F[1-9]$/.test(event.key)) {
+        event.preventDefault();
+        if (event.key === "Escape") backFromReferencePicker(s);
+        if (event.key === "F9") referenceUse.click();
+      }
+      return;
+    }
     const actions = {
       F2: () => select("guide"), F3: () => select("draft"), F4: showOriginal,
       F5: () => {

@@ -9,6 +9,7 @@ from dataclasses import asdict
 from threading import Lock
 from uuid import uuid4
 
+from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_commands import AuthoringTarget
 from .writing_history_presentation import warning_payload, warning_text
 from .writing_outline import (
@@ -25,6 +26,9 @@ _OPERATIONS = {
     "start": {"path", "buffer"},
     "view": set(),
     "document": {"source"},
+    "references": set(),
+    "reference-source": {"path"},
+    "replace-references": {"revision", "state_revision", "references"},
     "guide": {"revision", "answer", "focus"},
     "preview": {"revision", "preset"},
     "edit": {"revision", "buffer"},
@@ -147,6 +151,8 @@ class DesktopOutline:
             optional.add("reason")
         if action == "follow-up":
             optional.add("proposal_id")
+        if action == "replace-references":
+            optional.update(("reselect", "expected_versions"))
         if not required <= args.keys() <= required | optional:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
@@ -154,7 +160,7 @@ class DesktopOutline:
                 raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
             self._settled_request = None
-            return self._state(self._help)
+            return self._state(self._help, include_references=True)
         help_session = self._help
         if help_session is None:
             raise OutlineError("먼저 개요 작성 지원을 여세요.")
@@ -164,6 +170,16 @@ class DesktopOutline:
             return _document(help_session.view(), _text(args["source"]))
         if action == "view":
             return self._state(help_session, error)
+        if action == "references":
+            view = help_session.view()
+            return {
+                "selections": self._reference_statuses(help_session),
+                "read_only": self._job is not None or view.writing or view.evaluating or view.recovery == "conflict",
+            }
+        if action == "reference-source":
+            self._check_reference_editable(help_session)
+            metadata = help_session.reference_source_metadata(_text(args["path"]))
+            return {"sha256": None, "lines": None} if metadata is None else {"sha256": metadata[0], "lines": metadata[1]}
 
         revision = args["revision"]
         if type(revision) is not int:
@@ -172,6 +188,14 @@ class DesktopOutline:
         if "state_revision" in args and type(state_revision) is not int:
             raise OutlineError("현재 개요 상태를 선택하세요.")
         expected = {} if state_revision is None else {"state_revision": state_revision}
+        if action == "replace-references":
+            self._check_reference_editable(help_session)
+            help_session.replace_reference_selections(
+                revision, state_revision, _reference_choices(args["references"]),
+                reselect=_reference_choices(args.get("reselect", [])),
+                expected_versions=_reference_versions(args.get("expected_versions", [])),
+            )
+            return self._state(help_session, include_references=True)
         if action == "interrupt":
             return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))
         if action == "cancel-queued-review":
@@ -300,7 +324,19 @@ class DesktopOutline:
                 self._help = None
                 self._retire_job()
                 return self._warnings(help_session)
-        return self._state(help_session)
+        return self._state(help_session, include_references=action == "resolve-recovery")
+
+    @staticmethod
+    def _reference_statuses(session: OutlineHelp) -> list[dict[str, object]]:
+        return [status.describe() for status in session.reference_selections()]
+
+    def _check_reference_editable(self, session: OutlineHelp) -> None:
+        # The Desktop reservation precedes the worker's OutlineHelp lease.
+        view = session.view()
+        if self._job is not None or view.writing or view.evaluating:
+            raise OutlineBusy("플롯 요청이 끝난 뒤 참고 자료를 변경하세요.")
+        if view.recovery == "conflict":
+            raise OutlineError("복구할 개요를 선택한 뒤 참고 자료를 변경하세요.")
 
     def _start_feedback(self, session: OutlineHelp, view: OutlineView, proposal_id: str) -> None:
         if any(record.proposal_id == proposal_id for record in view.pending_feedback):
@@ -388,13 +424,16 @@ class DesktopOutline:
         return {"history_warnings": warning_payload(warnings), "history_warning": warning_text(warnings),
                 **_persistence_warnings(session.persistence_notices())}
 
-    def _state(self, session: OutlineHelp, error: str | None = None) -> dict[str, object]:
+    def _state(
+        self, session: OutlineHelp, error: str | None = None, *, include_references: bool = False,
+    ) -> dict[str, object]:
         view = session.view()
         todo_statuses = dict(view.todo_statuses)
         operation = None if self._job is None else self._job.operation
         evaluating = view.evaluating or (self._job is not None and self._job.evaluating)
         return {
             "history_group_id": session.history_group_id,
+            **({"reference_selections": self._reference_statuses(session)} if include_references else {}),
             "pending": operation,
             "queued_review": self._queued_review[0] if self._queued_review else None,
             "request_id": None if self._job is None else self._job.request_id,
@@ -535,6 +574,43 @@ def _document(view: OutlineView, source: str) -> dict[str, object]:
         result["structured_editor"] = {**asdict(view.editor_projection()), "revision": view.revision,
                                        "state_revision": view.state_revision}
     return result
+
+
+def _reference_choice(path: object, line_range: object) -> ArtifactReference:
+    try:
+        span = None
+        if line_range is not None:
+            if type(line_range) is not dict or line_range.keys() != {"start", "end"}:
+                raise ValueError
+            span = ArtifactLineRange(line_range["start"], line_range["end"])
+        return ArtifactReference(_text(path), span)
+    except (TypeError, ValueError):
+        raise OutlineError("저장된 참고 자료와 올바른 줄 범위를 선택하세요.") from None
+
+
+def _reference_choices(value: object) -> tuple[ArtifactReference, ...]:
+    if type(value) is not list or len(value) > MAX_REFERENCE_COUNT or any(
+        type(row) is not dict or row.keys() != {"path", "line_range"} for row in value
+    ):
+        raise OutlineError("참고 자료는 최대 16개까지 선택할 수 있습니다.")
+    return tuple(_reference_choice(row["path"], row["line_range"]) for row in value)
+
+
+def _reference_versions(value: object) -> dict[ArtifactReference, str]:
+    message = "참고 자료 줄 범위와 저장 버전을 다시 확인하세요."
+    if type(value) is not list or len(value) > MAX_REFERENCE_COUNT or any(
+        type(row) is not dict or row.keys() != {"path", "line_range", "sha256"} for row in value
+    ):
+        raise OutlineError(message)
+    versions = {}
+    for row in value:
+        reference = _reference_choice(row["path"], row["line_range"])
+        digest = row["sha256"]
+        if (reference.line_range is None or reference in versions or type(digest) is not str
+                or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest)):
+            raise OutlineError(message)
+        versions[reference] = digest
+    return versions
 
 
 def _text(value: object) -> str:

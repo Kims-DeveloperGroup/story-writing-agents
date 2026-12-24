@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
@@ -1589,9 +1589,21 @@ class OutlineHelp:
                 self._capture_reference_selections()
             return self._reference_statuses
 
+    def reference_source_metadata(self, path: str) -> tuple[str, int] | None:
+        """Return the saved version and line count for an eligible reference."""
+        with self._guard:
+            self._check(self._revision, recovery_allowed=True)
+            if self._reference_access is None:
+                return None
+            try:
+                return self._reference_access.source_metadata(ArtifactReference(path))
+            except (OSError, RuntimeError, ValueError):
+                return None
+
     def replace_reference_selections(
         self, revision: int, state_revision: int, references: tuple[ArtifactReference, ...], *,
         reselect: tuple[ArtifactReference, ...] = (),
+        expected_versions: Mapping[ArtifactReference, str] | None = None,
     ) -> OutlineView:
         """Change only the conversation's reference grants, for the next turn."""
         with self._guard:
@@ -1603,7 +1615,9 @@ class OutlineHelp:
             if self._reference_access is None:
                 raise OutlineError("저장된 참고 자료를 선택할 수 없습니다.")
             try:
-                selected = self._reference_access.replace(self._reference_selections, references, reselect=reselect)
+                selected = self._reference_access.replace(
+                    self._reference_selections, references, reselect=reselect, expected_versions=expected_versions,
+                )
             except (OSError, RuntimeError, ValueError) as error:
                 raise OutlineError(str(error)) from error
             if selected == self._reference_selections:

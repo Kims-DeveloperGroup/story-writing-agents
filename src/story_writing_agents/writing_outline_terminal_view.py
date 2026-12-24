@@ -63,6 +63,7 @@ class OutlinePresentation:
     queued_review: bool = False
     comparison_previous: bool = False
     feedback_proposal_id: str | None = None
+    reference_count: int | None = None
 
     def paint(self, view: OutlineView, bounds: tuple[int, int], theme: MenuTheme, color: bool) -> OutlineFrame:
         columns, rows = bounds
@@ -371,7 +372,7 @@ class OutlinePresentation:
                 frame.canvas.put(body_bottom + 1, pane.left, "답변까지 입력 잠김", pane.width, ink="muted")
             for row, line in enumerate(summary, body_bottom + rows - 1):
                 frame.canvas.put(row, pane.left, line, pane.width, ink="muted")
-            frame.control(pane.bottom - 1, pane.left, "[보내기] 잠김", "send", enabled=False, right=pane.right)
+            self._composer_controls(frame, pane, pane.bottom - 1, "[보내기] 잠김", send_enabled=False)
             return
         if field_row - pane.top >= 5:
             body_bottom -= 1
@@ -382,8 +383,15 @@ class OutlinePresentation:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,
                           editable=self.mutable and not self.pending and not view.work_paused, focused=self.tab == pane.name, surface=True)
-        frame.control(field_row + 1, pane.left, "[보내기]", "send", right=pane.right,
-                      enabled=self.mutable and not self.pending and not view.work_paused and bool(self.reply.text.strip()))
+        self._composer_controls(frame, pane, field_row + 1, "[보내기]",
+                                send_enabled=self.mutable and not view.work_paused and bool(self.reply.text.strip()))
+
+    def _composer_controls(
+        self, frame: OutlineFrame, pane: OutlinePane, row: int, send: str, *, send_enabled: bool,
+    ) -> None:
+        left = frame.control(row, pane.left, send, "send", right=pane.right, enabled=send_enabled)
+        if self.reference_count is not None:
+            frame.control(row, left, f"[참고 자료 {self.reference_count}개]", "references", right=pane.right)
 
     def _paint_hidden_evaluation(
         self, frame: OutlineFrame, pane: OutlinePane, top: int, rows: int, summary: list[str],
@@ -391,6 +399,8 @@ class OutlinePresentation:
         minutes, seconds = divmod(self.elapsed, 60)
         prefix = f"{waiting_spinner(self.motion_step)} {minutes}:{seconds:02d} · "
         title = self.operation_label
+        if self.reference_count is not None and rows < 3:
+            title = "평가 중 · 편집 잠김"
         if cells(prefix + title) > pane.width:
             title = title.replace(" 전체", "")
         frame.canvas.put(top, pane.left, prefix + title, pane.width, ink="accent", bold=True)
@@ -404,13 +414,14 @@ class OutlinePresentation:
         elif self.reasoning_observed:
             status = "추론 확인됨"
         if rows >= 3:
-            frame.canvas.put(top + 1, pane.left, status, pane.width, ink="muted")
+            detail = f"편집 잠김 · {status}" if self.reference_count is not None else status
+            frame.canvas.put(top + 1, pane.left, detail, pane.width, ink="muted")
         if rows >= 4 and status != "답변까지 입력 잠김":
             frame.canvas.put(top + 2, pane.left, "답변까지 입력 잠김", pane.width, ink="muted")
         for row, line in enumerate(summary, top + rows - 1):
             frame.canvas.put(row, pane.left, line, pane.width, ink="muted")
-        frame.control(pane.bottom - 1, pane.left, "[보내기] 잠김 · 편집 잠김", "send",
-                      enabled=False, right=pane.right)
+        send = "[보내기] 잠김 · 편집 잠김" if self.reference_count is None else "[보내기] 잠김"
+        self._composer_controls(frame, pane, pane.bottom - 1, send, send_enabled=False)
 
     def _paint_text(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view

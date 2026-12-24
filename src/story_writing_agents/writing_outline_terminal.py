@@ -13,6 +13,9 @@ from typing import TYPE_CHECKING, Any
 from terminal_text_input import TextInput
 
 from .interactive_terminal import MenuTheme
+from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
+from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, paint_advice_panel
+from .writing_editor_advice_view import InlineAdvice
 from .writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineView
 from .writing_history_presentation import warning_text
 from .writing_ui_text import display_notice, progress_label, status_label
@@ -117,6 +120,58 @@ def _expected(view: OutlineView) -> dict[str, int]:
     return {"state_revision": view.state_revision}
 
 
+class _OutlineReferenceHost:
+    """Present the shared selector in the already borrowed Plot surface."""
+
+    def __init__(self, screen: OutlineTerminalSession) -> None:
+        self._screen = screen
+
+    def advice_bounds(self) -> AdviceBounds:
+        columns, rows = self._screen.host.terminal_size()
+        if columns >= 100 and rows >= 20:
+            return AdviceBounds(columns - 37, 4, 35, rows - 4)
+        return AdviceBounds(1, 0, max(1, columns - 2), rows, compact=True)
+
+    def present_advice(self, panel: AdvicePanel, bounds: AdviceBounds) -> bool:
+        if self.advice_bounds() != bounds:
+            return False
+        host = self._screen.host
+        frame = self._screen._paint_frame(self._screen.help.view())
+        if host.terminal_size() != frame.bounds or self.advice_bounds() != bounds:
+            return False
+        paint_advice_panel(frame.canvas, panel)
+        cursor = None if panel.cursor is None else (bounds.top + panel.cursor[0], bounds.left + panel.cursor[1])
+        present = getattr(host, "present_editor_frame", None)
+        if callable(present):
+            return present(frame.canvas.render(), size=frame.bounds, cursor=cursor)
+        host.present(frame.canvas.render())
+        return True
+
+    def read_advice_event(self, bounds: AdviceBounds) -> str | None:
+        if self.advice_bounds() != bounds:
+            return "resize"
+        event = self._screen.host.read_event()
+        if event is None or not event.startswith("pointer\t"):
+            return event
+        if self.advice_bounds() != bounds:
+            return "resize"
+        parts = event.split("\t")
+        if len(parts) != 5 or not all(value.isascii() and value.isdigit() for value in parts[2:4]):
+            return "idle"
+        column, row = int(parts[2]) - bounds.left, int(parts[3]) - bounds.top
+        if not (1 <= column <= bounds.width and 1 <= row <= bounds.height):
+            return "idle"
+        return f"pointer\t{parts[1]}\t{column}\t{row}\t{parts[4]}"
+
+    def suspend_advice(self) -> str:
+        return "key\tescape"
+
+
+def _reference_range_label(reference: ArtifactReference) -> str:
+    lines = reference.line_range
+    return "전체 저장본" if lines is None else f"{lines.start}–{lines.end}행"
+
+
 class OutlineTerminalSession:
     """Own responsive guide presentation, focus, and revision-qualified user actions."""
 
@@ -125,6 +180,7 @@ class OutlineTerminalSession:
         on_history_warning: Callable[[str], None] | None = None, *,
         transcript: tuple[tuple[str, str], ...] = (),
         history_reader: Callable[[], tuple[dict[str, object], ...]] | None = None,
+        reference_inventory: Callable[[], tuple[ArtifactReference, ...]] | None = None,
     ) -> None:
         self.help = help_
         self.current_buffer = current_buffer
@@ -162,6 +218,8 @@ class OutlineTerminalSession:
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
         self._history_reader = history_reader
+        self._reference_inventory = reference_inventory
+        self._reference_count = None if reference_inventory is None else len(self.help.reference_selections())
         self.dialogue = history_reader() if history_reader is not None else ()
         self._opened = False
         self.suspended = False
@@ -241,32 +299,7 @@ class OutlineTerminalSession:
                 self._settle()
                 view = self.help.view()
                 self._synchronize(view)
-                progress = self.job.progress.snapshot() if self.job else None
-                presentation = OutlinePresentation(
-                    tab=self.tab, document_tab=self.document_tab, todo_expanded=self.todo_expanded,
-                    draft=self.draft, readers=self.readers, reply=self.reply, request_edit=self.request_edit,
-                    picker=self.picker, previous_edit=self.previous_edit, previous_status=self.previous_status,
-                    scroll=self.scroll, selected_todo=self.selected_todo, reveal_todo=self.reveal_todo,
-                    history_warning=self.history_warning, warnings=self._warnings(view),
-                    mutable=self._mutable(view), pending=self.job is not None,
-                    selected_section=self.selected_section, reveal_section=self.reveal_section,
-                    target_scope=(self.job.focus if self.job and view.structure.structured
-                                  else self._local_focus(view, include_deferred=True)),
-                    evaluating=self._evaluating(view), locked=self._locked(view),
-                    pending_label=self._pending_label(view), operation_label=self._operation_label(view),
-                    elapsed=progress["elapsed_seconds"] if progress else 0,
-                    motion_step=self._motion_step(), transcript=tuple(self.transcript),
-                    dialogue=self.dialogue, queued_review=self._queued_review is not None,
-                    comparison_previous=self.comparison_id is not None and self.comparison_revision is None,
-                    feedback_proposal_id=self.job.proposal_id if self.job else None,
-                    submitted=self.job.sent if self.job else None,
-                    accepted=self.job.progress.accepted if self.job else False,
-                    reasoning_observed=progress["reasoning_observed"] if progress else False,
-                    activity=progress["activity"] if progress else None,
-                    reasoning_summary=progress["reasoning_summary"] if progress else "",
-                    interrupting=self.interrupting, guide_viewport=self._guide_viewport,
-                )
-                frame = presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
+                frame = self._paint_frame(view)
                 if "guide" in frame.line_heights:
                     self._guide_viewport = (frame.line_heights["guide"], frame.line_tails["guide"])
                 if any(pane.name == "todo" for pane in frame.panes):
@@ -291,6 +324,35 @@ class OutlineTerminalSession:
             if not self.suspended:
                 self.close()
         return self.result
+
+    def _paint_frame(self, view: OutlineView) -> OutlineFrame:
+        progress = self.job.progress.snapshot() if self.job else None
+        presentation = OutlinePresentation(
+            tab=self.tab, document_tab=self.document_tab, todo_expanded=self.todo_expanded,
+            draft=self.draft, readers=self.readers, reply=self.reply, request_edit=self.request_edit,
+            picker=self.picker, previous_edit=self.previous_edit, previous_status=self.previous_status,
+            scroll=self.scroll, selected_todo=self.selected_todo, reveal_todo=self.reveal_todo,
+            history_warning=self.history_warning, warnings=self._warnings(view),
+            mutable=self._mutable(view), pending=self.job is not None,
+            selected_section=self.selected_section, reveal_section=self.reveal_section,
+            target_scope=(self.job.focus if self.job and view.structure.structured
+                          else self._local_focus(view, include_deferred=True)),
+            evaluating=self._evaluating(view), locked=self._locked(view),
+            pending_label=self._pending_label(view), operation_label=self._operation_label(view),
+            elapsed=progress["elapsed_seconds"] if progress else 0,
+            motion_step=self._motion_step(), transcript=tuple(self.transcript),
+            dialogue=self.dialogue, queued_review=self._queued_review is not None,
+            comparison_previous=self.comparison_id is not None and self.comparison_revision is None,
+            feedback_proposal_id=self.job.proposal_id if self.job else None,
+            submitted=self.job.sent if self.job else None,
+            accepted=self.job.progress.accepted if self.job else False,
+            reasoning_observed=progress["reasoning_observed"] if progress else False,
+            activity=progress["activity"] if progress else None,
+            reasoning_summary=progress["reasoning_summary"] if progress else "",
+            interrupting=self.interrupting, guide_viewport=self._guide_viewport,
+            reference_count=self._reference_count,
+        )
+        return presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
 
     def _open(self, view: OutlineView) -> None:
         """Initial evaluation belongs to opening a chosen source, never to painting/editing."""
@@ -613,6 +675,8 @@ class OutlineTerminalSession:
             self._send(view)
         elif target == "actions":
             self._actions(view)
+        elif target == "references":
+            self._choose_references(view)
         elif target.startswith("picker_scroll:") and self.picker is not None:
             self.picker.focus = min(max(0, len(self.picker.choices) - 1),
                                     max(0, self.picker.focus + int(target.rsplit(":", 1)[1])))
@@ -697,6 +761,90 @@ class OutlineTerminalSession:
             key = parents.get(key)
         return key
 
+    def _choose_references(self, view: OutlineView) -> None:
+        if self._reference_inventory is None or view.recovery == "conflict":
+            return
+        read_only = self.job is not None or not self._mutable(view)
+        statuses = {item.selection.reference: item.status for item in self.help.reference_selections()}
+        original = tuple(statuses)
+        self._reference_count = len(original)
+        available = () if read_only else self._reference_inventory()
+        available_paths = frozenset(reference.path for reference in available)
+        selected = original
+        reselect: set[ArtifactReference] = set()
+        expected_versions: dict[ArtifactReference, str] = {}
+        focus = None
+        note = ""
+        form = InlineAdvice(_OutlineReferenceHost(self), lambda: None, lambda: "")
+        state_labels = {"reselect": "재선택 필요", "unavailable": "접근 불가"}
+        while True:
+            entries = {str(index): reference for index, reference in enumerate(
+                dict.fromkeys((*selected, *original, *available))
+            )}
+            choices = tuple((identity, reference.path) for identity, reference in entries.items())
+            marked = frozenset(identity for identity, reference in entries.items() if reference in selected)
+            initial = next((identity for identity, reference in entries.items() if reference == focus), None)
+            secondary = {}
+            compact = {}
+            for identity, reference in entries.items():
+                condition = state_labels.get(statuses.get(reference))
+                scope = " · ".join(filter(None, (condition, _reference_range_label(reference))))
+                secondary[identity] = scope
+                compact[identity] = f"{scope} · {reference.path.rsplit('/', 1)[-1]}"
+            result = form.ranged_references(
+                choices, marked, MAX_REFERENCE_COUNT, initial=initial, secondary=secondary, compact_labels=compact,
+                range_rows=frozenset(identity for identity, ref in entries.items() if ref.path in available_paths),
+                read_only=read_only, note=note,
+            )
+            if result is None or read_only:
+                return
+            focus = entries.get(result.focus)
+            selected = tuple(reference for identity, reference in entries.items() if identity in result.selected)
+            note = ""
+            if result.action == "use":
+                try:
+                    self.help.replace_reference_selections(
+                        *_revisions(view), selected,
+                        reselect=tuple(reference for reference in selected if reference in reselect),
+                        expected_versions={reference: expected_versions[reference]
+                                           for reference in selected if reference in expected_versions},
+                    )
+                except OutlineError as error:
+                    self.notice = display_notice(str(error))
+                    return
+                self._reference_count = len(selected)
+                self.notice = None
+                return
+            if focus is None:
+                continue
+            metadata = self.help.reference_source_metadata(focus.path)
+            if metadata is None:
+                note = "저장된 참고 자료에 접근할 수 없습니다."
+                continue
+            source_sha, line_count = metadata
+            adding = result.action == "add_range"
+            previous = focus.line_range
+            scope = form.reference_scope(
+                focus.path, source_sha, line_count,
+                current=(previous.start, previous.end) if previous is not None and not adding else None,
+                adding=adding,
+            )
+            if scope is None:
+                continue
+            start, end = scope
+            new = ArtifactReference(focus.path, None if start is None else ArtifactLineRange(start, end))
+            retained = tuple(reference for reference in selected if adding or reference != focus)
+            updated = tuple(dict.fromkeys((*retained, new)))
+            if len(updated) > MAX_REFERENCE_COUNT:
+                note = f"참고 자료를 {MAX_REFERENCE_COUNT}개까지 선택할 수 있습니다."
+                continue
+            if new.line_range is not None:
+                expected_versions[new] = source_sha
+                if new in original:
+                    reselect.add(new)
+            statuses[new] = "ready"
+            selected, focus = updated, new
+
     def _actions(self, view: OutlineView) -> None:
         if view.recovery == "conflict":
             choices = (("recovered", "이전 임시 초안 보기"), ("original", "현재 원본 보기"),
@@ -707,6 +855,9 @@ class OutlineTerminalSession:
         choices: list[tuple[str, str]] = []
         if self.job is not None and not self.interrupting:
             choices.append(("interrupt", "플롯 요청 중단"))
+        if self._reference_inventory is not None:
+            choices.append(("references", "참고 자료 선택"))
+        if self.job is not None and not self.interrupting:
             if not view.work_paused and not self._evaluating(view) and not self.job.writing and self._queued_review is None:
                 choices.append(("reevaluate", "현재 작업 후 전체 재평가"))
         if self._queued_review is not None:
@@ -851,6 +1002,8 @@ class OutlineTerminalSession:
                 self.caret_requested = False
                 self.reveal_section = True
                 self.dialogue = self._history_reader() if self._history_reader is not None else ()
+                if self._reference_inventory is not None:
+                    self._reference_count = len(self.help.reference_selections())
                 self.transcript.clear()
                 self.previous_edit = result.proposed_edit
                 self._open(result)

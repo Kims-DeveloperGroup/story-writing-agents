@@ -6,7 +6,7 @@ snapshots supplied through its owner's existing saved-artifact read boundary.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from typing import Literal
@@ -100,18 +100,30 @@ class ArtifactSelectionAccess:
             raise ValueError("Duplicate saved reference snapshot returned by artifact reader.")
         return by_path
 
+    def source_metadata(self, reference: ArtifactReference) -> tuple[str, int] | None:
+        """Describe a current saved source using the same reader as selection."""
+        snapshot = self._snapshots((reference,)).get(reference.path)
+        return None if snapshot is None else self._metadata(snapshot)
+
+    @staticmethod
+    def _metadata(snapshot: ArtifactContentSnapshot) -> tuple[str, int]:
+        _, count = select_reference_bytes(snapshot.content, None, max_selected_bytes=MAX_VIEWER_UTF8_BYTES)
+        return snapshot.source.source_sha256, count
+
     def replace(
         self,
         current: tuple[ArtifactReferenceSelection, ...],
         references: tuple[ArtifactReference, ...],
         *,
         reselect: tuple[ArtifactReference, ...] = (),
+        expected_versions: Mapping[ArtifactReference, str] | None = None,
     ) -> tuple[ArtifactReferenceSelection, ...]:
         """Return all desired choices atomically, preserving existing range grants.
 
         A previously selected range is refreshed only when the caller explicitly
         reselects it. Adding or removing another source cannot authorize changed
-        bytes at a stale range's coordinates.
+        bytes at a stale range's coordinates. A supplied version check binds a
+        newly chosen or reselected range to the snapshot seen by the author.
         """
         if type(references) is not tuple or type(reselect) is not tuple or any(
             type(reference) is not ArtifactReference for reference in (*references, *reselect)
@@ -125,12 +137,19 @@ class ArtifactSelectionAccess:
         if not explicit.issubset(references):
             raise ValueError("Reselection must identify a chosen reference.")
         requested = tuple(reference for reference in references if reference not in previous or reference in explicit)
+        expected = {} if expected_versions is None else dict(expected_versions)
+        if any(reference not in requested or reference.line_range is None or not _valid_digest(digest)
+               for reference, digest in expected.items()):
+            raise ValueError("Invalid saved reference version check.")
         snapshots = self._snapshots(requested)
         selections = dict(previous)
         for reference in requested:
             snapshot = snapshots.get(reference.path)
             if snapshot is None:
                 raise ValueError("The selected saved reference is unavailable.")
+            source_sha256 = snapshot.source.source_sha256
+            if reference in expected and expected[reference] != source_sha256:
+                raise ValueError("저장된 참고 자료가 바뀌었습니다. 줄 범위를 다시 선택하세요.")
             try:
                 selected, _ = select_reference_bytes(
                     snapshot.content, reference.line_range, max_selected_bytes=MAX_VIEWER_UTF8_BYTES,
@@ -138,7 +157,7 @@ class ArtifactSelectionAccess:
             except ReferenceAuthorizationError as error:
                 raise ValueError("The saved reference line range is unavailable.") from error
             selections[reference] = ArtifactReferenceSelection(
-                reference, snapshot.source.source_sha256,
+                reference, source_sha256,
                 None if reference.line_range is None else sha256(selected).hexdigest(),
             )
         return tuple(selections[reference] for reference in references)
@@ -154,8 +173,7 @@ class ArtifactSelectionAccess:
     ) -> ArtifactSelectionCapture:
         if snapshot is None:
             return ArtifactSelectionCapture(ArtifactSelectionStatus(selection, "unavailable", None, None), None)
-        source_sha256 = snapshot.source.source_sha256
-        _, count = select_reference_bytes(snapshot.content, None, max_selected_bytes=MAX_VIEWER_UTF8_BYTES)
+        source_sha256, count = ArtifactSelectionAccess._metadata(snapshot)
         lines = selection.reference.line_range
         if lines is not None:
             if lines.end > count or selection.range_sha256 is None:
