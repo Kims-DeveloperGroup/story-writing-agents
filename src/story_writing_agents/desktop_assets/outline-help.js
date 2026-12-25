@@ -953,7 +953,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-selected-scope", selectedFocus ? "선택한 항목 — " + sectionName(s, selectedFocus) : "");
   }
 
-  function drawTranscript(s) {
+  function drawTranscript(s, following) {
     const records = s.view?.proposal_history || [];
     const represented = new Set(s.turns.map(turn => turn.id));
     const currentRecords = s.currentTurn ? [...historyRecordIds(s.view)].filter(id =>
@@ -976,9 +976,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       currentRecords, s.currentTurn?.accepted, s.pending === "follow-up" ? s.feedbackProposalId : null, questionTurn?.id]);
     if (s.transcriptSignature !== signature) {
       const top = guideScroll.scrollTop;
-      const closeToEnd = followingDialogue();
       const guideTop = guideScroll.getBoundingClientRect().top;
-      const anchor = !closeToEnd && [...transcript.querySelectorAll("[data-outline-history-id]")].find(
+      const anchor = !following && [...transcript.querySelectorAll("[data-outline-history-id]")].find(
         card => card.getBoundingClientRect().bottom > guideTop
       );
       const anchorOffset = anchor ? anchor.getBoundingClientRect().top - guideTop : 0;
@@ -1035,15 +1034,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (staticFocused && focused.isConnected && !focused.hidden) focused.focus({ preventScroll: true });
       else if (activeControl) [...transcript.querySelectorAll("[data-outline-proposal-control]")].find(control =>
         control.dataset.outlineProposalControl === activeControl)?.focus({ preventScroll: true });
-      const currentBlock = transcript.querySelector("[data-outline-current-question]");
-      const restored = anchor && [...transcript.querySelectorAll("[data-outline-history-id]")].find(
-        card => card.dataset.outlineHistoryId === anchor.dataset.outlineHistoryId
-      );
-      if (currentBlock && (closeToEnd || s.scrollResult)) revealQuestion(currentBlock);
-      else if (closeToEnd || s.scrollResult) guideScroll.scrollTop = guideScroll.scrollHeight;
-      else if (restored) guideScroll.scrollTop += restored.getBoundingClientRect().top - guideTop - anchorOffset;
-      else guideScroll.scrollTop = top;
-      s.scrollResult = undefined;
+      if (!following) {
+        const restored = anchor && [...transcript.querySelectorAll("[data-outline-history-id]")].find(
+          card => card.dataset.outlineHistoryId === anchor.dataset.outlineHistoryId
+        );
+        if (restored) guideScroll.scrollTop += restored.getBoundingClientRect().top - guideTop - anchorOffset;
+        else guideScroll.scrollTop = top;
+      }
     }
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control]")) {
       control.disabled = control.dataset.outlineProposalControl.endsWith(":compare") ?
@@ -1404,6 +1401,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function render(s) {
+    const guideVisible = guideScroll.clientHeight > 0;
+    // The composer and proposal can change scroll geometry as a request
+    // settles. Only a reader who moved away from our last position opts out.
+    const following = Boolean(s.scrollResult) || (guideVisible
+      ? followingDialogue() || guideScroll.scrollTop === s.followedGuideTop
+      : !s.guideDrawn || s.followedGuideTop !== undefined);
     const view = s.view;
     const locked = busy(s);
     const reviewing = locked || Boolean(s.pending);
@@ -1567,8 +1570,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["confirm-reject"].disabled = reviewing || !currentProposal || (!rejectChoice.value && !rejectCustom.value.trim());
     controls["omit-reject-reason"].disabled = reviewing || !currentProposal;
     rejectChoice.disabled = rejectCustom.disabled = reviewing || !currentProposal;
-    const wasFollowing = followingDialogue();
-    const questionInTranscript = drawTranscript(s);
+    const questionInTranscript = drawTranscript(s, following);
     const question = !questionInTranscript ? currentQuestion(s) : null;
     put("outline-message", view?.discussion_restored && s.guidance ?
       (questionInTranscript ? "이전 논의 이어가기" : "이전 논의 이어가기 · " + s.guidance.message) :
@@ -1577,7 +1579,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     fallbackQuestion.hidden = !question;
     if (question && fallbackQuestion.querySelector(".outline-question-text")?.textContent !== question) {
       questionBlock(question, true, fallbackQuestion);
-      if (wasFollowing) revealQuestion(fallbackQuestion);
     } else if (!question) {
       fallbackQuestion.replaceChildren();
       fallbackQuestion.removeAttribute("data-outline-current-question");
@@ -1713,6 +1714,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderTodos(s);
     renderSections(s, fresh);
     renderContext(s);
+    if (!following) s.followedGuideTop = undefined;
+    if (guideScroll.clientHeight > 0) {
+      if (following) {
+        const currentBlock = guideScroll.querySelector("[data-outline-current-question]");
+        if (currentBlock) revealQuestion(currentBlock);
+        else guideScroll.scrollTop = guideScroll.scrollHeight;
+        s.followedGuideTop = guideScroll.scrollTop;
+      }
+      s.guideDrawn = true;
+      s.scrollResult = undefined;
+    }
     if (wasProtected !== protectedTarget) {
       wasProtected = protectedTarget;
       updateControls?.();
@@ -1772,6 +1784,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.historyUnavailable = false;
       s.transcriptSignature = undefined;
       s.scrollResult = undefined;
+      s.followedGuideTop = undefined;
     }
     if (view.history_refs) {
       const activeIds = historyRecordIds(view);

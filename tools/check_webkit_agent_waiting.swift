@@ -453,6 +453,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if checkingDialogueOrder, var state = snapshot["outline"] as? [String:Any] {
             if let latest = completedDialogue.last, let message = latest["message"] as? String, finished {
                 state["guidance"] = ["message":message, "question":latest["question"] ?? NSNull()]
+                if scenario.hasSuffix("-empty"), latest["question"] is String {
+                    state["proposed_edit"] = [
+                        "id":"fixture-dialogue-proposal", "section":"overall", "basis_revision":revision,
+                        "basis_sha256":String(repeating:"1",count:64), "message":"Clarify Mara’s choice.",
+                        "original":"Mara must decide who to trust.",
+                        "replacement":String(repeating:"Mara chooses between safety and loyalty to the harbour. ",count:24),
+                    ] as [String:Any]
+                }
             } else { state["guidance"] = NSNull() }
             let restored = hasFixtureDialogueHistory ? (1...9).map { ["record_id":"history-\($0)"] } : []
             let recent = completedDialogue.map { ["record_id":$0["id"]!, "work_key":"scope:overall", "plot_accepted":true] }
@@ -2287,6 +2295,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const followLatest=!hasHistory;
                 scroll.scrollTop=followLatest?scroll.scrollHeight:160;
                 const beforeResponse=scroll.scrollTop;
+                const pendingHeight=scroll.clientHeight;
                 const hideGuide=scenario.endsWith('-hidden');
                 if (hideGuide) {
                     q('[data-outline-view=draft]').click();
@@ -2308,9 +2317,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 if (!historyError) assert(cards().at(-1).querySelector('.advice-copy').textContent===plotMessage,'Question duplicated inside the original response');
                 if (!hideGuide && hasHistory) exactTop(beforeResponse,'Incoming response moved away from older history');
                 if (followLatest && !historyError) {
+                    const proposal=q('#outline-edit-review');
+                    const apply=q('[data-outline-action=apply-edit]');
+                    assert(visible(proposal) && visible(apply) && !apply.disabled,'Settlement did not reveal the usable proposal beside the question');
+                    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
                     const questionBlock=currentQuestions()[0];
                     assert(questionBlock.clientHeight>scroll.clientHeight,'Long question fixture did not exceed the viewport');
-                    assert(startVisible(questionBlock),'Following the latest response did not reveal the start of its long question');
+                    assert(scroll.clientHeight!==pendingHeight,'Settlement did not resize the guide viewport');
+                    assert(startVisible(questionBlock),`Proposal and composer settlement hid the current question (top ${questionBlock.getBoundingClientRect().top}, guide bottom ${scroll.getBoundingClientRect().bottom})`);
                     window.webkit.messageHandlers.fixture.postMessage({command:'snapshot', serial:1, suffix:'current-question'});
                     await waitFor(()=>window.fixtureDone===1);
                 }
