@@ -11,6 +11,9 @@ from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineView
 
 
+GUIDE_AUTO_TAIL = 1_000_000
+
+
 @dataclass(slots=True)
 class OutlinePicker:
     kind: str

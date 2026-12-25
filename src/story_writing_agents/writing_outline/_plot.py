@@ -213,7 +213,8 @@ _SUPPORT = {
         "be a nonempty array of exact excerpt STRINGS from that same selected field. For this reserved "
         "scope_excess. branch send only quote strings, with no section/quote objects. The host binds each "
         "string to the supplied field scope. Never cite merely the field's label or a related section. "
-        "For scope_excess. only, set reason to an object with four required strings in the author's language: "
+        "For scope_excess. only, set reason to an object with four required strings in the selected "
+        "response_language when present, or in the author's language otherwise: "
         "purpose_and_range explains the field's purpose and recommended scope, why explains why these "
         "excerpts exceed it, later_document names the appropriate subsequent document, and condensed_version "
         "gives a concise alternative preserving the core information. Keep each value concise (maximum "
@@ -554,6 +555,12 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "cannot support an evaluation judgment, including genuinely unavailable evidence or a read limit. Decide which materials suffice. "
         )
     return " ".join((_BASE_INSTRUCTIONS, common, (
+        "When this request includes a top-level response_language, use it for all newly written author-facing prose "
+        "in this turn, including explanations, questions, proposal explanations, recommendations, task titles and "
+        "reasons, follow-up guidance, and evaluation conclusions and reasons. Use the current request's value even "
+        "when continuing an existing conversation. Preserve proper names, exact evidence quotes, text from earlier "
+        "turns, and any creative manuscript wording the author explicitly requests in another language. Keep "
+        "schema keys, IDs and enum values exact. If response_language is absent, follow the existing language behavior. "
         "The request contains reference_catalog.sources: logical paths, content SHA-256, authorized inclusive ranges, "
         "descriptions and index location. Sources marked writer_selected are your highest reference priority. "
         "Read them first for the author's comparison purpose, or reuse a valid unchanged source already known in this conversation. "

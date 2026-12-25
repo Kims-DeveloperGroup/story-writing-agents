@@ -337,10 +337,14 @@
         <div class="outline-work-heading">
           <p class="eyebrow" id="outline-focus" hidden></p>
           <p id="outline-selected-target" hidden></p>
+          <p id="outline-selected-scope" hidden></p>
           <p id="outline-recommended" hidden></p>
-          <p id="outline-recommendation-reason" hidden></p>
           <button type="button" class="quiet" data-outline-action="start-recommended" hidden>추천 작업 시작</button>
-          <p id="outline-review-recommendation" hidden></p>
+          <details id="outline-recommendation-details" hidden>
+            <summary>추천 이유</summary>
+            <p id="outline-recommendation-reason" hidden></p>
+            <p id="outline-review-recommendation" hidden></p>
+          </details>
           <p id="outline-work-paused" hidden>현재 작업을 마쳤습니다.</p>
         </div>
         </div>
@@ -348,7 +352,7 @@
         <div id="outline-transcript" class="advice-transcript" aria-label="플롯 설계 대화 메시지"></div>
         <p id="outline-dialogue-warning" class="outline-task-meta" hidden></p>
         <p id="outline-message" hidden></p>
-        <p id="outline-question" hidden></p>
+        <div id="outline-question" class="outline-question" hidden></div>
         <div id="outline-proposal-fallback">
         <section id="outline-edit-review" aria-label="수정 제안" hidden>
           <p class="eyebrow" id="outline-edit-label">수정 제안</p>

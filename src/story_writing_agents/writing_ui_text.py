@@ -129,6 +129,83 @@ def idea_author_evidence(value: str | None, idea_id: str) -> str | None:
     return labels[action] + (reason_separator + reason if reason_separator else " · 직접 선택")
 
 
+_STRUCTURAL_TODO_ACTIONS = {
+    "required_section": "작성",
+    "required_field": "작성",
+    "required_record": "기록 작성",
+    "invalid_field": "검토",
+    "title_coherence": "선택 항목 내 검토",
+    "optional_partial": "선택 항목 내 검토",
+}
+_STRUCTURAL_TODO_REASONS = {
+    "unclassified_content": {
+        "Unclassified material does not fulfill any field. Place relevant facts into fields, then review "
+        "the material and decide whether to retain, remove or condense it.":
+        "미분류 내용은 작성된 필드로 집계되지 않습니다. 관련 사실을 필드에 배치한 뒤 이 내용을 유지할지, 삭제할지, 요약할지 결정하세요.",
+    },
+    "title_coherence": {
+        "A provisional or confirmed title state requires a written title.": "작품명이 가제 또는 확정 상태라면 실제 제목을 작성하세요.",
+        "Review the title state: a written title needs a provisional or confirmed state.":
+        "작품명을 작성했다면 가제 또는 확정 상태를 선택하세요.",
+    },
+}
+_STRUCTURE_PROBLEMS = {
+    "An outline requires one top-level title.": "전체 개요의 최상위 제목은 하나여야 합니다.",
+    "An outline requires a recognized preset and valid deferred sections.": "지원하는 개요 유형과 유효한 보류 항목을 지정하세요.",
+    "An outline requires a recognized preset, format and valid deferred sections.":
+    "지원하는 개요 유형과 형식, 유효한 보류 항목을 지정하세요.",
+}
+_STRUCTURE_PROBLEM_HEADINGS = {
+    "Duplicate outline field": "중복 개요 필드",
+    "Invalid outline heading": "유효하지 않은 개요 제목",
+    "Duplicate outline section": "중복 개요 항목",
+    "Invalid or duplicate outline detail": "유효하지 않거나 중복된 하위 항목",
+    "Invalid outline detail": "유효하지 않은 하위 항목",
+}
+
+
+def _outline_structure_problem(line: str) -> str:
+    heading, separator, text = line.partition(": ")
+    if separator and heading in _STRUCTURE_PROBLEM_HEADINGS:
+        return _STRUCTURE_PROBLEM_HEADINGS[heading] + separator + text
+    return _STRUCTURE_PROBLEMS.get(line, line)
+
+
+def outline_todo_text(
+    identity: str, issue_key: str, scope: str, scope_label: str, task: str, reason: str, *,
+    legacy_section_status: str | None = None,
+) -> tuple[str, str]:
+    """Present known structural work without translating author or provider text."""
+    if identity == "structure:overall" and issue_key == "structure" and scope == "overall":
+        return "개요 구조 정리", "\n".join(_outline_structure_problem(line) for line in reason.split("\n"))
+    if identity == f"structure:raw:{scope}" and issue_key == "unclassified_content":
+        display_reason = _STRUCTURAL_TODO_REASONS[issue_key].get(reason, reason)
+        return f"{scope_label} 미분류 내용 검토", display_reason
+    if identity != f"structure:{scope}" or issue_key not in _STRUCTURAL_TODO_ACTIONS:
+        return task, reason
+    display_reason = _STRUCTURAL_TODO_REASONS.get(issue_key, {}).get(reason, reason)
+    if issue_key == "required_section":
+        # The same issue and ID can carry Plot's assessment reason. A missing
+        # or empty legacy section has a fixed host reason instead.
+        if legacy_section_status == "missing" and reason == "Required section is missing.":
+            display_reason = "필수 항목을 추가하세요."
+        elif legacy_section_status == "empty" and reason == "Required section is empty.":
+            display_reason = "필수 항목에 내용을 작성하세요."
+    return f"{scope_label} {_STRUCTURAL_TODO_ACTIONS[issue_key]}", display_reason
+
+
+def outline_recommendation_text(reason: str | None, task_reason: str, display_reason: str) -> str | None:
+    """Translate the embedded reason only in a verified host recommendation fallback."""
+    if reason is None or task_reason == display_reason:
+        return reason
+    # The caller has ruled out a provider recommendation. Match only the end
+    # of the host-composed fallback, leaving its priority text intact.
+    original_suffix = " " + task_reason
+    if reason.endswith(original_suffix):
+        return reason.removesuffix(original_suffix) + " " + display_reason
+    return reason
+
+
 def warning_label(code: str) -> str:
     """Describe a known writing warning by its stable code."""
     return _WARNING_LABELS.get(code, f"경고: {code}")

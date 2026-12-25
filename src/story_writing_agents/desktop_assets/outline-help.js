@@ -92,6 +92,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return sectionState(s, key)?.label || s.scopeLabels.get(key) || sectionLabels[key] || key || "";
   };
   const sectionDeferred = (s, key) => Boolean(sectionState(s, key)?.deferred || s.view?.deferred.includes(key));
+  const todoTitle = todo => todo.display_task ?? todo.task;
+  const todoReason = todo => todo.display_reason ?? todo.reason;
   const remaining = todo => todo.status === "open" || todo.status === "deferred";
   const evidenceText = (s, evidence) => Array.isArray(evidence)
     ? evidence.map(item => "근거 · " + sectionName(s, item.section) + ": " + item.quote).join("\n")
@@ -381,7 +383,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           const markers = [importance, todoLabels[todo.status],
             todo.id === s.view.current_todo_id && "현재 작업", todo.id === s.view.recommended_todo_id && "추천",
             todo.id === s.selectedTodoId && "선택됨"].filter(Boolean);
-          row.append(node("span", todo.task, "outline-todo-task"), node("span", markers.join(" · "), "outline-task-meta"));
+          row.append(node("span", todoTitle(todo), "outline-todo-task"), node("span", markers.join(" · "), "outline-task-meta"));
           row.toggleAttribute("data-current", todo.id === s.view.current_todo_id);
           row.toggleAttribute("data-recommended", todo.id === s.view.recommended_todo_id);
           row.dataset.outlineTodoId = todo.id;
@@ -411,11 +413,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.detailTodoId = selected.id;
       element("outline-todo-detail-scroll").scrollTop = 0;
     }
-    put("outline-todo-selected-title", selected.task);
+    put("outline-todo-selected-title", todoTitle(selected));
     put("outline-todo-selected-meta", [sectionName(s, selected.scope),
       selected.importance === "required" ? "필수" : "개선", todoLabels[selected.status],
       selected.work_type === "decision" ? "작가 결정 필요" : "작성 작업"].join(" · "));
-    put("outline-todo-reason", "이유: " + selected.reason);
+    put("outline-todo-reason", "이유: " + todoReason(selected));
     put("outline-todo-evidence", evidenceText(s, selected.evidence));
     put("outline-todo-related", selected.related_sections?.length ?
       "관련:" + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
@@ -717,7 +719,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
       for (const todo of related) {
         const scope = sectionName(s, todo.scope) + (todo.scope === "overall" ? " TODO" : "");
-        const link = button(scope + " · " + todo.task, () => {
+        const link = button(scope + " · " + todoTitle(todo), () => {
           s.todosOpen = true;
           s.pane = "todo";
           selectTodo(s, todo.id, true);
@@ -894,6 +896,63 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return card;
   }
 
+  function questionBlock(text, current, container = node("div", undefined, "outline-question")) {
+    container.dataset.outlineQuestion = "";
+    container.toggleAttribute("data-outline-current-question", current);
+    const copy = node("p", text, "outline-question-text");
+    if (current) copy.id = "outline-current-question-text";
+    container.replaceChildren(node("strong", "질문"), copy);
+    return container;
+  }
+
+  function currentQuestion(s) {
+    return !s.view?.work_paused && !s.view?.feedback_pending && !busy(s) && !pendingProvider(s) && !conflict(s)
+      ? s.guidance?.question : null;
+  }
+
+  function followingDialogue() {
+    return guideScroll.scrollHeight - guideScroll.clientHeight - guideScroll.scrollTop < 30;
+  }
+
+  function revealQuestion(block) {
+    const offset = block.getBoundingClientRect().top - guideScroll.getBoundingClientRect().top;
+    if (offset < 0 || offset + 38 > guideScroll.clientHeight) guideScroll.scrollTop += offset;
+  }
+
+  function renderWorkHeading(s, active, selected, recommended, selectedFocus) {
+    const view = s.view;
+    const rows = new Map();
+    for (const [id, todo, role] of [
+      ["outline-focus", active, "현재 작업"],
+      ["outline-selected-target", selected, "선택한 작업"],
+      ["outline-recommended", recommended, "추천 작업"],
+    ]) {
+      put(id, "");
+      if (!todo) continue;
+      const row = rows.get(todo.id) || { id, todo, roles: [] };
+      row.roles.push(role);
+      rows.set(todo.id, row);
+    }
+    for (const { id, todo, roles } of rows.values()) {
+      const title = todoTitle(todo);
+      const scope = sectionName(s, todo.scope);
+      const sameTitle = view.todos.filter(other => todoTitle(other) === title);
+      const sameScope = sameTitle.filter(other => other.scope === todo.scope);
+      const qualifier = sameTitle.length > 1 ? scope : "";
+      const ordinal = sameScope.length > 1 ? `할 일 ${sameScope.findIndex(other => other.id === todo.id) + 1}` : "";
+      const label = [title, qualifier, ordinal].filter(Boolean).join(" · ");
+      put(id, `${roles.join(" · ")} — ${label}`);
+      element(id).title = scope ? `${scope} — ${title}` : title;
+    }
+    if (!active) {
+      const scope = view?.current_section;
+      put("outline-focus", view?.work_paused ? "" :
+        scope ? "현재 작업 — " + sectionName(s, scope) : "현재 작업 없음");
+      element("outline-focus").removeAttribute("title");
+    }
+    put("outline-selected-scope", selectedFocus ? "선택한 항목 — " + sectionName(s, selectedFocus) : "");
+  }
+
   function drawTranscript(s) {
     const records = s.view?.proposal_history || [];
     const represented = new Set(s.turns.map(turn => turn.id));
@@ -903,11 +962,26 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       !currentRecords.some(id => represented.has(id)))];
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
     const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
+    const question = currentQuestion(s);
+    const workKey = s.view?.current_todo_id ? "todo:" + s.view.current_todo_id :
+      "scope:" + (s.view?.current_section || "overall");
+    const latestGuide = s.view?.history_refs?.findLast(ref =>
+      ref.work_key === workKey && ref.plot_accepted && !ref.historical_scope);
+    const lastTurn = shown.findLast(turn => turn.response && turn.work_key === workKey &&
+      (latestGuide ? turn.id === latestGuide.record_id : !s.view?.history_refs) &&
+      turn.phase === "outline_guide" && turn.state === "completed" && turn.plot_accepted === true);
+    const questionTurn = question && lastTurn?.question === question && lastTurn.message === s.guidance?.message
+      ? lastTurn : null;
     const signature = JSON.stringify([shown, records, [...history], activeId, s.view?.pending_feedback, s.labelSignature,
-      currentRecords, s.currentTurn?.accepted, s.pending === "follow-up" ? s.feedbackProposalId : null]);
+      currentRecords, s.currentTurn?.accepted, s.pending === "follow-up" ? s.feedbackProposalId : null, questionTurn?.id]);
     if (s.transcriptSignature !== signature) {
       const top = guideScroll.scrollTop;
-      const closeToEnd = guideScroll.scrollHeight - guideScroll.clientHeight - top < 30;
+      const closeToEnd = followingDialogue();
+      const guideTop = guideScroll.getBoundingClientRect().top;
+      const anchor = !closeToEnd && [...transcript.querySelectorAll("[data-outline-history-id]")].find(
+        card => card.getBoundingClientRect().bottom > guideTop
+      );
+      const anchorOffset = anchor ? anchor.getBoundingClientRect().top - guideTop : 0;
       const focused = document.activeElement;
       const activeControl = focused?.dataset.outlineProposalControl;
       const staticFocused = proposalCard.contains(focused);
@@ -919,6 +993,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         if (record.edit.id === activeId) transcript.append(proposalCard);
         else transcript.append(pastProposalCard(s, record, correlated));
       }
+      let previousTarget = "";
       for (const turn of shown) {
         if (turn.text) {
           const currentRecord = currentRecords.includes(turn.id);
@@ -937,13 +1012,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const historical = history.get(turn.id);
         const todo = !historical && kind === "todo" ? s.view?.todos.find(item => item.id === target) : null;
         const scope = historical || related?.edit.section || todo?.scope || (kind === "scope" ? target : null);
-        const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(" · ");
-        if (targetLabel) transcript.append(node("p", targetLabel, "outline-task-meta"));
+        const targetKey = JSON.stringify([turn.work_key, scope, historical, todo?.id]);
+        const targetLabel = targetKey !== previousTarget
+          ? [historical && "이전 대상", scope && sectionName(s, scope), todo && todoTitle(todo)] : [];
+        const meta = [label, ...targetLabel].filter(Boolean).join(" · ");
+        if (meta) transcript.append(node("p", meta, "outline-task-meta"));
         if (turn.response) {
-          const card = plotCard("플롯 및 구성 설계", turn.response, "", "agent");
+          const card = plotCard("플롯 및 구성 설계", turn.question ? turn.message : turn.response, "", "agent");
+          if (turn.question) card.append(questionBlock(turn.question, turn === questionTurn));
           if (turn.id) card.dataset.outlineHistoryId = turn.id;
           transcript.append(card);
         }
+        previousTarget = targetKey;
         if (turn.error || ["failed", "cancelled", "interrupted"].includes(turn.state)) {
           transcript.append(node("p", turn.error || "요청 미완료", "error"));
         }
@@ -955,7 +1035,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (staticFocused && focused.isConnected && !focused.hidden) focused.focus({ preventScroll: true });
       else if (activeControl) [...transcript.querySelectorAll("[data-outline-proposal-control]")].find(control =>
         control.dataset.outlineProposalControl === activeControl)?.focus({ preventScroll: true });
-      guideScroll.scrollTop = closeToEnd || s.scrollResult ? guideScroll.scrollHeight : top;
+      const currentBlock = transcript.querySelector("[data-outline-current-question]");
+      const restored = anchor && [...transcript.querySelectorAll("[data-outline-history-id]")].find(
+        card => card.dataset.outlineHistoryId === anchor.dataset.outlineHistoryId
+      );
+      if (currentBlock && (closeToEnd || s.scrollResult)) revealQuestion(currentBlock);
+      else if (closeToEnd || s.scrollResult) guideScroll.scrollTop = guideScroll.scrollHeight;
+      else if (restored) guideScroll.scrollTop += restored.getBoundingClientRect().top - guideTop - anchorOffset;
+      else guideScroll.scrollTop = top;
       s.scrollResult = undefined;
     }
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control]")) {
@@ -963,6 +1050,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         conflict(s) || Boolean(s.action || s.opening || s.loadingDraft) : busy(s) || Boolean(s.pending) || conflict(s) ||
           (control.dataset.outlineProposalControl.endsWith(":retry") && s.view?.work_paused);
     }
+    return Boolean(questionTurn);
   }
 
   function loadDialogue(s) {
@@ -1028,14 +1116,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     turn.recordIds = [...historyRecordIds(s.view)].filter(id => !turn.baseline.includes(id));
     if (turn.state === "completed" && !turn.recordIds.length && turn.operation !== "add" && !s.view.history_refs) {
       // Older hosts provide only the displayed response, without record IDs.
-      const guidance = s.view.guidance;
-      if (guidance) turn.response = [guidance.message, guidance.question].filter(Boolean).join("\n");
+      const view = s.view;
+      const guidance = view.guidance;
+      if (guidance) {
+        turn.message = guidance.message;
+        turn.question = guidance.question;
+        turn.response = [turn.message, turn.question].filter(Boolean).join("\n");
+        turn.work_key = view.current_todo_id ? "todo:" + view.current_todo_id : "scope:" + (view.current_section || "overall");
+        turn.phase = turn.question ? "outline_guide" : null;
+        turn.plot_accepted = turn.accepted;
+      }
     }
     const loaded = new Set(s.turns.map(item => item.id));
     if (turn.recordIds.some(id => loaded.has(id))) s.localTurns = s.localTurns.filter(item => item !== turn);
     if (turn.state === "failed" && turn.text && !reply.value && s.view.answers.length <= turn.answerCount) reply.value = turn.text;
     if (turn.state === "completed" && s.requestEdit) s.requestEdit = false;
-    s.scrollResult = turn;
     s.currentTurn = undefined;
     s.feedbackProposalId = undefined;
     s.initialEvaluationActive = false;
@@ -1435,24 +1530,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const recommended = (view?.todos || []).find(todo => todo.id === view.recommended_todo_id);
     const selectedTodo = (view?.todos || []).find(todo => todo.id === s.selectedTodoId);
     const selectedFocus = view?.structured ? localFocus(s, true) : null;
-    const focus = view?.current_section || activeTodo?.scope || view?.guidance?.focus?.section;
-    const focusDetail = view?.guidance?.focus?.section === focus ? view?.guidance?.focus?.detail : null;
-    put("outline-focus", focus ? "현재 작업 · " +
-      [sectionName(s, focus), activeTodo?.task || focusDetail].filter(Boolean).join(" › ") : "현재 작업 없음");
-    put("outline-selected-target", [selectedTodo && "선택한 할 일 · " + sectionName(s, selectedTodo.scope) + " › " + selectedTodo.task,
-      selectedFocus && "선택한 항목 · " + sectionName(s, selectedFocus)].filter(Boolean).join("\n"));
-    put("outline-recommended", recommended ? "추천 · " + sectionName(s, recommended.scope) + " › " + recommended.task : "");
-    put("outline-recommendation-reason", recommended ? view.recommendation_reason : "");
+    renderWorkHeading(s, activeTodo, selectedTodo, recommended, selectedFocus);
+    const recommendationReason = recommended ? view.display_recommendation_reason ?? view.recommendation_reason : "";
+    put("outline-recommendation-reason", recommendationReason);
     put("outline-review-recommendation", view?.review_recommendation ? "전체 평가 권유 · " + view.review_recommendation : "");
     controls["start-recommended"].hidden = !recommended?.actions?.includes("start") || recommended.id === activeTodo?.id || recovering;
     controls["start-recommended"].disabled = reviewing || recovering;
     element("outline-work-paused").hidden = !view?.work_paused;
+    element("outline-recommendation-details").hidden = !(recommendationReason || view?.review_recommendation);
     const recordedGuidance = s.turns.some(turn => turn.response) || s.localTurns.some(turn => turn.response);
     put("outline-dialogue-warning", s.historyUnavailable ? "현재 응답 · 대화 기록 조회 불가" : "");
     const showGuidance = view?.discussion_restored || !recordedGuidance || s.historyUnavailable;
-    put("outline-message", view?.discussion_restored && s.guidance ?
-      "이전 논의 이어가기 · " + s.guidance.message : showGuidance ? s.guidance?.message : "");
-    put("outline-question", showGuidance ? s.guidance?.question : "");
     put("outline-edit-label", currentProposal ? "수정 제안" : s.lastProposalState ||
       (proposal && (hasLocal(s) || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
     put("outline-edit-target", proposal?.section ?
@@ -1479,7 +1567,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["confirm-reject"].disabled = reviewing || !currentProposal || (!rejectChoice.value && !rejectCustom.value.trim());
     controls["omit-reject-reason"].disabled = reviewing || !currentProposal;
     rejectChoice.disabled = rejectCustom.disabled = reviewing || !currentProposal;
-    drawTranscript(s);
+    const wasFollowing = followingDialogue();
+    const questionInTranscript = drawTranscript(s);
+    const question = !questionInTranscript ? currentQuestion(s) : null;
+    put("outline-message", view?.discussion_restored && s.guidance ?
+      (questionInTranscript ? "이전 논의 이어가기" : "이전 논의 이어가기 · " + s.guidance.message) :
+      (showGuidance || question) && !questionInTranscript ? s.guidance?.message : "");
+    const fallbackQuestion = element("outline-question");
+    fallbackQuestion.hidden = !question;
+    if (question && fallbackQuestion.querySelector(".outline-question-text")?.textContent !== question) {
+      questionBlock(question, true, fallbackQuestion);
+      if (wasFollowing) revealQuestion(fallbackQuestion);
+    } else if (!question) {
+      fallbackQuestion.replaceChildren();
+      fallbackQuestion.removeAttribute("data-outline-current-question");
+    }
+    if (question || questionInTranscript) reply.setAttribute("aria-describedby", "outline-current-question-text");
+    else reply.removeAttribute("aria-describedby");
 
     const change = !hasLocal(s) && view?.switch_suggestion;
     put("outline-preset-reason", view?.preset_suggestion?.reason);

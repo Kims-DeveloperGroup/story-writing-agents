@@ -1923,16 +1923,20 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         head = check_output(["git", "rev-parse", "HEAD"], cwd=worktree)
         unsaved = "# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\n미저장 관찰입니다.\n"
         native_requests = []
+        native_threads = []
         plot_timeouts = []
         plot_profiles = []
+        mixed_message, quoted_question = "작가의 ‘夜の海’ 설명입니다. 次の場面を考えてください。", "‘Night sea’라는 인용을 이어 갈까요?"
         from threading import Event
         from types import SimpleNamespace
         from story_writing_agents.advisory_native_read import NativeReadRequest
         plot_started, plot_release = Event(), Event()
 
-        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, whole_review=False, **_):
+        async def native_turn(invocation, *, user_request, instructions, output_schema, model, effort, timeout_seconds, observer=None, whole_review=False, **_):
             payload = json.loads(user_request)
             self.assertEqual(whole_review, payload["purpose"] == "review")
+            self.assertIn("response_language", instructions)
+            self.assertIn("conclusion", instructions)
             native_requests.append((invocation, payload, output_schema))
             plot_timeouts.append(timeout_seconds)
             plot_profiles.append((model, effort))
@@ -1962,16 +1966,20 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 todo["id"]: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
                 for todo in ({"id": key} for key in output_schema["properties"]["todo_dispositions"]["properties"])
             })
+            if payload["purpose"] == "guide":
+                reply.update(message=mixed_message, question={"kind": "follow_up", "text": quoted_question})
             return CodexNativeAdviceResult(plot_fixture_reply(SimpleNamespace(
                 phase=payload["purpose"], output_schema=output_schema), reply), invocation.receipts)
 
         async def native_thread_turn(_thread, invocation, **kwargs):
+            native_threads.append(_thread)
             return await native_turn(invocation, **kwargs)
 
         with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn), patch(
             "story_writing_agents.writing_outline.codex.CodexNativeAdviceThread.run", native_thread_turn
-        ):
-            session.update_advice_settings(None, None, timeout_seconds=60)
+        ), patch("story_writing_agents.writing_outline.codex.CodexNativeAdviceThread.is_open",
+                 property(lambda thread: thread in native_threads)):
+            session.update_advice_settings(None, {PLOT_ARCHITECT: "KO"}, timeout_seconds=60)
             attached = session.open_outline_help(unsaved)
             self.assertEqual(attached.view().original, unsaved)
             from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
@@ -1993,7 +2001,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     attached.replace_reference_selections(active_view.revision, active_view.state_revision, ())
                 source = ExecutionValueSource.LAUNCH_OVERRIDE
                 profile = AgentExecutionProfile(PLOT_ARCHITECT, "codex", source, "gpt-changed", source, "high", source)
-                session.update_advice_settings({PLOT_ARCHITECT: profile}, None, timeout_seconds=173)
+                session.update_advice_settings({PLOT_ARCHITECT: profile}, {PLOT_ARCHITECT: "EN"}, timeout_seconds=173)
             finally:
                 plot_release.set()
                 await asyncio.wait_for(active, timeout=5)
@@ -2001,6 +2009,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(plot_timeouts, [60])
             self.assertEqual(plot_profiles, [(None, None)])
             invocation, request, schema = native_requests[0]
+            self.assertEqual(request["response_language"], "KO")
             self.assertTrue(invocation.is_virtual)
             self.assertIn("outline/draft", [item.source.reference.path for item in invocation.source_proofs])
             selected_sources = request["reference_catalog"]["sources"][:2]
@@ -2029,6 +2038,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             await attached.reevaluate(attached.view().revision, attached.view().state_revision)
             self.assertEqual(plot_timeouts, [60, 173])
             self.assertEqual(plot_profiles, [(None, None), ("gpt-changed", "high")])
+            self.assertEqual(native_requests[1][1]["response_language"], "EN")
+            self.assertIsNot(native_threads[0], native_threads[1])
             entries = session.list_history(activity="outline_review").entries
             latest = entries[0]
             self.assertEqual((latest.model, latest.effort), ("gpt-changed", "high"))
@@ -2056,6 +2067,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         if item["writer_selected"]]
             self.assertEqual([item["path"] for item in selected], ["saved/" + outline_path])
             self.assertEqual(attached.view().text, previous.text)
+            view = attached.view()
+            author = "작가가 적은 Night sea · 夜の海"
+            await attached.guide(view.revision, author, state_revision=view.state_revision)
+            self.assertEqual(len(native_requests), 5)
+            self.assertIs(native_threads[-1], native_threads[-2])
+            request = native_requests[-1][1]
+            self.assertEqual((request["purpose"], request["response_language"]), ("guide", "KO"))
+            self.assertIn("previous_plot_call_id", request)
+            dialogue = session.read_history(session.list_history(activity="outline_guide").entries[0].record_id)
+            self.assertEqual(dialogue.request["answer"], author)
+            self.assertEqual(dialogue.response["displayed"], {"message": mixed_message, "question": quoted_question})
             self.assertEqual(session.load_document(outline_path), saved)
             attached.open_preview(attached.view().revision)
             attached.edit(attached.view().revision, unsaved + "\n## 성찰\n\n새로운 발견입니다.\n")
