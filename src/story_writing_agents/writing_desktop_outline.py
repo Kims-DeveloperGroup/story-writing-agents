@@ -226,8 +226,10 @@ class DesktopOutline:
                 raise OutlineBusy("현재 플롯 요청을 마친 뒤 제안을 처리하세요.")
         match action:
             case "guide":
+                answer, selected = _optional_text(args["answer"]), _optional_text(args["focus"])
                 self._launch(action, lambda: help_session.guide(
-                    revision, _optional_text(args["answer"]), focus=_optional_text(args["focus"]), **expected,
+                    revision, answer, focus=selected if answer is None else None,
+                    inspection_scope=selected if answer is not None else None, **expected,
                 ))
             case "preview":
                 help_session.open_preview(revision, _preset(args["preset"]) if args["preset"] is not None else None, **expected)

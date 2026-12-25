@@ -824,7 +824,7 @@ class OutlineHelp:
     async def guide(
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, _reevaluate: bool = False,
-        _action: dict[str, object] | None = None,
+        _action: dict[str, object] | None = None, inspection_scope: str | None = None,
     ) -> OutlineView:
         """Discuss one topic and evaluate an unchanged working draft."""
         with self._read(revision, state_revision=state_revision, evaluating=_reevaluate):
@@ -848,7 +848,7 @@ class OutlineHelp:
                 return self.view()
             else:
                 directed = await self._guide(revision, answer, focus=focus, state_revision=state_revision,
-                                             reevaluate=_reevaluate, action=_action)
+                                             reevaluate=_reevaluate, action=_action, inspection_scope=inspection_scope)
             if not _reevaluate:
                 if directed is not None and directed.transition_work_key is not None:
                     directed = await self._continue_author_transition(revision, directed)
@@ -859,6 +859,7 @@ class OutlineHelp:
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, reevaluate: bool = False,
         action: dict[str, object] | None = None, transition: OutlineTransition | None = None,
+        inspection_scope: str | None = None,
     ) -> _GuideDirection | None:
         """Run a Plot turn under the caller's existing operation lease."""
         captured = None
@@ -903,6 +904,9 @@ class OutlineHelp:
                     selected_references=selected_references, selection_notices=selection_notices,
                     continuation=None if reevaluate else self._prior_continuation(),
                     continuity_references=self._continuity_references(),
+                    inspection_scope=inspection_scope if inspection_scope and is_current_scope(
+                        inspection_scope, self._structure,
+                    ) else None,
                 )
                 if answer_id is not None and transition is None:
                     self._answers[answer_id] = answer
