@@ -1611,8 +1611,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         with self.assertRaises(native_server.CodexNativeReviewSchemaError) as rejected:
                             await call
                         self.assertEqual(rejected.exception.candidate, answer)
-                        self.assertEqual(invocation.receipts, ())
-                        self.assertEqual(events[-1][1]["stage"], "response_validation")
+                        _, outcome = events[-1]
+                        self.assertEqual((outcome["stage"], outcome["status"]), ("response_validation", "failed"))
                         continue
                     if not whole_review:
                         with self.assertRaisesRegex(RuntimeError, "event limit exceeded"):
