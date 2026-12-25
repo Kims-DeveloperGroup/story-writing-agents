@@ -54,8 +54,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const automaticWrites = new Set(["add", "transform"]);
   const evaluations = new Set(["reevaluate", "transform"]);
   const reviewActions = new Set(["reevaluate", "confirm-completion"]);
+  const checkpointFailureCodes = new Set(["unavailable", "unsaved_checkpoint", "checkpoint_changed", "checkpoint_unavailable"]);
   const providerAction = (s, action) => providerActions.has(action) ||
-    (action === "confirm-completion" && (s.view?.evaluation_state !== "current" || s.dirty || s.edit));
+    (action === "confirm-completion" && (s.view?.evaluation_state !== "current" || hasLocal(s) || s.edit));
   const documentPanel = element("outline-document-panel");
   const referenceBackground = [documentPanel, ...dialog.querySelectorAll(".outline-header, .outline-footer, .outline-todo")];
   const overlay = element("outline-evaluation-overlay");
@@ -71,6 +72,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   const call = (operation, args = {}) => request("editor-outline", { operation, arguments: args });
   const live = s => current === s;
+  const hasLocal = s => Boolean(s.dirty || s.fieldEdits.size);
+  const draftComposition = s => Boolean(s.composingDraft || s.composingRecord);
   const writing = s => Boolean(s.view?.writing || automaticWrites.has(s.pending) || automaticWrites.has(s.action));
   const evaluating = s => Boolean(s.evaluating || s.view?.evaluating || evaluations.has(s.pending) ||
     evaluations.has(s.action) || (s.opening && s.view?.needs_initial_evaluation));
@@ -78,6 +81,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const pendingProvider = s => Boolean(s.pending || providerAction(s, s.action) ||
     (s.opening && s.view?.needs_initial_evaluation));
   const conflict = s => s.view?.recovery === "conflict";
+  const structuredMode = s => s.draftMode === "structured";
+  const editorNode = (s, key) => s.editorNodes.get(key);
+  const editorPath = (s, key) => structuredEditor.path(key) || sectionName(s, key);
   const busy = s => Boolean(!s.view || s.opening || s.action || s.loadingDraft || protectedDraft(s));
   const qualified = s => ({ revision: s.view.revision, state_revision: s.view.state_revision });
   const sectionState = (s, key) => s.view?.section_states?.find(item => item.section === key);
@@ -102,9 +108,174 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return item;
   };
 
+  const structuredEditor = createOutlineEditor({
+    element, button,
+    onInput: (key, value, composing) => fieldInput(current, key, value, composing),
+    onComposition: (key, active, value) => fieldComposition(current, key, active, value),
+    onFocus: key => {
+      const s = current;
+      if (s && s.editorFocus !== key) {
+        if (key && !s.restoringReferenceFocus) s.targetSerial++;
+        s.editorFocus = key;
+        render(s);
+      }
+    },
+    onSelect: key => selectEditorField(current, key),
+    onRaw: key => switchDraftMode("markdown", key),
+    onRecord: editRecord,
+    onCancelRecord: cancelRecord,
+    onRecordComposition: active => {
+      const s = current;
+      if (!s) return;
+      s.composingRecord = active;
+      if (!active) {
+        render(s);
+        schedulePoll(s);
+        if (!protectedDraft(s) && s.fieldEdits.size && [...s.fieldEdits.values()].every(entry => !entry.error)) scheduleEdit(s);
+      }
+    },
+    onRelated: key => {
+      const s = current;
+      if (!s?.view || !editorNode(s, key) || !navigateEditor(s, key, true)) return;
+      s.targetSerial++;
+      s.relatedFocus = key;
+      render(s);
+    },
+    onPrimary: () => {
+      const s = current;
+      const primary = s && primaryScope(s);
+      if (primary && navigateEditor(s, primary.key, true)) {
+        s.targetSerial++;
+        s.relatedFocus = undefined;
+        render(s);
+      }
+    },
+    onToggleRelated: () => {
+      const s = current;
+      if (s) { s.relatedOpen = !s.relatedOpen; render(s); }
+    },
+    onRetry: key => {
+      const s = current;
+      const edit = s?.fieldEdits.get(key);
+      if (!edit || edit.stale) return;
+      edit.error = "";
+      s.error = "";
+      scheduleEdit(s);
+      render(s);
+    },
+    onDiscardInput: key => {
+      const s = current;
+      if (!s || !s.fieldEdits.delete(key)) return;
+      s.error = "";
+      if (!s.fieldEdits.size && s.draftProjection !== s.loadedProjection) {
+        s.draftProjection = s.loadedProjection;
+        if (!s.draftProjection?.available) s.draftMode = "markdown";
+      }
+      render(s);
+      if (s.fieldEdits.size && !protectedDraft(s)) scheduleEdit(s);
+    }
+  });
+
+  function primaryScope(s) {
+    const view = s.view;
+    if (!view) return null;
+    if (evaluating(s)) return { key: "overall", kind: "evaluation" };
+    if (!view.work_paused) {
+      const todo = view.todos.find(item => item.id === view.current_todo_id && remaining(item));
+      const key = view.current_section || todo?.scope;
+      if (key === "overall" || editorNode(s, key)) return { key, kind: "work", todo };
+    }
+    const direct = s.directTarget;
+    if (!direct || !(direct.key === "overall" || editorNode(s, direct.key))) return null;
+    const todo = direct.todoId && view.todos.find(item => item.id === direct.todoId && item.scope === direct.key);
+    if (direct.todoId && !todo) return null;
+    return { key: direct.key, kind: "selection", todo };
+  }
+
+  function navigateEditor(s, key, focus = false) {
+    if (!live(s) || !structuredMode(s) || s.reader !== "draft" || s.referencePicker || draftComposition(s) || hasLocal(s) ||
+        s.edit || protectedDraft(s) || s.loadedRevision !== s.view?.revision) return false;
+    return structuredEditor.jump(key, focus);
+  }
+
+  function revealWhenReady(s) {
+    const jump = s.editorJump;
+    if (!jump) return false;
+    if (jump.serial !== s.targetSerial) { s.editorJump = undefined; return false; }
+    if (s.reader !== "draft" || (compact.matches && s.pane !== "draft")) return false;
+    if (!editorNode(s, jump.key) && jump.key !== "overall" && s.loadedRevision === s.view?.revision) {
+      s.editorJump = undefined;
+      return false;
+    }
+    if (!navigateEditor(s, jump.key, jump.focus)) return false;
+    s.editorJump = undefined;
+    return true;
+  }
+
+  function queueEditorJump(s, key, focus = false) {
+    s.editorJump = { key, focus, serial: s.targetSerial };
+    revealWhenReady(s);
+  }
+
+  function acceptWorkJump(s) {
+    const intent = s.startIntent;
+    if (!intent) return;
+    if (intent.serial !== s.targetSerial) { s.startIntent = undefined; return; }
+    const view = s.view;
+    if (view.current_todo_id === intent.id && !view.work_paused) {
+      const todo = view.todos.find(item => item.id === intent.id);
+      s.startIntent = undefined;
+      if (todo) queueEditorJump(s, view.current_section || todo.scope);
+    } else if (!s.pending) s.startIntent = undefined;
+  }
+
+  function selectEditorField(s, key) {
+    if (!s?.view || !structuredMode(s) || !editorNode(s, key) || protectedDraft(s)) return;
+    s.directTarget = { key };
+    s.requestedSection = key;
+    s.caretRequested = false;
+    s.selectedSection = key;
+    s.targetSerial++;
+    render(s);
+  }
+
+  function fieldComposition(s, key, active, value) {
+    if (!s) return;
+    s.composingDraft = active;
+    if (active) clearTimeout(s.editTimer);
+    else {
+      fieldInput(s, key, value, false);
+      if (s.pending) schedulePoll(s);
+    }
+  }
+
+  function fieldInput(s, key, value, composing) {
+    if (!s?.view || !structuredMode(s) || protectedDraft(s)) return;
+    const item = editorNode(s, key);
+    if (!item) return;
+    let entry = s.fieldEdits.get(key);
+    const committed = !composing && !s.composingDraft;
+    const changed = value !== item.value || (entry && value !== entry.value);
+    if (committed && !entry?.stale && !s.edit && value === item.value) {
+      s.fieldEdits.delete(key);
+      entry = undefined;
+    } else if (entry?.value !== value) {
+      const basis = entry?.revision ?? s.loadedRevision;
+      const stale = entry?.stale || basis !== s.view.revision && !s.edit;
+      entry = { value, revision: basis, label: editorPath(s, key), stale,
+        error: stale ? "현재 초안이 변경되었습니다. 이 입력을 복사해 현재 대상에 붙여 넣을 수 있습니다." : "" };
+      s.fieldEdits.set(key, entry);
+    }
+    if (committed && !entry?.stale && !entry?.error && !entry?.applied && s.fieldEdits.size) scheduleEdit(s);
+    // Selecting a field redraws the document. Publish its native input first
+    // so that redraw keeps the value and caret in the focused textarea.
+    if (committed && changed && s.directTarget?.key !== key) selectEditorField(s, key);
+    else render(s);
+  }
+
   function proposalCurrent(s, id = s.view?.proposed_edit?.id) {
     const proposal = s.view?.proposed_edit;
-    return Boolean(proposal && proposal.id === id && !s.dirty && !s.edit && !conflict(s) &&
+    return Boolean(proposal && proposal.id === id && !hasLocal(s) && !s.edit && !conflict(s) &&
       proposal.basis_revision === s.view.revision && proposal.basis_sha256 === s.view.draft_sha256);
   }
 
@@ -119,7 +290,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const reviewLabels = { current: "현재 평가 유효", previous: "이전 평가 유효", stale: "재검토 필요", missing: "미평가" };
   const wholeReviewLabels = { current: "전체 평가 최신", stale: "전체 평가 갱신 필요", missing: "전체 평가 미실행", insufficient: "전체 평가 미완료" };
   const ideaLabels = { pending: "탐색 중", focused: "집중 논의 중", confirmed: "확정", deferred: "보류", rejected: "거절" };
-  const freshness = (s, item, currentEvaluation) => s.dirty || s.edit ? "stale" :
+  const freshness = (s, item, currentEvaluation) => hasLocal(s) || s.edit ? "stale" :
     (item.review_state || (currentEvaluation ? "current" : "missing"));
 
   function sectionStatus(s, item, currentEvaluation) {
@@ -150,13 +321,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function selectTodo(s, identity, focus = false) {
+    const todo = focus && s.view.todos.find(item => item.id === identity);
+    if (todo) {
+      s.directTarget = { key: todo.scope, todoId: todo.id };
+      s.targetSerial++;
+    }
     if (s.selectedTodoId !== identity) {
       s.selectedTodoId = identity;
       s.reasonOpen = false;
       decisionReason.value = "";
     }
+    const idleSelection = todo && primaryScope(s)?.kind === "selection";
+    const showPosition = idleSelection && compact.matches && structuredMode(s) && s.reader === "draft" &&
+      !draftComposition(s) && !hasLocal(s) && !protectedDraft(s);
+    if (showPosition) s.pane = "draft";
     render(s);
-    if (focus) todoList.querySelectorAll("[data-outline-todo-id]").forEach(row => {
+    if (idleSelection) queueEditorJump(s, todo.scope, showPosition);
+    if (focus && !showPosition) todoList.querySelectorAll("[data-outline-todo-id]").forEach(row => {
       if (row.dataset.outlineTodoId === identity) row.focus();
     });
   }
@@ -334,9 +515,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function focusSection(s, key) {
-    if (!live(s) || sectionReview.hidden || sectionContent.hidden || protectedDraft(s)) return;
+    if (!live(s) || sectionReview.hidden || sectionContent.hidden || protectedDraft(s) || draftComposition(s)) return;
     s.selectedSection = key;
     s.requestedSection = key;
+    s.directTarget = { key };
     s.caretRequested = false;
     s.targetSerial++;
     s.reader = "draft";
@@ -344,8 +526,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     render(s);
     const row = sectionRow(key);
     if (row) sectionTabStop(row);
+    if (structuredMode(s)) {
+      if (!navigateEditor(s, key, true)) row?.focus();
+      return;
+    }
     const section = s.view?.sections?.find(item => item.key === key);
-    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || s.edit ||
+    if (!section || !s.draftLoaded || s.loadedRevision !== s.view.revision || hasLocal(s) || s.edit ||
         draft.hidden || draft.readOnly || protectedDraft(s)) {
       row?.focus();
       return;
@@ -436,7 +622,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function renderSectionList(s, currentEvaluation) {
     const listKey = () => JSON.stringify([s.sectionSignature, s.todoSignature, s.selectedSection,
-      currentEvaluation, Boolean(s.dirty || s.edit), [...s.expandedSectionGroups]]);
+      currentEvaluation, Boolean(hasLocal(s) || s.edit), [...s.expandedSectionGroups]]);
     if (listKey() === s.sectionListKey) return;
     const items = s.view?.section_states || [];
     const { memberships, groups } = sectionHierarchy(items, s.view?.structured);
@@ -492,7 +678,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const relatedIds = selected?.related_todo_ids || [];
     const related = (s.view?.todos || []).filter(todo => remaining(todo) &&
       (relatedIds.includes(todo.id) || todo.scope === s.selectedSection));
-    const assessmentKey = JSON.stringify([selected, assessment, currentEvaluation, Boolean(s.dirty || s.edit),
+    const assessmentKey = JSON.stringify([selected, assessment, currentEvaluation, Boolean(hasLocal(s) || s.edit),
       s.view?.evaluation_state, s.view?.evaluated_sha256, s.view?.evaluation?.overall_observation, related]);
     if (assessmentKey !== s.assessmentKey) {
       s.assessmentKey = assessmentKey;
@@ -539,7 +725,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         children.push(link);
       }
       if (s.selectedSection === "overall" && s.view) {
-        const state = s.dirty || s.edit ? "stale" : s.view.evaluation_state;
+        const state = hasLocal(s) || s.edit ? "stale" : s.view.evaluation_state;
         const reasons = {
           missing: "아직 전체 평가를 실행하지 않았습니다.",
           stale: "현재 원문 또는 검토 조건이 변경되어 전체 평가 갱신이 필요합니다.",
@@ -680,7 +866,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const edit = record.edit;
     const card = node("article", undefined, "outline-prior-proposal");
     card.dataset.outlineProposalId = edit.id;
-    card.append(node("strong", proposalStates[record.status] || "이전 제안"));
+    card.append(node("strong", (proposalStates[record.status] || "이전 제안") + (record.historical ? " · 이전 대상" : "")));
     if (edit.section) card.append(node("small", "대상 · " + sectionName(s, edit.section)));
     if (record.status === "expired") {
       card.append(node("p", "반영 제한 · " + (record.reason || "작성 기준이 변경되었습니다. 새 제안을 요청하세요.")));
@@ -716,7 +902,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const shown = [...s.turns, ...s.localTurns.filter(turn => turn !== s.currentTurn ||
       !currentRecords.some(id => represented.has(id)))];
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
-    const signature = JSON.stringify([shown, records, activeId, s.view?.pending_feedback, s.labelSignature,
+    const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
+    const signature = JSON.stringify([shown, records, [...history], activeId, s.view?.pending_feedback, s.labelSignature,
       currentRecords, s.currentTurn?.accepted, s.pending === "follow-up" ? s.feedbackProposalId : null]);
     if (s.transcriptSignature !== signature) {
       const top = guideScroll.scrollTop;
@@ -747,9 +934,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const label = actionResults[turn.action] || (turn.phase === "outline_review" ? "전체 개요 평가" : "");
         const [kind, ...identity] = (turn.work_key || "").split(":");
         const target = identity.join(":");
-        const todo = kind === "todo" ? s.view?.todos.find(item => item.id === target) : null;
-        const scope = related?.edit.section || todo?.scope || (kind === "scope" ? target : null);
-        const targetLabel = [label, scope && sectionName(s, scope), todo?.task].filter(Boolean).join(" · ");
+        const historical = history.get(turn.id);
+        const todo = !historical && kind === "todo" ? s.view?.todos.find(item => item.id === target) : null;
+        const scope = historical || related?.edit.section || todo?.scope || (kind === "scope" ? target : null);
+        const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(" · ");
         if (targetLabel) transcript.append(node("p", targetLabel, "outline-task-meta"));
         if (turn.response) {
           const card = plotCard("플롯 및 구성 설계", turn.response, "", "agent");
@@ -901,16 +1089,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (!picker) return;
     s.referencePicker = undefined;
     syncReferencePicker(s);
-    if (restore) {
-      const previous = picker.restore;
-      (previous?.isConnected && !previous.disabled && previous.getClientRects().length ? previous : referenceOpen)
-        .focus({ preventScroll: true });
-    }
+    if (!restore) return;
+    const focusJump = s.editorJump?.focus;
+    if (revealWhenReady(s) && focusJump) return;
+    const previous = picker.restore;
+    const target = previous?.isConnected && !previous.disabled && previous.getClientRects().length ? previous : referenceOpen;
+    // Returning focus is part of closing the picker. It does not supersede a
+    // work jump that is still waiting for the draft pane or local input.
+    s.restoringReferenceFocus = true;
+    try { target.focus({ preventScroll: true }); }
+    finally { s.restoringReferenceFocus = false; }
   }
 
   async function openReferencePicker() {
     const s = current;
-    if (!s?.view || conflict(s) || s.opening || s.referencePicker) return;
+    if (!s?.view || conflict(s) || s.opening || s.referencePicker || draftComposition(s)) return;
     const picker = s.referencePicker = { restore: s.referenceFocus || document.activeElement };
     s.referenceFocus = undefined;
     s.more = false;
@@ -1125,7 +1318,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const recovering = conflict(s);
     const opened = Boolean(view?.preview_open);
     const loaded = s.draftLoaded && s.loadedRevision === view?.revision;
-    const fresh = view?.evaluation_state === "current" && !s.dirty && !s.edit && !recovering;
+    const fresh = view?.evaluation_state === "current" && !hasLocal(s) && !s.edit && !recovering;
     const currentStatus = fresh ? view.status : "evaluation_needed";
     const intro = Boolean(view?.blank && !opened && !view.can_preview && !recovering && s.pane === "guide");
     const currentProposal = proposalCurrent(s);
@@ -1150,7 +1343,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const count = countsText(view, { includeZero: true }) +
         (view.structured && view.actual_required_unmet ? " · 필수 내용 미충족" : "");
       put("outline-counts", count);
-      put("outline-evaluation-state", wholeReviewLabels[s.dirty || s.edit ? "stale" : view.evaluation_state]);
+      put("outline-evaluation-state", wholeReviewLabels[hasLocal(s) || s.edit ? "stale" : view.evaluation_state]);
     } else {
       put("outline-counts", "");
       put("outline-evaluation-state", "");
@@ -1170,11 +1363,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-document-title", recovering ? "개요 복구" : isContext ? "작업 맥락" :
       isComparison ? "제안 비교" : isOriginal ? "원본 개요" : "작업 중인 개요");
     const storageWarning = s.recoveryWarning || s.reviewWarning;
+    const showStructured = draftReader && s.draftLoaded && opened && !recovering && structuredMode(s) && s.draftProjection?.available;
+    const notices = s.persistenceNotices || [];
+    const checkpoint = showStructured && (!compact.matches || s.pane === "draft") ? notices.find(notice =>
+      notice.area === "checkpoint" && notice.retryable && checkpointFailureCodes.has(notice.code)) : null;
     put("outline-draft-status", recovering ? "" : isContext ? "" : isComparison ?
       (s.comparison?.historical ? "이전 제안 · 읽기 전용" : s.comparison?.stale ? "이전 제안 · 초안 변경됨" : "읽기 전용 · 초안 변경은 명시적으로 적용") :
       isOriginal ? "읽기 전용" :
       (view?.restored_work ? "복원된 임시 초안" : "임시 초안") +
-        (storageWarning ? " · 저장 상태 확인 필요" : s.dirty || s.edit ? " · 로컬 변경 사항 보존 중…" : " · 자동 보존") + " · 편집기에서 저장");
+        ([...s.fieldEdits.values()].some(entry => entry.error) ? " · 미반영 입력 있음" :
+          checkpoint ? " · 미보관" : storageWarning ? " · 자동 보존 상태 확인 필요" :
+            hasLocal(s) || s.edit ? " · 로컬 변경 사항 보존 중…" : " · 자동 보존") + " · 편집기에서 저장");
     const reviewFocused = sectionReview.contains(document.activeElement);
     workingArea.hidden = !draftReader || recovering;
     const sectionCount = view?.section_states?.length || 0;
@@ -1184,17 +1383,35 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const sectionLabel = "항목 상태 " + (s.sectionsExpanded ? "숨기기" : "표시") + " (" + sectionCount + ")";
     if (sectionToggle.textContent !== sectionLabel) sectionToggle.textContent = sectionLabel;
     sectionToggle.setAttribute("aria-expanded", String(s.sectionsExpanded));
-    draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened;
+    draft.hidden = !draftReader || !s.draftLoaded || recovering || !opened || showStructured;
     draft.readOnly = !opened || !loaded || protectedTarget || s.loadingDraft || recovering ||
       ["apply", "apply-edit", "preview", "defer", "close", "discard", "resolve-recovery", "interrupt"].includes(s.action);
-    draftPrompt.hidden = !draftReader || (opened && loaded) || recovering;
+    draftPrompt.hidden = !draftReader || (opened && (loaded || showStructured && Boolean(s.edit))) || recovering;
     draftPrompt.querySelector("p").textContent = opened ? "현재 작업 중인 개요를 불러오세요." : "전체 개요를 편집하려면 초안을 여세요.";
     controls.preview.textContent = opened ? "초안 다시 불러오기" : "초안 열기";
     controls.preview.hidden = !view || (opened ? loaded : !view.can_preview) || recovering;
-    controls.preview.disabled = locked || s.dirty;
-    if (reviewFocused && !hasSections && draftReader && !recovering && !protectedTarget && !draft.hidden) {
-      draft.focus();
+    controls.preview.disabled = locked || s.dirty || draftComposition(s);
+    const primary = primaryScope(s);
+    const relation = primary ? `${primary.kind}:${primary.todo?.id || primary.key}` : "";
+    if (s.relatedWork !== relation) {
+      s.relatedWork = relation;
+      s.relatedOpen = false;
+      s.relatedFocus = undefined;
     }
+    const related = [...new Set((primary?.todo?.related_sections || []).filter(key => key !== primary.key && editorNode(s, key)))];
+    if (!related.includes(s.relatedFocus)) s.relatedFocus = undefined;
+    structuredEditor.render({ visible: showStructured, projection: s.draftProjection,
+      states: new Map((view?.section_states || []).map(item => [item.section, item])),
+      preset: presetLabels[view?.preset], primary, related, relatedOpen: s.relatedOpen,
+      relatedFocus: s.relatedFocus, focus: s.editorFocus, pending: s.fieldEdits, composing: draftComposition(s),
+      record: s.record, readOnly: protectedTarget || (!loaded && !s.edit) || Boolean(s.action) || s.loadingDraft ||
+        s.draftProjection !== s.loadedProjection,
+      localActionsLocked: protectedTarget || Boolean(s.action || s.edit || draftComposition(s)),
+      navigationLocked: protectedTarget || Boolean(draftComposition(s) || hasLocal(s) || s.edit) || !loaded });
+    element("outline-markdown-tools").hidden = draft.hidden || !s.loadedProjection;
+    element("outline-structured-return").disabled = locked || draftComposition(s);
+    put("outline-markdown-notice", !draft.hidden && s.loadedProjection?.available === false ? s.loadedProjection.reason : "");
+    if (reviewFocused && !hasSections && draftReader && !recovering && !protectedTarget) focusDraft(s);
     original.hidden = !(isOriginal || isComparison || recovering);
     originalSource.hidden = !isOriginal || !view?.has_conversion_original || recovering;
     element("outline-reader-controls").hidden = recovering || (!isOriginal && !isComparison);
@@ -1237,7 +1454,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       "이전 논의 이어가기 · " + s.guidance.message : showGuidance ? s.guidance?.message : "");
     put("outline-question", showGuidance ? s.guidance?.question : "");
     put("outline-edit-label", currentProposal ? "수정 제안" : s.lastProposalState ||
-      (proposal && (s.dirty || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
+      (proposal && (hasLocal(s) || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
     put("outline-edit-target", proposal?.section ?
       "대상 · " + sectionName(s, proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
     const matchingPreset = !proposal?.preset || view?.preset === proposal.preset ||
@@ -1264,7 +1481,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     rejectChoice.disabled = rejectCustom.disabled = reviewing || !currentProposal;
     drawTranscript(s);
 
-    const change = !s.dirty && view?.switch_suggestion;
+    const change = !hasLocal(s) && view?.switch_suggestion;
     put("outline-preset-reason", view?.preset_suggestion?.reason);
     put("outline-switch-reason", change?.reason);
     presetFields.hidden = !view || !(presetNeeded || s.showConversion) || recovering;
@@ -1319,6 +1536,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.defer.hidden = !opened || !deferral || deferral === "overall" || sectionDeferred(s, deferral) || recovering;
     controls.defer.disabled = locked || recovering;
     element("outline-deferred").querySelectorAll("button").forEach(control => { control.disabled = locked || recovering || !opened; });
+    controls["markdown-mode"].hidden = !opened || !loaded || !structuredMode(s) || recovering;
+    controls["structured-mode"].hidden = !opened || !s.draftLoaded || structuredMode(s) || recovering;
+    controls["markdown-mode"].disabled = controls["structured-mode"].disabled = locked || draftComposition(s);
     controls.more.disabled = !view || recovering;
     controls.more.setAttribute("aria-expanded", String(s.more && !recovering));
     element("outline-more-menu").hidden = !s.more || recovering;
@@ -1329,8 +1549,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.close.textContent = waiting ? "편집기로 돌아가기" : "닫기";
     controls.apply.disabled = locked || !opened || !loaded || recovering || s.confirmDiscard || Boolean(s.referencePicker);
     syncReferencePicker(s);
-    controls["retry-checkpoint"].hidden = recovering || !view || !(s.persistenceNotices || []).some(notice => notice.retryable);
-    controls["retry-checkpoint"].disabled = locked || recovering;
+    const retryCheckpoint = controls["retry-checkpoint"];
+    const localCheckpoint = element("outline-checkpoint-local");
+    localCheckpoint.hidden = !checkpoint;
+    if (checkpoint && retryCheckpoint.parentElement !== localCheckpoint) localCheckpoint.append(retryCheckpoint);
+    else if (!checkpoint && retryCheckpoint.parentElement === localCheckpoint) element("outline-recovery-warning").after(retryCheckpoint);
+    retryCheckpoint.hidden = recovering || !view || !notices.some(notice => notice.retryable);
+    retryCheckpoint.disabled = locked || recovering;
 
     const observedActivity = writingProgressLabel(s.progress?.activity) || (s.progress?.reasoning_observed ? "추론 확인됨" : "");
     const observation = observedActivity ? " " + observedActivity + "." : "";
@@ -1375,7 +1600,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !protectedTarget));
     put("outline-review-warning", s.reviewWarning);
-    put("outline-recovery-warning", s.recoveryWarning);
+    const recoveryWarning = checkpoint ? notices.filter(notice => notice !== checkpoint && notice.area !== "saved_review")
+      .map(notice => notice.message).join(" ") : s.recoveryWarning;
+    put("outline-recovery-warning", recoveryWarning);
     put("outline-history-warning", s.historyWarning);
     if (protectedTarget) draft.setAttribute("aria-describedby", overlay.id);
     else draft.removeAttribute("aria-describedby");
@@ -1411,13 +1638,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     retainPersistence(s, result);
     s.view = view;
     if (result.reference_selections) s.referenceSelections = result.reference_selections;
+    if (old && view.revision > old.revision) for (const entry of s.fieldEdits.values()) {
+      if (!entry.applied && entry.revision !== view.revision) {
+        entry.stale = true;
+        entry.error = "현재 초안이 변경되었습니다. 이 입력을 복사해 현재 대상에 붙여 넣을 수 있습니다.";
+      }
+    }
     for (const [key, label] of Object.entries(view.scope_labels || {})) s.scopeLabels.set(key, label);
     const known = new Set(["overall", ...view.section_states.map(item => item.section), ...view.sections.map(item => item.key)]);
     if ((!view.structured && old && old.current_section !== view.current_section) || !known.has(s.requestedSection)) {
       s.requestedSection = undefined;
     }
     if (!known.has(s.selectedSection)) s.selectedSection = undefined;
-    if (view.structured && s.caretRequested && s.draftLoaded && s.loadedRevision === view.revision && !s.dirty) {
+    if (view.structured && s.caretRequested && s.draftLoaded && s.loadedRevision === view.revision && !hasLocal(s)) {
       s.selectedSection = draftFocus(s, true);
     }
     s.pending = result.pending;
@@ -1499,31 +1732,94 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       ));
     }
     render(s);
+    acceptWorkJump(s);
+    revealWhenReady(s);
     loadDialogue(s);
     return true;
   }
 
-  async function loadDraft(s) {
-    if (!live(s) || s.dirty || s.edit || s.loadingDraft || conflict(s) || !s.view.preview_open) return;
-    if (s.draftLoaded && s.loadedRevision === s.view.revision) return;
+  async function readWorkingDraft(s) {
+    const result = await call("document", { source: "draft" });
+    if (!live(s) || s.dirty || result.revision !== s.view.revision) return false;
+    const payload = result.structured_editor;
+    const projection = payload?.revision === result.revision && payload.state_revision === result.state_revision ? payload : null;
+    s.raw = result.buffer;
+    s.draftLoaded = true;
+    s.loadedRevision = result.revision;
+    s.loadedProjection = projection;
+    if (projection?.available || !s.fieldEdits.size || !s.draftProjection?.available) s.draftProjection = projection;
+    s.editorNodes = new Map((projection?.nodes || []).map(item => [item.key, item]));
+    for (const [key, entry] of s.fieldEdits) {
+      if (entry.applied) s.fieldEdits.delete(key);
+      else if (!s.editorNodes.has(key) || entry.revision !== result.revision) {
+        entry.stale = true;
+        entry.error = "현재 초안에서 같은 편집 대상을 확인할 수 없습니다. 이 입력을 복사할 수 있습니다.";
+      }
+    }
+    if (!s.draftMode || (structuredMode(s) && !projection?.available && !s.fieldEdits.size)) {
+      s.draftMode = projection?.available ? "structured" : "markdown";
+    }
+    if (s.directTarget?.key !== "overall" && !editorNode(s, s.directTarget?.key)) s.directTarget = undefined;
+    if (draft.value !== normalizeLineEndings(result.buffer)) {
+      const selection = [draft.selectionStart, draft.selectionEnd, draft.selectionDirection];
+      const top = draft.scrollTop;
+      draft.value = result.buffer;
+      draft.setSelectionRange(...selection);
+      draft.scrollTop = top;
+    }
+    render(s);
+    revealWhenReady(s);
+    return true;
+  }
+
+  async function loadDraft(s, force = false) {
+    if (!live(s) || s.dirty || s.edit || s.loadingDraft || draftComposition(s) || conflict(s) || !s.view.preview_open) return false;
+    if (!force && s.draftLoaded && s.loadedRevision === s.view.revision) return true;
     s.loadingDraft = true;
     render(s);
-    try {
-      const result = await call("document", { source: "draft" });
-      if (!live(s) || s.dirty || s.edit || result.revision !== s.view.revision) return;
-      s.raw = result.buffer;
-      s.draftLoaded = true;
-      s.loadedRevision = result.revision;
-      if (draft.value !== normalizeLineEndings(result.buffer)) {
-        const selection = [draft.selectionStart, draft.selectionEnd, draft.selectionDirection];
-        const top = draft.scrollTop;
-        draft.value = result.buffer;
-        draft.setSelectionRange(...selection);
-        draft.scrollTop = top;
-      }
-    } finally {
+    try { return await readWorkingDraft(s); }
+    finally {
       s.loadingDraft = false;
-      if (live(s)) render(s);
+      if (live(s)) { render(s); revealWhenReady(s); }
+    }
+  }
+
+  function focusDraft(s) {
+    if (!live(s) || s.reader !== "draft") return;
+    if (structuredMode(s)) structuredEditor.focus(s.editorFocus);
+    else if (!draft.hidden) draft.focus();
+  }
+
+  async function switchDraftMode(mode, key) {
+    const s = current;
+    if (!s?.view?.preview_open || conflict(s) || protectedDraft(s) || draftComposition(s) || s.action) return;
+    const note = editorNode(s, key);
+    try {
+      await flushDraft(s);
+      if (!live(s)) return;
+      if (!await loadDraft(s, true)) throw new Error("최신 초안을 다시 불러온 뒤 보기를 전환하세요.");
+      if (mode === "structured" && !s.draftProjection?.available) {
+        s.error = s.draftProjection?.reason || "현재 초안에서 문서형 편집을 열 수 없습니다.";
+        render(s);
+        return;
+      }
+      s.draftMode = mode;
+      s.targetSerial++;
+      s.reader = s.pane = "draft";
+      s.error = "";
+      s.more = false;
+      render(s);
+      focusDraft(s);
+      if (mode === "markdown" && note?.kind === "unclassified") {
+        const matches = [...s.editorNodes.values()].filter(item => item.kind === "unclassified" &&
+          item.parent === note.parent && item.value === note.value);
+        if (matches.length === 1) {
+          const offset = normalizeLineEndings([...s.raw].slice(0, matches[0].start).join("")).length;
+          draft.setSelectionRange(offset, offset);
+        }
+      }
+    } catch (error) {
+      if (live(s)) { s.error = error.message; render(s); }
     }
   }
 
@@ -1537,10 +1833,65 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
-  async function flushDraft(s) {
+  async function writeField(s, key, entry) {
+    const revision = entry.revision;
+    const result = await call("edit-structured", { ...qualified(s), change: { kind: "set-field", key, value: entry.value } });
+    if (!live(s)) return;
+    const committed = result.outline.revision;
+    if (s.fieldEdits.get(key) === entry) entry.applied = true;
+    for (const queued of s.fieldEdits.values()) {
+      if (!queued.stale && queued.revision === revision) queued.revision = committed;
+    }
+    snapshot(s, result);
+    if (!await readWorkingDraft(s)) throw new Error("입력은 반영했습니다. 최신 초안을 다시 불러오세요.");
+  }
+
+  async function flushFields(s) {
+    if (!s.fieldEdits.size || !live(s)) return;
+    if (draftComposition(s)) throw new Error("계속하기 전에 개요 작성을 마치세요.");
+    if (protectedDraft(s)) throw new Error("평가 또는 업데이트가 끝나면 입력을 반영할 수 있습니다.");
+    while (live(s) && s.fieldEdits.size && !draftComposition(s)) {
+      const [key, entry] = s.fieldEdits.entries().next().value;
+      if (entry.applied) {
+        if (!await readWorkingDraft(s)) throw new Error("입력은 반영했습니다. 최신 초안을 다시 불러오세요.");
+        continue;
+      }
+      if (entry.error) throw new Error(entry.error);
+      if (entry.revision === s.view.revision && s.loadedRevision !== entry.revision) {
+        if (!await readWorkingDraft(s)) throw new Error("최신 초안을 다시 불러온 뒤 이 입력을 확인하세요.");
+        if (!live(s) || draftComposition(s)) return;
+        if (s.fieldEdits.get(key) !== entry) continue;
+      }
+      if (entry.revision !== s.view.revision || s.loadedRevision !== entry.revision || !editorNode(s, key)) {
+        entry.stale = true;
+        entry.error = "현재 초안에서 같은 편집 대상을 확인할 수 없습니다. 이 입력을 복사할 수 있습니다.";
+        throw new Error(entry.error);
+      }
+      s.edit = writeField(s, key, entry).catch(async error => {
+        if (live(s)) {
+          const pending = s.fieldEdits.get(key);
+          if (pending && !pending.applied) pending.error = error.message;
+          // A state-only change can be retried with the same text and key.
+          // A changed draft invalidates the captured identity in snapshot().
+          try { await refresh(s); } catch (_) { /* Keep the entered value and original error. */ }
+        }
+        throw error;
+      }).finally(() => { s.edit = undefined; });
+      await s.edit;
+      if (live(s)) render(s);
+    }
+  }
+
+  async function flushDraft(s, automatic = false) {
     clearTimeout(s.editTimer);
     if (s.edit) await s.edit;
-    if (!live(s) || !s.dirty) return;
+    if (!live(s) || automatic && draftComposition(s)) return;
+    if (s.fieldFlush) return s.fieldFlush;
+    if (s.fieldEdits.size) {
+      s.fieldFlush = flushFields(s).finally(() => { s.fieldFlush = undefined; });
+      return s.fieldFlush;
+    }
+    if (!s.dirty) return;
     if (s.composingDraft) throw new Error("계속하기 전에 개요 작성을 마치세요.");
     if (s.loadedRevision !== s.view.revision) {
       throw new Error("개요가 변경되었습니다. 새로운 로컬 텍스트는 보존됩니다. 교체하기 전에 현재 초안을 다시 여세요.");
@@ -1548,8 +1899,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const raw = s.raw;
     const revision = s.loadedRevision;
     s.dirty = false;
-    // Text edits are qualified by the document revision. A state-only Plot
-    // snapshot may advance without removing the author's right to edit.
+    // Raw edits preserve their existing document-revision contract.
     s.edit = call("edit", { revision, buffer: raw }).then(result => {
       if (live(s)) {
         s.loadedRevision = result.outline.revision;
@@ -1560,14 +1910,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       throw error;
     }).finally(() => { s.edit = undefined; });
     await s.edit;
-    if (s.dirty && s.raw !== raw) await flushDraft(s);
+    if (s.dirty && s.raw !== raw) await flushDraft(s, automatic);
     if (live(s)) render(s);
   }
 
   function settleRequest(s, prior) {
     if (s.pending) return;
     s.pendingFocus = undefined;
-    if (automaticWrites.has(prior) && !s.dirty && !s.referencePicker) {
+    if (automaticWrites.has(prior) && !hasLocal(s) && !s.referencePicker) {
       s.reader = "draft";
       s.pane = "draft";
     }
@@ -1589,13 +1939,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function observe(s) {
     if (!live(s) || !s.pending) return;
-    if (s.edit || s.action || (s.queuedReview && s.composingDraft)) {
+    if (s.edit || s.action || draftComposition(s)) {
       schedulePoll(s);
       return;
     }
     try {
-      if (s.queuedReview && s.dirty && !protectedDraft(s)) await flushDraft(s);
+      if (s.queuedReview && hasLocal(s) && !protectedDraft(s)) {
+        try { await flushDraft(s, true); }
+        catch (error) { if (live(s)) s.error = error.message; }
+      }
       await refresh(s);
+      if (!protectedDraft(s) && s.fieldEdits.size && [...s.fieldEdits.values()].every(entry => !entry.error)) scheduleEdit(s);
     } catch (error) {
       if (live(s)) {
         retainHistory(s, error);
@@ -1644,7 +1998,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       return;
     }
     if (dialog.open && s.pane === "guide") reply.focus();
-    else if (dialog.open && !draft.hidden) draft.focus();
+    else if (dialog.open) focusDraft(s);
     if (needsInitial && s.view.needs_initial_evaluation && !s.initialEvaluationStarted) {
       s.initialEvaluationStarted = true;
       s.initialEvaluationActive = true;
@@ -1726,7 +2080,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (s?.view && reviewActions.has(action) && s.pending && !protectedDraft(s) && !s.action && !s.queuedReview) {
       s.action = "queue-review";
       try {
-        if (s.composingDraft || s.composingReply) throw new Error("계속하기 전에 작성을 마치세요.");
+        if (draftComposition(s) || s.composingReply) throw new Error("계속하기 전에 작성을 마치세요.");
         await flushDraft(s);
         if (!live(s)) return;
         await refresh(s);
@@ -1751,12 +2105,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const interruptId = action === "interrupt" ? s.requestId : undefined;
     if (action === "interrupt" && !interruptId) return;
     if (conflict(s) && !["resolve-recovery", "close"].includes(action)) return;
-    if (s.composingDraft || s.composingReply) {
+    if (draftComposition(s) || s.composingReply) {
       s.error = "계속하기 전에 작성을 마치세요.";
       render(s);
       return;
     }
     const chosenTodo = args.todo_id ? s.view.todos.find(todo => todo.id === args.todo_id) : null;
+    const record = action === "edit-structured" ? s.record : null;
     s.action = action;
     s.error = "";
     s.completionNotice = undefined;
@@ -1823,6 +2178,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         throw new Error("이 대상이 변경되었습니다. 현재 작성 상태를 선택하세요.");
       }
       const targetSerial = s.targetSerial;
+      if (action === "edit-structured" && (!editorNode(s, args.change.key) || s.loadedRevision !== s.view.revision ||
+          record && record.revision !== s.view.revision)) {
+        throw new Error("초안이 변경되었습니다. 현재 기록을 다시 확인하세요.");
+      }
       const prior = s.pending;
       const result = await call(action, { ...qualified(s), ...args });
       if (!live(s)) return;
@@ -1838,10 +2197,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           s.feedbackProposalId = args.proposal_id;
           beginTurn(s, "follow-up", {});
         }
+        if (action === "start-todo" && chosenTodo && targetSerial === s.targetSerial) {
+          s.startIntent = { id: chosenTodo.id, serial: targetSerial };
+        }
         if (!snapshot(s, result)) return;
+        if (action === "edit-structured") {
+          if (record === s.record) s.record = undefined;
+          await loadDraft(s, true);
+          const change = args.change;
+          const destination = change.title ? [...s.editorNodes.values()].find(item => item.kind === "record" &&
+            item.title === change.title && item.parent === record?.group)?.key : change.kind === "delete-record" ? record?.group : change.key;
+          if (destination) queueEditorJump(s, destination, true);
+        }
         if (action === "interrupt") {
           settleRequest(s, prior);
-          if (!s.dirty && !s.edit && s.view.preview_open) await loadDraft(s);
+          if (!hasLocal(s) && !s.edit && s.view.preview_open) await loadDraft(s);
         }
         if (action === "guide" || (action === "propose" && s.view.structured)) {
           if (s.view.structured) s.pendingFocus = s.pending ? args.focus : undefined;
@@ -1872,6 +2242,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         if (action === "resolve-recovery") {
           s.draftLoaded = false;
           s.loadedRevision = undefined;
+          s.draftMode = undefined;
+          s.draftProjection = s.loadedProjection = undefined;
+          s.editorNodes.clear();
+          s.directTarget = s.editorJump = s.startIntent = undefined;
+          structuredEditor.reset();
           s.reader = "draft";
           s.pane = "draft";
           s.initialEvaluationStarted = false;
@@ -1888,7 +2263,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           s.showConversion = false;
           await loadDraft(s);
           render(s);
-          draft.focus();
+          focusDraft(s);
         }
         if (s.pending) schedulePoll(s);
         else if (s.currentTurn && providerAction(s, action)) {
@@ -1902,7 +2277,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     } catch (error) {
       if (live(s)) {
         retainHistory(s, error);
-        s.error = error.message;
+        if (record && s.record === record) record.error = error.message;
+        else s.error = error.message;
         if (s.currentTurn && !s.pending) {
           const turn = s.currentTurn;
           turn.state = "failed";
@@ -1919,8 +2295,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.action = undefined;
       if (live(s)) {
         render(s);
+        revealWhenReady(s);
         schedulePoll(s);
-        if (action === "interrupt" && s.dirty && !protectedDraft(s)) scheduleEdit(s);
+        if (action === "interrupt" && hasLocal(s) && !protectedDraft(s)) scheduleEdit(s);
       }
     }
     if (openAfterRecovery && live(s)) {
@@ -1930,7 +2307,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function draftFocus(s, includeDeferred = false) {
-    if (!s.draftLoaded || s.loadedRevision !== s.view.revision || s.dirty || s.reader !== "draft") return null;
+    if (!s.draftLoaded || s.loadedRevision !== s.view.revision || hasLocal(s) || s.reader !== "draft") return null;
+    if (structuredMode(s)) {
+      const key = s.editorFocus;
+      return editorNode(s, key) && (includeDeferred || !sectionDeferred(s, key)) ? key : null;
+    }
     const offset = rawOffset(s.raw, draft.selectionStart);
     const cursor = [...s.raw.slice(0, offset)].length;
     const matches = (s.view.sections || []).filter(item => item.start <= cursor &&
@@ -1947,17 +2328,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function trackCaret(s) {
-    if (!s?.view?.structured || s.reader !== "draft" || protectedDraft(s)) return;
+    if (!s?.view?.structured || s.reader !== "draft" || protectedDraft(s) || structuredMode(s)) return;
     s.requestedSection = undefined;
     s.caretRequested = true;
     s.targetSerial++;
-    if (!s.dirty) s.selectedSection = draftFocus(s, true);
+    if (!hasLocal(s)) s.selectedSection = draftFocus(s, true);
     render(s);
   }
 
   async function select(pane) {
     const s = current;
-    if (!s?.view || s.referencePicker || conflict(s)) return;
+    if (!s?.view || s.referencePicker || conflict(s) || draftComposition(s)) return;
     s.pane = pane;
     if (pane === "draft" || pane === "context") s.reader = pane;
     if (pane === "todo" && !compact.matches) s.todosOpen = true;
@@ -1968,7 +2349,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       [...todoList.querySelectorAll("[data-outline-todo-id]")].find(row => row.dataset.outlineTodoId === s.selectedTodoId)?.focus();
     } else if (pane === "context") controls["correct-context"].focus();
     else if (pane === "draft" && s.view.preview_open) {
-      try { await loadDraft(s); draft.focus(); }
+      try { await loadDraft(s); if (!revealWhenReady(s)) focusDraft(s); }
       catch (error) { s.error = error.message; render(s); }
     } else if (pane === "draft" && s.view.can_preview && !busy(s)) {
       if (s.view.blank && !s.view.preset) chooser.focus();
@@ -1978,7 +2359,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function showOriginal() {
     const s = current;
-    if (!s?.view || conflict(s)) return;
+    if (!s?.view || conflict(s) || draftComposition(s)) return;
     s.reader = "original";
     s.pane = "draft";
     originalSource.value = "original";
@@ -2000,6 +2381,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function close(s, restore) {
     closeReferencePicker(s, false);
     current = undefined;
+    structuredEditor.reset();
     renderWaitingSummary(element("editor-outline-pending-summary"), "");
     renderWaitingSummary(element("outline-evaluation-summary"), "");
     renderWaitingSummary(element("outline-composer-summary"), "");
@@ -2029,7 +2411,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const s = current = {
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
       todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
-      raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], ideaHistoryOpen: new Set()
+      raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], ideaHistoryOpen: new Set(),
+      editorNodes: new Map(), fieldEdits: new Map()
     };
     reply.value = draft.value = original.value = decisionReason.value = "";
     originalSource.value = "original";
@@ -2052,20 +2435,63 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
+  async function editRecord(kind, key, direction, confirmed = false) {
+    const s = current;
+    const item = s && editorNode(s, key);
+    if (!item || busy(s) || draftComposition(s) || !structuredMode(s)) return;
+    if (kind === "move-record") {
+      await perform("edit-structured", { change: { kind, key, direction } });
+      return;
+    }
+    if (confirmed) {
+      const record = s.record;
+      if (!record || record.key !== key || record.kind !== kind) return;
+      const change = kind === "delete-record" ? { kind, key, confirmed: true } : { kind, key, title: record.title };
+      if (kind === "rename-record") change.confirmed = true;
+      await perform("edit-structured", { change });
+      return;
+    }
+    try {
+      await flushDraft(s);
+      if (!live(s) || !editorNode(s, key) || protectedDraft(s) || s.loadedRevision !== s.view.revision) return;
+      const currentItem = editorNode(s, key);
+      s.record = { kind, key, revision: s.view.revision, title: "", oldTitle: currentItem.title, label: currentItem.label,
+        group: kind === "add-record" ? key : currentItem.parent,
+        contents: kind === "delete-record" ? [...s.raw].slice(currentItem.start, currentItem.end).join("") : "" };
+      render(s);
+    } catch (error) {
+      if (live(s)) { s.error = error.message; render(s); }
+    }
+  }
+
+  function cancelRecord() {
+    const s = current;
+    if (!s?.record || s.action || draftComposition(s)) return;
+    const { key, kind } = s.record;
+    s.record = undefined;
+    render(s);
+    structuredEditor.focusRecordControl(key, kind);
+  }
+
   function scheduleEdit(s) {
     clearTimeout(s.editTimer);
-    s.editTimer = setTimeout(() => flushDraft(s).catch(error => {
-      if (live(s)) {
-        s.error = error.message;
-        render(s);
-      }
-    }), 160);
+    s.editTimer = setTimeout(() => {
+      if (!live(s) || draftComposition(s)) return;
+      flushDraft(s, true).catch(error => {
+        if (live(s)) {
+          s.error = error.message;
+          render(s);
+        }
+      });
+    }, structuredMode(s) ? 0 : 160);
   }
 
   function normalClose() {
     const s = current;
-    if (!s?.view) return;
+    if (!s?.view || draftComposition(s)) return;
     if (s.referencePicker) { backFromReferencePicker(s); return; }
+    if (structuredEditor.closeMenu()) return;
+    if (s.record) { cancelRecord(); return; }
     if (s.rejectId) { clearReject(s); render(s); controls["reject-edit"].focus(); return; }
     if (s.more) { showMore(s, false); return; }
     if (s.confirmDiscard) { s.confirmDiscard = false; render(s); controls.more.focus(); return; }
@@ -2225,7 +2651,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       perform("preview", { preset: s.view.blank ? chooser.value : null });
       return;
     }
-    try { await refresh(s); if (live(s) && !draft.hidden) draft.focus(); }
+    try { await refresh(s); if (live(s)) focusDraft(s); }
     catch (error) { if (live(s)) { s.error = error.message; render(s); } }
   });
   controls["toggle-answers"].addEventListener("click", () => {
@@ -2291,6 +2717,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   controls.original.addEventListener("click", showOriginal);
   controls["more-original"].addEventListener("click", () => { showMore(current, false); showOriginal(); });
   controls["return-draft"].addEventListener("click", () => select("draft"));
+  controls["markdown-mode"].addEventListener("click", () => switchDraftMode("markdown"));
+  controls["structured-mode"].addEventListener("click", () => switchDraftMode("structured"));
+  element("outline-structured-return").addEventListener("click", () => switchDraftMode("structured"));
   controls.reevaluate.addEventListener("click", () => perform("reevaluate"));
   controls["more-reevaluate"].addEventListener("click", () => { showMore(current, false); perform("reevaluate"); });
   for (const action of ["confirm-completion", "finish-work", "resume-work"]) {
@@ -2366,7 +2795,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   dialog.addEventListener("keydown", event => {
     const s = current;
     if (!s?.view || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-        s.composingDraft || s.composingReply || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        draftComposition(s) || s.composingReply || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (s.referencePicker) {
       if (event.key === "Escape" || /^F[1-9]$/.test(event.key)) {
         event.preventDefault();
