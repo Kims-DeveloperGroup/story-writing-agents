@@ -1560,7 +1560,8 @@ def _quality_observation(
     observations: dict[str, object], structure: OutlineStructure, todos: tuple[OutlineTodo, ...],
 ) -> str:
     paragraphs = []
-    open_work = tuple(todo for todo in todos if todo_status(todo, structure) in (
+    omitted = omitted_optional_scopes(todos, structure)
+    open_work = tuple(todo for todo in todos if todo_status(todo, structure, omitted=omitted) in (
         OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED,
     ))
     required = tuple(todo for todo in open_work if todo.importance == "required")
@@ -1582,6 +1583,10 @@ def _quality_observation(
             todo.issue_key.startswith(prefix) for todo in required
         )):
             raise ValueError(f"{label} 판정과 필수 작업이 일치하지 않습니다.")
+        if status == "clear" and any(
+            todo.issue_key.startswith(prefix) and todo.importance == "improvement" for todo in open_work
+        ):
+            raise ValueError(f"{label} 판정과 같은 관점의 개선 작업이 일치하지 않습니다.")
         paragraphs.append(f"{label} · {_QUALITY_STATUS_LABELS[status]}\n{observation['conclusion']}\n근거 · " + " / ".join(dict.fromkeys(anchors)))
     return "\n\n".join(paragraphs)
 

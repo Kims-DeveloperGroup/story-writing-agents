@@ -2618,8 +2618,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             async def answer(request):
                 dispositions = {key: {"disposition": "continuing", "reason": "Retain the work.", "evidence": None}
                                 for key in request.output_schema["properties"]["todo_dispositions"]["properties"]}
-                if defect == "contradiction":
-                    new_todo = task("quality.connections.reflection", "reflection", "writing", "required", ["reflection"])
+                if defect in ("required", "improvement"):
+                    new_todo = task("quality.connections.reflection", "reflection", "writing", defect, ["reflection"])
                 else:
                     new_todo = task("check-intent", "intent", "writing", "improvement", ["intent"])
                 reply = guide(assessment, todo_dispositions=dispositions, new_todos=[new_todo])
@@ -2679,7 +2679,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual([str(call.phase) for call in calls[prior_calls:]], ["guide"])
         self.assertEqual(current.review.evaluation, legacy.review.evaluation)
         for axis, defect in (("core_connections", "missing"), ("field_roles", "forged"),
-                             ("core_connections", "generic"), ("core_connections", "contradiction")):
+                             ("core_connections", "generic"), ("core_connections", "required"),
+                             ("core_connections", "improvement")):
             await reject_quality(quality_help, axis, defect)
         responses.append(guide(assessment))
         current = quality_help.view()
