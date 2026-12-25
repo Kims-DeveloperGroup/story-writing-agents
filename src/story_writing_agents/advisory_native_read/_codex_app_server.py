@@ -63,6 +63,14 @@ class CodexNativeAdviceResult:
     receipts: tuple[NativeReadReceipt, ...]
 
 
+class CodexNativeReviewSchemaError(RuntimeError):
+    """Keep a rejected whole-review candidate available for domain diagnostics."""
+
+    def __init__(self, candidate: object) -> None:
+        super().__init__("Codex advisory response violates its schema")
+        self.candidate = candidate
+
+
 class _ReviewResponseObserver:
     """Preserve whole-review response text without a History entry per token."""
 
@@ -656,6 +664,8 @@ class _AppServer:
             response = decode_evidence_line(witness.answer.encode("utf-8") + b"\n", _MAX_RPC_BYTES)
             stage = "response_validation"
             if diagnose_value(response, schema):
+                if whole_review:
+                    raise CodexNativeReviewSchemaError(response)
                 raise RuntimeError("Codex advisory response violates its schema")
         except asyncio.CancelledError:
             observe_exchange(observer, "outcome", {"status": "cancelled", "stage": stage})

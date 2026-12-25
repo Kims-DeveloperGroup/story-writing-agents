@@ -2559,10 +2559,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
-        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot
+        from story_writing_agents.advisory_native_read import (
+            CodexNativeReviewSchemaError, NativeReadInvocation, NativeReadRequest, NativeVirtualSnapshot,
+        )
         from story_writing_agents.writing_artifacts import ArtifactLineRange, MAX_REFERENCE_TOTAL_BYTES, MAX_REFERENCE_UTF8_BYTES
         from story_writing_agents.writing_outline import (
-            OutlineHelp, OutlineRestore, OutlineStale, OutlineUnavailable, decode_checkpoint, encode_checkpoint,
+            OutlineError, OutlineHelp, OutlineRestore, OutlineStale, OutlineUnavailable, decode_checkpoint,
+            encode_checkpoint,
         )
         from story_writing_agents.writing_outline._references import OutlineDeliveredRange, OutlineProviderResult
 
@@ -2610,6 +2613,84 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         def evaluation_request(kind, evidence):
             return {"kind": kind, "author_evidence": evidence}
+
+        async def reject_quality(help_, axis, defect):
+            async def answer(request):
+                dispositions = {key: {"disposition": "continuing", "reason": "Retain the work.", "evidence": None}
+                                for key in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+                if defect in ("required", "improvement"):
+                    new_todo = task("quality.connections.reflection", "reflection", "writing", defect, ["reflection"])
+                else:
+                    new_todo = task("check-intent", "intent", "writing", "improvement", ["intent"])
+                reply = guide(assessment, todo_dispositions=dispositions, new_todos=[new_todo])
+                result = plot_fixture_result(request, reply)
+                quality = result.response["evaluation"]["quality_review"]
+                if defect == "missing":
+                    del quality[axis]
+                    if axis == "core_connections":
+                        raise CodexNativeReviewSchemaError(result.response)
+                elif defect == "forged":
+                    quality[axis]["anchors"][0]["quote"] = "An invented quote."
+                elif defect == "generic":
+                    quality[axis].update(conclusion="양호", anchors=[])
+                return result
+
+            prior = help_.view()
+            responses.append(answer)
+            with self.assertRaises((OutlineError, OutlineUnavailable)):
+                await help_.reevaluate(prior.revision, prior.state_revision)
+            rejected = help_.view()
+            self.assertEqual((rejected.text, rejected.review.evaluation, rejected.todos, rejected.review.scope_reviews),
+                             (prior.text, prior.review.evaluation, prior.todos, prior.review.scope_reviews))
+            self.assertIn("필드별 역할" if axis == "field_roles" else "핵심 연결", rejected.notice)
+            self.assertIn("재평가", rejected.notice)
+
+        quality_help = OutlineHelp(original, provider)
+        quality_help.open_preview(quality_help.view().revision)
+        await reject_quality(quality_help, "field_roles", "missing")
+        self.assertEqual(quality_help.view().evaluation_state, "insufficient")
+        responses.append(guide(assessment, new_todos=[task("polish-reflection", "reflection", "writing",
+                                                           "improvement", ["reflection"])]))
+        current = quality_help.view()
+        current = await quality_help.reevaluate(current.revision, current.state_revision)
+        self.assertEqual((current.evaluation_state, current.required_remaining, current.improvement_remaining),
+                         ("current", 0, 1))
+        self.assertEqual(current.status, "required_met")
+        todo, = current.todos
+        current = quality_help.decide_todo(current.revision, current.state_revision, todo.id, "defer", "Keep the ending.")
+        responses.append(guide(scope_assessments=[dict(assessment["reflection"], section="reflection", related_evidence=[])]))
+        await quality_help.guide(current.revision, focus="reflection", state_revision=current.state_revision)
+        frame = quality_help._frame()
+        encoded = encode_checkpoint(frame)
+        del encoded["review"]["evaluation"]["quality_observation"]
+        legacy = decode_checkpoint(encoded)
+        quality_help.close()
+        prior_calls = len(calls)
+        restored = OutlineRestore(None, None, legacy, legacy.history_group_id, (), ())
+        quality_help = OutlineHelp(original, provider, restore=restored)
+        current = quality_help.view()
+        self.assertEqual((len(calls), current.evaluation_state, current.todos), (prior_calls, "current", legacy.review.todos))
+        self.assertEqual(current.review.scope_reviews, legacy.review.scope_reviews)
+        detail = current.review.evaluation.detail_observation
+        self.assertIn("이전 평가에는 필드별 역할과 핵심 연결의 상세가 기록되어 있지 않습니다.", detail)
+        self.assertIn("재평가", detail)
+        responses.append(guide(evaluation_request=evaluation_request("confirm_completion", completion)))
+        current = await quality_help.discuss(current.revision, current.state_revision, completion)
+        self.assertEqual([str(call.phase) for call in calls[prior_calls:]], ["guide"])
+        self.assertEqual(current.review.evaluation, legacy.review.evaluation)
+        for axis, defect in (("core_connections", "missing"), ("field_roles", "forged"),
+                             ("core_connections", "generic"), ("core_connections", "required"),
+                             ("core_connections", "improvement")):
+            await reject_quality(quality_help, axis, defect)
+        responses.append(guide(assessment))
+        current = quality_help.view()
+        current = await quality_help.reevaluate(current.revision, current.state_revision)
+        updated_todo, = current.todos
+        self.assertEqual((current.evaluation_state, updated_todo.id, updated_todo.author_decision),
+                         ("current", todo.id, legacy.review.todos[0].author_decision))
+        self.assertRegex(current.review.evaluation.detail_observation, r"필드별 역할[^\n]*\n[^\n]+\n근거 · .+“.+”")
+        self.assertRegex(current.review.evaluation.detail_observation, r"핵심 연결[^\n]*\n[^\n]+\n근거 · .+“.+”")
+        quality_help.discard(current.revision)
 
         async def author_route(text, kind, expected_phases, *replies, evidence=None, **local):
             before = len(calls)
@@ -3334,6 +3415,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             judgments = result.response["evaluation"]["scope_assessments"]
             if insufficient:
                 self.assertIsNone(judgments)
+                self.assertNotIn("quality_review", result.response["evaluation"])
             else:
                 scope_schema = request.output_schema["$defs"]["reviewScopeAssessments"]
                 self.assertEqual(set(judgments), set(scope_schema["required"]))
@@ -3637,6 +3719,43 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertTrue(states["overall"].actual_required_unmet)
             self.assertFalse(view.complete)
             blank.discard(blank.view().revision)
+
+        theme = "두 표지가 자리를 공유하는 경험을 바꿉니다."
+        conditional = OutlineHelp(header("에세이") + f"\n## 주제 및 기획 의도\n\n- 핵심 주제: {theme}\n", provider)
+        initial = conditional.open_preview(conditional.view().revision)
+        anchor = {"section": "intent/f:theme", "quote": theme}
+
+        async def conditional_reply(request, *, status, gaps, tasks=()):
+            dispositions = {key: {"disposition": "continuing", "reason": "Keep the existing work.", "evidence": None}
+                            for key in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+            assessment = {key: judgment(theme if key == "intent" else None) for key in request.payload["required"]}
+            result = plot_fixture_result(request, guide(assessment, todo_dispositions=dispositions, new_todos=list(tasks)))
+            evaluation = result.response["evaluation"]
+            evaluation["quality_review"]["field_roles"].update(status=status, conditional_gaps=gaps)
+            evaluation["scope_assessments"]["material"]["related_evidence"] = [anchor]
+            return result
+
+        responses.append(lambda request: conditional_reply(request, status="clear", gaps=[]))
+        prior = await conditional.reevaluate(initial.revision, initial.state_revision)
+        self.assertFalse(any(todo.scope in ("material", "flow") for todo in prior.todos))
+        for status, scope, error in (("improvement", "material", "필드별 역할"),
+                                     ("required", "intent/f:theme", "필드별 역할"),
+                                     ("required", "material", "조건부 필수")):
+            responses.append(lambda request: conditional_reply(request, status=status, gaps=[scope]))
+            current = conditional.view()
+            with self.assertRaisesRegex(OutlineError, error):
+                await conditional.reevaluate(current.revision, current.state_revision)
+            current = conditional.view()
+            self.assertEqual((current.review.evaluation, current.todos), (prior.review.evaluation, prior.todos))
+        material = {"issue_key": "quality.roles.material", "scope": "material", "importance": "required",
+                    "task": "Define the marks' function as a central motif.", "reason": "The marks connect the observations.",
+                    "related_sections": ["material"], "evidence": [anchor]}
+        responses.append(lambda request: conditional_reply(request, status="required", gaps=["material"], tasks=[material]))
+        done = await conditional.reevaluate(current.revision, current.state_revision)
+        self.assertEqual(done.evaluation_state, "current")
+        self.assertEqual([(todo.scope, todo.importance) for todo in done.todos if todo.scope in ("material", "flow")],
+                         [("material", "required")])
+        conditional.discard(done.revision)
 
         fresh = OutlineHelp("", provider)
         logline = "어린 여행자가 왕에게 도움을 청한다."
@@ -5948,6 +6067,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(saved.outline_sha256, frame.draft_sha256)
         self.assertEqual(saved.review, review)
         self.assertEqual(saved.review.evaluation.outline_sha256, frame.original_sha256)
+        quality = "필드별 역할 · 산책의 의미.\n\n핵심 연결 · 빵 냄새와 새로운 관점."
+        updated = replace(evaluation, quality_observation=quality)
+        updated_frame = replace(frame, review=replace(review, evaluation=updated))
+        self.assertEqual(decode_checkpoint(encode_checkpoint(updated_frame)), updated_frame)
+        updated_payload = encode_saved_review(updated_frame, saved_outline_sha256=frame.draft_sha256)
+        self.assertEqual(decode_saved_review(updated_payload).review.evaluation, updated)
+        self.assertEqual(updated.detail_observation, f"{evaluation.overall_observation}\n\n{quality}")
         with self.assertRaises(ValueError):
             decode_saved_review(json.dumps({
                 "schema_version": 1, "outline_sha256": frame.draft_sha256, "review": {"unknown": True},

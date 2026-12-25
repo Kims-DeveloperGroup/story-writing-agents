@@ -14,7 +14,7 @@ from ._references import text_digest
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
     SECTION_TITLES, OutlinePreset, OutlineStructure, required_sections, scope_label,
-    placeholder_field_value, substantive_evidence, within_scope,
+    placeholder_field_value, substantive_evidence, substantive_text, within_scope,
 )
 
 
@@ -24,6 +24,14 @@ _ISSUE_KEY = re.compile(ISSUE_KEY_PATTERN.removesuffix(r"\z") + r"\Z")
 
 def valid_issue_key(value: str) -> bool:
     return len(value) <= 160 and _ISSUE_KEY.fullmatch(value) is not None
+
+
+QUALITY_AXES = (
+    ("field_roles", "필드별 역할", "quality.roles."),
+    ("core_connections", "핵심 연결", "quality.connections."),
+)
+QUALITY_REVIEW_GUIDANCE = "전체 개요 재평가를 직접 선택하거나 대화에서 요청할 수 있습니다."
+_QUALITY_STATUS_LABELS = {"clear": "문제없음", "improvement": "개선 가능", "required": "필수 작업 있음"}
 
 
 class OutlineWritingStatus(StrEnum):
@@ -57,6 +65,15 @@ class OutlineEvaluation:
     sections: tuple[OutlineAssessment, ...]
     overall_observation: str
     rule_version: str | None = None
+    quality_observation: str | None = field(default=None, repr=False)
+
+    @property
+    def detail_observation(self) -> str:
+        details = self.quality_observation or (
+            "이전 평가에는 필드별 역할과 핵심 연결의 상세가 기록되어 있지 않습니다. "
+            + QUALITY_REVIEW_GUIDANCE
+        )
+        return f"{self.overall_observation}\n\n{details}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -748,9 +765,10 @@ def review_payload(review: OutlineReviewState | None) -> dict[str, object] | Non
     payload = asdict(review)
     for key in ("retired_todos", "retired_scope_reviews", "retired_ideas"):
         del payload[key]
-    # Only the Plot request omits the legacy default to conserve its byte budget.
-    if payload["evaluation"] is not None and payload["evaluation"]["rule_version"] is None:
-        del payload["evaluation"]["rule_version"]
+    if payload["evaluation"] is not None:
+        del payload["evaluation"]["quality_observation"]
+        if payload["evaluation"]["rule_version"] is None:
+            del payload["evaluation"]["rule_version"]
     for todo in payload["todos"]:
         if not todo["withdrawn"]:
             del todo["withdrawn"]
@@ -1530,6 +1548,83 @@ def _impact_question(scope: str) -> str:
     return f"{scope_label(scope)} ({scope})에 미친 영향: 확인에 필요한 원문 근거를 검토해야 합니다."
 
 
+def quality_scope_written(structure: OutlineStructure, key: str) -> bool:
+    source = structure.scope_text(key)
+    target = structure.target(key)
+    return bool(source and not (
+        target is not None and target.kind == "field" and placeholder_field_value(source)
+    ) and substantive_text(source))
+
+
+def conditional_review_scopes(structure: OutlineStructure, scopes: Iterable[str]) -> tuple[str, ...]:
+    """Return assessed scopes whose written or missing answer depends on applicability."""
+    keys = []
+    for scope in scopes:
+        target = structure.target(scope)
+        rule = SECTIONS.get(scope)
+        need = target.need if target is not None else section_need(structure.preset, rule) if rule else None
+        if need == "conditional":
+            keys.append(scope)
+    return tuple(keys)
+
+
+def _validate_conditional_gaps(
+    observation: dict[str, object], rows: list[dict[str, object]], structure: OutlineStructure,
+    required: tuple[OutlineTodo, ...],
+) -> None:
+    gaps = observation["conditional_gaps"]
+    if not gaps:
+        return
+    if observation["status"] != "required":
+        raise ValueError("필드별 역할 판정과 조건부 필수 결손이 일치하지 않습니다.")
+    assessed = {row["section"]: row for row in rows}
+    conditional = set(conditional_review_scopes(structure, assessed))
+    work_scopes = {todo.scope for todo in required if not todo.scope_excess}
+    for scope in dict.fromkeys(gaps):
+        if scope not in conditional or assessed[scope]["satisfied"] or not assessed[scope]["related_evidence"]:
+            raise ValueError(f"필드별 역할 판단에서 {scope_label(scope)}의 조건 적용 근거를 확인하지 못했습니다.")
+        if not any(within_scope(work_scope, scope) for work_scope in work_scopes):
+            raise ValueError(f"필드별 역할 판단에서 {scope_label(scope)}의 조건부 필수 작업을 확인하지 못했습니다.")
+
+
+def _quality_observation(
+    observations: dict[str, object], structure: OutlineStructure, todos: tuple[OutlineTodo, ...],
+    scope_assessments: list[dict[str, object]],
+) -> str:
+    paragraphs = []
+    omitted = omitted_optional_scopes(todos, structure)
+    open_work = tuple(todo for todo in todos if todo_status(todo, structure, omitted=omitted) in (
+        OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED,
+    ))
+    required = tuple(todo for todo in open_work if todo.importance == "required")
+    actual_required = _actual_required(todos, structure)
+    _validate_conditional_gaps(observations["field_roles"], scope_assessments, structure, (*required, *actual_required))
+    required_gap = bool(required or actual_required or _mechanical_unmet(structure, "overall"))
+    for key, label, prefix in QUALITY_AXES:
+        observation = observations[key]
+        status = observation["status"]
+        anchors = []
+        for anchor in observation["anchors"]:
+            scope, quote = anchor["section"], anchor["quote"]
+            source = structure.scope_text(scope)
+            if (quote is None and quality_scope_written(structure, scope)) or (
+                quote is not None and (source is None or not substantive_evidence(source, quote))
+            ):
+                raise ValueError(f"{label} 판단에 확인할 수 없는 근거가 포함되어 있습니다.")
+            excerpt = "인용할 내용 없음" if quote is None else f"“{quote}”"
+            anchors.append(f"{scope_label(scope)} · {excerpt}")
+        if (status == "required" and not required_gap or status != "required" and any(
+            todo.issue_key.startswith(prefix) for todo in required
+        )):
+            raise ValueError(f"{label} 판정과 필수 작업이 일치하지 않습니다.")
+        if status == "clear" and any(
+            todo.issue_key.startswith(prefix) and todo.importance == "improvement" for todo in open_work
+        ):
+            raise ValueError(f"{label} 판정과 같은 관점의 개선 작업이 일치하지 않습니다.")
+        paragraphs.append(f"{label} · {_QUALITY_STATUS_LABELS[status]}\n{observation['conclusion']}\n근거 · " + " / ".join(dict.fromkeys(anchors)))
+    return "\n\n".join(paragraphs)
+
+
 def update_review(
     previous: OutlineReviewState, structure: OutlineStructure, draft: str,
     reply: dict[str, object], author_text: str | None, *, requested_focus: str | None = None,
@@ -1557,6 +1652,7 @@ def update_review(
                     raise ValueError("An unresolved required issue cannot be resolved without a draft change.")
         todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
         _validate_prerequisites(todos)
+        quality = _quality_observation(evaluation["quality_review"], structure, todos, reply["scope_assessments"])
         recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
                                                           structure)
         checked_questions = {_impact_question(item.assessment.section) for item in scoped} | {_UNSCOPED_DECISION_IMPACT}
@@ -1564,7 +1660,8 @@ def update_review(
             question for question in previous.working_context.open_questions if question not in checked_questions
         ))
         result = replace(previous, evaluation=OutlineEvaluation(text_digest(draft), structure.preset, assessments,
-                         evaluation["overall_observation"], FIELD_SPEC_REVISION if structure.structured else None),
+                         evaluation["overall_observation"], FIELD_SPEC_REVISION if structure.structured else None,
+                         quality),
                          todos=todos, evaluation_needs_refresh=False, evaluation_failed=False, scope_reviews=scoped,
                          working_context=context,
                          review_recommendation=None, last_scope_revision=revision)

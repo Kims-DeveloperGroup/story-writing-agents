@@ -1583,13 +1583,14 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     **correlation, "turn": {"id": _CODEX_TURN, "status": "completed"},
                 }},
             ]
-            for whole_review in (False, True):
+            for whole_review, reject_schema in ((False, False), (True, False), (True, True)):
                 events = []
                 process = mock.Mock()
                 process.stdin.drain = mock.AsyncMock()
                 process.stdin.is_closing.return_value = False
+                incoming = [replies[0], *replies[-2:]] if reject_schema else replies
                 process.stdout.readline = mock.AsyncMock(side_effect=[
-                    json.dumps(event).encode() + b"\n" for event in replies
+                    json.dumps(event).encode() + b"\n" for event in incoming
                 ])
                 invocation = NativeReadInvocation.capture_virtual(
                     (NativeVirtualSnapshot("outline/draft", new_draft, 2, 2),), max_output_utf8_bytes=1024,
@@ -1601,8 +1602,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     executor = CodexReadExecutor(invocation, observer=observer)
                     executor.bind_thread(_CODEX_THREAD)
                     server = _AppServer(process)
-                    call = server.turn(_CODEX_THREAD, "Review.", {"type": "object"}, invocation, executor,
+                    schema = {"type": "object"}
+                    if reject_schema:
+                        schema.update(properties={"message": {"type": "integer"}}, required=["message"], additionalProperties=False)
+                    call = server.turn(_CODEX_THREAD, "Review.", schema, invocation, executor,
                                        observer=observer, whole_review=whole_review)
+                    if reject_schema:
+                        with self.assertRaises(native_server.CodexNativeReviewSchemaError) as rejected:
+                            await call
+                        self.assertEqual(rejected.exception.candidate, answer)
+                        self.assertEqual(events[-1][1]["stage"], "response_validation")
+                        continue
                     if not whole_review:
                         with self.assertRaisesRegex(RuntimeError, "event limit exceeded"):
                             await call
@@ -1619,6 +1629,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             foreign = {"method": "item/agentMessage/delta", "params": {
                 **correlation, "turnId": "foreign", "itemId": "review-answer", "delta": "x",
             }}
+            server.reset_event_budget()
             process.stdout.readline = mock.AsyncMock(return_value=json.dumps(foreign).encode() + b"\n")
             with mock.patch.object(native_server, "_MAX_EVENTS", 2):
                 for _ in range(2):

@@ -218,14 +218,17 @@ def _evaluation(value: object) -> OutlineEvaluation | None:
     if value is None:
         return None
     keys = ("outline_sha256", "preset", "sections", "overall_observation")
-    item = _object(value, *keys, *(("rule_version",) if type(value) is dict and "rule_version" in value else ()))
+    optional = tuple(key for key in ("rule_version", "quality_observation") if type(value) is dict and key in value)
+    item = _object(value, *keys, *optional)
     preset = OutlinePreset(_choice(item["preset"], tuple(p.value for p in OutlinePreset)))
     assessments = tuple(_assessment(entry) for entry in _list(item["sections"], limit=len(ALL_SECTION_TITLES)))
     keys = tuple(entry.section for entry in assessments)
     if len(set(keys)) != len(keys) or not set(REQUIRED_SECTIONS[preset]).issubset(keys):
         raise ValueError("Incomplete saved outline assessment.")
+    quality = item.get("quality_observation")
     return OutlineEvaluation(_digest(item["outline_sha256"]), preset, assessments,
-                             _text(item["overall_observation"]), _rule_version(item.get("rule_version")))
+                             _text(item["overall_observation"]), _rule_version(item.get("rule_version")),
+                             None if quality is None else _text(quality))
 
 
 def _decision(value: object) -> OutlineTodoDecision | None:
@@ -574,8 +577,11 @@ def _reference_selection(value: object) -> ArtifactReferenceSelection:
     )
 
 
-def _omit_empty_retirement(review: dict[str, object] | None) -> None:
+def _omit_empty_review_fields(review: dict[str, object] | None) -> None:
     if review is not None:
+        evaluation = review["evaluation"]
+        if evaluation is not None and evaluation["quality_observation"] is None:
+            del evaluation["quality_observation"]
         for key in ("retired_todos", "retired_scope_reviews", "retired_ideas"):
             if not review[key]:
                 del review[key]
@@ -586,7 +592,7 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     # asdict preserves tuples and enums. JSON round-trip canonicalizes both
     # into ordinary JSON values and checks every persisted field on the way.
     value = asdict(frame)
-    _omit_empty_retirement(value["review"])
+    _omit_empty_review_fields(value["review"])
     for ref in value["history_refs"]:
         if ref["historical_scope"] is None:
             del ref["historical_scope"]
@@ -684,7 +690,7 @@ def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: 
     ):
         return None
     review = asdict(frame.review)
-    _omit_empty_retirement(review)
+    _omit_empty_review_fields(review)
     payload = (json.dumps({
         "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": review,
     }, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
