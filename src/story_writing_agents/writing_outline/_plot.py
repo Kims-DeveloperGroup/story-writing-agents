@@ -1376,12 +1376,12 @@ def guide_request(
     if structure.structured:
         payload["sections"] = dict(ALL_SECTION_TITLES)
         payload["unclassified_scopes"] = tuple(dict.fromkeys(item.scope for item in structure.unclassified))
-    if not reevaluate and inspection_scope is not None:
-        payload["inspection_scope"] = inspection_scope
     phase = OutlinePhase.REVIEW if reevaluate else OutlinePhase.GUIDE
     continued = not reevaluate and action is not None and action.get("source") == "author_transition"
     basis_ideas = basis_references = basis_unavailable = ()
     if not reevaluate:
+        if inspection_scope is not None:
+            payload["inspection_scope"] = inspection_scope
         basis_ideas = tuple(idea.id for idea in (() if review is None else review.working_context.ideas)
                             if idea.status in ("confirmed", "rejected"))
         basis_references = tuple(entry["key"] for entry in continuity_references)
