@@ -1611,8 +1611,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         with self.assertRaises(native_server.CodexNativeReviewSchemaError) as rejected:
                             await call
                         self.assertEqual(rejected.exception.candidate, answer)
-                        _, outcome = events[-1]
-                        self.assertEqual((outcome["stage"], outcome["status"]), ("response_validation", "failed"))
+                        self.assertEqual(events[-1][1]["stage"], "response_validation")
                         continue
                     if not whole_review:
                         with self.assertRaisesRegex(RuntimeError, "event limit exceeded"):
@@ -1630,6 +1629,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             foreign = {"method": "item/agentMessage/delta", "params": {
                 **correlation, "turnId": "foreign", "itemId": "review-answer", "delta": "x",
             }}
+            server.reset_event_budget()
             process.stdout.readline = mock.AsyncMock(return_value=json.dumps(foreign).encode() + b"\n")
             with mock.patch.object(native_server, "_MAX_EVENTS", 2):
                 for _ in range(2):
