@@ -461,6 +461,12 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "direct-request statement as author_evidence. If the writer names a specific available TODO, locate its exact "
             "title and identity in outline/index and outline/review and use todo:<ID>, even if the scope also matches. "
             "Use a scope when the writer selects that outline target generally without naming a specific task. "
+            "inspection_scope is the item the writer is viewing and may give meaning to 'this item'; it does not select work. "
+            "Identify the destination named in the actual direction to change work. A secondary field mentioned for comparison, "
+            "as in 'move to the destination and check what overlaps with the resolution', is not the destination. "
+            "If the actual destination is ambiguous or cannot be selected, keep the current work and ask or explain; do not "
+            "substitute an available comparison field. Quote the complete statement selecting the destination as author_evidence. "
+            "Carry a separate destination topic statement as continuation_input when it stands on its own. "
             "For a request to return to an earlier ongoing TODO, use its existing identity from the dialogue and TODO records. "
             "Use null for hypothetical, negated or merely quoted choices, "
             "questions about recommendation, unclear directions, prior dialogue or your own recommendation. Keep the "
@@ -1316,6 +1322,7 @@ def guide_request(
     selection_notices: tuple[dict[str, object], ...] = (),
     continuation: dict[str, object] | None = None,
     continuity_references: tuple[dict[str, str], ...] = (),
+    inspection_scope: str | None = None,
 ) -> OutlineRequest:
     required = {key: {"status": structure.structural_status(key)} for key in evaluation_keys(structure)}
     current_focus = focus or (review.current_section if review else None)
@@ -1395,6 +1402,8 @@ def guide_request(
     continued = not reevaluate and action is not None and action.get("source") == "author_transition"
     basis_ideas = basis_references = basis_unavailable = ()
     if not reevaluate:
+        if inspection_scope is not None:
+            payload["inspection_scope"] = inspection_scope
         basis_ideas = tuple(idea.id for idea in (() if review is None else review.working_context.ideas)
                             if idea.status in ("confirmed", "rejected"))
         basis_references = tuple(entry["key"] for entry in continuity_references)
