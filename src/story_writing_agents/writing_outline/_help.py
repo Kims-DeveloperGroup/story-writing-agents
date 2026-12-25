@@ -958,11 +958,12 @@ class OutlineHelp:
             raise
         except OutlineUnavailable as error:
             self._retire_provider()
-            message = f"{error} {_MANUAL_REVIEW_MESSAGE}" if reevaluate else str(error)
+            if not reevaluate or isinstance(error.__cause__, AdvisoryResponseTimeout):
+                self._record_evaluation_failure(revision, captured, str(error), action=action)
+                raise
+            message = f"{error} {_MANUAL_REVIEW_MESSAGE}"
             self._record_evaluation_failure(revision, captured, message, action=action)
-            if reevaluate:
-                raise OutlineUnavailable(message) from error
-            raise
+            raise OutlineUnavailable(message) from error
         except ValueError as error:
             if captured is None:
                 raise
@@ -2201,7 +2202,10 @@ class OutlineHelp:
             message = reply["message"]
             if skipped:
                 reason = reply["evaluation"]["reason"]
-                self._notice = f"Plot의 전체 개요 평가가 아직 완료되지 않았습니다. {reason} {_MANUAL_REVIEW_MESSAGE}"
+                self._notice = (
+                    f"Plot의 전체 개요 평가가 아직 완료되지 않았습니다. {reason} "
+                    "대화에서 전체 개요를 다시 평가해 달라고 요청할 수 있습니다."
+                )
                 message = self._notice
             self._guidance = OutlineGuidance(message, None)
             return

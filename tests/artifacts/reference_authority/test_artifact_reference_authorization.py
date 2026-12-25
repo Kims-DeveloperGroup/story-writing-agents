@@ -1602,7 +1602,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     executor = CodexReadExecutor(invocation, observer=observer)
                     executor.bind_thread(_CODEX_THREAD)
                     server = _AppServer(process)
-                    schema = {"type": "object", **({"required": ["missing"]} if reject_schema else {})}
+                    schema = {"type": "object"}
+                    if reject_schema:
+                        schema.update(properties={"message": {"type": "integer"}}, required=["message"], additionalProperties=False)
                     call = server.turn(_CODEX_THREAD, "Review.", schema, invocation, executor,
                                        observer=observer, whole_review=whole_review)
                     if reject_schema:
