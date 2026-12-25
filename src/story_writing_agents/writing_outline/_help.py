@@ -13,7 +13,7 @@ from uuid import uuid4
 import json
 
 from ..errors import AdvisoryResponseTimeout
-from ..advisory_native_read import NativeVirtualSnapshot
+from ..advisory_native_read import CodexNativeReviewSchemaError, NativeVirtualSnapshot
 from ..writing_artifacts import ArtifactReference, MAX_VIEWER_UTF8_BYTES
 from ..writing_artifacts.selection import (
     ArtifactReferenceSelection, ArtifactSelectionAccess, ArtifactSelectionCapture, ArtifactSelectionStatus,
@@ -56,7 +56,7 @@ from ._persistence import (
 )
 from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
-    OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, available_todo_actions,
+    OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, QUALITY_REVIEW_GUIDANCE, available_todo_actions,
     decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current,
     invalidate_context_reviews, is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
     projected_assessments, recommended_work, refresh_optional_omissions, refresh_structure, review_status,
@@ -78,7 +78,7 @@ from ._plot import (
     guide_request,
     placement_request,
     transform_request,
-    validate_response,
+    quality_response_error, validate_response,
     _valid_current_author_quote,
 )
 
@@ -210,7 +210,7 @@ class OutlineView:
 _WRITE_MESSAGE = "Plot is updating the outline. You can continue editing when it finishes."
 _EVALUATION_MESSAGE = "Plot is evaluating the outline. You can continue editing when it finishes."
 _FIRST_MESSAGE = "Write a line about your idea to get started."
-_MANUAL_REVIEW_MESSAGE = "전체 개요 재평가를 직접 선택하거나 대화에서 요청할 수 있습니다."
+_MANUAL_REVIEW_MESSAGE = QUALITY_REVIEW_GUIDANCE
 _MAX_TURN_INPUT = 32_768
 
 
@@ -958,14 +958,18 @@ class OutlineHelp:
             raise
         except OutlineUnavailable as error:
             self._retire_provider()
-            self._record_evaluation_failure(revision, captured, str(error), action=action)
+            message = f"{error} {_MANUAL_REVIEW_MESSAGE}" if reevaluate else str(error)
+            self._record_evaluation_failure(revision, captured, message, action=action)
+            if reevaluate:
+                raise OutlineUnavailable(message) from error
             raise
         except ValueError as error:
             if captured is None:
                 raise
             self._retire_provider()
-            self._record_evaluation_failure(revision, captured, str(error), action=action)
-            raise OutlineError(str(error)) from None
+            message = f"{error} {_MANUAL_REVIEW_MESSAGE}" if reevaluate else str(error)
+            self._record_evaluation_failure(revision, captured, message, action=action)
+            raise OutlineError(message) from None
         finally:
             self._checkpoint()
         return directed
@@ -2006,6 +2010,9 @@ class OutlineHelp:
                 except (OSError, RuntimeError, ValueError) as error:
                     if isinstance(error, OutlineUnavailable):
                         raise
+                    if isinstance(error, CodexNativeReviewSchemaError):
+                        if message := quality_response_error(request, error.candidate):
+                            raise OutlineUnavailable(message) from None
                     raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
                 delivered = ()
                 if isinstance(response, OutlineProviderResult):
@@ -2193,8 +2200,9 @@ class OutlineHelp:
             self._review = review
             message = reply["message"]
             if skipped:
-                self._notice = "Plot의 전체 개요 평가가 아직 완료되지 않았습니다. 다시 평가를 요청할 수 있습니다."
-                message = message + "\n\n" + self._notice + " " + reply["evaluation"]["reason"]
+                reason = reply["evaluation"]["reason"]
+                self._notice = f"Plot의 전체 개요 평가가 아직 완료되지 않았습니다. {reason} {_MANUAL_REVIEW_MESSAGE}"
+                message = self._notice
             self._guidance = OutlineGuidance(message, None)
             return
         focus = review.current_section or reply["focus"]

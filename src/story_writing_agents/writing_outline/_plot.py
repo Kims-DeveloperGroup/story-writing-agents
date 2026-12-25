@@ -13,7 +13,7 @@ from typing import Protocol
 
 from ..advisory_native_read import NativeVirtualSnapshot
 from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
-from ..structured_output_validation import diagnose_value
+from ..structured_output_validation import diagnose_value, schema_fragment_findings
 from ._assembly import ConversionUnit, SourceUnit
 from ._catalog import FIELD_SPEC_REVISION, FIXED_GROUPS, SECTIONS, PRESET_SECTIONS, FieldRule, field_rules, rules_for
 from ._document import (
@@ -43,9 +43,9 @@ from ._work import (
     MAX_BASIS_IDEAS, MAX_BASIS_REFERENCES, MAX_BASIS_SCOPES, MAX_BASIS_UNAVAILABLE, QUESTION_KINDS,
 )
 from ._review import (
-    ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
+    ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH, QUALITY_AXES,
     OutlineReviewState, OutlineTodoStatus, evaluation_keys, is_current_scope, omitted_optional_scopes,
-    optional_scope_blank, review_payload, scope_is_omitted, scope_keys, todo_status, _structural_todos,
+    optional_scope_blank, quality_scope_written, review_payload, scope_is_omitted, scope_keys, todo_status, _structural_todos,
 )
 
 
@@ -372,6 +372,11 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "why it matters and ask one concrete question (kind decision). Only draft a part that keeps its value and exact "
             "meaning across the plausible answers. When the direction is settled, or the writer explicitly asks to write the "
             "settled part now, propose it immediately without another confirmation or filling any open premise. "
+            "On the first Start of a quality.roles. or quality.connections. TODO, read its current reason, related targets and "
+            "evidence through its existing outline/review location. Confirm the issue still applies to the latest draft and settled "
+            "choices. For an open creative decision, explain the effect on this work and ask one concrete question without "
+            "supplying the author's motive. For settled wording cleanup, offer one concrete meaning-preserving edit in the "
+            "existing proposal field and leave the draft untouched by Start. If the basis changed, name the actual change instead. "
             "For a partial reply distinguish a broad preference, motive or intended result from the still-unanswered "
             "question of what changes the characters' actions. For example, if the question is what causes separate groups "
             "to cooperate and the writer answers that they need each other, carry forward mutual dependence and ask what "
@@ -465,10 +470,30 @@ def plot_instructions(phase: OutlinePhase) -> str:
             " This is an explicit whole-outline REVIEW, not a creative conversation. Evaluate all supplied scopes "
             "and existing or missing required fields. For complete coverage, fill every required key of evaluation.scope_assessments "
             "with its own assessment and concise reason, including blank fields. Coverage means completion of the evaluation, "
-            "not completion of the outline. If the available draft lacks necessary content or leaves a conditional field unclear, "
+            "not completion of the outline. Write both quality_review findings even with zero TODOs. For field_roles, judge "
+            "each applicable field by its own central question. The same fact can answer separate questions; do not flag word "
+            "similarity. A missing independent required answer is required even if written elsewhere. When both answers exist, "
+            "use improvement only if repetition obscures their roles and you can name specific meaning-preserving cleanup. "
+            "For core_connections, check whether a novel's meaningful choices or events lead to the outcomes and ending state, "
+            "an essay's observations or experiences explain its reflection or open question, and a commentary's evidence supports "
+            "its claim or judgment within the stated limits. Accept coherent implicit links, nonlinear or quiet structures, an essay "
+            "ending in reflection and justified conditional or suspended judgment. A missing core link is required; a functioning "
+            "link is improvement only when an identifiable weakness warrants a concrete question or edit. Do not create speculative "
+            "work or fill details the writer explicitly leaves open when the core is intelligible. If a real gap needs a choice, "
+            "use decision, explain its effect and name one useful question without inventing the author's motive. "
+            "For both findings use status clear, improvement or required and give a short causal explanation grounded in the "
+            "exact anchors, prioritizing the most consequential issue. For connections ground both ends of the same link, using separate anchors when they occur in separate passages, "
+            "including the affected missing target when genuinely blank. Quote the relevant text verbatim in its exact scope. "
+            "For a clear outcome explain why each judgment holds using a positive representative example. "
+            "Use stable issue keys beginning quality.roles. or quality.connections. for matching new TODOs. Use the most "
+            "relevant axis and existing issue identity when both axes touch one fix. For improvement include the affected "
+            "passages, concrete effect, and a specific question (decision) or meaning-preserving edit direction (writing). "
+            "Do not create two tasks for a single fix or report an axis clear with a matching active issue. "
+            "If the available draft lacks necessary content or leaves a conditional field unclear, "
             "evaluate that field as unsatisfied with its concrete reason and keep it open for the author; this is a valid completed judgment. "
             "If necessary reference information remains unavailable so a target cannot be assessed, return coverage insufficient "
-            "with evaluation.scope_assessments null and identify the missing evidence in reason. "
+            "with evaluation.scope_assessments null and identify the missing evidence in reason. Name the affected quality "
+            "axis when it cannot be assessed. "
             "Do not produce proposals or modify author decisions. Retain existing working context. Use the groups in the first line of outline/index "
             "to locate existing TODO IDs, their issue keys and exact review ranges, and the needed draft and rule locations. "
             "When the current page leaves specific necessary material missing and an authorized continuation or other matching range exists, read it "
@@ -763,6 +788,40 @@ def continuity_keys(basis: dict[str, object]) -> tuple[str, ...]:
         *basis["references"],
         *basis["unavailable"],
     )
+
+
+def _quality_review_schema(
+    structure: OutlineStructure, scopes: tuple[str, ...], target_scopes: tuple[str, ...],
+    definitions: dict[str, object],
+) -> dict[str, object]:
+    written = tuple(key for key in scopes if quality_scope_written(structure, key))
+    missing = tuple(key for key in scopes if key not in written)
+    variants, scope_variants = [], []
+    for name, keys, quote in (
+        ("qualityWrittenScope", written, _guide_text(160)),
+        ("qualityMissingScope", missing, _NULL),
+    ):
+        if keys:
+            definitions[name] = _enum(keys)
+            scope = {"$ref": "#/$defs/" + name}
+            scope_variants.append(scope)
+            variants.append(_object(section=scope, quote=quote))
+    if structure.structured:
+        # Share the leaf scope IDs with existing evidence; counting them twice
+        # would lower Codex's capacity for outlines with repeated records.
+        residual = tuple(key for key in target_scopes if key not in scopes)
+        if residual:
+            scope_variants.append(_enum(residual))
+        definitions["targetScope"] = scope_variants[0] if len(scope_variants) == 1 else {"anyOf": scope_variants}
+    definitions["qualityAnchor"] = variants[0] if len(variants) == 1 else {"anyOf": variants}
+    fields = {}
+    for key, _, _ in QUALITY_AXES:
+        fields[key] = _object(
+            status=_enum(("clear", "improvement", "required")), conclusion=_guide_text(300),
+            anchors={**_array({"$ref": "#/$defs/qualityAnchor"}, 2), "minItems": 1},
+        )
+    definitions["qualityReview"] = _object(**fields)
+    return {"$ref": "#/$defs/qualityReview"}
 
 
 def _guide_schema(
@@ -1060,7 +1119,8 @@ def _guide_schema(
                                overall_observation=_guide_text(), scope_assessments=_NULL)
         if structure.preset is not None:
             complete = _object(coverage=_enum(("complete",)), reason=_guide_text(),
-                               overall_observation=_guide_text(), scope_assessments=scope_assessments)
+                               overall_observation=_guide_text(), scope_assessments=scope_assessments,
+                               quality_review=_quality_review_schema(structure, assessment_scopes, scopes, definitions))
             evaluation = {"anyOf": [complete, insufficient]}
         else:
             evaluation = insufficient
@@ -1429,10 +1489,29 @@ def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -
     return _valid_current_author_quote(value["author_evidence"], author_input)
 
 
+def quality_response_error(request: OutlineRequest, response: object) -> str | None:
+    if request.phase is not OutlinePhase.REVIEW or type(response) is not dict:
+        return None
+    evaluation = response.get("evaluation")
+    if type(evaluation) is not dict or evaluation.get("coverage") != "complete":
+        return None
+    if "qualityReview" not in request.output_schema.get("$defs", {}):
+        return None
+    quality = evaluation.get("quality_review")
+    labels = [
+        label for key, label, _ in QUALITY_AXES if type(quality) is not dict
+        or not _valid_guide_text(quality.get(key))
+        or schema_fragment_findings(quality.get(key), request.output_schema, ("$defs", "qualityReview", "properties", key))
+    ]
+    return ", ".join(labels) + " 판단의 결론이나 근거를 확인하지 못했습니다." if labels else None
+
+
 def validate_response(request: OutlineRequest, response: object) -> None:
     if (type(response) is not dict
             or (request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW) and not _valid_guide_text(response))
             or diagnose_value(response, request.output_schema)):
+        if message := quality_response_error(request, response):
+            raise OutlineUnavailable(message)
         raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
     if request.phase is OutlinePhase.GUIDE:
         author_input = request.payload["author_input"]

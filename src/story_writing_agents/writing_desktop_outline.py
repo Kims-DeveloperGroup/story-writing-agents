@@ -429,6 +429,11 @@ class DesktopOutline:
     ) -> dict[str, object]:
         view = session.view()
         todo_statuses = dict(view.todo_statuses)
+        evaluation = view.review.evaluation
+        evaluation_display = None if evaluation is None else asdict(evaluation)
+        if evaluation_display is not None:
+            del evaluation_display["quality_observation"]
+            evaluation_display["overall_observation"] = evaluation.detail_observation
         operation = None if self._job is None else self._job.operation
         evaluating = view.evaluating or (self._job is not None and self._job.evaluating)
         return {
@@ -450,7 +455,7 @@ class DesktopOutline:
                 "status": view.status,
                 "evaluation_state": view.evaluation_state,
                 "evaluated_sha256": view.evaluated_sha256,
-                "evaluation": None if view.review.evaluation is None else asdict(view.review.evaluation),
+                "evaluation": evaluation_display,
                 "evaluation_needs_refresh": view.review.evaluation_needs_refresh,
                 "required_remaining": view.required_remaining,
                 "improvement_remaining": view.improvement_remaining,

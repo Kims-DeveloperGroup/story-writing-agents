@@ -44,6 +44,35 @@ def plot_fixture_payload(turn):
     return payload
 
 
+def plot_fixture_quality(turn, assessments):
+    from story_writing_agents.writing_outline import inspect_outline
+    from story_writing_agents.writing_outline._document import substantive_evidence
+
+    definitions = turn.output_schema["$defs"]
+    draft = plot_fixture_source(turn, "outline/draft") if getattr(turn, "references", ()) else None
+    structure = inspect_outline(draft) if draft is not None else None
+    anchors = []
+    for scope in definitions.get("qualityWrittenScope", {}).get("enum", ()):
+        assessed_quote = assessments.get(scope, {}).get("evidence")
+        if structure is None:
+            quote = assessed_quote[:160] if assessed_quote else None
+        else:
+            source = structure.scope_text(scope) or ""
+            candidates = [assessed_quote, *(line.strip().removeprefix("- ") for line in source.splitlines())]
+            quote = next((candidate[:160] for candidate in candidates
+                          if candidate and substantive_evidence(source, candidate[:160])), None)
+        if quote:
+            anchors.append({"section": scope, "quote": quote})
+        if len(anchors) == 2:
+            break
+    anchors.extend({"section": scope, "quote": None}
+                   for scope in definitions.get("qualityMissingScope", {}).get("enum", ())[:2 - len(anchors)])
+    return {
+        "field_roles": {"status": "clear", "conclusion": "Fixture checked field roles.", "anchors": anchors[:1]},
+        "core_connections": {"status": "clear", "conclusion": "Fixture checked outline connections.", "anchors": anchors},
+    }
+
+
 def plot_fixture_reply(turn, reply):
     """Build a phase reply from the old shared synthetic assessment fixtures."""
     from copy import deepcopy
@@ -84,6 +113,8 @@ def plot_fixture_reply(turn, reply):
                                         "evidence": quote if satisfied else None,
                                         "reason": "Fixture reviewed the target.", "related_evidence": []}
         evaluation.setdefault("scope_assessments", assessments)
+        if "quality_review" not in evaluation:
+            evaluation["quality_review"] = plot_fixture_quality(turn, assessments)
     else:
         scopes = turn.output_schema["$defs"]["assessmentScope"]["enum"]
         assessment = result.pop("assessment")

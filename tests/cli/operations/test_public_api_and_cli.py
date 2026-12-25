@@ -4838,7 +4838,10 @@ class CliTests(unittest.TestCase):
             self.assertFalse(active["needs_initial_evaluation"])
             self.assertEqual(active["draft_sha256"], sha256(semantic_text.encode()).hexdigest())
             self.assertEqual(active["evaluated_sha256"], active["draft_sha256"])
-            self.assertEqual(active["evaluation"]["overall_observation"], "Continue writing.")
+            detail = active["evaluation"]["overall_observation"]
+            self.assertTrue(detail.startswith("Continue writing.\n\n"))
+            self.assertRegex(detail, r"필드별 역할[^\n]*\n[^\n]+\n근거 · .+“.+”")
+            self.assertRegex(detail, r"핵심 연결[^\n]*\n[^\n]+\n근거 · .+“.+”")
             self.assertFalse(active["evaluation_needs_refresh"])
             self.assertEqual(active["required_remaining"], 1)
             todo, = active["todos"]

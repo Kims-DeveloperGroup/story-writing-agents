@@ -2,7 +2,9 @@
 
 from ._antigravity import AntigravityNativeReadStream
 from ._codex import CodexNativeReadStream
-from ._codex_app_server import CodexNativeAdviceResult, CodexNativeAdviceThread, run_codex_native_advice
+from ._codex_app_server import (
+    CodexNativeAdviceResult, CodexNativeAdviceThread, CodexNativeReviewSchemaError, run_codex_native_advice,
+)
 from ._invocation import NativeReadInvocation, NativeReadReceipt, NativeReadRequest
 from ._snapshot import (
     MAX_VIRTUAL_SOURCE_COUNT,
@@ -17,6 +19,7 @@ __all__ = [
     "AntigravityNativeReadStream",
     "CodexNativeAdviceResult",
     "CodexNativeAdviceThread",
+    "CodexNativeReviewSchemaError",
     "CodexNativeReadStream",
     "NativeReadInvocation",
     "NativeReadReceipt",

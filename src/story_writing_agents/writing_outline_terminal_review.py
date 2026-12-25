@@ -256,7 +256,7 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
         if view.evaluated_sha256:
             parts.append(f"평가 자료: {view.evaluated_sha256}")
         if view.review.evaluation:
-            parts.append(view.review.evaluation.overall_observation)
+            parts.append(view.review.evaluation.detail_observation)
         assessments = {item.section: item for item in view.assessment}
         for state in view.section_states:
             parts.append(section_summary(state))
@@ -300,7 +300,7 @@ def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focuse
             if view.evaluated_sha256:
                 lines += wrapped(f"평가 자료: {view.evaluated_sha256}", pane.width)
             if view.review.evaluation:
-                lines += wrapped(view.review.evaluation.overall_observation, pane.width)
+                lines += wrapped(view.review.evaluation.detail_observation, pane.width)
         if active:
             if state.reviewed_revision is not None:
                 lines += wrapped(f"검토 시점 · 작업 리비전 {state.reviewed_revision}", pane.width)
