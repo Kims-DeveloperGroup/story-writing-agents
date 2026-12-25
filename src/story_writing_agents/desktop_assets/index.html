@@ -424,12 +424,26 @@
           <span class="eyebrow" id="outline-reply-label">내 답변</span>
           <textarea id="outline-reply" rows="2" maxlength="32768"></textarea>
         </label>
+        <button type="button" class="quiet" id="outline-reference-picker-open" aria-expanded="false"
+                aria-controls="outline-reference-picker">참고 자료 선택 · 0개</button>
         <div class="outline-actions">
           <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">플롯 설계에 질문</button>
           <button type="button" data-outline-action="propose" hidden>수정 요청</button>
           <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>답변 추가</button>
         </div>
         </div>
+        <section id="outline-reference-picker" aria-labelledby="outline-reference-title" hidden>
+          <div class="advice-panel-scroll">
+            <h4 id="outline-reference-title">참고 자료 선택</h4>
+            <div id="outline-reference-fields"></div>
+          </div>
+          <p id="outline-reference-read-only" class="advice-note" role="status" hidden>플롯 요청이 끝난 뒤 참고 자료를 변경할 수 있습니다.</p>
+          <p id="outline-reference-error" class="advice-note" role="alert" hidden></p>
+          <div class="outline-reference-actions">
+            <button type="button" id="outline-reference-back" aria-keyshortcuts="Escape">뒤로</button>
+            <button type="button" class="primary" id="outline-reference-use" aria-keyshortcuts="F9">참고 자료 사용</button>
+          </div>
+        </section>
       </section>
     </div>
     <footer class="outline-footer">

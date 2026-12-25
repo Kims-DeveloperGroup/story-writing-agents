@@ -24,7 +24,10 @@ from ._review import (
     valid_scope_guidance,
 )
 
-from ._work import OutlineEdit, OutlineFeedback, OutlineProposalRecord
+from ._work import (
+    MAX_CONTINUITY_BASIS, QUESTION_KINDS, OutlineContinuation, OutlineEdit, OutlineFeedback,
+    OutlineProposalRecord, OutlineTransition,
+)
 
 MAX_OUTLINE_HISTORY_REFS = 4096
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -94,6 +97,8 @@ class OutlineCheckpointFrame:
     pending_feedback: tuple[OutlineFeedback, ...] = ()
     provider_work_id: str | None = None
     reference_selections: tuple[ArtifactReferenceSelection, ...] = ()
+    continuations: tuple[OutlineContinuation, ...] = ()
+    pending_transitions: tuple[OutlineTransition, ...] = ()
 
     @property
     def original_sha256(self) -> str:
@@ -457,9 +462,72 @@ def _history_ref(value: object) -> OutlineHistoryRef:
                              None if historical is None else _scope(historical, overall=True))
 
 
+def _work_key(value: object) -> str:
+    key = _text(value)
+    kind, _, identity = key.partition(":")
+    if kind == "scope":
+        _scope(identity, overall=True)
+    elif kind == "todo":
+        _todo_id(identity)
+    else:
+        raise ValueError("Invalid outline work identity.")
+    return key
+
+
+def _continuity_basis(value: object) -> tuple[tuple[str, str | None], ...]:
+    basis = []
+    for entry in _list(value, limit=MAX_CONTINUITY_BASIS + 1):
+        key, digest = _list(entry, limit=2)
+        key = _text(key)
+        kind, _, identity = key.partition(":")
+        if kind in ("scope", "decisions"):
+            _scope(identity, overall=True)
+        elif kind == "idea":
+            _id(identity)
+        elif kind == "reference":
+            extent, _, path = identity.partition(":")
+            if not path.startswith("saved/") or (extent != "all" and re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", extent) is None):
+                raise ValueError("Invalid saved discussion basis.")
+            ArtifactReference(path.removeprefix("saved/"))
+        else:
+            raise ValueError("Invalid outline discussion basis.")
+        basis.append((key, None if digest is None else _digest(digest)))
+    if len({key for key, _ in basis}) != len(basis):
+        raise ValueError("Duplicate outline discussion basis.")
+    return tuple(basis)
+
+
+def _continuation(value: object) -> OutlineContinuation:
+    row = _object(value, "work_key", "history_record_id", "question_kind", "rule_version", "basis")
+    version = _rule_version(row["rule_version"])
+    if version is None:
+        raise ValueError("Saved discussion lacks writing rules.")
+    return OutlineContinuation(
+        _work_key(row["work_key"]), None if row["history_record_id"] is None else _id(row["history_record_id"]),
+        None if row["question_kind"] is None else _choice(row["question_kind"], QUESTION_KINDS),
+        version, _continuity_basis(row["basis"]),
+    )
+
+
+def _transition(value: object) -> OutlineTransition:
+    row = _object(value, "work_key", "answer_id", "continuation_range", "evaluation_kind", "resolved_last_required")
+    span = None
+    if row["continuation_range"] is not None:
+        first, last = map(_number, _list(row["continuation_range"], limit=2))
+        if first >= last or last > MAX_VIEWER_UTF8_BYTES:
+            raise ValueError("Invalid outline continuation excerpt range.")
+        span = (first, last)
+    return OutlineTransition(
+        _work_key(row["work_key"]), _text(row["answer_id"], limit=128), span,
+        _choice(row["evaluation_kind"], ("none", "reevaluate", "confirm_completion")),
+        _bool(row["resolved_last_required"]),
+    )
+
+
 def _proposal(value: object) -> OutlineProposalRecord:
     row = _object(value, "edit", "work_key", "status", "candidate", "decision_sha256", "rule_version", "reason",
-                  *(key for key in ("history_record_id", "historical") if type(value) is dict and key in value))
+                  *(key for key in ("history_record_id", "historical", "continuity_basis")
+                    if type(value) is dict and key in value))
     item = _object(row["edit"], "id", "message", "original", "replacement", "section", "kind", "basis_sha256", "basis_revision", "preset")
     edit = OutlineEdit(_id(item["id"]), _text(item["message"]), _text(item["original"], empty=True),
                        _text(item["replacement"], empty=True), None if item["section"] is None else _scope(item["section"], overall=True),
@@ -476,7 +544,8 @@ def _proposal(value: object) -> OutlineProposalRecord:
     return OutlineProposalRecord(edit, _text(row["work_key"]), state, candidate, _digest(row["decision_sha256"]),
                                  version, _optional_text(row["reason"]),
                                  None if row.get("history_record_id") is None else _id(row["history_record_id"]),
-                                 _bool(row.get("historical", False)))
+                                 _bool(row.get("historical", False)),
+                                 _continuity_basis(row.get("continuity_basis", [])))
 
 
 def _feedback(value: object) -> OutlineFeedback | None:
@@ -524,6 +593,11 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for proposal in value["proposal_history"]:
         if not proposal["historical"]:
             del proposal["historical"]
+        if not proposal["continuity_basis"]:
+            del proposal["continuity_basis"]
+    for key in ("continuations", "pending_transitions"):
+        if not value[key]:
+            del value[key]
     if frame.initial_evaluation_started is None:
         del value["initial_evaluation_started"]
     for key in ("original_utf8", "draft_utf8", "conversion_original_utf8"):
@@ -539,7 +613,8 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     item = _object(value, "schema_version", "work_id", "original_utf8", "draft_utf8", "saved_source_sha256",
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
                    "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
-                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id", "reference_selections")
+                   *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id", "reference_selections",
+                                      "continuations", "pending_transitions")
                      if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
@@ -565,6 +640,12 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     selections = tuple(_reference_selection(row) for row in _list(item.get("reference_selections", []), limit=MAX_REFERENCE_COUNT))
     if len({selection.reference for selection in selections}) != len(selections):
         raise ValueError("Duplicate outline reference selection.")
+    continuations = tuple(_continuation(row) for row in _list(item.get("continuations", [])))
+    transitions = tuple(_transition(row) for row in _list(item.get("pending_transitions", [])))
+    if len({entry.work_key for entry in continuations}) != len(continuations) or len(
+        {entry.work_key for entry in transitions}
+    ) != len(transitions):
+        raise ValueError("Duplicate outline discussion work.")
     frame = OutlineCheckpointFrame(
         _id(item["work_id"]), original, draft, None if saved is None else _digest(saved),
         _number(item["draft_revision"]), _number(item["state_revision"]),
@@ -575,6 +656,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         legacy_feedback, _bool(item.get("work_paused", False)),
         None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
         None if item.get("provider_work_id") is None else _id(item["provider_work_id"]), selections,
+        continuations, transitions,
     )
     proposals = {record.edit.id: record for record in frame.proposal_history}
     pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")

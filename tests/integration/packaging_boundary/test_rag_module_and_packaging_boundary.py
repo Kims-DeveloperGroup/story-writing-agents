@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 542)
-        self.assertEqual(len(edges), 3404)
+        self.assertEqual(len(edges), 3410)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2680,7 +2680,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_outline._plot': (
                 ('advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly',
-                 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._review', 'writing_outline._references'),
+                 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._review', 'writing_outline._references',
+                 'writing_outline._work'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline.codex'),
             ),
             'writing_outline._review': (
@@ -2700,7 +2701,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_artifacts.authorization', 'writing_artifacts.references'), ('writing_artifacts', 'writing_outline._help'),
             ),
             'writing_outline._work': (
-                ('writing_outline._document',), ('writing_outline', 'writing_outline._help', 'writing_outline._persistence'),
+                ('writing_outline._document',),
+                ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot'),
             ),
             'writing_outline_session_state': (
                 ('agents', 'errors', 'history_storage', 'workspace.session_artifact_binding',
@@ -2712,11 +2714,13 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_session',),
             ),
             'writing_desktop_outline': (
-                ('writing_commands', 'writing_history_presentation', 'writing_outline', 'writing_request_progress', 'writing_ui_text'),
+                ('writing_artifacts', 'writing_commands', 'writing_history_presentation', 'writing_outline',
+                 'writing_request_progress', 'writing_ui_text'),
                 ('writing_desktop_editor',),
             ),
             'writing_outline_terminal': (
-                ('interactive_terminal', 'writing_history_presentation', 'writing_outline',
+                ('interactive_terminal', 'writing_artifacts', 'writing_editor_advice_panel', 'writing_editor_advice_view',
+                 'writing_history_presentation', 'writing_outline',
                  'writing_outline_terminal_layout', 'writing_outline_terminal_review', 'writing_outline_terminal_view',
                  'writing_request_progress', 'writing_ui_text'),
                 ('writing_editor', 'writing_editor_view'),

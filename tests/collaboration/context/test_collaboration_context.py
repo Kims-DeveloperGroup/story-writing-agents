@@ -2363,6 +2363,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(invalid.view().complete)
         self.assertEqual(invalid.view().guidance.focus.section, "ending")
         self.assertEqual(invalid.view().guidance.question, "마지막 장면을 이야기해 주세요.")
+        ending_entry = session.list_history(activity="outline_guide").entries[0]
+        ending_record = session.read_history(ending_entry.record_id)
+        self.assertEqual(ending_record.response["displayed"]["question"], "마지막 장면을 이야기해 주세요.")
         deferred_reply = guide(invalid_assessment, question="다음 줄거리를 이야기해 주세요.", focus="plot")
         responses.append(deferred_reply)
         await invalid.guide(invalid.view().revision)
@@ -2375,7 +2378,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(raw_reply, plot_fixture_reply(calls[-1], deferred_reply))
         self.assertEqual(deferred_record.response["displayed"], {"message": guidance.message, "question": None})
         self.assertEqual(deferred_record.response["text"], guidance.message)
-        self.assertEqual(deferred_record.response["question"], deferred_reply["question"])
+        self.assertEqual(deferred_record.response["question"], raw_reply["question"])
         previous = invalid.view()
         for section, evidence in (("intent", None), ("characters", "작성 예정")):
             responses.append(guide({
@@ -2548,6 +2551,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotIn("Morning light.", different_preset.view().text)
         different_preset.discard(different_preset.view().revision)
         await self._exercise_plot_creative_work(provider, responses, guide, judgment, calls)
+        await self._exercise_outline_continuity_basis(provider, responses, guide, calls)
         await self._exercise_active_outline_review(session, responses, guide, judgment, calls)
         await self._exercise_structured_outline(session, provider, responses, guide, judgment)
         provider_patch.stop()
@@ -2716,40 +2720,62 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(view.recommended_todo_id, first_work.id)
         self.assertNotEqual(view.recommendation_reason, "Explore the basket.")
 
-        async def switch_to(target, topic, wording=None, evaluate=False):
+        async def switch_to(target, route, direction=None, wording=None, evaluate=False):
+            topic = route if direction is None else f"{route} {direction}"
             before = len(calls)
-            updates = {"work_transition": {"work_key": f"todo:{target.id}", "author_evidence": topic}}
+            before_dialogue = len(switching._dialogue)
+            routing_message = "This routing response must stay out of the conversation."
+            destination_message = "Develop the chosen work with the writer's direction."
+            updates = {"work_transition": {"work_key": f"todo:{target.id}", "author_evidence": route,
+                                           "continuation_input": direction}}
             if evaluate:
-                updates["evaluation_request"] = evaluation_request("reevaluate", topic)
-            responses.append(guide(**updates))
+                updates["evaluation_request"] = evaluation_request("reevaluate", route)
+            responses.append(guide(message=routing_message, **updates))
 
             async def continuation(request):
                 self.assertEqual(request.payload["previous_review"]["current_todo_id"], target.id)
                 self.assertEqual(request.payload["focus_requested"], target.scope)
-                self.assertIsNone(request.payload["author_input"])
-                self.assertEqual(request.payload["action"]["todo_id"], target.id)
+                self.assertEqual(request.payload["author_input"], topic)
+                self.assertIsNone(request.writer_task["answer"])
+                self.assertIsNone(request.writer_task["answer_id"])
+                self.assertEqual((request.payload["action"]["todo_id"], request.payload["action"]["continuation_excerpt"]),
+                                 (target.id, direction))
                 self.assertEqual((request.payload["action"]["source"], request.payload["action"]["work_key"]), ("author_transition", f"todo:{target.id}"))
                 history = plot_fixture_json(request, "outline/history")
-                author, = (record for record in history["dialogue"] if record.get("id") == request.payload["action"]["transition_answer_id"])
-                self.assertEqual((author["role"], author["text"]), ("author", topic))
+                self.assertFalse(any(record.get("id") == request.payload["action"]["transition_answer_id"]
+                                     for record in history["dialogue"]))
                 self.assertEqual(request.output_schema["properties"]["work_transition"], {"type": "null"})
                 if target.scope == "intent":
                     self.assertIn("Listen carefully.", plot_fixture_source(request, "outline/draft"))
                     self.assertIn("The bakery opens.", plot_fixture_source(request, "outline/draft"))
-                return guide(focus=target.scope, question="What is the next creative choice?",
+                return guide(focus=target.scope, message=destination_message,
+                             question="What is the next creative choice?",
                              proposal=switch_proposal(target, wording) if wording else None)
 
-            responses.append(continuation)
+            if direction is not None:
+                responses.append(continuation)
             if evaluate:
                 responses.append(guide(assessment))
             current = switching.view()
             await switching.discuss(current.revision, current.state_revision, topic)
-            self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"] + (["review"] if evaluate else []))
+            self.assertEqual([str(call.phase) for call in calls[before:]],
+                             ["guide"] * (1 + (direction is not None)) + (["review"] if evaluate else []))
             current = switching.view()
-            self.assertEqual((current.current_todo_id, current.current_section, current.text), (target.id, target.scope, original))
+            self.assertEqual((current.current_todo_id, current.current_section, current.text),
+                             (target.id, target.scope, original))
+            added = switching._dialogue[before_dialogue:]
+            self.assertNotIn(routing_message, "\n".join(item["text"] for item in added))
+            writer, = (item for item in current.answers if item.text == topic)
+            if direction is not None:
+                self.assertEqual(writer.id, calls[before + 1].payload["action"]["transition_answer_id"])
+                destination, = (item for item in added if item["text"].startswith(destination_message))
+                self.assertEqual(destination["work_key"], f"todo:{target.id}")
+            else:
+                self.assertFalse(any(item["role"] == "plot" for item in added))
             return current
 
-        view = await switch_to(second_work, "Switch to the second task now.", "The baker labels the basket.")
+        view = await switch_to(second_work, "Switch to the second task now.",
+                               "Develop the basket as part of the scene.", "The baker labels the basket.")
         second_card = view.proposed_edit
         self.assertNotEqual(second_card.id, first_card.id)
         with self.assertRaises(OutlineStale):
@@ -2758,25 +2784,32 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         for topic, identity, quote in ((None, first_work.id, "Switch to the first task."),
                                         ("What would the first task achieve?", first_work.id, "the first task"),
                                         ("Switch to the first task.", "f" * 32, "Switch to the first task.")):
-            responses.append(guide(work_transition={"work_key": f"todo:{identity}", "author_evidence": quote}))
+            responses.append(guide(work_transition={"work_key": f"todo:{identity}", "author_evidence": quote,
+                                                    "continuation_input": None}))
             view = switching.view()
             with self.assertRaisesRegex(OutlineUnavailable, "invalid outline response"):
                 await switching.discuss(view.revision, view.state_revision, topic)
             self.assertEqual(switching.view().current_todo_id, second_work.id)
         self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"] * 3)
-        view = await switch_to(purpose_work, "Switch to the purpose task now.", "Listen with patience.")
+        view = await switch_to(purpose_work, "Switch to the purpose task now.",
+                               "The purpose should be patient listening.", "Listen with patience.")
         self.assertEqual(view.proposed_edit.section, "intent")
         self.assertEqual({record.id: record.status for record in view.proposal_history}[first_card.id], "pending")
         view = await switch_to(first_work, "Return to the first task.")
         self.assertEqual(view.proposed_edit.id, first_card.id)
-        view = await switch_to(second_work, "Switch to the second task and reevaluate the whole outline now.", evaluate=True)
+        self.assertEqual(view.guidance.question, "What would that detail show?")
+        view = await switch_to(second_work, "Switch to the second task and reevaluate the whole outline now.",
+                               "I want the basket to reveal the visitor's role.", evaluate=True)
         self.assertEqual(view.evaluation_state, "current")
         self.assertEqual(calls[-1].payload["action"], {"kind": "reevaluate", "source": "author"})
         self.assertNotIn("work_transition", calls[-1].output_schema["properties"])
 
         async def scope_attempt(scope, raw_proposal, accepted=False):
-            topic = f"Switch to the {scope} scope now."
-            responses.append(guide(work_transition={"work_key": f"scope:{scope}", "author_evidence": topic}))
+            route = f"Switch to the {scope} scope now."
+            direction = "Consider how the setting supports the observation."
+            topic = f"{route} {direction}"
+            responses.append(guide(work_transition={"work_key": f"scope:{scope}", "author_evidence": route,
+                                                    "continuation_input": direction}))
 
             async def continuation(request):
                 self.assertEqual(request.payload["focus_requested"], scope)
@@ -2813,7 +2846,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         async def delayed_switch(_request):
             started.set()
             await released.wait()
-            return guide(work_transition={"work_key": f"todo:{first_work.id}", "author_evidence": "Switch to the first task."})
+            return guide(work_transition={"work_key": f"todo:{first_work.id}",
+                                          "author_evidence": "Switch to the first task.", "continuation_input": None})
 
         before = len(calls)
         responses.append(delayed_switch)
@@ -2827,14 +2861,118 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 await asyncio.wait_for(pending, timeout=5)
         self.assertEqual([str(call.phase) for call in calls[before:]], ["guide"])
         self.assertEqual(switching.view().current_todo_id, second_work.id)
+
+        # AC-53: failure and cancellation preserve the selection and one
+        # writer turn. Only an explicit retry continues the pending response.
+        async def retry_destination(target, response, failure, expected_error):
+            route = f"Switch to {target.issue_key} now."
+            topic = f"{route} {response}"
+            destination = f"todo:{target.id}"
+            routed = guide(work_transition={"work_key": destination, "author_evidence": route,
+                                             "continuation_input": response})
+            attempts = []
+
+            async def answer_at_destination(request):
+                action = request.payload["action"]
+                attempts.append(action["transition_answer_id"])
+                self.assertEqual((action["source"], action["work_key"], action["continuation_excerpt"],
+                                  request.payload["author_input"]), ("author_transition", destination, response, topic))
+                if len(attempts) == 1:
+                    raise failure
+                return guide(focus=target.scope, message="The visitor depends on the baker's care.")
+
+            responses.extend((routed, answer_at_destination))
+            view = switching.view()
+            before = len(calls)
+            with self.assertRaises(expected_error):
+                await switching.discuss(view.revision, view.state_revision, topic)
+            view = switching.view()
+            self.assertEqual((len(calls) - before, view.current_todo_id), (2, target.id))
+            self.assertTrue(view.notice)
+            self.assertEqual([item.text for item in view.answers if item.text == topic], [topic])
+            failed_frame = decode_checkpoint(encode_checkpoint(switching._frame()))
+            pending, = (item for item in failed_frame.pending_transitions if item.work_key == destination)
+            self.assertEqual((pending.work_key, pending.answer_id), (destination, attempts[0]))
+            responses.append(answer_at_destination)
+            view = await switching.start_todo(view.revision, view.state_revision, target.id)
+            self.assertEqual((len(calls) - before, view.guidance.message), (3, "The visitor depends on the baker's care."))
+            self.assertEqual(attempts, [attempts[0], attempts[0]])
+            self.assertEqual([item.text for item in view.answers if item.text == topic], [topic])
+
+        await retry_destination(first_work, "The visitor asks the baker to care for the basket.",
+                                RuntimeError("Fixture destination response failed"), OutlineUnavailable)
+        await retry_destination(second_work, "The visitor offers to label the basket.",
+                                asyncio.CancelledError(), asyncio.CancelledError)
         switching.discard(switching.view().revision)
+
+        # AC-46, AC-49 to AC-52: independent writing and an unresolved
+        # question can coexist across a passive visit to another work item.
+        returning = OutlineHelp(original, provider)
+        view = returning.open_preview(returning.view().revision)
+        responses.append(guide(assessment, new_todos=[
+            task("observation-question", "experience", "decision", "improvement", ["experience"]),
+            task("reflection-question", "reflection", "decision", "improvement", ["reflection"]),
+        ]))
+        await returning.reevaluate(view.revision, view.state_revision)
+        active, other = returning.view().todos
+
+        async def start_returning(target):
+            current = returning.view()
+            return await returning.start_todo(current.revision, current.state_revision, target.id)
+
+        question = "Which encounter makes the visitor depend on the baker?"
+        responses.append(guide(focus=active.scope, message="The encounter must make cooperation necessary.",
+                               question=question))
+        before = len(calls)
+        view = await start_returning(active)
+        self.assertEqual((len(calls) - before, view.current_todo_id, view.guidance.question),
+                         (1, active.id, question))
+        self.assertIsNone(view.proposed_edit)
+
+        partial = "The visitor already needs the baker's help."
+        remainder = "What makes the baker need the visitor in return?"
+        responses.append(guide(focus=active.scope, message="Keep the visitor's dependence.",
+                               question=remainder, proposal=switch_proposal(active, "The bakery opens early.")))
+        view = await returning.discuss(view.revision, view.state_revision, partial)
+        self.assertEqual(calls[-1].payload["author_input"], partial)
+        self.assertEqual(view.guidance.question, remainder)
+        active_card = view.proposed_edit
+        self.assertIsNotNone(active_card)
+
+        responses.append(guide(focus=other.scope, question="What changes for the neighborhood?"))
+        view = await start_returning(other)
+        self.assertEqual(view.current_todo_id, other.id)
+        self.assertIsNone(view.proposed_edit)
+        before = len(calls)
+        view = await start_returning(active)
+        self.assertEqual((len(calls), view.current_todo_id, view.guidance.question, view.text),
+                         (before, active.id, remainder, original))
+        self.assertEqual([item.text for item in view.answers if item.text == partial], [partial])
+        self.assertEqual(view.proposed_edit.id, active_card.id)
+
+        optional = "Would a reference to sunrise fit, or would you write it differently?"
+        responses.append(guide(focus=active.scope, question={"kind": "proposal_guide", "text": optional}))
+        view = await returning.discuss(view.revision, view.state_revision, proposal_id=active_card.id)
+        self.assertEqual((view.guidance.question, view.proposed_edit.id, view.text), (optional, active_card.id, original))
+        before = len(calls)
+        expected = returning.preview_edit(view.revision, view.state_revision, active_card.id)
+        applied = returning.apply_edit(view.revision, active_card.id, state_revision=view.state_revision)
+        self.assertEqual((applied.text, applied.original, len(calls)), (expected, original, before))
+        self.assertEqual(applied.text.count(active_card.replacement), 1)
+        with self.assertRaises(OutlineStale):
+            returning.apply_edit(applied.revision, active_card.id, state_revision=applied.state_revision)
+        returning.discard(applied.revision)
 
         # The automatic completion condition belongs to the actual verified
         # 1→0 transition. An unrelated invalid assessment must not block it,
         # and an independently verified continuation cannot resolve a task
         # whose own supporting evidence failed.
-        for invalid_scope in (None, "reflection", "experience"):
-            verified = invalid_scope != "experience"
+        direction, route = "Choose the baker.", "Move to the optional detail task."
+        cases = ((None, direction), ("reflection", direction), ("experience", direction),
+                 (None, None), (None, "optional detail task."))
+        for invalid_scope, claimed_evidence in cases:
+            authored = claimed_evidence == direction
+            verified = authored and invalid_scope != "experience"
             completion_help = OutlineHelp(original, provider)
             view = completion_help.open_preview(completion_help.view().revision)
             responses.append(guide(assessment, new_todos=[
@@ -2849,13 +2987,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             view = completion_help.view()
             view = completion_help.edit(view.revision, original + "\nA delivery arrives.\n")
             self.assertEqual((view.required_remaining, view.evaluation_state), (1, "stale"))
-            topic = "Choose the baker and move to the optional detail task."
+            topic = f"{direction} {route}" if authored else route
             resolution = {"disposition": "resolved", "reason": "The author chose the baker.", "evidence": "The bakery opens."}
+            context = {"intent": None, "existing_ideas": {}, "open_questions": [], "next_direction": None,
+                       "ideas": [{"idea_id": None, "text": "Use the baker as the main observation.", "status": "confirmed",
+                                  "reason": "The writer chose the baker.", "author_evidence": claimed_evidence}]
+                       if claimed_evidence is not None else []}
             dispositions = {choice.id: resolution, optional_work.id: None}
             uncertain = [] if invalid_scope is None else [
                 dict(judgment("Invented invalid evidence."), section=invalid_scope, related_evidence=[])]
-            responses.append(guide(todo_dispositions=dispositions, scope_assessments=uncertain,
-                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": topic}))
+            responses.append(guide(todo_dispositions=dispositions, scope_assessments=uncertain, context_updates=context,
+                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": route,
+                                 "continuation_input": None}))
             responses.append(guide({"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
             if verified:
                 responses.append(guide(assessment, todo_dispositions={choice.id: resolution,
@@ -2867,6 +3010,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual((view.required_remaining, view.current_todo_id),
                              (0 if verified else 1, optional_work.id))
             self.assertEqual(view.evaluation_state, "current" if verified else "stale")
+            if not authored:
+                self.assertFalse(view.working_context.ideas)
             completion_help.discard(view.revision)
 
         for direct in (True, False):
@@ -3235,6 +3380,163 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(view.review.evaluation.outline_sha256, hashlib.sha256(view.text.encode()).hexdigest())
         self.assertEqual(view.text.count(replacement), 1)
         helper.discard(view.revision)
+
+    async def _exercise_outline_continuity_basis(self, provider, responses, guide, calls) -> None:
+        """Exercise common basis checks with only author-controlled document and decision changes."""
+        from story_writing_agents.structured_output_validation import diagnose_value
+        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, OutlineUnavailable
+        from story_writing_agents.writing_outline._document import scope_label
+
+        original = ("# 전체 개요\n\n- 기본 조합: 에세이\n- 개요 형식: 구조화 1\n\n"
+                    "## 주제 및 창작 의도\n\n- 핵심 주제: 상호 의존\n\n"
+                    "## 경험 및 관찰\n\n### 산책\n\n- 대상 및 상황: 아침 산책.\n- 주목한 내용: 빵 냄새.\n\n"
+                    "## 사유 및 성찰\n\n- 중심 생각: 서로 도울 수 있다.\n")
+        target, independent = "intent/f:intention", "intent/f:theme"
+        observation = "experience/r:observation:산책"
+        used = f"{observation}/f:observation"
+        basis = [f"scope:{used}", "decisions:reflection"]
+        question = "무엇을 먼저 확인해야 서로 도움을 청하게 되나요?"
+        help_ = OutlineHelp(original, provider)
+        help_.open_preview(help_.view().revision)
+
+        async def turn(reply, *, scope=target, answer=None):
+            responses.append(reply)
+            view = help_.view()
+            return await help_.guide(view.revision, answer, focus=scope, state_revision=view.state_revision)
+
+        async def quiet_focus(scope=target):
+            view = help_.view()
+            before = len(calls)
+            returned = await help_.guide(view.revision, focus=scope, state_revision=view.state_revision)
+            self.assertEqual((len(calls), returned.current_section), (before, scope))
+            return returned
+
+        def edit(**operation):
+            view = help_.view()
+            before = len(calls)
+            updated = help_.edit_structured(view.revision, view.state_revision, operation)
+            self.assertEqual(len(calls), before)
+            return updated
+
+        def prior_changes(expected, question_text=None, *, readable=None, proposal=None):
+            async def response(request):
+                prior = request.payload["continuity"]["prior"]
+                self.assertEqual(prior["question_kind"], "decision")
+                changes = {item["key"]: item["status"] for item in prior["changes"]}
+                self.assertEqual(changes, expected)
+                self.assertTrue(all(item["reason"] for item in prior["changes"]))
+                available = {item["key"]: item["status"] for item in prior["basis"]}
+                self.assertTrue({*basis, f"scope:{target}"} <= available.keys())
+                unavailable = {key for key, status in expected.items() if status == "unavailable"}
+                self.assertTrue(all(available[key] == "unavailable" for key in unavailable))
+                if unavailable:
+                    schema = request.output_schema
+                    basis_schema = schema["properties"]["continuity_basis"]["properties"]
+                    scope_key = basis_schema["scopes"]["items"]["properties"]["key"]
+                    self.assertEqual(scope_key, {"$ref": "#/$defs/outlineScope"})
+                    self.assertTrue(diagnose_value(used, {**scope_key, "$defs": schema["$defs"]}))
+                    self.assertEqual(set(basis_schema["unavailable"]["items"]["enum"]), unavailable)
+                if readable is not None:
+                    self.assertIn(readable, plot_fixture_source(request, "outline/draft"))
+                reply_basis = basis if not unavailable else {
+                    "scopes": [{"kind": "decisions", "key": "reflection"}],
+                    "ideas": [], "references": [], "unavailable": sorted(unavailable),
+                }
+                return guide(focus=target, question=question_text or question,
+                             continuity_basis=reply_basis, proposal=proposal)
+            return response
+
+        offer = {"operation": "set_field", "target": target, "value": "도움의 계기를 탐구한다.",
+                 "reason": "Develop the intention."}
+        await turn(guide(focus="reflection", question="성찰에서 무엇이 달라지나요?"), scope="reflection")
+        view = await turn(guide(focus=target, question=question, continuity_basis=basis, proposal=offer),
+                          answer="서로가 도움이 필요해진다는 것까지 정했어요.")
+        partial, = view.answers
+        card = view.proposed_edit
+        self.assertIsNotNone(card)
+        await quiet_focus("reflection")
+        edit(kind="set-field", key=independent, value="상호 의존과 공동체")
+        returned = await quiet_focus()
+        self.assertEqual(returned.guidance.question, question)
+        self.assertIn(partial, returned.answers)
+        self.assertIsNone(returned.proposed_edit)
+        retained, = (record for record in returned.proposal_history if record.id == card.id)
+        self.assertEqual((retained.status, retained.edit.replacement), ("expired", card.replacement))
+        self.assertIn("임시 초안이 바뀌어", retained.reason)
+        self.assertIn("새 제안을 요청하세요", retained.reason)
+        with self.assertRaises(OutlineStale):
+            help_.apply_edit(returned.revision, card.id, state_revision=returned.state_revision)
+        await turn(prior_changes({}), answer="남은 질문을 계속 검토해요.")
+
+        # An exploratory idea is not evidence that the confirmed direction
+        # changed. An explicit choice in that same decision scope is.
+        def idea(status, author_evidence, identity=None, wording="먼저 피해를 확인하기 전에 돕는다."):
+            update = {"text": wording, "status": status,
+                      "reason": "Discuss the sequence.", "author_evidence": author_evidence}
+            return {"intent": None, "open_questions": [], "next_direction": None,
+                    "existing_ideas": {} if identity is None else {identity: update},
+                    "ideas": [{"idea_id": None, **update}] if identity is None else []}
+
+        view = await turn(guide(focus="reflection", context_updates=idea("pending", None)), scope="reflection",
+                          answer="What if they could help before confirming the damage?")
+        pending, = view.working_context.ideas
+        await turn(prior_changes({}), answer="같은 질문을 계속 다뤄요.")
+        confirmed = "I confirm that they cooperate before confirming damage."
+        await turn(guide(focus="reflection", context_updates=idea("confirmed", confirmed, pending.id)),
+                   scope="reflection", answer=confirmed)
+        returned = await quiet_focus()
+        self.assertIn(partial, returned.answers)
+        self.assertIn("확정 결정 · 근거가 바뀌었습니다", returned.notice)
+        self.assertIsNone(returned.guidance)
+        narrowed = "피해를 확인하기 전에 어떤 선택이 함께 행동할 계기가 될까요?"
+        view = await turn(prior_changes({"decisions:reflection": "changed"}, narrowed),
+                          answer="바뀐 시점에서 남은 논의를 이어가요.")
+        settled, = view.working_context.ideas
+        self.assertEqual((settled.id, settled.status, settled.author_evidence), (pending.id, "confirmed", confirmed))
+        self.assertEqual(view.guidance.question, narrowed)
+
+        await turn(guide(focus="reflection", context_updates=idea("pending", None, wording="피해를 확인한 뒤 협력한다.")),
+                   scope="reflection", answer="What if they waited until after confirming the damage?")
+        returned = await quiet_focus()
+        self.assertEqual(returned.guidance.question, narrowed)
+        self.assertIn(partial, returned.answers)
+        self.assertIn(settled, returned.working_context.ideas)
+        self.assertEqual([item for item in returned.working_context.ideas if item.status == "confirmed"], [settled])
+        self.assertNotIn("근거가 바뀌었습니다", returned.notice or "")
+        await turn(prior_changes({}, narrowed), answer="확정한 시점대로 남은 질문을 계속 다뤄요.")
+
+        # A previously blank target and a concrete supporting field both
+        # participate in the same version check. The field edit itself is local.
+        written = "피해 확인 전 조류 관측이 협력의 계기가 된다."
+        edit(kind="set-field", key=target, value=written)
+        await turn(prior_changes({f"scope:{target}": "changed"}, readable=written),
+                   answer="직접 쓴 내용을 확인해 주세요.")
+        edit(kind="set-field", key=used, value="바람의 방향을 관찰했다.")
+        dependent = {**offer, "value": "바람의 방향이 도움의 계기가 되는 과정을 탐구한다."}
+        view = await turn(prior_changes({f"scope:{used}": "changed"}, readable="바람의 방향을 관찰했다.",
+                                        proposal=dependent), answer="새 원문을 근거로 이어가요.")
+        dependent_card = view.proposed_edit
+        self.assertIsNotNone(dependent_card)
+        await quiet_focus("reflection")
+        edit(kind="delete-record", key=observation, confirmed=True)
+        removed = await quiet_focus()
+        unavailable_reason = f"{scope_label(used)} · 현재 원문 대상을 확인할 수 없습니다."
+        self.assertIn(unavailable_reason, removed.notice)
+        self.assertIsNone(removed.proposed_edit)
+        expired, = (record for record in removed.proposal_history if record.id == dependent_card.id)
+        self.assertEqual((expired.status, expired.edit.replacement), ("expired", dependent_card.replacement))
+        self.assertEqual(expired.reason, unavailable_reason + " 이 제안을 반영할 수 없습니다. 현재 작업에서 새 제안을 요청하세요.")
+        with self.assertRaisesRegex(OutlineStale, "확인할 수 없습니다"):
+            help_.apply_edit(removed.revision, dependent_card.id, state_revision=removed.state_revision)
+        blocked = await turn(prior_changes({f"scope:{used}": "unavailable"},
+                                           proposal={**offer, "value": "없어진 관찰로 협력의 계기를 설명한다."}),
+                             answer="빠진 근거가 있는지 알려 주세요.")
+        self.assertEqual((blocked.proposed_edit, blocked.text, blocked.proposal_history),
+                         (None, removed.text, removed.proposal_history))
+        self.assertIn(unavailable_reason, blocked.notice)
+        with self.assertRaises(OutlineUnavailable):
+            await turn(guide(focus=target, question=question, continuity_basis=[f"scope:{used}"]))
+        help_.discard(help_.view().revision)
 
     async def _exercise_structured_outline(self, session, provider, responses, guide, judgment) -> None:
         """Exercise field proposals, actual completeness and durable target identity."""
@@ -4054,7 +4356,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         migration.apply_edit(view.revision, view.proposed_edit.id)
         self.assertEqual(migration.view().text.count("책임의 의미."), 2)
 
+        removal_request = "Prepare to remove only the redundant free note that says 책임의 의미. Keep the classified theme and other notes."
         async def remove_classified_source(request):
+            self.assertEqual(request.payload["author_input"], removal_request)
             source = next(unit["id"] for unit in plot_fixture_index(request)["editable_sources"]
                           if "### 자유 메모" in migration.view().text[unit["start"]:unit["end"]])
             assessment = {key: judgment("책임의 의미." if key == "intent" else None)
@@ -4064,7 +4368,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 "reason": "Remove only the redundant text the writer approved.",
             })
         responses.append(remove_classified_source)
-        await migration.guide(migration.view().revision, focus="intent")
+        await migration.guide(migration.view().revision, removal_request, focus="intent")
         view = migration.view()
         self.assertIn("책임의 의미.", view.proposed_edit.original)
         migration.apply_edit(view.revision, view.proposed_edit.id)
@@ -4455,7 +4759,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(raw_changed.structure.is_deferred(second + "/f:name"))
         self.assertFalse(any(todo.scope.startswith(group + "새 항해사/") and todo.author_decision for todo in raw_changed.todos))
 
+        recreated_role_request = "다시 만든 소년 기록의 역할을 현재 원문에서 검토해 주세요."
         async def inspect_reused_scope(request):
+            self.assertEqual(request.payload["author_input"], recreated_role_request)
             dispositions = request.output_schema["properties"]["todo_dispositions"]["properties"]
             self.assertNotIn(approval.id, dispositions)
             self.assertNotIn(active.id, dispositions)
@@ -4463,7 +4769,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             return guide(focus=role)
 
         responses.append(inspect_reused_scope)
-        await helper.guide(raw_changed.revision, focus=role, state_revision=raw_changed.state_revision)
+        await helper.guide(raw_changed.revision, recreated_role_request, focus=role,
+                           state_revision=raw_changed.state_revision)
         self.assertEqual(helper.view().text, raw_changed.text)
         self.assertFalse(helper.view().actions_for_todo(approval.id))
         from unittest.mock import patch
@@ -4968,16 +5275,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             await help_.start_todo(view.revision, view.state_revision, req.id)
             view = help_.view()
             self.assertEqual(view.current_todo_id, req.id)
-            scope_request = "I want to work on the experience now."
-            responses.append(guide(context_updates=corrected_context,
-                                   work_transition={"work_key": "scope:experience", "author_evidence": scope_request}))
+            route = "I want to work on the experience now."
+            direction = "The encounter should matter more than the weather."
+            scope_request = f"{route} {direction}"
+            responses.append(guide(context_updates=corrected_context, work_transition={
+                "work_key": "scope:experience", "author_evidence": route, "continuation_input": direction,
+            }))
             responses.append(guide(assessment, focus="experience", context_updates=corrected_context))
             before = len(calls)
             await help_.guide(view.revision, scope_request)
             view = help_.view()
             self.assertEqual([str(call.phase) for call in calls[before:]], ["guide", "guide"])
             self.assertEqual((calls[-1].payload["action"]["source"], calls[-1].payload["action"]["work_key"]), ("author_transition", "scope:experience"))
-            self.assertIsNone(calls[-1].payload["author_input"])
+            self.assertEqual(calls[-1].payload["author_input"], scope_request)
             self.assertEqual(view.current_section, "experience")
             self.assertEqual(view.guidance.focus.section, "experience")
             self.assertIsNone(view.current_todo_id)
@@ -5052,8 +5362,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(checkpoint_review().evaluation, prior.evaluation)
                 self.assertEqual(help_.view().text, text)
 
+            revision_request = "Please propose a clearer description of the bakery observation."
             async def wrong_target(request):
                 from story_writing_agents.writing_outline._assembly import source_units
+                self.assertEqual(request.payload["author_input"], revision_request)
                 source = next(unit.id for unit in source_units(text, sentences=False)
                               if unit.section == "intent" and unit.kind == "text")
                 # Read access and write authority have independent scopes.
@@ -5073,10 +5385,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 responses.append(bad_proposal)
                 view = help_.view()
                 with self.assertRaises(OutlineError):
-                    await help_.guide(view.revision, focus="experience", state_revision=view.state_revision)
+                    await help_.guide(view.revision, revision_request, focus="experience", state_revision=view.state_revision)
                 self.assertEqual(help_.view().text, text)
 
             async def replace_source(request):
+                self.assertEqual(request.payload["author_input"], revision_request)
                 source = next(row["id"] for row in plot_fixture_index(request)["editable_sources"]
                               if row["section"] == "experience" and row["kind"] == "text")
                 return guide(assessment, context_updates=corrected_context, proposal={
@@ -5086,7 +5399,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             responses.append(replace_source)
             view = help_.view()
-            await help_.guide(view.revision, focus="experience", state_revision=view.state_revision)
+            await help_.guide(view.revision, revision_request, focus="experience", state_revision=view.state_revision)
             view = help_.view()
             replace_proposal = view.proposed_edit
             assert replace_proposal is not None

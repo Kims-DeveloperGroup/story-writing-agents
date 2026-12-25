@@ -28,7 +28,7 @@ from .interactive_terminal import (
 from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_ui_text import status_label
 from .writing_editor_advice_panel import (
-    AdviceBounds, AdvicePanel, history_warning_lines, ready_advice, request_fingerprint, waiting_advice,
+    AdviceBounds, AdvicePanel, history_warning_lines, paint_advice_panel, ready_advice, request_fingerprint, waiting_advice,
 )
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_editor_advice_view import InlineAdvice
@@ -726,7 +726,7 @@ class _EditorChrome:
                     provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
                     pressed=self._pressed[0] if self._pressed else None, history_warning=self._history_warning(),
                 )
-            self._place_advice(canvas, panel)
+            paint_advice_panel(canvas, panel)
             if layout.advice is not None:
                 inline_header_back = any(row == 0 and identity == "back" for row, _, _, identity in panel.controls)
                 self._paint_advice_position(
@@ -818,31 +818,6 @@ class _EditorChrome:
             canvas.fill(0, status, canvas.width, 1, "accentSoft")
             canvas.put(status, 1, f"에이전트 크기 조절  {axes}   Enter 완료   Esc 취소",
                        ink="accent", surface="accentSoft")
-
-    @staticmethod
-    def _place_advice(canvas: EditorCanvas, panel: AdvicePanel) -> None:
-        bounds = panel.bounds
-        styles = {
-            "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"), "edge": ("edge", "side"),
-            "accent": ("accent", "side"), "accent-strong": ("accent", "side"),
-            "paper": ("ink", "paper"), "key": ("accent", "paper"),
-            "strong-paper": ("ink", "paper"), "secondary": ("ink", "surface"), "secondary-key": ("accent", "surface"),
-            "primary": ("white", "accent"), "primary-key": ("white", "accent"), "primary-bold-key": ("white", "accent"),
-            "selected": ("accent", "accentSoft"), "selected-key": ("accent", "accentSoft"),
-            "selected-ink": ("ink", "accentSoft"), "hover-strong": ("ink", "accentSoft"),
-            "pressed": ("white", "accent"), "focus": ("accent", "accentSoft"),
-            "disabled": ("subtle", "surface"), "disabled-strong": ("subtle", "surface"), "status": ("success", "successSoft"),
-            "heading": ("ink", "side"), "caption": ("muted", "side"), "warning": ("warning", "side"),
-        }
-        bold_roles = {"primary", "primary-bold-key", "pressed", "focus", "status", "heading", "caption",
-                      "strong-paper", "disabled-strong", "hover-strong", "accent-strong"}
-        for row in range(bounds.height):
-            for col, text, role in panel.segments(row, color=canvas.color):
-                ink, bg = styles.get(role, styles["ink"])
-                canvas.put(bounds.top + row, bounds.left + col, text, ink=ink, surface=bg,
-                           bold=role in bold_roles)
-        for row, col, width, name in panel.controls:
-            canvas.hit(bounds.top + row, bounds.left + col, width, name)
 
     def _mark(self, identity: str) -> str:
         if self._pressed and self._pressed[0] == identity:
