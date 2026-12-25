@@ -14,7 +14,7 @@ from typing import Protocol
 from ..advisory_native_read import NativeVirtualSnapshot
 from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from ..structured_output_validation import diagnose_value, schema_fragment_findings
-from ._assembly import ConversionUnit, SourceUnit
+from ._assembly import ConversionUnit, SourceUnit, source_units
 from ._catalog import FIELD_SPEC_REVISION, FIXED_GROUPS, SECTIONS, PRESET_SECTIONS, FieldRule, field_rules, rules_for
 from ._document import (
     ALL_SECTION_TITLES,
@@ -509,9 +509,13 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "similarity. A missing independent required answer is required even if written elsewhere. When both answers exist, "
             "use improvement only if repetition obscures their roles and you can name specific meaning-preserving cleanup. "
             "Do not turn that cleanup into scope_excess merely because the same established fact appears in two fields. "
-            "For example, when a novel's ending destination independently gives the final state and its resolution independently "
-            "answers what happened to the conflict, overlapping language about a shared decision is at most one improvement "
-            "across both fields. Reserve scope_excess for specific text that independently exceeds the applicable allowed scope. "
+            "If field_role_overlap is supplied, read those admitted draft ranges and examine the repeated sentence itself. "
+            "Having a separate correct answer in each field does not resolve repetitive wording. Ask what independent answer "
+            "the repeated sentence contributes to each field. For example, keep the final damage, safety and recovery state "
+            "in a novel's ending destination, and keep a change from taking sole responsibility to sharing responsibility "
+            "in the conflict resolution. When the same change sentence is in both fields, make one meaning-preserving "
+            "improvement linking them and ground it in the repeated passage in both fields. When the same fact answers "
+            "each field's distinct question, preserve that use. Reserve scope_excess for independent scope violations. "
             "For core_connections, check whether a novel's meaningful choices or events lead to the outcomes and ending state, "
             "an essay's observations or experiences explain its reflection or open question, and a commentary's evidence supports "
             "its claim or judgment within the stated limits. Accept coherent implicit links, nonlinear or quiet structures, an essay "
@@ -1282,6 +1286,22 @@ def _explicit_foreign_sections(structure: OutlineStructure, focus: str | None, a
     ))
 
 
+def _ending_overlap_ranges(structure: OutlineStructure, index: OutlineReferenceIndex) -> dict[str, object]:
+    scopes = ("ending/f:destination", "ending/f:resolution")
+    if not all(scope in index.draft_ranges for scope in scopes):
+        return {}
+    sentences = []
+    for scope in scopes:
+        value = structure.scope_text(scope) or ""
+        sentences.append({
+            unit.text.strip() for unit in source_units(value, sentences=True)
+            if unit.kind == "text" and unit.text.strip().endswith((".", "!", "?", "。", "！", "？"))
+        })
+    if not sentences[0].intersection(sentences[1]):
+        return {}
+    return {scope: asdict(index.draft_ranges[scope]) for scope in scopes}
+
+
 def guide_request(
     structure: OutlineStructure,
     text: str,
@@ -1369,6 +1389,8 @@ def guide_request(
     if structure.structured:
         payload["sections"] = dict(ALL_SECTION_TITLES)
         payload["unclassified_scopes"] = tuple(dict.fromkeys(item.scope for item in structure.unclassified))
+    if reevaluate and (overlap := _ending_overlap_ranges(structure, index)):
+        payload["field_role_overlap"] = overlap
     phase = OutlinePhase.REVIEW if reevaluate else OutlinePhase.GUIDE
     continued = not reevaluate and action is not None and action.get("source") == "author_transition"
     basis_ideas = basis_references = basis_unavailable = ()
