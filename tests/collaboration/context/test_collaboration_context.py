@@ -3720,6 +3720,43 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertFalse(view.complete)
             blank.discard(blank.view().revision)
 
+        theme = "두 표지가 자리를 공유하는 경험을 바꿉니다."
+        conditional = OutlineHelp(header("에세이") + f"\n## 주제 및 기획 의도\n\n- 핵심 주제: {theme}\n", provider)
+        initial = conditional.open_preview(conditional.view().revision)
+        anchor = {"section": "intent/f:theme", "quote": theme}
+
+        async def conditional_reply(request, *, status, gaps, tasks=()):
+            dispositions = {key: {"disposition": "continuing", "reason": "Keep the existing work.", "evidence": None}
+                            for key in request.output_schema["properties"]["todo_dispositions"]["properties"]}
+            assessment = {key: judgment(theme if key == "intent" else None) for key in request.payload["required"]}
+            result = plot_fixture_result(request, guide(assessment, todo_dispositions=dispositions, new_todos=list(tasks)))
+            evaluation = result.response["evaluation"]
+            evaluation["quality_review"]["field_roles"].update(status=status, conditional_gaps=gaps)
+            evaluation["scope_assessments"]["material"]["related_evidence"] = [anchor]
+            return result
+
+        responses.append(lambda request: conditional_reply(request, status="clear", gaps=[]))
+        prior = await conditional.reevaluate(initial.revision, initial.state_revision)
+        self.assertFalse(any(todo.scope in ("material", "flow") for todo in prior.todos))
+        for status, scope, error in (("improvement", "material", "필드별 역할"),
+                                     ("required", "intent/f:theme", "필드별 역할"),
+                                     ("required", "material", "조건부 필수")):
+            responses.append(lambda request: conditional_reply(request, status=status, gaps=[scope]))
+            current = conditional.view()
+            with self.assertRaisesRegex(OutlineError, error):
+                await conditional.reevaluate(current.revision, current.state_revision)
+            current = conditional.view()
+            self.assertEqual((current.review.evaluation, current.todos), (prior.review.evaluation, prior.todos))
+        material = {"issue_key": "quality.roles.material", "scope": "material", "importance": "required",
+                    "task": "Define the marks' function as a central motif.", "reason": "The marks connect the observations.",
+                    "related_sections": ["material"], "evidence": [anchor]}
+        responses.append(lambda request: conditional_reply(request, status="required", gaps=["material"], tasks=[material]))
+        done = await conditional.reevaluate(current.revision, current.state_revision)
+        self.assertEqual(done.evaluation_state, "current")
+        self.assertEqual([(todo.scope, todo.importance) for todo in done.todos if todo.scope in ("material", "flow")],
+                         [("material", "required")])
+        conditional.discard(done.revision)
+
         fresh = OutlineHelp("", provider)
         logline = "어린 여행자가 왕에게 도움을 청한다."
         values = dict.fromkeys((

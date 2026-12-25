@@ -49,10 +49,18 @@ def plot_fixture_quality(turn, assessments):
     from story_writing_agents.writing_outline._document import substantive_evidence
 
     definitions = turn.output_schema["$defs"]
+
+    def scope_keys(schema):
+        if "$ref" in schema:
+            return scope_keys(definitions[schema["$ref"].rsplit("/", 1)[-1]])
+        if "anyOf" in schema:
+            return tuple(key for variant in schema["anyOf"] for key in scope_keys(variant))
+        return tuple(schema.get("enum", ()))
+
     draft = plot_fixture_source(turn, "outline/draft") if getattr(turn, "references", ()) else None
     structure = inspect_outline(draft) if draft is not None else None
     anchors = []
-    for scope in definitions.get("qualityWrittenScope", {}).get("enum", ()):
+    for scope in scope_keys(definitions.get("qualityWrittenScope", {})):
         assessed_quote = assessments.get(scope, {}).get("evidence")
         if structure is None:
             quote = assessed_quote[:160] if assessed_quote else None
@@ -66,9 +74,10 @@ def plot_fixture_quality(turn, assessments):
         if len(anchors) == 2:
             break
     anchors.extend({"section": scope, "quote": None}
-                   for scope in definitions.get("qualityMissingScope", {}).get("enum", ())[:2 - len(anchors)])
+                   for scope in scope_keys(definitions.get("qualityMissingScope", {}))[:2 - len(anchors)])
     return {
-        "field_roles": {"status": "clear", "conclusion": "Fixture checked field roles.", "anchors": anchors[:1]},
+        "field_roles": {"status": "clear", "conclusion": "Fixture checked field roles.", "anchors": anchors[:1],
+                        "conditional_gaps": []},
         "core_connections": {"status": "clear", "conclusion": "Fixture checked outline connections.", "anchors": anchors},
     }
 

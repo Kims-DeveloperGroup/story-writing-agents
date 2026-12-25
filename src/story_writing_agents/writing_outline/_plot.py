@@ -44,8 +44,9 @@ from ._work import (
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH, QUALITY_AXES,
-    OutlineReviewState, OutlineTodoStatus, evaluation_keys, is_current_scope, omitted_optional_scopes,
-    optional_scope_blank, quality_scope_written, review_payload, scope_is_omitted, scope_keys, todo_status, _structural_todos,
+    OutlineReviewState, OutlineTodoStatus, conditional_review_scopes, evaluation_keys, is_current_scope,
+    omitted_optional_scopes, optional_scope_blank, quality_scope_written, review_payload, scope_is_omitted,
+    scope_keys, todo_status, _structural_todos,
 )
 
 
@@ -529,8 +530,18 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "relevant axis and existing issue identity when both axes touch one fix. For improvement include the affected "
             "passages, concrete effect, and a specific question (decision) or meaning-preserving edit direction (writing). "
             "Do not create two tasks for a single fix or report an axis clear with a matching active issue. "
-            "Report required only for an actual required finding supported by a corresponding current requirement or TODO. "
-            "Missing optional material or an unconfirmed condition alone is not evidence of a required finding. "
+            "In field_roles.conditional_gaps list each independently unmet conditional target activated by the current draft, "
+            "using its assessed scope. Use an empty list when there are none. When draft evidence confirms a conditional "
+            "item applies and must be filled, include it here, cite the exact activating passage in its scope assessment, "
+            "set field_roles to required, and create or retain "
+            "a required TODO in that scope. For instance, an essay can connect observation to reflection while still missing "
+            "a separate central motif or outline flow whose condition actually applies. Use independent tasks when the gaps "
+            "need separate answers, list one scope per shared fix, and keep the core_connections verdict independent. "
+            "If an established author decision activates a condition without an activating draft passage, use the existing "
+            "required work and field_roles status without listing that scope in conditional_gaps. An unconfirmed condition or "
+            "intentionally inapplicable blank is not a required gap. Before responding, match the summary and both conclusions "
+            "to the actual required and improvement work. If you cannot verify an asserted required gap, return insufficient "
+            "rather than announcing a requirement you have not recorded as work. "
             "If the available draft lacks necessary content or leaves a conditional field unclear, "
             "evaluate that field as unsatisfied with its concrete reason and keep it open for the author; this is a valid completed judgment. "
             "If necessary reference information remains unavailable so a target cannot be assessed, return coverage insufficient "
@@ -838,16 +849,29 @@ def _quality_review_schema(
 ) -> dict[str, object]:
     written = tuple(key for key in scopes if quality_scope_written(structure, key))
     missing = tuple(key for key in scopes if key not in written)
-    variants, scope_variants = [], []
+    conditional = set(conditional_review_scopes(structure, scopes))
+    variants, scope_variants, conditional_variants = [], [], []
     for name, keys, quote in (
         ("qualityWrittenScope", written, _guide_text(160)),
         ("qualityMissingScope", missing, _NULL),
     ):
-        if keys:
-            definitions[name] = _enum(keys)
-            scope = {"$ref": "#/$defs/" + name}
-            scope_variants.append(scope)
-            variants.append(_object(section=scope, quote=quote))
+        if not keys:
+            continue
+        ordinary_keys = tuple(key for key in keys if key not in conditional)
+        conditional_keys = tuple(key for key in keys if key in conditional)
+        if conditional_keys:
+            conditional_name = name + "Conditional"
+            definitions[conditional_name] = _enum(conditional_keys)
+            conditional_scope = {"$ref": "#/$defs/" + conditional_name}
+            conditional_variants.append(conditional_scope)
+            definitions[name] = (
+                {"anyOf": [_enum(ordinary_keys), conditional_scope]} if ordinary_keys else conditional_scope
+            )
+        else:
+            definitions[name] = _enum(ordinary_keys)
+        scope = {"$ref": "#/$defs/" + name}
+        scope_variants.append(scope)
+        variants.append(_object(section=scope, quote=quote))
     if structure.structured:
         # Share the leaf scope IDs with existing evidence; counting them twice
         # would lower Codex's capacity for outlines with repeated records.
@@ -856,13 +880,23 @@ def _quality_review_schema(
             scope_variants.append(_enum(residual))
         definitions["targetScope"] = scope_variants[0] if len(scope_variants) == 1 else {"anyOf": scope_variants}
     definitions["qualityAnchor"] = variants[0] if len(variants) == 1 else {"anyOf": variants}
-    fields = {}
-    for key, _, _ in QUALITY_AXES:
-        fields[key] = _object(
-            status=_enum(("clear", "improvement", "required")), conclusion=_guide_text(300),
-            anchors={**_array({"$ref": "#/$defs/qualityAnchor"}, 2), "minItems": 1},
-        )
-    definitions["qualityReview"] = _object(**fields)
+    observation = {
+        "conclusion": _guide_text(300),
+        "anchors": {**_array({"$ref": "#/$defs/qualityAnchor"}, 2), "minItems": 1},
+    }
+    statuses = ("clear", "improvement", "required")
+    empty = _array(_NULL, 0)
+    field_roles = _object(status=_enum(statuses), **observation, conditional_gaps=empty)
+    if conditional_variants:
+        gap_scope = conditional_variants[0] if len(conditional_variants) == 1 else {"anyOf": conditional_variants}
+        field_roles = {"anyOf": [
+            _object(status=_enum(statuses[:2]), **observation, conditional_gaps=empty),
+            _object(status=_enum(("required",)), **observation, conditional_gaps=_array(gap_scope, len(conditional))),
+        ]}
+    definitions["qualityReview"] = _object(
+        field_roles=field_roles,
+        core_connections=_object(status=_enum(statuses), **observation),
+    )
     return {"$ref": "#/$defs/qualityReview"}
 
 

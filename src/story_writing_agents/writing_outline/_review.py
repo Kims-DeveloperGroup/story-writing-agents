@@ -1556,8 +1556,40 @@ def quality_scope_written(structure: OutlineStructure, key: str) -> bool:
     ) and substantive_text(source))
 
 
+def conditional_review_scopes(structure: OutlineStructure, scopes: Iterable[str]) -> tuple[str, ...]:
+    """Return assessed scopes whose written or missing answer depends on applicability."""
+    keys = []
+    for scope in scopes:
+        target = structure.target(scope)
+        rule = SECTIONS.get(scope)
+        need = target.need if target is not None else section_need(structure.preset, rule) if rule else None
+        if need == "conditional":
+            keys.append(scope)
+    return tuple(keys)
+
+
+def _validate_conditional_gaps(
+    observation: dict[str, object], rows: list[dict[str, object]], structure: OutlineStructure,
+    required: tuple[OutlineTodo, ...],
+) -> None:
+    gaps = observation["conditional_gaps"]
+    if not gaps:
+        return
+    if observation["status"] != "required":
+        raise ValueError("필드별 역할 판정과 조건부 필수 결손이 일치하지 않습니다.")
+    assessed = {row["section"]: row for row in rows}
+    conditional = set(conditional_review_scopes(structure, assessed))
+    work_scopes = {todo.scope for todo in required if not todo.scope_excess}
+    for scope in dict.fromkeys(gaps):
+        if scope not in conditional or assessed[scope]["satisfied"] or not assessed[scope]["related_evidence"]:
+            raise ValueError(f"필드별 역할 판단에서 {scope_label(scope)}의 조건 적용 근거를 확인하지 못했습니다.")
+        if not any(within_scope(work_scope, scope) for work_scope in work_scopes):
+            raise ValueError(f"필드별 역할 판단에서 {scope_label(scope)}의 조건부 필수 작업을 확인하지 못했습니다.")
+
+
 def _quality_observation(
     observations: dict[str, object], structure: OutlineStructure, todos: tuple[OutlineTodo, ...],
+    scope_assessments: list[dict[str, object]],
 ) -> str:
     paragraphs = []
     omitted = omitted_optional_scopes(todos, structure)
@@ -1565,7 +1597,9 @@ def _quality_observation(
         OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED,
     ))
     required = tuple(todo for todo in open_work if todo.importance == "required")
-    required_gap = bool(required or _actual_required(todos, structure) or _mechanical_unmet(structure, "overall"))
+    actual_required = _actual_required(todos, structure)
+    _validate_conditional_gaps(observations["field_roles"], scope_assessments, structure, (*required, *actual_required))
+    required_gap = bool(required or actual_required or _mechanical_unmet(structure, "overall"))
     for key, label, prefix in QUALITY_AXES:
         observation = observations[key]
         status = observation["status"]
@@ -1618,7 +1652,7 @@ def update_review(
                     raise ValueError("An unresolved required issue cannot be resolved without a draft change.")
         todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
         _validate_prerequisites(todos)
-        quality = _quality_observation(evaluation["quality_review"], structure, todos)
+        quality = _quality_observation(evaluation["quality_review"], structure, todos, reply["scope_assessments"])
         recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
                                                           structure)
         checked_questions = {_impact_question(item.assessment.section) for item in scoped} | {_UNSCOPED_DECISION_IMPACT}
