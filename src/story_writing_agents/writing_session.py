@@ -66,6 +66,7 @@ from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
 from .writing_history import HistoryDetail, HistoryPage, HistoryRecording, HistoryWarning, WritingHistoryStore
+from .writing_response_metadata import ResponseMetadata
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineHelp, OutlineProviderResult, OutlineRequest, OutlineUnavailable,
@@ -425,9 +426,14 @@ class WritingSession:
     ) -> tuple[AdvisoryConversation, tuple[AdvisoryHistoryTurn, ...], AdvisoryPendingTurn | None]:
         """Open recorded discussion without opening a Codex thread."""
         self._ensure_binding()
+        conversation = self._advisory_history.get(conversation_id)
+        turns = self._advisory_history.history(conversation_id)
+        metadata = self._history.advisory_response_metadata(
+            conversation_id, conversation.agent_id, turns,
+        )
         return (
-            self._advisory_history.get(conversation_id),
-            self._advisory_history.history(conversation_id),
+            conversation,
+            tuple(replace(turn, response_metadata=metadata.get(turn.request_id)) for turn in turns),
             self._advisory_history.pending(conversation_id),
         )
 
@@ -832,6 +838,10 @@ class _OutlineCallRecording:
     @property
     def record_id(self) -> str | None:
         return self._recording.record_id
+
+    @property
+    def response_metadata(self) -> ResponseMetadata | None:
+        return self._recording.response_metadata
 
     def observe(self, kind: str, content: dict[str, object]) -> None:
         self._recording.observe(kind, content)

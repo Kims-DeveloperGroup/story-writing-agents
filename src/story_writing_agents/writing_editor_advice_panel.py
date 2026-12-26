@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from time import monotonic
 
@@ -14,7 +14,8 @@ from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_commands import AskSpecialist
 from .writing_editor_canvas import EditorCanvas
 from .writing_history_presentation import WARNING_LABELS, warning_text
-from .writing_ui_text import command_message, progress_label, role_label, status_label
+from .writing_response_metadata import ResponseMetadata
+from .writing_ui_text import command_message, progress_label, response_metadata_payload, role_label, status_label
 
 
 def cell_width(text: str) -> int:
@@ -68,6 +69,36 @@ def split_cells(text: str, width: int, *, wrap_words: bool = False) -> list[str]
             used += size
         lines.append(line)
     return lines
+
+
+AdviceTranscript = tuple[str | ResponseMetadata, ...]
+
+
+def response_footer_lines(metadata: Mapping[str, object], width: int) -> list[str]:
+    """Wrap at the time separator first and align to the last usable cell."""
+    def value(name: str) -> str:
+        text = metadata.get(name)
+        return text if isinstance(text, str) and text else "미확인"
+
+    width = max(1, width - 1)
+    identity = f"{value('model')}/{value('effort')}"
+    duration = value("elapsed")
+    joined = f"{identity}  {duration}"
+    pieces = [joined] if cell_width(joined) <= width else [
+        *split_cells(identity, width), *split_cells(duration, width),
+    ]
+    return [" " * (width - cell_width(line)) + line for line in pieces]
+
+
+def advice_text_lines(text: str | AdviceTranscript, width: int, *, wrap_words: bool = False) -> list[str]:
+    """Wrap plain text and response footers without changing recorded content."""
+    blocks = (text,) if isinstance(text, str) else text
+    return [
+        line for block in blocks for line in (
+            split_cells(sanitize_terminal_text(block), width, wrap_words=wrap_words)
+            if isinstance(block, str) else response_footer_lines(response_metadata_payload(block), width)
+        )
+    ]
 
 
 def history_warning_lines(warning: str, width: int, *, max_rows: int = 1) -> list[str]:
@@ -542,6 +573,12 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
             body += f" · 줄 {bounds.start}–{bounds.end}"
         lines.extend((line, "muted") for line in split_cells(f"나 · {status}", width, wrap_words=True))
         lines.extend((line, "ink") for line in split_cells(body, width, wrap_words=True))
+        lead = request.lead_explanation
+        if lead is not None:
+            lines.extend((line, "heading") for line in split_cells("총괄 설명", width))
+            lines.extend((line, "ink") for line in split_cells(lead.response_text, width, wrap_words=True))
+            rendered = response_metadata_payload(lead.response_metadata)
+            lines.extend((line, "muted") for line in response_footer_lines(rendered, width))
         outcome = request.outcome
         if outcome is not None and not request_active(request):
             warning = warning_text(outcome.history_warnings)
@@ -553,6 +590,9 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
                 heading = "에이전트 응답" if request.state == "completed" else "에이전트 사용 불가"
                 lines.extend((line, "heading") for line in split_cells(heading, width))
                 lines.extend((line, "ink") for line in split_cells(text, width, wrap_words=True))
+                if request.state == "completed" and (outcome.advice is not None or outcome.recorded_advice is not None):
+                    rendered = response_metadata_payload(outcome.response_metadata)
+                    lines.extend((line, "muted") for line in response_footer_lines(rendered, width))
         elif request.error and not request_active(request):
             lines.extend((line, "warning") for line in split_cells(command_message(request.error, request.state), width, wrap_words=True))
         lines.append(("", "ink"))
@@ -566,7 +606,7 @@ def request_fingerprint(requests: tuple[AdviceRequestSnapshot, ...], *, reduced_
 
 def waiting_advice(
     bounds: AdviceBounds, requests: tuple[AdviceRequestSnapshot, ...], *, specialist: str,
-    scroll: int = 0, reduced_motion: bool = False, detail: bool = False, saved_history: str = "",
+    scroll: int = 0, reduced_motion: bool = False, detail: bool = False, saved_history: str | AdviceTranscript = "",
     can_review: bool = True, focus: str | None = None,
 ) -> tuple[AdvicePanel, int]:
     """Keep the request status fixed below scrollable chronological content."""
@@ -626,7 +666,7 @@ def waiting_advice(
         w - col, max(0, min(3, footer - top - reserved - 1)),
     )
     bottom = max(top, footer - reserved - len(summary))
-    lines = [(line, "ink") for line in split_cells(saved_history, w - col, wrap_words=True)] if saved_history else []
+    lines = [(line, "ink") for line in advice_text_lines(saved_history, w - col, wrap_words=True)] if saved_history else []
     lines += request_lines(requests, max(1, w - col))
     if lines and not lines[-1][0]:
         lines.pop()

@@ -3778,6 +3778,9 @@ class CliTests(unittest.TestCase):
         self.assertFalse(legacy_detail["events"])
         self.assertEqual((legacy_detail["model_exchanges"], legacy_detail["execution_events"]), ([], []))
         legacy_metadata = {row["label"]: row["value"] for row in legacy_detail["execution_metadata"]}
+        older, = request("editor-conversation-read", conversation_id=conversation)["turns"]
+        self.assertEqual((older["response_text"], older["response_metadata"]),
+                         ("Earlier answer", dict.fromkeys(("model", "effort", "elapsed"), "미확인")))
         for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)", "마지막으로 보고된 스레드 모델"):
             self.assertEqual(legacy_metadata[label], "미확인")
         no_match = history(conversation_id=conversation, activity="review")
@@ -3817,7 +3820,7 @@ class CliTests(unittest.TestCase):
                 elif arguments.question == "Healthy":
                     observer("instructions", {"text": "Existing role instructions", "inherited": True})
                     observer("instructions", {"text": "Unconfirmed instruction provenance"})
-                observer("turn_submit_attempt", {})
+                observer("turn_submit_attempt", {"thread_id": "fixture-thread"})
                 if arguments.question == "Retry this" and not lost:
                     observer("prompt", {"text": prompt, "schema": schema})
                 elif arguments.question == "Healthy":
@@ -3844,7 +3847,7 @@ class CliTests(unittest.TestCase):
                 if arguments.question == "Timed out":
                     raise TimeoutError("Fixture provider timeout")
             if observer is not None:
-                observer("turn_started", {"turn_id": "fixture-turn"})
+                observer("turn_started", {"thread_id": "fixture-thread", "turn_id": "fixture-turn"})
                 observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
                                                   "model": "reported-model", "model_provider": "reported-provider", "effort": None})
                 observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
@@ -3914,23 +3917,32 @@ class CliTests(unittest.TestCase):
             from story_writing_agents.agents import LEAD_ORCHESTRATOR
             self.assertEqual(_service._bindings[LEAD_ORCHESTRATOR].timeout_seconds, 173)
             if observer is not None:
+                observer("thread_configuration", {"source": "thread/start", "thread_id": "lead-thread",
+                                                  "model": "lead-model", "effort": "medium"})
+                observer("turn_submit_attempt", {"thread_id": "lead-thread"})
+                observer("turn_started", {"thread_id": "lead-thread", "turn_id": "lead-turn"})
                 observer("recording_error", {"stage": "copy", "kind": "tool_result"})
             return AdviceMessage(LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Review missing sections.")
 
-        with mock.patch.object(WritingAdviceService, "explain", explain):
+        with (mock.patch.object(WritingAdviceService, "explain", explain),
+              mock.patch.object(writing_history, "monotonic", side_effect=[20.0, 20.0])):
             warning = request("editor-open", mode="core_documents/part_outlines.md", path=None)
             self.assertEqual((warning["status"], warning["history_warnings"][0]["code"]), ("awaiting_decision", "incomplete"))
+            self.assertEqual(warning["advice"]["response_metadata"],
+                             {"model": "lead-model", "effort": "중간", "elapsed": "0초"})
             lead, = history(activity="workflow_advice")["entries"]
             self.assertEqual(lead["activity_label"], "총괄 경고")
             self.assertEqual(lead["timeout_seconds"], 173)
             self.assertGreaterEqual(lead["elapsed_seconds"], 0)
             cancelled = request("editor-decide", pending_id=warning["pending_id"], choice="cancel")
             self.assertEqual((cancelled["status"], cancelled["history_warnings"]), ("cancelled", []))
+            self.assertIsNone(cancelled["advice"])
             decision = request("editor-history-read", record_id=lead["record_id"])["disposition"]
             self.assertEqual((decision["choice"], decision["command_status"]), ("cancel", "cancelled"))
 
         with mock.patch.object(WritingAdviceService, "advise", advise):
-            self.assertEqual(ask("Selected only")["status"], "failed")
+            failed = ask("Selected only")
+            self.assertEqual((failed["status"], failed["advice"]), ("failed", None))
             entry, = history(activity="ask", limit=1)["entries"]
             detail = request("editor-history-read", record_id=entry["record_id"])
             self.assertFalse(detail["model_exchanges"])
@@ -3944,8 +3956,15 @@ class CliTests(unittest.TestCase):
             self.assertEqual(ask("Retry this", observed=True, conversation_id=conversation)["status"], "failed")
             pending = request("editor-conversation-read", conversation_id=conversation)["pending"]
             self.assertTrue(pending["request_id"])
-            retried = ask("Retry this", conversation_id=conversation, retry_of_request_id=pending["request_id"])
+            with mock.patch.object(writing_history, "monotonic", side_effect=[10.0, 18.43]):
+                retried = ask("Retry this", conversation_id=conversation, retry_of_request_id=pending["request_id"])
             self.assertEqual((retried["status"], retried["history_warnings"]), ("completed", []))
+            metadata = {"model": "fallback-model", "effort": "미확인", "elapsed": "8.4초"}
+            self.assertEqual(retried["advice"]["response_metadata"], metadata)
+            self.assertEqual(retried["recorded_advice"]["response_metadata"], metadata)
+            restored = request("editor-conversation-read", conversation_id=conversation)["turns"]
+            retry_turn, = [turn for turn in restored if turn["request_id"] == retried["recorded_advice"]["request_id"]]
+            self.assertEqual((retry_turn["response_text"], retry_turn["response_metadata"]), (raw, metadata))
             entry, = history(conversation_id=conversation, limit=1)["entries"]
             self.assertEqual(entry["retry_of_request_id"], pending["request_id"])
             remembered = request("editor-history-read", record_id=entry["record_id"])
@@ -4302,6 +4321,7 @@ class CliTests(unittest.TestCase):
                 self.assertFalse(duplicate["ok"])
                 accepted.set()
                 waiting = poll(first, "waiting", lambda value: value["activity"] == "Source read")
+                self.assertIsNone(waiting["outcome"])
                 self.assertTrue(waiting["accepted"])
                 self.assertTrue(waiting["reasoning_observed"])
                 self.assertEqual(waiting["reasoning_summary"], "Advice waiting summary")
@@ -4336,6 +4356,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(completed["question"], "First waiting request")
             self.assertEqual((completed["activity"], completed["reasoning_summary"]), (None, ""))
             self.assertEqual(completed["outcome"]["advice"]["response_text"], "Fixture reply: First waiting request")
+            self.assertNotIn("Advice waiting summary", repr(completed["outcome"]["advice"]["response_metadata"]))
             failed = poll(start("Unsent request"), "failed")
             self.assertFalse(failed["accepted"])
             self.assertTrue(failed["error"])
@@ -4343,7 +4364,12 @@ class CliTests(unittest.TestCase):
             self.assertFalse(warning["accepted"])
             request("editor-advice-decide", request_id=warning["request_id"],
                     pending_id=warning["outcome"]["pending_id"], choice="cancel")
-            self.assertFalse(poll(warning, "cancelled")["accepted"])
+            cancelled = poll(warning, "cancelled")
+            self.assertFalse(cancelled["accepted"])
+            self.assertIsNone(cancelled["outcome"]["advice"])
+            explanation = warning["outcome"]["advice"]
+            self.assertEqual(cancelled["lead_explanation"],
+                             {key: explanation[key] for key in ("response_text", "response_metadata")})
             warning = poll(start("Warning ignored", part, mode=part), "awaiting_decision")
             request("editor-advice-decide", request_id=warning["request_id"],
                     pending_id=warning["outcome"]["pending_id"], choice="ignore")
@@ -4366,6 +4392,7 @@ class CliTests(unittest.TestCase):
         import asyncio
         from threading import Event
         from time import monotonic, sleep
+        from story_writing_agents import writing_history
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
@@ -4375,6 +4402,8 @@ class CliTests(unittest.TestCase):
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
+        edit_models = {"지금 문안을 유지해 주세요.": "plot-model", "문안을 계속 유지해 주세요.": "plot-live",
+                       "이번에도 문안을 유지해 주세요.": "plot-partial"}
         semantic_text = (
             "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
             "## 주제 및 기획 의도\n\n산책의 의미.\n\n"
@@ -4574,7 +4603,12 @@ class CliTests(unittest.TestCase):
                     raise TimeoutError("The outline placement gate was not released.")
                 return {"placements": {selected: {"section": "experience", "detail": None}}}
             if turn.phase == "edit":
-                if turn.payload["directive"] == "지금 문안을 유지해 주세요.":
+                model = edit_models.get(turn.payload["directive"])
+                if model is not None:
+                    observer("thread_configuration", {"source": "thread/start", "thread_id": "plot-thread",
+                                                      "model": model, "effort": "high"})
+                    observer("turn_submit_attempt", {"thread_id": "plot-thread"})
+                    observer("turn_started", {"thread_id": "plot-thread", "turn_id": "plot-turn"})
                     return {"message": "현재 문안을 유지합니다.", "edit": None}
                 placement_observer()
                 ready.set()
@@ -4592,7 +4626,7 @@ class CliTests(unittest.TestCase):
         def outline(operation, **arguments):
             return request("editor-outline", operation=operation, arguments=arguments)
 
-        def settled(*, error=None, warning=""):
+        def settled(*, error=None, warning="", warning_code="incomplete"):
             deadline = monotonic() + 10
             while monotonic() < deadline:
                 snapshot = outline("view")
@@ -4606,7 +4640,7 @@ class CliTests(unittest.TestCase):
                         self.assertIn(error, snapshot["error"])
                     self.assertEqual(snapshot["history_warning"], warning)
                     self.assertEqual([item["code"] for item in snapshot["history_warnings"]],
-                                     ["incomplete"] if warning else [])
+                                     [warning_code] if warning else [])
                     return snapshot["outline"]
                 sleep(0.01)
             self.fail("The graphical outline operation did not settle.")
@@ -4681,6 +4715,45 @@ class CliTests(unittest.TestCase):
             self.assertEqual((explanation["phase"], explanation["message"], explanation["plot_accepted"],
                               explanation["proposal_id"], explanation["state"]),
                              ("outline_edit", "현재 문안을 유지합니다.", True, None, "completed"))
+            self.assertEqual(explanation["response_metadata"]["model"], "plot-model")
+            self.assertEqual(explanation["response_metadata"]["effort"], "높음")
+            self.assertNotEqual(explanation["response_metadata"]["elapsed"], "미확인")
+            self.assertEqual(explained["guidance"]["response_metadata"], explanation["response_metadata"])
+            with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
+                started = outline("propose", revision=explained["revision"], request="문안을 계속 유지해 주세요.")
+                explained = settled(warning="이력 기록을 사용할 수 없습니다.", warning_code="unavailable")
+            recent = outline("view")["settled_request"]
+            live, = recent["responses"]
+            self.assertEqual((recent["request_id"], live["record_id"], live["response"]),
+                             (started["request_id"], None, "현재 문안을 유지합니다."))
+            self.assertEqual((live["response_metadata"]["model"], live["response_metadata"]["effort"]),
+                             ("plot-live", "높음"))
+            self.assertNotEqual(live["response_metadata"]["elapsed"], "미확인")
+            self.assertEqual(explained["guidance"]["response_metadata"], live["response_metadata"])
+            write_history = writing_history._write
+
+            def only_partial_history(directory, name, value, *args, **kwargs):
+                if isinstance(value, dict) and value.get("section") == "event":
+                    event = value["content"]
+                    if event["kind"] == "thread_configuration":
+                        raise OSError("Fixture could not record provider configuration")
+                    if event["kind"] == "outcome" and "response_metadata" in event["content"]:
+                        facts = event["content"]
+                        stored = {**facts["response_metadata"], "model": None, "effort": None}
+                        value = {**value, "content": {**event, "content": {**facts, "response_metadata": stored}}}
+                return write_history(directory, name, value, *args, **kwargs)
+
+            with mock.patch.object(writing_history, "_write", only_partial_history):
+                outline("propose", revision=explained["revision"], request="이번에도 문안을 유지해 주세요.")
+                explained = settled(warning="이력 기록이 불완전합니다.")
+            live_partial, = outline("view")["settled_request"]["responses"]
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            saved_partial, = [turn for turn in turns if turn["id"] == live_partial["record_id"]]
+            self.assertEqual(saved_partial["response_metadata"]["model"], "미확인")
+            self.assertEqual((live_partial["response_metadata"]["model"], live_partial["response_metadata"]["effort"]),
+                             ("plot-partial", "높음"))
+            self.assertNotEqual(live_partial["response_id"], live["response_id"])
+            self.assertEqual(explained["guidance"]["response_metadata"], live_partial["response_metadata"])
             ready.clear()
             release.clear()
             outline("propose", revision=explained["revision"], request="더 구체적으로 고쳐 주세요.")
@@ -4783,6 +4856,7 @@ class CliTests(unittest.TestCase):
                 self.assertIsNone(interrupted["pending"])
                 self.assertFalse(interrupted["evaluating"])
                 self.assertEqual(interrupted["settled_request"]["request_id"], request_id)
+                self.assertEqual(interrupted["settled_request"]["responses"], [])
                 self.assertEqual(interrupted["error"], "플롯 설계 요청이 중단되었습니다.")
                 self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             finally:

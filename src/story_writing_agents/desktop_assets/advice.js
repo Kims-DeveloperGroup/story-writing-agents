@@ -664,6 +664,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const card = messageCard(expert.label, response.response_text, response.previous_revision ? "이전 저장 버전" : "", "agent");
     card.append(option("근거 보기", () => answer({ ...response, review: item.review, expert: expert.label,
       historyWarning: item.outcome?.history_warning || "", compare }, back)));
+    card.append(responseMetadataFooter(response.response_metadata));
     transcript.append(card);
   }
 
@@ -711,7 +712,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const { context, transcript, input, pending, status, elapsed, track, reason, summary, submitButton } = view;
     const records = laneRequests(context.key);
     const active = activeRequest(context.key);
-    const signature = JSON.stringify([records.map(item => [item.request_id, item.state, item.accepted, item.outcome, item.error]),
+    const signature = JSON.stringify([records.map(item =>
+      [item.request_id, item.state, item.accepted, item.outcome, item.lead_explanation, item.error]),
       context.thread?.turns, context.thread?.pending, [...decidingIds]]);
 
     if (signature !== view.signature || initial) {
@@ -763,11 +765,21 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           const cancel = control("취소", () => decideRequest(item, "cancel"));
           ignore.disabled = cancel.disabled = decidingIds.has(item.request_id);
           warning.append(ignore, cancel);
+          if (result.advice?.response_text) {
+            warning.append(responseMetadataFooter(result.advice.response_metadata));
+          }
           transcript.append(warning);
-        } else if (item.state === "completed") {
-          const previous = item.outcome?.recorded_advice;
-          addResponse(transcript, item, context.expert, back,
-            previous && item.review && context.thread && !active ? () => review(context.thread, previous) : undefined);
+        } else {
+          if (item.lead_explanation?.response_text) {
+            const lead = messageCard("총괄 설명", item.lead_explanation.response_text, "", "agent");
+            lead.append(responseMetadataFooter(item.lead_explanation.response_metadata));
+            transcript.append(lead);
+          }
+          if (item.state === "completed") {
+            const previous = item.outcome?.recorded_advice;
+            addResponse(transcript, item, context.expert, back,
+              previous && item.review && context.thread && !active ? () => review(context.thread, previous) : undefined);
+          }
         }
       }
       const pendingLegacy = context.thread?.pending;
@@ -1266,7 +1278,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       } });
     }
     function display() {
-      const items = [eyebrow((item.review ? "검토 · " : "") + item.expert), node("p", item.response_text, "advice-copy")];
+      const response = messageCard((item.review ? "검토 · " : "") + item.expert, item.response_text, "", "agent");
+      response.append(responseMetadataFooter(item.response_metadata));
+      const items = [response];
       if (item.review) {
         items.push(option("인용 근거", cited), option("읽은 원본", read));
         if (chosen) items.push(receiptView(chosen));

@@ -54,6 +54,7 @@ class OutlineLine:
     target: str | None = None
     ink: str = "ink"
     actions: tuple[tuple[str, str], ...] = ()
+    response_start: str | None = None
 
 
 @dataclass(slots=True)
@@ -67,6 +68,7 @@ class OutlineFrame:
     panes: list[OutlinePane] = field(default_factory=list)
     line_heights: dict[str, int] = field(default_factory=dict)
     line_tails: dict[str, int] = field(default_factory=dict)
+    shown_response_start: str | None = None
 
     @property
     def width(self) -> int:
@@ -103,7 +105,8 @@ class OutlineFrame:
         self.canvas.hit(pane.top, pane.left, pane.width, "focus:" + pane.name)
 
     def paint_lines(self, pane: OutlinePane, lines: list[OutlineLine], scroll: dict[str, int], *,
-                    reveal: str | None = None, previous_viewport: tuple[int, int] | None = None) -> None:
+                    reveal: str | None = None, previous_viewport: tuple[int, int] | None = None,
+                    first_response: str | None = None) -> None:
         height = max(0, pane.bottom - pane.top)
         tail = max(0, len(lines) - height)
         self.line_heights[pane.name] = height
@@ -120,6 +123,11 @@ class OutlineFrame:
             index = next((i for i, line in enumerate(lines) if line.target == reveal), None)
             if index is not None and not offset <= index < offset + height:
                 offset = max(0, min(index, len(lines) - height))
+        if first_response is not None and height:
+            start = next((i for i, line in enumerate(lines) if line.response_start == first_response), None)
+            if start is not None:
+                offset = min(start, tail)
+                self.shown_response_start = first_response
         scroll[pane.name] = offset
         for row, line in enumerate(lines[offset:offset + height], pane.top):
             if line.actions:
@@ -198,6 +206,11 @@ class OutlineFrame:
         value.anchor = None
 
 
-def wrapped(text: str, width: int, *, target: str | None = None, ink: str = "ink") -> list[OutlineLine]:
-    return [OutlineLine(part, target, ink) for line in text.split("\n")
-            for part in split_cells(clean(line), width, wrap_words=True)]
+def wrapped(
+    text: str, width: int, *, target: str | None = None, ink: str = "ink", response_start: str | None = None,
+) -> list[OutlineLine]:
+    parts = (part for line in text.split("\n") for part in split_cells(clean(line), width, wrap_words=True))
+    return [
+        OutlineLine(part, target, ink, response_start=response_start if index == 0 else None)
+        for index, part in enumerate(parts)
+    ]

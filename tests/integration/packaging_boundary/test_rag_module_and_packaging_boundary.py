@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 542)
-        self.assertEqual(len(edges), 3410)
+        self.assertEqual(len(modules), 543)
+        self.assertEqual(len(edges), 3425)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2613,7 +2613,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_cli_terminal', 'writing_desktop'),
             ),
             'writing_advisory_history': (
-                ('agents', 'git.repository_lock', 'git.session_contracts', 'history_storage'),
+                ('agents', 'git.repository_lock', 'git.session_contracts', 'history_storage', 'writing_response_metadata'),
                 (
                     'writing_advice', 'writing_advisory_continuation', 'writing_advisory_host',
                     'writing_desktop_editor', 'writing_history', 'writing_session',
@@ -2624,7 +2624,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('workspace.session_artifact_binding', 'writing_advisory_history', 'writing_history', 'writing_outline_session_state'),
             ),
             'writing_history': (
-                ('agents', 'errors', 'git.session_contracts', 'history_storage', 'writing_advisory_history'),
+                ('agents', 'errors', 'git.session_contracts', 'history_storage', 'writing_advisory_history',
+                 'writing_response_metadata'),
                 ('writing_advisory_host', 'writing_desktop_editor', 'writing_history_presentation', 'writing_history_terminal', 'writing_outline_session_state', 'writing_session'),
             ),
             'writing_history_presentation': (
@@ -2657,7 +2658,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'writing_outline._help': (
                 ('advisory_native_read', 'errors', 'writing_artifacts', 'writing_artifacts.selection', 'writing_outline._assembly', 'writing_outline._document',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
-                 'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit'),
+                 'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit', 'writing_response_metadata'),
                 ('writing_outline',),
             ),
             'writing_outline._catalog': (
@@ -2690,7 +2691,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_outline._persistence': (
                 ('writing_artifacts', 'writing_artifacts.outline_review', 'writing_outline._document', 'writing_outline._review',
-                 'writing_outline._work'),
+                 'writing_outline._work', 'writing_response_metadata'),
                 ('writing_outline', 'writing_outline._help'),
             ),
             'writing_outline._references': (
@@ -2731,7 +2732,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
                      'writing_desktop_outline', 'writing_lobby_view', 'writing_outline_terminal'),
             ),
             'writing_advice_requests': (
-                ('writing_advisory_host', 'writing_commands', 'writing_request_progress'),
+                ('agents', 'writing_advice', 'writing_advisory_host', 'writing_commands',
+                 'writing_request_progress', 'writing_response_metadata'),
                 ('writing_desktop_editor', 'writing_editor', 'writing_editor_advice_panel',
                  'writing_editor_advice_view', 'writing_editor_view', 'writing_session'),
             ),
@@ -2743,8 +2745,14 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline', 'writing_outline_terminal_layout', 'writing_ui_text'),
                 ('writing_outline_terminal', 'writing_outline_terminal_view'),
             ),
+            'writing_response_metadata': (
+                (), ('writing_advice_requests', 'writing_advisory_history', 'writing_advisory_host', 'writing_desktop_editor',
+                     'writing_editor', 'writing_editor_advice_panel', 'writing_editor_advice_view',
+                     'writing_editor_view', 'writing_history', 'writing_outline._help',
+                     'writing_outline._persistence', 'writing_session', 'writing_ui_text'),
+            ),
             'writing_ui_text': (
-                (), ('interactive_terminal._advisory_progress', 'writing_cli_settings', 'writing_cli_terminal', 'writing_commit_view', 'writing_desktop_archive',
+                ('writing_response_metadata',), ('interactive_terminal._advisory_progress', 'writing_cli_settings', 'writing_cli_terminal', 'writing_commit_view', 'writing_desktop_archive',
                      'writing_desktop_editor', 'writing_desktop_outline', 'writing_editor', 'writing_editor_advice_panel', 'writing_editor_view',
                      'writing_history_presentation', 'writing_history_terminal', 'writing_outline_terminal',
                      'writing_outline_terminal_review', 'writing_outline_terminal_view', 'writing_request_progress'),

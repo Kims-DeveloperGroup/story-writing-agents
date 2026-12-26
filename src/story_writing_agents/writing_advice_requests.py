@@ -10,15 +10,26 @@ from threading import Event, RLock, Thread
 from typing import Literal
 from uuid import uuid4
 
+from .agents import LEAD_ORCHESTRATOR
+from .writing_advice import AdvicePurpose
 from .writing_advisory_host import AdvisoryCommandOutcome, AdvisoryConversationRequest, WritingAdvisoryHost
 from .writing_commands import AskSpecialist, CommandDecision, CommandResult, CommandStatus, DecisionChoice, ReviewDocument
 from .writing_request_progress import RequestProgress
+from .writing_response_metadata import ResponseMetadata
 
 
 AdviceRequestState = Literal["sending", "waiting", "awaiting_decision", "completed", "failed", "cancelled"]
 AdviceArguments = AskSpecialist | ReviewDocument
 _Lane = tuple[str, ...]
 _HostFactory = Callable[[], WritingAdvisoryHost]
+
+
+@dataclass(frozen=True, slots=True)
+class LeadExplanation:
+    """A completed Lead response retained without its warning decision capability."""
+
+    response_text: str = field(repr=False)
+    response_metadata: ResponseMetadata | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +49,7 @@ class AdviceRequestSnapshot:
     error: str | None
     activity: str | None = None
     reasoning_summary: str = ""
+    lead_explanation: LeadExplanation | None = None
 
 
 @dataclass(slots=True)
@@ -55,6 +67,7 @@ class _Request:
     error: str | None = None
     task: asyncio.Task[None] | None = None
     cancellation_requested: bool = False
+    lead_explanation: LeadExplanation | None = None
 
     def snapshot(self) -> AdviceRequestSnapshot:
         progress = self.progress.snapshot()
@@ -67,7 +80,7 @@ class _Request:
             self.request_id, self.document_path, self.arguments.agent_id,
             self.conversation.conversation_id if self.conversation is not None else None,
             self.arguments, state, progress["elapsed_seconds"], progress["reasoning_observed"], accepted,
-            self.outcome, self.error, progress["activity"], progress["reasoning_summary"],
+            self.outcome, self.error, progress["activity"], progress["reasoning_summary"], self.lead_explanation,
         )
 
 
@@ -229,6 +242,13 @@ class WritingAdviceRequests:
                     outcome = await host.submit(request.arguments)
                 with self._guard:
                     cancelled = request.cancellation_requested
+                    advice = outcome.advice
+                    if (
+                        outcome.result.status is CommandStatus.AWAITING_DECISION and advice is not None
+                        and advice.agent_id == LEAD_ORCHESTRATOR and advice.purpose is AdvicePurpose.WORKFLOW_ADVICE
+                        and advice.response_text == outcome.result.advisory_text
+                    ):
+                        request.lead_explanation = LeadExplanation(advice.response_text, outcome.response_metadata)
                 if cancelled and outcome.result.status is CommandStatus.AWAITING_DECISION:
                     assert outcome.result.pending_id is not None
                     outcome = await host.decide(CommandDecision(outcome.result.pending_id, DecisionChoice.CANCEL))

@@ -28,10 +28,12 @@ from .interactive_terminal import (
 from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_ui_text import status_label
 from .writing_editor_advice_panel import (
-    AdviceBounds, AdvicePanel, history_warning_lines, paint_advice_panel, ready_advice, request_fingerprint, waiting_advice,
+    AdviceBounds, AdvicePanel, AdviceTranscript, advice_text_lines, history_warning_lines, paint_advice_panel,
+    ready_advice, request_fingerprint, waiting_advice,
 )
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_editor_advice_view import InlineAdvice
+from .writing_response_metadata import ResponseMetadata
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
 from .writing_editor_documents import DocumentRail
 from .writing_editor_dropdown import (
@@ -1693,7 +1695,7 @@ class WritingEditorView:
         return replacement
 
     def request_timeline(
-        self, requests: Callable[[], tuple[AdviceRequestSnapshot, ...]], specialist: str, *, saved_history: str = "",
+        self, requests: Callable[[], tuple[AdviceRequestSnapshot, ...]], specialist: str, *, saved_history: str | AdviceTranscript = "",
     ) -> str | None:
         if self._inline is None:
             return None
@@ -1708,15 +1710,17 @@ class WritingEditorView:
         disabled: frozenset[str] = frozenset(), pointer_pages: bool = False, note: str = "",
         shortcuts: dict[str, str] | None = None,
         secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
-        history_warning: str = "",
+        history_warning: str = "", response_metadata: ResponseMetadata | None = None,
     ) -> str | None:
         if self._inline is not None:
             return self._inline.choose(
                 title, tuple(options), initial=highlighted or selected, disabled=disabled, note=note, keys=shortcuts,
                 secondary=secondary, compact_labels=compact_labels, history_warning=history_warning,
+                response_metadata=response_metadata,
             )
-        if history_warning:
-            self.page(title, note, history_warning=history_warning)
+        if history_warning or response_metadata is not None:
+            self.page(title, (note, response_metadata) if response_metadata is not None else note,
+                      history_warning=history_warning)
         display_options = tuple((identity, f"{label} · {secondary[identity]}" if secondary and identity in secondary else label)
                                 for identity, label in options)
         choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in display_options)
@@ -1865,7 +1869,7 @@ class WritingEditorView:
         open_history: bool,
         title: str,
         specialist: str,
-        history: str,
+        history: str | AdviceTranscript,
         actions: tuple[tuple[str, str], ...],
         history_warning: str = "",
         saved_turn_warning: str = "",
@@ -1890,7 +1894,7 @@ class WritingEditorView:
         self._terminal.open(visit, editor_keys=True, pointer_events=True)
         return choice
 
-    def page(self, title: str, text: str, *, confirm: str | None = None, references: bool = False,
+    def page(self, title: str, text: str | AdviceTranscript, *, confirm: str | None = None, references: bool = False,
              history_warning: str = "") -> bool:
         if self._inline is not None:
             return self._inline.page(title, text, confirm, references=references, history_warning=history_warning)
@@ -1919,14 +1923,13 @@ def _read_conversations(
     open_history: bool,
     title: str,
     specialist: str,
-    history: str,
+    history: str | AdviceTranscript,
     actions: tuple[tuple[str, str], ...],
     *, history_warning: str = "",
 ) -> str | None:
     ids = tuple(item[0] for item in listing)
     labels = {identity: (sanitize_terminal_text(name).replace("\n", " "), agent) for identity, name, agent in listing}
     title = sanitize_terminal_text(title).replace("\n", " ")
-    history = sanitize_terminal_text(history)
     focus = ""
     pressed = None
     first: int | None = None
@@ -1950,7 +1953,9 @@ def _read_conversations(
         right_width = width - right_start
         if size != old_size:
             first, pressed = None, None
-            transcript = _wrap(history, max(1, right_width))
+            span_width = max(1, right_width)
+            transcript = (_wrap(sanitize_terminal_text(history), span_width) if isinstance(history, str)
+                          else advice_text_lines(history, span_width))
             old_size = size
         warnings = history_warning_lines(history_warning, width, max_rows=2 if height >= 24 else 1)
         body_height = max(1, height - 3 - len(warnings))
@@ -2204,11 +2209,10 @@ def _warning_row(line: str, width: int, theme: MenuTheme, color: bool) -> str:
 
 
 def _read_page(
-    host: EditorTerminal, title: str, text: str, theme: MenuTheme, confirm: str | None,
+    host: EditorTerminal, title: str, text: str | AdviceTranscript, theme: MenuTheme, confirm: str | None,
     *, history_warning: str = "",
 ) -> bool:
     title = sanitize_terminal_text(title).replace("\n", " ")
-    text = sanitize_terminal_text(text)
     observed_size = None
     painted_page = None
     first = 0
@@ -2220,7 +2224,7 @@ def _read_page(
         width = max(1, columns - 1)
         if size != observed_size:
             observed_size = size
-            rows = _wrap(text, width)
+            rows = _wrap(sanitize_terminal_text(text), width) if isinstance(text, str) else advice_text_lines(text, width)
             first, selected_ignore = 0, False
             pressed = None
 

@@ -50,7 +50,8 @@ from .writing_commands import (
 )
 
 from .writing_editor_view import DocumentSelection, EditorAction, WritingEditorView
-from .writing_editor_advice_panel import request_active
+from .writing_editor_advice_panel import AdviceTranscript, request_active
+from .writing_response_metadata import ResponseMetadata
 from .writing_outline_terminal import OutlineTerminalSession
 from .writing_outline import OutlineError, OutlineHelp
 from .writing_history_presentation import outline_dialogue_turn, warning_text
@@ -306,6 +307,7 @@ class WritingEditor:
         self._active_conversation_id: str | None = None
         self._conversation_id: str | None = None
         self._advice_history: deque[tuple[str, Advice]] = deque(maxlen=64)
+        self._response_metadata: deque[tuple[Advice, ResponseMetadata]] = deque(maxlen=64)
         self._initial: OpenDocument | None = initial
         self._new_manuscripts: set[str] = set()
         self._dirty_paths: set[str] = set()
@@ -900,7 +902,7 @@ class WritingEditor:
 
     def _request_action(
         self, view: WritingEditorView, action: str, *, conversation_id: str | None = None,
-        saved_history: str = "",
+        saved_history: str | AdviceTranscript = "",
     ) -> None:
         requests = self._requests
         if requests is None:
@@ -934,7 +936,11 @@ class WritingEditor:
                         command_message(result.message, result.status), *(_warning_text(item) for item in result.warnings),
                         f"총괄 · {result.advisory_text}" if result.advisory_text else None,
                     )))
-                    ignore = view.page("이 경고 검토", message, confirm="한 번 무시", history_warning=warning)
+                    metadata = None
+                    if outcome.advice is not None and outcome.advice.purpose is AdvicePurpose.WORKFLOW_ADVICE:
+                        metadata = outcome.response_metadata or ResponseMetadata()
+                    explanation = (message, metadata) if metadata is not None else message
+                    ignore = view.page("이 경고 검토", explanation, confirm="한 번 무시", history_warning=warning)
                     requests.decide_advice_request(current.request_id, CommandDecision(
                         result.pending_id, DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL,
                     ))
@@ -1035,6 +1041,7 @@ class WritingEditor:
                  ("read", f"읽은 자료 ({len(advice.reads)})")),
                 note="\n".join(filter(None, (advice.specialist, advice.text))),
                 **({"history_warning": history_warning} if history_warning else {}),
+                **({"response_metadata": execution} if (execution := self._execution_for(advice)) is not None else {}),
             )
             if group is None:
                 return False
@@ -1158,6 +1165,7 @@ class WritingEditor:
             reads, cited = self._recorded_sources(turn)
             advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
                                       tuple(reads), tuple(cited), "에이전트 응답")
+            self._retain_execution(advice, turn.response_metadata)
             if self._read_advice(view, advice):
                 return True
         return False
@@ -1322,8 +1330,8 @@ class WritingEditor:
     def _conversation_history(
         self, host: WritingEditorConversations, history: tuple[AdvisoryHistoryTurn, ...],
         pending: AdvisoryPendingTurn | None,
-    ) -> str:
-        entries = []
+    ) -> AdviceTranscript:
+        entries: list[str | ResponseMetadata] = []
         by_id = {turn.request_id: turn for turn in history}
         revisions: dict[str, str | None] = {}
         for turn in history:
@@ -1355,14 +1363,14 @@ class WritingEditor:
             lines.append(str(turn.advice.get("text", "")))
             reads, citations = self._recorded_sources(turn)
             lines.extend(_advice_evidence_lines(reads, citations))
-            entries.append("\n".join(lines))
+            entries.extend(("\n".join(lines), turn.response_metadata or ResponseMetadata(), ""))
         if pending is not None:
             target = _review_target(pending.request)
             title = "검토" if target else "후속 질문"
             request = target.path if target else str(pending.request.get("question", ""))
             status = _CONVERSATION_STATUS.get(pending.state, status_label(pending.state))
             entries.append(f"[{status}] {title}\n{request}")
-        return "\n\n".join(entries) or "대화 기록 없음."
+        return tuple(entries) or ("대화 기록 없음.",)
 
     def _recorded_sources(
         self, turn: AdvisoryHistoryTurn
@@ -1412,7 +1420,10 @@ class WritingEditor:
         ignore = False
         try:
             warning = self._result_history_warning
-            ignore = view.page("이 경고 검토", _without_warning(reply.message, warning), confirm="한 번 무시",
+            message = _without_warning(reply.message, warning)
+            metadata = self._execution_for(reply.advice)
+            explanation = (message, metadata) if metadata is not None else message
+            ignore = view.page("이 경고 검토", explanation, confirm="한 번 무시",
                                **({"history_warning": warning} if warning else {}))
         finally:
             decision = self._api.Decide(reply.pending_id, ignore)
@@ -1613,6 +1624,13 @@ class WritingEditor:
             return self._missing_projection()
         return self._api.EditorReply(status, message, advice=advice)
 
+    def _retain_execution(self, advice: Advice, metadata: ResponseMetadata | None) -> Advice:
+        self._response_metadata.append((advice, metadata or ResponseMetadata()))
+        return advice
+
+    def _execution_for(self, advice: Advice | None) -> ResponseMetadata | None:
+        return next((value for answer, value in reversed(self._response_metadata) if answer is advice), None)
+
     def _display_advice(
         self, arguments: _EditorCommand, outcome: AdvisoryCommandOutcome, message: str | None
     ) -> Advice | None:
@@ -1624,7 +1642,8 @@ class WritingEditor:
                 and advice.purpose is AdvicePurpose.WORKFLOW_ADVICE
                 and outcome.result.advisory_text == advice.response_text
             ):
-                return self._api.Advice(advice.response_text, kind="총괄 작업 안내")
+                answer = self._api.Advice(advice.response_text, kind="총괄 작업 안내")
+                return self._retain_execution(answer, outcome.response_metadata)
             return self._api.Advice(message, kind="작업 경고") if message else None
         if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
             return None
@@ -1637,6 +1656,13 @@ class WritingEditor:
             AdvicePurpose.SPECIALIST_ANSWER if isinstance(arguments, AskSpecialist)
             else AdvicePurpose.SPECIALIST_REVIEW
         )
+        recorded = outcome.recorded_advice
+        if status is CommandStatus.COMPLETED and advice is None and recorded is not None:
+            text = recorded.advice.get("text")
+            if isinstance(text, str) and recorded.request.get("purpose") == expected.value and outcome.result.message == text:
+                reads, cited = self._recorded_sources(recorded)
+                answer = self._api.Advice(text, specialist, tuple(reads), tuple(cited), "에이전트 응답")
+                return self._retain_execution(answer, recorded.response_metadata)
         if (
             status is not CommandStatus.COMPLETED or not isinstance(advice, AdviceMessage)
             or advice.purpose is not expected or advice.agent_id != arguments.agent_id
@@ -1646,13 +1672,14 @@ class WritingEditor:
         kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "에이전트"
         if advice.previous_revision:
             kind += " · 이전 저장본"
-        return self._api.Advice(
+        answer = self._api.Advice(
             advice.response_text,
             specialist,
             tuple(self._receipt_scope(receipt) for receipt in advice.read_sources),
             tuple(self._receipt_scope(receipt) for receipt in advice.cited_sources),
             kind,
         )
+        return self._retain_execution(answer, outcome.response_metadata)
 
     def _receipt_scope(self, receipt: NativeReadReceipt) -> SourceScope:
         lines = receipt.line_range

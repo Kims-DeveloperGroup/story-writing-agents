@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from terminal_text_input import TextInput
 
 from .interactive_terminal import MenuTheme
-from .writing_editor_advice_panel import history_warning_lines, reasoning_summary_lines, split_cells
+from .writing_editor_advice_panel import history_warning_lines, reasoning_summary_lines, response_footer_lines, split_cells
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineEdit, OutlineView
-from .writing_ui_text import progress_label, status_label as ui_status_label
+from .writing_ui_text import progress_label, response_metadata_payload, status_label as ui_status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
 from .writing_outline_terminal_review import (
     evaluation_label, paint_information, paint_todos, section_name, section_summary, status_label, work_label,
@@ -59,6 +59,7 @@ class OutlinePresentation:
     activity: str | None = None
     reasoning_summary: str = ""
     guide_viewport: tuple[int, int] | None = None
+    first_response: str | None = None
     dialogue: tuple[dict[str, object], ...] = ()
     queued_review: bool = False
     comparison_previous: bool = False
@@ -242,6 +243,8 @@ class OutlinePresentation:
         records = {record.id: record for record in view.proposal_history}
         shown: set[str] = set()
         feedback_shown: set[str] = set()
+        guidance = view.guidance
+        shown_guidance = False
         for turn in self.dialogue:
             action = turn.get("action")
             action_proposal_id = turn.get("action_proposal_id")
@@ -267,15 +270,28 @@ class OutlinePresentation:
                 lines += wrapped("나 · 전송됨" if turn.get("accepted") else "나 · 미확인", width, ink="muted")
                 lines += wrapped(author, width)
             message, question = turn.get("message"), turn.get("question")
+            if guidance is not None and (message or question) and (
+                guidance.response_id is not None and turn.get("response_id") == guidance.response_id
+                or guidance.response_record_id is not None and turn.get("id") == guidance.response_record_id
+            ):
+                shown_guidance = True
+                if view.discussion_restored:
+                    lines += wrapped("이전 논의 이어가기", width, ink="muted")
+            identity = turn.get("response_id") or turn.get("id")
+            start = identity if turn.get("state") == "completed" and isinstance(identity, str) else None
             if isinstance(message, str) and message:
                 label = "플롯 · 전체 개요 평가" if turn.get("phase") == "outline_review" else (
                     "플롯 · 후속 검토" if action in ("applied", "rejected") else "플롯"
                 )
-                lines += wrapped(label, width, ink="accent")
+                lines += wrapped(label, width, ink="accent", response_start=start)
                 lines += wrapped(message, width)
+                start = None
             if isinstance(question, str) and question:
-                lines += wrapped("플롯 · 질문", width, ink="accent")
+                lines += wrapped("플롯 · 질문", width, ink="accent", response_start=start)
                 lines += wrapped(question, width)
+            metadata = turn.get("response_metadata")
+            if isinstance(metadata, dict) and turn.get("state") == "completed" and (message or question):
+                lines.extend(OutlineLine(text, ink="muted") for text in response_footer_lines(metadata, width))
             proposal_id = turn.get("proposal_id")
             if isinstance(proposal_id, str) and proposal_id in records:
                 record = records[proposal_id]
@@ -290,14 +306,17 @@ class OutlinePresentation:
             lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")
             lines += wrapped(message, width)
             lines.append(OutlineLine())
-        if self.submitted is None and view.guidance is not None and (
+        if self.submitted is None and guidance is not None and not shown_guidance and (
             view.discussion_restored or not self.transcript and not self.dialogue
         ):
             if view.discussion_restored:
                 lines += wrapped("이전 논의 이어가기", width, ink="muted")
-            lines += wrapped(view.guidance.message, width)
-            if view.guidance.question:
-                lines += wrapped(view.guidance.question, width)
+            lines += wrapped(guidance.message, width, response_start=guidance.response_id)
+            if guidance.question:
+                lines += wrapped(guidance.question, width)
+            if guidance.response_metadata is not None:
+                metadata = response_metadata_payload(guidance.response_metadata)
+                lines.extend(OutlineLine(text, ink="muted") for text in response_footer_lines(metadata, width))
         elif self.submitted is None and not self.transcript and not self.dialogue and view.structure.blank:
             lines += wrapped("아이디어를 한 줄 입력해\n시작하세요.", width)
         for suggestion, label in ((view.preset_suggestion, "추천 유형"), (view.switch_suggestion, "유형 변경")):
@@ -363,7 +382,7 @@ class OutlinePresentation:
             )
             body_bottom = max(pane.top + 1, pane.bottom - rows - len(summary))
             frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
-                              lines, self.scroll, previous_viewport=self.guide_viewport)
+                              lines, self.scroll, previous_viewport=self.guide_viewport, first_response=self.first_response)
             for row in range(body_bottom, pane.bottom):
                 frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
             if hidden_evaluation:
@@ -382,7 +401,8 @@ class OutlinePresentation:
             body_bottom -= 1
             frame.canvas.put(body_bottom, pane.left, "작업 마침" if view.work_paused else "편집 요청" if self.request_edit else "플롯에 답변",
                              pane.width, ink="muted")
-        frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
+        frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
+                          lines, self.scroll, first_response=self.first_response)
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,

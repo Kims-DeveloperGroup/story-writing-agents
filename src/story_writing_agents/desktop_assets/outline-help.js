@@ -900,12 +900,38 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const represented = new Set(s.turns.map(turn => turn.id));
     const currentRecords = s.currentTurn ? [...historyRecordIds(s.view)].filter(id =>
       !s.currentTurn.baseline.includes(id)) : [];
-    const shown = [...s.turns, ...s.localTurns.filter(turn => turn !== s.currentTurn ||
-      !currentRecords.some(id => represented.has(id)))];
+    const pendingReplies = new Map(s.liveResponses);
+    const byRecord = new Map([...pendingReplies.values()].filter(item => item.record_id)
+      .map(item => [item.record_id, item]));
+    const shown = s.turns.map(turn => {
+      const liveReply = byRecord.get(turn.id);
+      if (!liveReply) return turn;
+      pendingReplies.delete(liveReply.response_id);
+      const response_metadata = Object.fromEntries(["model", "effort", "elapsed"].map(field => {
+        const live = liveReply.response_metadata?.[field];
+        return [field, live && live !== "미확인" ? live : turn.response_metadata?.[field] || "미확인"];
+      }));
+      return { ...turn, response: liveReply.response, response_metadata, state: "completed" };
+    });
+    const liveTurn = item => ({
+      id: item.record_id || item.response_id, phase: item.phase, state: "completed",
+      response: item.response, response_metadata: item.response_metadata
+    });
+    for (const turn of s.localTurns) {
+      if (turn === s.currentTurn && currentRecords.some(id => represented.has(id))) continue;
+      shown.push(turn);
+      for (const reply of pendingReplies.values()) {
+        if (reply.request_id !== turn.id) continue;
+        shown.push(liveTurn(reply));
+        pendingReplies.delete(reply.response_id);
+      }
+    }
+    shown.push(...Array.from(pendingReplies.values(), liveTurn));
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
     const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
+    const resumedResponse = s.view?.discussion_restored && s.guidance?.response_record_id;
     const signature = JSON.stringify([shown, records, [...history], activeId, s.view?.pending_feedback, s.labelSignature,
-      currentRecords, s.currentTurn?.accepted, s.pending === "follow-up" ? s.feedbackProposalId : null]);
+      currentRecords, s.currentTurn?.accepted, resumedResponse, s.pending === "follow-up" ? s.feedbackProposalId : null]);
     if (s.transcriptSignature !== signature) {
       const top = guideScroll.scrollTop;
       const closeToEnd = guideScroll.scrollHeight - guideScroll.clientHeight - top < 30;
@@ -941,8 +967,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(" · ");
         if (targetLabel) transcript.append(node("p", targetLabel, "outline-task-meta"));
         if (turn.response) {
-          const card = plotCard("플롯 및 구성 설계", turn.response, "", "agent");
+          const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
+          const card = plotCard("플롯 및 구성 설계", turn.response, state, "agent");
           if (turn.id) card.dataset.outlineHistoryId = turn.id;
+          if (turn.state === "completed" && turn.response_metadata) {
+            card.append(responseMetadataFooter(turn.response_metadata));
+          }
           transcript.append(card);
         }
         if (turn.error || ["failed", "cancelled", "interrupted"].includes(turn.state)) {
@@ -958,6 +988,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         control.dataset.outlineProposalControl === activeControl)?.focus({ preventScroll: true });
       guideScroll.scrollTop = closeToEnd || s.scrollResult ? guideScroll.scrollHeight : top;
       s.scrollResult = undefined;
+    }
+    if (s.scrollResponseId && guideScroll.clientHeight) {
+      const answer = [...transcript.querySelectorAll("[data-outline-history-id]")].find(card =>
+        card.dataset.outlineHistoryId === s.scrollResponseId);
+      if (answer) {
+        guideScroll.scrollTop += answer.getBoundingClientRect().top - guideScroll.getBoundingClientRect().top;
+        s.scrollResponseId = undefined;
+      }
     }
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control]")) {
       control.disabled = control.dataset.outlineProposalControl.endsWith(":compare") ?
@@ -1030,7 +1068,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (turn.state === "completed" && !turn.recordIds.length && turn.operation !== "add" && !s.view.history_refs) {
       // Older hosts provide only the displayed response, without record IDs.
       const guidance = s.view.guidance;
-      if (guidance) turn.response = [guidance.message, guidance.question].filter(Boolean).join("\n");
+      if (guidance) {
+        turn.response = [guidance.message, guidance.question].filter(Boolean).join("\n");
+        turn.response_metadata = guidance.response_metadata;
+      }
     }
     const loaded = new Set(s.turns.map(item => item.id));
     if (turn.recordIds.some(id => loaded.has(id))) s.localTurns = s.localTurns.filter(item => item !== turn);
@@ -1450,10 +1491,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     element("outline-work-paused").hidden = !view?.work_paused;
     const recordedGuidance = s.turns.some(turn => turn.response) || s.localTurns.some(turn => turn.response);
     put("outline-dialogue-warning", s.historyUnavailable ? "현재 응답 · 대화 기록 조회 불가" : "");
-    const showGuidance = view?.discussion_restored || !recordedGuidance || s.historyUnavailable;
-    put("outline-message", view?.discussion_restored && s.guidance ?
-      "이전 논의 이어가기 · " + s.guidance.message : showGuidance ? s.guidance?.message : "");
-    put("outline-question", showGuidance ? s.guidance?.question : "");
+    const guidance = s.guidance;
+    const responseId = guidance?.response_record_id;
+    const shownInDialogue = responseId && s.turns.some(turn => turn.id === responseId && turn.response);
+    const shownLive = s.liveResponses.has(guidance?.response_id);
+    const showGuidance = !shownLive && !shownInDialogue &&
+      (view?.discussion_restored || !recordedGuidance || s.historyUnavailable);
+    put("outline-message", !showGuidance ? "" : view?.discussion_restored && guidance ?
+      "이전 논의 이어가기 · " + guidance.message : guidance?.message);
+    put("outline-question", showGuidance ? guidance?.question : "");
+    const guidanceMetadata = element("outline-response-metadata");
+    guidanceMetadata.hidden = !showGuidance || !guidance?.response_metadata || !(guidance.message || guidance.question);
+    guidanceMetadata.replaceChildren(...(guidanceMetadata.hidden ? [] :
+      [responseMetadataFooter(guidance.response_metadata)]));
     put("outline-edit-label", currentProposal ? "수정 제안" : s.lastProposalState ||
       (proposal && (hasLocal(s) || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
     put("outline-edit-target", proposal?.section ?
@@ -1665,17 +1715,27 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.historyGroup = result.history_group_id;
       s.turns = [];
       s.localTurns = [];
+      s.liveResponses.clear();
       s.historyLoadKey = undefined;
       s.historyUnavailable = false;
       s.transcriptSignature = undefined;
       s.scrollResult = undefined;
+      s.scrollResponseId = undefined;
     }
     if (view.history_refs) {
       const activeIds = historyRecordIds(view);
       s.turns = s.turns.filter(turn => activeIds.has(turn.id));
       if (old && [...historyRecordIds(old)].some(id => !activeIds.has(id))) {
         s.localTurns = s.localTurns.filter(turn => turn === s.currentTurn);
+        s.liveResponses.clear();
       }
+    }
+    const settled = result.settled_request;
+    for (const response of settled?.responses || []) {
+      if (!response.response_id || !response.response || !response.response_metadata ||
+          s.liveResponses.has(response.response_id)) continue;
+      s.liveResponses.set(response.response_id, { ...response, request_id: settled.request_id });
+      s.scrollResponseId = response.record_id || response.response_id;
     }
     const turnTargetSerial = s.currentTurn?.targetSerial ?? s.targetSerial;
     finishTurn(s, result);
@@ -2424,7 +2484,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const s = current = {
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
       todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
-      raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], ideaHistoryOpen: new Set(),
+      raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], liveResponses: new Map(),
+      ideaHistoryOpen: new Set(),
       editorNodes: new Map(), fieldEdits: new Map()
     };
     reply.value = draft.value = original.value = decisionReason.value = "";

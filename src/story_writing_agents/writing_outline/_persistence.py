@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from typing import Literal, Protocol
 
+from ..writing_response_metadata import ResponseMetadata
 from ..writing_artifacts import (
     MAX_REFERENCE_COUNT, MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference, ArtifactReferenceSelection,
 )
@@ -59,6 +60,7 @@ class OutlineRestoredTurn:
     author_text: str | None
     plot_message: str | None
     plot_question: str | None
+    response_metadata: ResponseMetadata | None = None
 
 
 @dataclass(frozen=True, slots=True)

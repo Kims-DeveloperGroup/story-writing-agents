@@ -1868,6 +1868,7 @@ from story_writing_agents.writing_commands import (
     WarningCode, WritingWarning,
 )
 from story_writing_agents.writing_editor import WritingEditor
+from story_writing_agents.writing_editor_advice_panel import advice_text_lines
 
 PATH = AuthoringTarget.GLOBAL_OUTLINE.value
 SOURCE = ArtifactReference(PATH, ArtifactLineRange(1, 3))
@@ -1938,10 +1939,15 @@ turn = AdvisoryHistoryTurn("fixture-turn", {"question": QUESTION}, {
 })
 outline_receipt = f"{SourceScope(PATH, 1, 3).label} · rev {revision}"
 rules_receipt = f"{SourceScope(AuthoringTarget.NARRATIVE_RULES.value).label} · rev {revision}"
-assert editor._conversation_history(host, (turn,), None).splitlines() == [
+history = editor._conversation_history(host, (turn,), None)
+expected_body = [
     "후속 질문", QUESTION, "Recorded fixture answer", "읽은 자료", outline_receipt, rules_receipt,
     "인용 근거", outline_receipt,
 ]
+assert history[0].splitlines() == expected_body
+transcript = advice_text_lines(history, 180)
+assert transcript[:-2] == [expected_body[0], "가나마다라?", *expected_body[2:]]
+assert (transcript[-2].lstrip(), transcript[-1]) == ("미확인/미확인  미확인", "")
 theme = MenuTheme.LIGHT if os.environ.get("STORY_TEST_INLINE_ADVICE") else None
 editor.open(terminal, theme=theme)
 assert editor.session.text == EDITED and not editor.session.dirty
@@ -2525,10 +2531,11 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
     if observer is not None:
         if arguments.question == "Archive probe":
             observer("instructions", {"text": "Role instructions supplied", "inherited": False})
-        observer("turn_submit_attempt", {})
+        observer("turn_submit_attempt", {"thread_id": "fixture-thread"})
         observer("prompt", {"text": arguments.question})
-        observer("turn_started", {"turn_id": "fixture-turn"})
-        observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread", "model": "model-seen"})
+        observer("turn_started", {"thread_id": "fixture-thread", "turn_id": "fixture-turn"})
+        observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
+                                          "model": "model-seen", "effort": "low"})
         observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
                                    "from_model": "model-seen", "to_model": "fallback"})
         if arguments.question == "Archive probe":
@@ -2610,8 +2617,13 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                     "author_evidence": "Keep the walk.",
                 } if correction else None for idea in ideas
             }
+            message = "Connect purpose and experience."
+            if payload["author_input"] == "Develop the observation in a longer reply.":
+                paragraphs = ("Developed Plot response begins.", *(f"Plot context {number:02d}." for number in range(26)),
+                              "Last Plot paragraph.")
+                message += "\\n" + "\\n".join(paragraphs)
             return {
-                "message": "Connect purpose and experience.",
+                "message": message,
                 "question": "Which observation matters?" if payload["action"]["kind"] == "discuss" else None,
                 "focus": "experience", "detail": None, "assessment": assessment,
                 "suggested_preset": None,
@@ -3712,9 +3724,18 @@ raise SystemExit(main())
         for quote in ("주제 및 기획 의도: Walk slowly.", "성찰: Awareness grew."):
             process.wait_for_text("", readiness=lambda: " ".join(_cell_text(quote).split()) in " ".join(" ".join(row[:22].split()) for row in rows()))
         select(guide, "[플롯]")
-        select(b"Develop the observation.\r", "편집 제안")
+        select(b"Develop the observation in a longer reply.\r", "Developed Plot response begins.")
         settled()
-        self._wait_pty_pane(process, plot_text, "Warm bread.")
+        self.assertIn("Connect purpose and experience.", plot_text())
+        self.assertNotIn("Last Plot paragraph.", plot_text())
+        for _ in range(12):
+            previous = plot_text()
+            if "Warm bread." in previous:
+                break
+            mark = process.output_mark()
+            process.send_bytes(b"\x1b[6~")
+            process.wait_for_text("", after=mark, readiness=lambda: plot_text() != previous)
+        self.assertIn("Warm bread.", plot_text())
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
         self.assertEqual((wide[22], wide[62]), ("│", "│"))
@@ -4117,6 +4138,9 @@ raise SystemExit(main())
                 select(b"\x1b[6~", "Stored advice")
             self.assertTrue(any("Stored advice" in line for line in rows()))
             self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), _cell_text('! 이력.*불완전'))
+            elapsed = r"[0-9]+(?:\.[0-9])?" + _cell_text("초") + "|" + re.escape(_cell_text("0.1초 미만"))
+            footer = re.compile(re.escape(_cell_text("fallback/낮음  ")) + f"(?:{elapsed})[ │┃]*$")
+            self.assertEqual(sum(footer.search(line) is not None for line in rows()), 1, "\n".join(rows()))
 
         select(b"HISTORY-DRAFT", "수정됨")
         select(b"\x1bOS", "전문가에게 질문")
@@ -4132,6 +4156,7 @@ raise SystemExit(main())
             process.send_bytes(b"\x1b[20~")
             pending("전송 중")
             self.assertIn("Archive probe", "\n".join(rows()))
+            self.assertNotIn("fallback/", "\n".join(line[87:] for line in rows()))
             self.assertNotIn(_cell_text("추론 확인됨"), "\n".join(rows()))
             self.assertIn(_cell_text("입력 잠김"), "\n".join(rows()))
             accepted.touch()

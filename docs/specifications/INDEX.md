@@ -16,6 +16,7 @@ or subsystem. Register durable documents in this index. The
 - [Overall outline detailed field implementation](overall-outline-fields/README.md)
 - [Overall outline assistance requirements](../requirements/overall-outline-assistance.md)
 - [Agent response waiting requirements](../requirements/agent-response-waiting.md)
+- [완료 응답 실행 정보 요구사항](../requirements/agent-response-metadata.md)과 [기술 설계](session-agent-history.md#spec-8-완료-응답-실행-정보)
 - [Agent response waiting design](agent-response-waiting.md)
 - [Story Advice response timeout requirements](../requirements/story-advice-settings.md)
 - [Overall outline assistance core design](overall-outline-assistance.md)
