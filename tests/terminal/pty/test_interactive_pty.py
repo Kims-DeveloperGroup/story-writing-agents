@@ -1939,11 +1939,14 @@ turn = AdvisoryHistoryTurn("fixture-turn", {"question": QUESTION}, {
 })
 outline_receipt = f"{SourceScope(PATH, 1, 3).label} · rev {revision}"
 rules_receipt = f"{SourceScope(AuthoringTarget.NARRATIVE_RULES.value).label} · rev {revision}"
-transcript = advice_text_lines(editor._conversation_history(host, (turn,), None), 180)
-assert transcript[:-2] == [
+history = editor._conversation_history(host, (turn,), None)
+expected_body = [
     "후속 질문", QUESTION, "Recorded fixture answer", "읽은 자료", outline_receipt, rules_receipt,
     "인용 근거", outline_receipt,
 ]
+assert history[0].splitlines() == expected_body
+transcript = advice_text_lines(history, 180)
+assert transcript[:-2] == [expected_body[0], "가나마다라?", *expected_body[2:]]
 assert (transcript[-2].lstrip(), transcript[-1]) == ("미확인/미확인  미확인", "")
 theme = MenuTheme.LIGHT if os.environ.get("STORY_TEST_INLINE_ADVICE") else None
 editor.open(terminal, theme=theme)
