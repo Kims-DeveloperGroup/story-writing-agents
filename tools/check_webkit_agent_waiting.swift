@@ -338,7 +338,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var checkingDialogueOrder: Bool { scenario.hasPrefix("outline-dialogue-order") }
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
-        if scenario == "outline-structured-editor" || scenario == "outline-structured-small" {
+        if ["outline-structured-editor", "outline-structured-small", "outline-work-selection"].contains(scenario) {
             let fixture = AuthorFixture()
             author = fixture
             authorStartBuffer = fixture.document().buffer
@@ -369,8 +369,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = web
         web.autoresizingMask = [.width, .height]
-        window.orderFront(nil)
-        if sectionFixture || author != nil {
+        if scenario != "outline-work-selection" { window.orderFront(nil) }
+        if sectionFixture || (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
@@ -388,7 +388,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let requestCount = keys["outline.guide", default: 0] + keys["outline.reevaluate", default: 0] + keys["outline.start-todo", default: 0]
         let requestID = checkingDialogueOrder || author != nil ? "plot-fixture-request-\(requestCount)" : "plot-fixture-request"
         let finished = phase != "pending" || (startsCurrent && pending == nil)
-        let evaluating = !finished && (pending == "reevaluate" || pending == "guide")
+        let evaluating = !finished && (pending == "reevaluate" || (pending == "guide" && scenario != "outline-work-selection"))
         let active = finished ? nil : pending
         var snapshot: [String: Any] = [
             "history_group_id": "plot-fixture-group",
@@ -547,6 +547,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             done()
         case "author-settle" where author != nil:
             phase = "complete"
+            stateRevision += 1
+            done()
+        case "author-switch-work" where scenario == "outline-work-selection":
+            author?.currentTodo = "fixture-idle"
+            phase = "failed"
             stateRevision += 1
             done()
         default: print("unknown probe command", command); exit(2)
@@ -710,6 +715,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 reply["result"] = state()
             case "close" where sectionFixture:
                 reply["result"] = ["closed":true]
+            case "guide" where scenario == "outline-work-selection":
+                let arguments = args["arguments"] as? [String: Any] ?? [:]
+                guard arguments["focus"] as? String == "ending/f:destination",
+                      author?.currentTodo == "fixture-active" else {
+                    print("Guide did not send the inspected scope alongside the active work"); exit(2)
+                }
+                phase = "pending"
+                pending = "guide"
+                reply["result"] = state()
             case "reevaluate", "guide", "propose":
                 if checkingDialogueOrder || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
                 pending = args["operation"] as? String
@@ -1060,6 +1074,30 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(innerWidth === expectedWidth && innerHeight === expectedHeight &&
             document.documentElement.dataset.theme === expectedTheme, 'Unexpected fixture viewport or theme');
         if (scenario === 'outline-structured-small') return await tinyLayout();
+        if (scenario === 'outline-work-selection') {
+            await openHelp();
+            await pane('todo');
+            click(todo('fixture-idle'));
+            click(action('start-recommended'));
+            const selected = id => todo(id)?.getAttribute('aria-pressed') === 'true';
+            const active = id => todo(id)?.hasAttribute('data-current');
+            await until(() => active('fixture-active') && selected('fixture-active'), 'accepted work selected in both panes');
+            await command('snapshot', {suffix:'accepted'});
+            await command('author-settle');
+            await until(() => !action('guide').disabled, 'ready for a reply');
+            click(todo('fixture-idle'));
+            assert(active('fixture-active') && selected('fixture-idle'), 'Inspecting another task switched the current work');
+            const reply = q('#outline-reply');
+            reply.value = 'Draft the ending destination now.';
+            reply.dispatchEvent(new Event('input', {bubbles:true}));
+            click(action('guide'));
+            await until(() => visible(q('#outline-composer-pending')), 'continuation pending');
+            click(todo('fixture-active'));
+            await command('author-switch-work');
+            await until(() => active('fixture-idle') && selected('fixture-active'), 'accepted switch preserves newer inspection');
+            assert(q('#outline-focus').textContent.includes('결말 보완'), 'A failed continuation lost the accepted work');
+            return {checks: ['accepted recommended start', 'inspected scope hint', 'switch failure retains work and newer selection']};
+        }
         assert(!visible(raw) && !visible(banner), 'Raw mode or automatic TODO selection replaced the default document');
         const original = await observe();
         const multiline = field(goal).value;
