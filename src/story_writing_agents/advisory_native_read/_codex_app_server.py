@@ -33,6 +33,7 @@ _MAX_REVIEW_MESSAGE_DELTAS = 32768
 _REVIEW_HISTORY_CHUNK = 1024
 _ENVIRONMENT_ID = "story-advisory"
 _CONFIG_FLAGS = (
+    "--disable", "concurrent_reasoning_summaries",
     "--disable", "apps",
     "--disable", "multi_agent",
     "--disable", "shell_snapshot",
