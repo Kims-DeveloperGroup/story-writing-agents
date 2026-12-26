@@ -11,13 +11,13 @@ from uuid import uuid4
 
 from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_commands import AuthoringTarget
-from .writing_history_presentation import warning_payload, warning_text
+from .writing_history_presentation import plot_response_payload, warning_payload, warning_text
 from .writing_outline import (
-    OutlineBusy, OutlineError, OutlineHelp, OutlinePersistenceNotice,
+    OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlinePersistenceNotice,
     OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
-from .writing_ui_text import display_notice, idea_author_evidence
+from .writing_ui_text import display_notice, idea_author_evidence, response_metadata_payload
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -67,7 +67,8 @@ _WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입�
 
 class _PlotJob:
     def __init__(
-        self, operation: str, worker: ThreadPoolExecutor, run: Callable[[], Awaitable[OutlineView]], *,
+        self, session: OutlineHelp, operation: str, worker: ThreadPoolExecutor,
+        run: Callable[[], Awaitable[OutlineView]], *,
         evaluating: bool,
     ) -> None:
         self.operation = operation
@@ -77,11 +78,12 @@ class _PlotJob:
         self._guard = Lock()
         self._active: tuple[asyncio.AbstractEventLoop, asyncio.Task[None]] | None = None
         self._retired = False
-        self.future: Future[None] = worker.submit(lambda: asyncio.run(self._receive(run)))
+        self.responses: list[tuple[str, OutlineGuidance]] = []
+        self.future: Future[None] = worker.submit(lambda: asyncio.run(self._receive(session, run)))
 
-    async def _receive(self, run: Callable[[], Awaitable[OutlineView]]) -> None:
+    async def _receive(self, session: OutlineHelp, run: Callable[[], Awaitable[OutlineView]]) -> None:
         async def work() -> None:
-            with self.progress.observe():
+            with self.progress.observe(), session.capture_plot_responses(self.responses):
                 await run()
 
         with self._guard:
@@ -352,7 +354,10 @@ class DesktopOutline:
         if self._job is not None:
             raise OutlineBusy("다른 요청을 시작하기 전에 현재 플롯 설계 요청을 기다리세요.")
 
-        self._job = _PlotJob(operation, self._worker, run, evaluating=evaluating or operation in _EVALUATIONS)
+        assert self._help is not None
+        self._job = _PlotJob(
+            self._help, operation, self._worker, run, evaluating=evaluating or operation in _EVALUATIONS,
+        )
         self._settled_request = None
 
     def _interrupt(
@@ -405,6 +410,7 @@ class DesktopOutline:
             "accepted": job.progress.accepted,
             "progress": job.progress.snapshot(),
             "error": error_text,
+            "responses": [plot_response_payload(phase, guidance) for phase, guidance in job.responses],
         }
         queued, self._queued_review = self._queued_review, None
         if queued is not None and self._help is not None and not self._help.closed:
@@ -498,7 +504,11 @@ class DesktopOutline:
                 "can_preview": view.can_preview,
                 "writing": view.writing or (operation is not None and operation in _WRITES),
                 "evaluating": evaluating,
-                "guidance": asdict(view.guidance) if view.guidance is not None else None,
+                "guidance": None if view.guidance is None else {
+                    **asdict(view.guidance),
+                    "response_metadata": response_metadata_payload(view.guidance.response_metadata)
+                    if view.guidance.response_metadata is not None else None,
+                },
                 "answers": [asdict(answer) for answer in view.answers],
                 "default_answer_id": view.default_answer_id,
                 "preset_suggestion": asdict(view.preset_suggestion) if view.preset_suggestion is not None else None,

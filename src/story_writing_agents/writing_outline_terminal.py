@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from concurrent.futures import CancelledError, Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Event, Thread
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -16,8 +16,8 @@ from .interactive_terminal import MenuTheme
 from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, paint_advice_panel
 from .writing_editor_advice_view import InlineAdvice
-from .writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineView
-from .writing_history_presentation import warning_text
+from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineView
+from .writing_history_presentation import plot_response_payload, warning_text
 from .writing_ui_text import display_notice, progress_label, status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
 from .writing_outline_terminal_review import idea_actions, ordered_todos, section_name, selected_todo, todo_actions
@@ -110,6 +110,7 @@ class _Job:
     answer_count: int = 0
     focus: str | None = None
     proposal_id: str | None = None
+    responses: list[tuple[str, OutlineGuidance]] = field(default_factory=list)
 
 
 def _revisions(view: OutlineView) -> tuple[int, int]:
@@ -221,6 +222,7 @@ class OutlineTerminalSession:
         self._reference_inventory = reference_inventory
         self._reference_count = None if reference_inventory is None else len(self.help.reference_selections())
         self.dialogue = history_reader() if history_reader is not None else ()
+        self._live_responses: dict[str, dict[str, object]] = {}
         self._opened = False
         self.suspended = False
         self.host: EditorTerminal
@@ -228,7 +230,10 @@ class OutlineTerminalSession:
         if not transcript and not self.dialogue and view.guidance is not None:
             for answer in view.answers:
                 self.transcript.append(("나 · 저장된 답변", answer.text))
-            self.transcript.append(("플롯", self._guidance_text(view)))
+            if view.guidance.response_id is not None and view.guidance.response_metadata is not None:
+                self._retain_plot_responses((("guide", view.guidance),))
+            else:
+                self.transcript.append(("플롯", self._guidance_text(view)))
 
     @staticmethod
     def _guidance_text(view: OutlineView) -> str:
@@ -341,7 +346,7 @@ class OutlineTerminalSession:
             pending_label=self._pending_label(view), operation_label=self._operation_label(view),
             elapsed=progress["elapsed_seconds"] if progress else 0,
             motion_step=self._motion_step(), transcript=tuple(self.transcript),
-            dialogue=self.dialogue, queued_review=self._queued_review is not None,
+            dialogue=self._visible_dialogue(), queued_review=self._queued_review is not None,
             comparison_previous=self.comparison_id is not None and self.comparison_revision is None,
             feedback_proposal_id=self.job.proposal_id if self.job else None,
             submitted=self.job.sent if self.job else None,
@@ -1002,6 +1007,7 @@ class OutlineTerminalSession:
                 self.caret_requested = False
                 self.reveal_section = True
                 self.dialogue = self._history_reader() if self._history_reader is not None else ()
+                self._live_responses.clear()
                 if self._reference_inventory is not None:
                     self._reference_count = len(self.help.reference_selections())
                 self.transcript.clear()
@@ -1289,14 +1295,18 @@ class OutlineTerminalSession:
         self.history_warning = ""
         self._on_history_warning("")
         progress = RequestProgress()
+        responses: list[tuple[str, OutlineGuidance]] = []
 
         async def perform() -> OutlineView:
-            with progress.observe():
+            with progress.observe(), self.help.capture_plot_responses(responses):
                 return await operation()
 
         evaluating = action in ("reevaluate", "initial", "confirm_completion")
         self.interrupting = False
-        self.job = _Job(self.worker.submit(perform), action, writing, evaluating, progress, sent, len(view.answers), focus, proposal_id)
+        self.job = _Job(
+            self.worker.submit(perform), action, writing, evaluating, progress, sent,
+            len(view.answers), focus, proposal_id, responses,
+        )
         if view.structure.structured and action in ("guide", "edit", "todo"):
             self.requested_section = None
             self.caret_requested = False
@@ -1304,6 +1314,57 @@ class OutlineTerminalSession:
             self.reply = TextInput(multiline=False)
         self.picker = None
         self.scroll["guide"] = 1_000_000
+
+    def _retain_plot_responses(
+        self, responses: tuple[tuple[str, OutlineGuidance], ...] | list[tuple[str, OutlineGuidance]], *,
+        sent: str | None = None, accepted: bool = False,
+    ) -> None:
+        """Keep the authorized body or fresher metadata if passive capture lost it."""
+        if not responses:
+            return
+        recorded = {turn.get("id"): turn for turn in self.dialogue}
+        if any(guidance.response_record_id in recorded and recorded[guidance.response_record_id].get("text")
+               for _, guidance in responses):
+            sent = None
+        for phase, guidance in responses:
+            if guidance.response_id is None:
+                continue
+            live = plot_response_payload(phase, guidance)
+            exact = recorded.get(guidance.response_record_id)
+            if exact and exact.get("response") and exact.get("response_metadata") == live["response_metadata"]:
+                continue
+            if exact is None and sent is not None:
+                live.update(text=sent, accepted=accepted)
+                sent = None
+            self._live_responses[guidance.response_id] = live
+
+    def _visible_dialogue(self) -> tuple[dict[str, object], ...]:
+        if not self._live_responses:
+            return self.dialogue
+        by_record = {item["record_id"]: item for item in self._live_responses.values() if item["record_id"] is not None}
+        projected = []
+        for recorded in self.dialogue:
+            live = by_record.pop(recorded.get("id"), None)
+            if live is None:
+                projected.append(recorded)
+                continue
+            payload = dict(recorded)
+            current = live["response_metadata"]
+            previous = recorded.get("response_metadata")
+            if isinstance(current, dict):
+                payload["response_metadata"] = {
+                    key: previous.get(key, value) if value == "미확인" and isinstance(previous, dict) else value
+                    for key, value in current.items()
+                }
+            payload["response_id"] = live["response_id"]
+            if not payload.get("response"):
+                payload.update(message=live["message"], question=live["question"], response=live["response"], state="completed")
+            projected.append(payload)
+        for live in self._live_responses.values():
+            record_id = live["record_id"]
+            if record_id is None or record_id in by_record:
+                projected.append({**live, "id": record_id, "state": "completed"})
+        return tuple(projected)
 
     def _settle(self) -> None:
         job = self.job
@@ -1334,8 +1395,9 @@ class OutlineTerminalSession:
         history_advanced = bool(updated_dialogue) and updated_dialogue != self.dialogue
         if updated_dialogue:
             self.dialogue = updated_dialogue
+        self._retain_plot_responses(job.responses, sent=job.sent, accepted=job.progress.accepted)
         if job.sent is not None:
-            if not history_advanced:
+            if not history_advanced and not job.responses:
                 self.transcript.append(("나 · 전송됨" if job.progress.accepted else "나 · 미확인", job.sent))
             answer_retained = not self.help.closed and len(self.help.view().answers) > job.answer_count
             if failed and not job.progress.accepted and not answer_retained and (job.action != "discuss" or not self.reply.text):
@@ -1345,7 +1407,7 @@ class OutlineTerminalSession:
                 self.reply = TextInput(job.sent, multiline=False)
         if failed and not history_advanced:
             self.transcript.append(("플롯 · 요청 실패", self.notice or "요청 실패."))
-        elif not failed and not history_advanced and not self.help.closed and job.action != "placement":
+        elif not failed and not history_advanced and not job.responses and not self.help.closed and job.action != "placement":
             guidance = self._guidance_text(self.help.view())
             if guidance:
                 self.transcript.append(("플롯", guidance))

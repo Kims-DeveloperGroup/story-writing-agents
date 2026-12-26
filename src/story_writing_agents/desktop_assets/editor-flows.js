@@ -342,14 +342,22 @@ function createEditorFlows({
       let fields = cards;
       const controls = [["취소", back]];
       const explanation = result.advice?.response_text || result.advisory_text;
-      if (explanation && decision !== "commit-decide") controls.push(["경고 설명", () => show({
-        title: "총괄 설명",
-        view: "warning-explanation",
-        fields: [output(explanation)],
-        historyWarning: context?.historyWarning,
-        controls: [["뒤로", display]],
-        cancel: display
-      })]);
+      if (explanation && decision !== "commit-decide") controls.push(["경고 설명", () => {
+        let response = output(explanation);
+        if (result.advice?.response_text) {
+          response = node("div", undefined, "editor-output path");
+          response.append(node("pre", explanation, "advice-copy"),
+            responseMetadataFooter(result.advice.response_metadata));
+        }
+        show({
+          title: "총괄 설명",
+          view: "warning-explanation",
+          fields: [response],
+          historyWarning: context?.historyWarning,
+          controls: [["뒤로", display]],
+          cancel: display
+        });
+      }]);
       const commit = decision === "commit-decide";
       const rename = context?.action === "editor-rename";
       const remove = context?.action === "editor-delete";

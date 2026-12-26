@@ -7,10 +7,17 @@ import re
 from dataclasses import asdict
 from datetime import datetime
 from io import StringIO
+from typing import TYPE_CHECKING
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
-from .writing_ui_text import display_notice, role_label
-from .writing_history import HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning
+from .writing_ui_text import display_notice, response_metadata_payload, role_label
+from .writing_history import (
+    HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning,
+)
+
+
+if TYPE_CHECKING:
+    from .writing_outline import OutlineGuidance
 
 
 AGENT_LABELS = {agent: role_label(agent) for agent in (
@@ -604,6 +611,19 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
     return [{"label": label, "value": _literal(value)} for label, value in rows]
 
 
+def plot_response_payload(phase: str, guidance: OutlineGuidance) -> dict[str, object]:
+    """Project one accepted live Plot result independently of optional History."""
+    return {
+        "response_id": guidance.response_id,
+        "record_id": guidance.response_record_id,
+        "phase": "outline_" + phase,
+        "message": guidance.message,
+        "question": guidance.question,
+        "response": "\n".join(filter(None, (guidance.message, guidance.question))),
+        "response_metadata": response_metadata_payload(guidance.response_metadata),
+    }
+
+
 def outline_dialogue_turn(
     detail: HistoryDetail, *, work_key: str | None = None,
     plot_accepted: bool | None = None, proposal_id: str | None = None,
@@ -623,10 +643,21 @@ def outline_dialogue_turn(
     action_proposal = action.get("proposal_id") if isinstance(action, dict) else None
     timeout = next((event.content.get("message") for event in reversed(detail.events)
                     if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
+    displayed_response = "\n".join(filter(None, (message, question))) or None
+    local_notice = (
+        response.get("displayed_local_notice") is True
+        or detail.entry.activity == "outline_review" and isinstance(response.get("message"), str)
+        and message != response["message"]
+    )
+    execution = (
+        response_metadata_payload(detail.response_metadata)
+        if displayed_response and detail.entry.status == "completed" and not local_notice else None
+    )
     return {
         "id": detail.entry.record_id, "work_key": work_key,
         "text": author if isinstance(author, str) else None,
-        "response": "\n".join(filter(None, (message, question))) or None,
+        "response": displayed_response,
+        "response_metadata": execution,
         "message": message, "question": question,
         "error": display_notice(timeout) if isinstance(timeout, str) else None,
         "accepted": detail.entry.acceptance == "accepted" or plot_accepted is True,

@@ -2525,10 +2525,11 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
     if observer is not None:
         if arguments.question == "Archive probe":
             observer("instructions", {"text": "Role instructions supplied", "inherited": False})
-        observer("turn_submit_attempt", {})
+        observer("turn_submit_attempt", {"thread_id": "fixture-thread"})
         observer("prompt", {"text": arguments.question})
-        observer("turn_started", {"turn_id": "fixture-turn"})
-        observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread", "model": "model-seen"})
+        observer("turn_started", {"thread_id": "fixture-thread", "turn_id": "fixture-turn"})
+        observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
+                                          "model": "model-seen", "effort": "low"})
         observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
                                    "from_model": "model-seen", "to_model": "fallback"})
         if arguments.question == "Archive probe":
@@ -4117,6 +4118,9 @@ raise SystemExit(main())
                 select(b"\x1b[6~", "Stored advice")
             self.assertTrue(any("Stored advice" in line for line in rows()))
             self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), _cell_text('! 이력.*불완전'))
+            elapsed = r"[0-9]+(?:\.[0-9])?" + _cell_text("초") + "|" + re.escape(_cell_text("0.1초 미만"))
+            footer = re.compile(re.escape(_cell_text("fallback/낮음  ")) + f"(?:{elapsed})[ │┃]*$")
+            self.assertEqual(sum(footer.search(line) is not None for line in rows()), 1, "\n".join(rows()))
 
         select(b"HISTORY-DRAFT", "수정됨")
         select(b"\x1bOS", "전문가에게 질문")
@@ -4132,6 +4136,7 @@ raise SystemExit(main())
             process.send_bytes(b"\x1b[20~")
             pending("전송 중")
             self.assertIn("Archive probe", "\n".join(rows()))
+            self.assertNotIn("fallback/", "\n".join(line[87:] for line in rows()))
             self.assertNotIn(_cell_text("추론 확인됨"), "\n".join(rows()))
             self.assertIn(_cell_text("입력 잠김"), "\n".join(rows()))
             accepted.touch()

@@ -542,7 +542,7 @@ def _hydrate_history(
             incomplete = True
             turns.append(OutlineRestoredTurn(ref, None, None, None))
             continue
-        author = message = question = None
+        author = message = question = metadata = None
         try:
             detail = history.read(ref.record_id)
             entry = detail.entry
@@ -570,6 +570,7 @@ def _hydrate_history(
                     raise ValueError("Missing accepted outline message.")
                 message = _history_text(displayed.get("message"), required=True)
                 question = _history_text(displayed.get("question"))
+                metadata = None if detail.response.get("displayed_local_notice") is True else detail.response_metadata
             size = sum(len(value.encode("utf-8")) for value in (author, message, question) if value is not None)
             if total + size > _MAX_HISTORY_BYTES:
                 raise ValueError("Outline dialogue exceeds restoration limits.")
@@ -584,8 +585,8 @@ def _hydrate_history(
                     total += size
                 else:
                     author = None
-            message = question = None
-        turns.append(OutlineRestoredTurn(ref, author, message, question))
+            message = question = metadata = None
+        turns.append(OutlineRestoredTurn(ref, author, message, question, metadata))
     return tuple(turns), incomplete
 
 

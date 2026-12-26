@@ -35,6 +35,7 @@ from .history_storage import (
     read_json,
 )
 from .writing_advisory_history import AdvisoryConversationStore, AdvisoryHistoryTurn
+from .writing_response_metadata import ResponseMetadata, ResponseObservations, decode_response_metadata
 
 _NAMESPACE = "story-agent-history-v1"
 _ID = re.compile(r"[a-f0-9]{32}")
@@ -142,6 +143,7 @@ class HistoryDetail:
     related_entries: tuple[HistoryEntry, ...] = ()
     disposition: HistoryDisposition | None = None
     authoritative_state: str | None = None
+    response_metadata: ResponseMetadata | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +196,7 @@ class WritingHistoryStore:
         started_at = datetime.now(timezone.utc).isoformat()
         recording = HistoryRecording(self, HistoryWarning(
             "unavailable", activity, None, command_id, request_id or command_id, group_id or conversation_id,
-        ))
+        ), model=model, effort=effort)
         lock = None
         try:
             try:
@@ -324,10 +326,16 @@ class WritingHistoryStore:
                 entry = _visible_entry(call, entry)
                 if issues:
                     entry = replace(entry, recording_complete=False)
+                execution = _history_response_metadata(
+                    entry, (event for event in events if event.ordinal is not None and event.ordinal < count),
+                ) if entry.status == "completed" else None
                 for event in events:
                     entry = _observed_entry(entry, event.kind, event.content)
                 entry = _uncertain_entry(entry)
-                detail = HistoryDetail(entry, request, response, events, tuple(issues), self._related(entry, current), disposition)
+                detail = HistoryDetail(
+                    entry, request, response, events, tuple(issues), self._related(entry, current), disposition,
+                    response_metadata=execution,
+                )
         if detail.entry.conversation_id is not None and detail.entry.activity in ("ask", "review"):
             # A surviving older authoritative answer belongs to the same actual
             # request, and supplies transcript facts if passive capture failed.
@@ -344,6 +352,72 @@ class WritingHistoryStore:
                     related.append(legacy)
             detail = replace(detail, related_entries=tuple(related), read_issues=detail.read_issues + tuple(legacy_issues))
         return detail
+
+    def advisory_response_metadata(
+        self, conversation_id: str, agent_id: str, turns: tuple[AdvisoryHistoryTurn, ...],
+    ) -> dict[str, ResponseMetadata]:
+        """Read only uniquely correlated completed specialist calls for known turns."""
+        activities = {"specialist_answer": "ask", "specialist_review": "review"}
+        requested = {}
+        for turn in turns:
+            purpose = turn.request.get("purpose")
+            if isinstance(purpose, str) and purpose in activities:
+                requested[turn.request_id] = activities[purpose]
+        if not requested:
+            return {}
+        try:
+            entries, _ = self._entries()
+            selected: dict[str, HistoryEntry] = {}
+            ambiguous: set[str] = set()
+            for entry in entries:
+                request_id = entry.request_id
+                if (request_id is None or entry.activity != requested.get(request_id)
+                        or entry.conversation_id != conversation_id or entry.agent_id != agent_id
+                        or entry.status != "completed"):
+                    continue
+                if request_id in selected:
+                    ambiguous.add(request_id)
+                selected[request_id] = entry
+            metadata = {}
+            with self._scope() as (directory, _):
+                if directory is None:
+                    return {}
+                for request_id, selected_entry in selected.items():
+                    if request_id in ambiguous:
+                        continue
+                    try:
+                        record_id = selected_entry.record_id
+                        with open_directory(directory, record_id, create=False) as call:
+                            if call is None:
+                                continue
+                            entry, count = self._read_header(call, record_id)
+                            if _uncertain_entry(entry) != selected_entry:
+                                continue
+                            metadata[request_id] = self._read_response_metadata(call, entry, count)
+                    except (AdvisoryHistoryError, OSError, ValueError):
+                        continue
+            return metadata
+        except (AdvisoryHistoryError, OSError, ValueError):
+            return {}
+
+    def _read_response_metadata(self, call: int, entry: HistoryEntry, count: int) -> ResponseMetadata:
+        """Prefer one confirmed outcome; stream only small confirmed legacy events."""
+        def read_event(ordinal: int) -> HistoryEvent | None:
+            try:
+                value = self._read_section(call, entry.record_id, "event", ordinal, _MAX_HEADER)
+                if value is not None and value.get("kind") in _EVENTS and type(value.get("content")) is dict:
+                    return HistoryEvent(value["kind"], value["content"], ordinal)
+            except (AdvisoryHistoryError, OSError, TypeError, ValueError):
+                pass
+            return None
+
+        last = read_event(count - 1) if count else None
+        if last is not None:
+            execution = _completed_response_metadata(last)
+            if execution is not None:
+                return execution
+        events = (event for ordinal in range(count) if (event := read_event(ordinal)) is not None)
+        return _history_response_metadata(entry, events)
 
     def _entries(self) -> tuple[list[HistoryEntry], list[HistoryReadIssue]]:
         entries = []
@@ -504,10 +578,35 @@ class WritingHistoryStore:
                 yield call
 
 
+def _completed_response_metadata(event: HistoryEvent) -> ResponseMetadata | None:
+    if event.kind == "outcome" and event.content.get("status") == "completed":
+        return decode_response_metadata(event.content.get("response_metadata"))
+    return None
+
+
+def _history_response_metadata(entry: HistoryEntry, events: Iterator[HistoryEvent]) -> ResponseMetadata:
+    """Project only previously confirmed History observations for an accepted call."""
+    observed = ResponseObservations(entry.model, entry.effort)
+    elapsed = entry.elapsed_seconds
+    completed = None
+    for event in events:
+        if event.kind == "outcome" and event.content.get("status") == "completed":
+            completed = _completed_response_metadata(event)
+            duration = event.content.get("elapsed_seconds")
+            if elapsed is None and _valid_seconds(duration):
+                elapsed = duration
+        else:
+            observed.observe(event.kind, event.content)
+    return completed if completed is not None else observed.finish(elapsed)
+
+
 class HistoryRecording:
     """A passive observer valid only during its owning logical invocation."""
 
-    def __init__(self, store: WritingHistoryStore, warning_identity: HistoryWarning) -> None:
+    def __init__(
+        self, store: WritingHistoryStore, warning_identity: HistoryWarning, *,
+        model: str | None = None, effort: str | None = None,
+    ) -> None:
         self._store = store
         self.warning_identity = warning_identity
         self._warned = False
@@ -517,6 +616,8 @@ class HistoryRecording:
         self._count = 0
         self._bytes = 0
         self._started = monotonic()
+        self._observations = ResponseObservations(model, effort)
+        self.response_metadata: ResponseMetadata | None = None
 
     @property
     def record_id(self) -> str | None:
@@ -529,7 +630,11 @@ class HistoryRecording:
             self._store._warn(replace(self.warning_identity, code=code, record_id=self.record_id))
 
     def observe(self, kind: str, content: dict[str, object]) -> None:
-        if self.binding is None or self.finished:
+        if self.finished:
+            return
+        if type(content) is dict:
+            self._observations.observe(kind, content)
+        if self.binding is None:
             return
         if kind == "recording_error":
             self._warn("incomplete")
@@ -568,6 +673,9 @@ class HistoryRecording:
             return
         duration = monotonic() - self._started
         elapsed = duration if _valid_seconds(duration) else None
+        if status == "completed":
+            self.response_metadata = self._observations.finish(elapsed)
+            outcome = {**outcome, "response_metadata": asdict(self.response_metadata)}
         self.observe("outcome", {**outcome, "elapsed_seconds": elapsed})
         self.finished = True
         if self.binding is None:

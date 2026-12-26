@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .writing_advice_requests import AdviceRequestSnapshot
+from .writing_response_metadata import ResponseMetadata
 
 from terminal_text_input import TextInput
 
@@ -15,6 +16,8 @@ from .interactive_terminal import sanitize_terminal_text
 from .writing_editor_advice_panel import (
     AdviceBounds,
     AdvicePanel,
+    AdviceTranscript,
+    advice_text_lines,
     cell_width,
     history_warning_lines,
     ready_advice,
@@ -149,7 +152,7 @@ class InlineAdvice:
 
     def request_timeline(
         self, requests: Callable[[], tuple[AdviceRequestSnapshot, ...]], specialist: str,
-        *, saved_history: str = "", reduced_motion: bool = False,
+        *, saved_history: str | AdviceTranscript = "", reduced_motion: bool = False,
     ) -> str | None:
         scroll = 0
         focus = "back"
@@ -180,13 +183,16 @@ class InlineAdvice:
         disabled: frozenset[str] = frozenset(),
         keys: dict[str, str] | None = None, note: str = "",
         secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
-        history_warning: str = "",
+        history_warning: str = "", response_metadata: ResponseMetadata | None = None,
     ) -> str | None:
         if title == "에이전트 메뉴":
             order = {"history": 0, "conversations": 1, "auth": 2}
             choices = tuple(sorted(choices, key=lambda entry: order.get(entry[0], len(order))))
         keys = keys or {}
-        return self._choices(title, choices, initial, disabled, keys, None, 0, note, secondary, compact_labels, history_warning)
+        return self._choices(
+            title, choices, initial, disabled, keys, None, 0, note, secondary, compact_labels, history_warning,
+            response_metadata=response_metadata,
+        )
 
     def references(
         self, choices: tuple[tuple[str, str], ...], selected: frozenset[str], limit: int,
@@ -214,6 +220,7 @@ class InlineAdvice:
         disabled: frozenset[str], keys: dict[str, str], marked: set[str] | None, limit: int, note: str,
         secondary: dict[str, str] | None = None, compact_labels: dict[str, str] | None = None,
         history_warning: str = "", *, reference_picker: _ReferencePicker | None = None,
+        response_metadata: ResponseMetadata | None = None,
     ) -> str | None:
         names = dict(choices)
         allowed = tuple(identity for identity in names if identity not in disabled)
@@ -257,7 +264,8 @@ class InlineAdvice:
                 for offset, line in enumerate(warnings):
                     panel.line(start + offset, line, col=col, role="warning")
                 top = max(top, start + len(warnings))
-            note_lines = split_cells(sanitize_terminal_text(note), w - int(not compact)) if note else []
+            note_text = (note, response_metadata) if response_metadata is not None else note
+            note_lines = advice_text_lines(note_text, w - int(not compact)) if note_text else []
             note_count = min(4, len(note_lines), max(0, bottom - top - button_h - 1))
             for i, line in enumerate(note_lines[note_first:note_first + note_count]):
                 panel.line(top + i, line, col=int(not compact))
@@ -621,12 +629,12 @@ class InlineAdvice:
         return self.page(title, "\n".join(snapshots), confirm, references=True)
 
     def page(
-        self, title: str, text: str, confirm: str | None = None, *, references: bool = False, history_warning: str = "",
+        self, title: str, text: str | AdviceTranscript, confirm: str | None = None, *,
+        references: bool = False, history_warning: str = "",
     ) -> bool:
         first = 0
         focus = "back"
         previous = None
-        safe_text = sanitize_terminal_text(text)
         lines: list[str] = []
         wrapped_width = None
         while True:
@@ -647,7 +655,7 @@ class InlineAdvice:
                     panel.line(start + offset, line, col=col, role="warning")
                 top = max(top, start + len(warnings))
             if width != wrapped_width:
-                lines = split_cells(safe_text, width)
+                lines = advice_text_lines(text, width)
                 wrapped_width = width
             refs_height = 2 if not bounds.compact and bounds.width < 29 else 1
             end = submit_y
