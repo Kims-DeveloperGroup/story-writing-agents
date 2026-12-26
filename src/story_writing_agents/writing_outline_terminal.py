@@ -19,7 +19,7 @@ from .writing_editor_advice_view import InlineAdvice
 from .writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineView
 from .writing_history_presentation import warning_text
 from .writing_ui_text import display_notice, progress_label, status_label
-from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
+from .writing_outline_terminal_layout import GUIDE_AUTO_TAIL, OutlineFrame, OutlinePicker
 from .writing_outline_terminal_review import idea_actions, ordered_todos, section_name, selected_todo, todo_actions
 from .writing_outline_terminal_view import OutlinePresentation
 from .writing_request_progress import RequestProgress
@@ -405,7 +405,7 @@ class OutlineTerminalSession:
         if view.guidance != self.last_guidance:
             self.last_guidance = view.guidance
             if self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]:
-                self.scroll["guide"] = 1_000_000
+                self.scroll["guide"] = GUIDE_AUTO_TAIL
         if self.selected_todo not in {todo.id for todo in view.todos}:
             self.selected_todo = view.current_todo_id or view.recommended_todo_id or (
                 view.todos[0].id if view.todos else None
@@ -1303,7 +1303,7 @@ class OutlineTerminalSession:
         if sent is not None and action != "discuss":
             self.reply = TextInput(multiline=False)
         self.picker = None
-        self.scroll["guide"] = 1_000_000
+        self.scroll["guide"] = GUIDE_AUTO_TAIL
 
     def _settle(self) -> None:
         job = self.job
@@ -1350,7 +1350,7 @@ class OutlineTerminalSession:
             if guidance:
                 self.transcript.append(("플롯", guidance))
         if self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]:
-            self.scroll["guide"] = 1_000_000
+            self.scroll["guide"] = GUIDE_AUTO_TAIL
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not self.help.closed:
             view = self.help.view()

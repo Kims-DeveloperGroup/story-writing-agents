@@ -150,6 +150,12 @@ UI-01–12 검증은 실제 native WebKit과 Terminal의 현재 빌드에서 독
 - **UI-04** WebKit TODO rail은 240px 기준과 기존 Plot 343px, compact pane 전환을 적용한다. 작업 제목과 중요도·상태·선택 표시를 명확히 하고 목록과 선택 상세는 독립적으로 스크롤하며 허용 조작에 접근할 수 있게 한다. 매우 작은 높이에서는 전체 스크롤을 허용한다. 해결 항목 필터, 재평가, 창 변경과 판정 갱신은 실제 유효 선택과 보호 상태를 따른다. [작은 높이의 스크롤](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1300-35903), [빈 목록](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1300-36149).
 - Terminal은 좁은 화면의 F8 작업 선택 및 기존 pane 조작을 재사용하며 실제 식별자와 동일 core의 상태·권한을 따른다. [Terminal 작업 및 상태](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1299-35801), [좁은 Terminal 후속 검토](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1299-36206).
 
+### 작업 표시와 질문의 가독성 (#1428)
+
+[#1428 명세 v1.0의 SPEC-1~5 및 UI-01~05](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1428#issuecomment-8061165671)을 적용한다. [WebKit r25 편집 화면](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1364-40363)과 [r23 Terminal 대화 화면](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1308-34971)이 비교 기준이다.
+
+현재 작업, 목록에서 선택한 작업, 추천 작업은 같은 ID에 역할을 붙여 한 번 표시한다. 다른 작업과 선택한 문서 항목은 구별하고 전체 경로는 기존 상세에서 확인한다. 최신 대화에서 현재 질문을 한 번 강조하고 실제로 허용된 조작과 답변 입력부를 기존 위치에서 사용할 수 있게 한다. 과거 열람 중의 스크롤과 키보드 초점, 현재 입력을 보존한다. 구조 작업 등 앱 소유 기본 안내는 한글로 표시하며 작가와 제공자 원문은 그대로 둔다. 일반 및 좁은 창은 기존 편집 범위와 pane 전환을 따른다.
+
 ## 요청 진행 상태 (#1364, #1390)
 
 [FR-55 · AC-68](../requirements/overall-outline-assistance.md)의 관찰 상태는 현재 요청의 수명에 귀속한다. Codex App Server의 turn/start에서 공개 추론 요약을 자동 요청한다. 현재 thread 및 turn과 대응하는 reasoning item의 공개 요약 조각 및 문단 경계와 검증된 작업 사실을 임시 RequestProgress에 전달한다. 자료 읽기 성공과 모델 전달 확인은 기존 증거에 따라 구별하며, 진행 문구에는 자료 내용이나 경로를 포함하지 않는다. 요약은 일반 텍스트로 제한된 최근 부분을 보존한다. 비공개 추론 원문과 암호화 데이터는 무시한다.

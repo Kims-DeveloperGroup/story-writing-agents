@@ -11,14 +11,16 @@ from .writing_editor_advice_panel import history_warning_lines, reasoning_summar
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineEdit, OutlineView
 from .writing_ui_text import progress_label, status_label as ui_status_label
-from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
+from .writing_outline_terminal_layout import GUIDE_AUTO_TAIL, OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
 from .writing_outline_terminal_review import (
-    evaluation_label, paint_information, paint_todos, section_name, section_summary, status_label, work_label,
+    evaluation_label, paint_information, paint_todos, recommendation_text, section_name, section_summary,
+    status_label, todo_text, work_label,
 )
 
 
 _TABS = (("draft", "개요", "F3"), ("guide", "플롯", "F2"), ("todo", "할 일", "F6"),
          ("original", "원본", "F4"))
+_CURRENT_QUESTION_TARGET = "focus:guide"
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,7 +244,9 @@ class OutlinePresentation:
         records = {record.id: record for record in view.proposal_history}
         shown: set[str] = set()
         feedback_shown: set[str] = set()
-        for turn in self.dialogue:
+        guidance = view.guidance if not self.pending and not view.work_paused and not view.feedback_pending else None
+        current_turn, question_is_current = self._current_question_turn(view) if guidance and guidance.question else (None, False)
+        for index, turn in enumerate(self.dialogue):
             action = turn.get("action")
             action_proposal_id = turn.get("action_proposal_id")
             if action in ("applied", "rejected"):
@@ -274,7 +278,11 @@ class OutlinePresentation:
                 lines += wrapped(label, width, ink="accent")
                 lines += wrapped(message, width)
             if isinstance(question, str) and question:
-                lines += wrapped("플롯 · 질문", width, ink="accent")
+                label = "플롯 · 질문"
+                if index == current_turn:
+                    label = "플롯 · 현재 질문 · 복원" if view.discussion_restored else "플롯 · 현재 질문"
+                target = _CURRENT_QUESTION_TARGET if index == current_turn else None
+                lines += wrapped(label, width, target=target, ink="accent")
                 lines += wrapped(question, width)
             proposal_id = turn.get("proposal_id")
             if isinstance(proposal_id, str) and proposal_id in records:
@@ -286,18 +294,25 @@ class OutlinePresentation:
                 if isinstance(turn.get("error"), str):
                     lines += wrapped(turn["error"], width, ink="warning")
             lines.append(OutlineLine())
-        for author, message in self.transcript:
+        transcript_question = question_is_current and guidance and self.transcript[-1:] == (
+            ("플롯", f"{guidance.message}\n{guidance.question}"),
+        )
+        transcript = self.transcript[:-1] if transcript_question else self.transcript
+        for author, message in transcript:
             lines += wrapped(author, width, ink="accent" if author == "플롯" else "muted")
             lines += wrapped(message, width)
             lines.append(OutlineLine())
-        if self.submitted is None and view.guidance is not None and (
-            view.discussion_restored or not self.transcript and not self.dialogue
+        if guidance is not None and current_turn is None and (
+            question_is_current or not guidance.question and (
+                view.discussion_restored or not self.transcript and not self.dialogue
+            )
         ):
             if view.discussion_restored:
                 lines += wrapped("이전 논의 이어가기", width, ink="muted")
-            lines += wrapped(view.guidance.message, width)
-            if view.guidance.question:
-                lines += wrapped(view.guidance.question, width)
+            lines += wrapped(guidance.message, width)
+            if question_is_current and guidance.question:
+                lines += wrapped("플롯 · 현재 질문", width, target=_CURRENT_QUESTION_TARGET, ink="accent")
+                lines += wrapped(guidance.question, width)
         elif self.submitted is None and not self.transcript and not self.dialogue and view.structure.blank:
             lines += wrapped("아이디어를 한 줄 입력해\n시작하세요.", width)
         for suggestion, label in ((view.preset_suggestion, "추천 유형"), (view.switch_suggestion, "유형 변경")):
@@ -317,33 +332,67 @@ class OutlinePresentation:
             lines += wrapped(self.submitted, width)
         return lines
 
+    def _current_question_turn(self, view: OutlineView) -> tuple[int | None, bool]:
+        guidance = view.guidance
+        if guidance is None or not guidance.question:
+            return None, False
+        work_key = f"todo:{view.current_todo_id}" if view.current_todo_id else f"scope:{view.current_section or 'overall'}"
+        for index in reversed(range(len(self.dialogue))):
+            turn = self.dialogue[index]
+            if turn.get("work_key") not in (work_key, None) or turn.get("phase") not in ("outline_guide", None):
+                continue
+            failed = turn.get("state") in ("failed", "cancelled", "interrupted")
+            if not failed and turn.get("message") == guidance.message and turn.get("question") == guidance.question:
+                return index, True
+            if not view.discussion_restored and turn.get("work_key") == work_key:
+                # A settled turn with an available response supersedes older
+                # questions for the same work. An unavailable row can fall
+                # back to the active guidance that the runtime still holds.
+                return None, not (failed or turn.get("message") or turn.get("question"))
+        failed = bool(self.transcript) and self.transcript[-1][0] == "플롯 · 요청 실패"
+        return None, view.discussion_restored or not failed
+
     def _paint_guide(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view
-        focus = self.target_scope or view.current_section or (
-            view.guidance.focus.section if view.guidance and view.guidance.focus else None
-        )
         current = next((todo for todo in view.todos if todo.id == view.current_todo_id), None)
         recommended = next((todo for todo in view.todos if todo.id == view.recommended_todo_id), None)
-        heading = "플롯 · " + (section_name(current.scope, view) if current else section_name(focus, view)) if current or focus else "플롯"
-        if view.work_paused:
-            heading += " · 작업 마침"
-        frame.heading(pane, heading, focused=self.tab == pane.name)
+        same_recommendation = current is not None and recommended is not None and current.id == recommended.id
         field_row = pane.bottom - 2
+        current_line = None
+        if view.work_paused:
+            heading = "플롯 · 작업 마침"
+        elif current is not None:
+            task, _ = todo_text(view, current)
+            roles = "현재 · 추천" if same_recommendation else "현재"
+            current_line = f"{roles} · {task}"
+            heading = "플롯 · " + (section_name(current.scope, view) if field_row - pane.top >= 5 else current_line)
+        elif view.current_section is not None:
+            heading = "플롯 · 항목 논의 · " + section_name(view.current_section, view)
+        else:
+            heading = "플롯 · 현재 작업 없음"
+        frame.heading(pane, heading, focused=self.tab == pane.name)
         body_bottom = field_row
         lines = self._plot_lines(view, pane.width)
         if recommended is not None:
-            lines += wrapped(f"추천 · {section_name(recommended.scope, view)} · {recommended.task}", pane.width, ink="muted")
-            if view.recommendation_reason:
-                lines += wrapped(view.recommendation_reason, pane.width)
-            if self.mutable and not self.pending and not view.work_paused and "start" in view.actions_for_todo(recommended.id):
-                lines.append(OutlineLine(actions=((f"start_recommended:{recommended.id}", "[추천 작업 시작]"),)))
-        if current is not None:
-            # Keep current work available even when older dialogue is scrolled.
-            if field_row - pane.top >= 5:
-                frame.canvas.put(pane.top + 1, pane.left, "현재 · " + current.task, pane.width, ink="muted")
-                pane = OutlinePane(pane.name, pane.left, pane.top + 1, pane.width, pane.bottom)
-        elif focus:
-            lines = wrapped(f"대상 · {section_name(focus, view)}", pane.width, ink="accent") + lines
+            if not same_recommendation:
+                task, reason = todo_text(view, recommended)
+                lines += wrapped(f"추천 · {task}", pane.width, ink="muted")
+                recommendation = recommendation_text(view, recommended, reason)
+                if recommendation:
+                    lines += wrapped(recommendation, pane.width)
+            if (self.mutable and not self.pending and not view.work_paused
+                    and not (same_recommendation and view.guidance and view.guidance.question)
+                    and "start" in view.actions_for_todo(recommended.id)):
+                action = "[현재 작업 계속]" if same_recommendation else "[추천 작업 시작]"
+                lines.append(OutlineLine(actions=((f"start_recommended:{recommended.id}", action),)))
+        elif not view.work_paused:
+            lines += wrapped("추천 작업 없음", pane.width, ink="muted")
+        if current_line is not None and field_row - pane.top >= 5:
+            # Reuse the existing current-work row when the pane has room.
+            frame.canvas.put(pane.top + 1, pane.left, current_line, pane.width, ink="muted")
+            pane = OutlinePane(pane.name, pane.left, pane.top + 1, pane.width, pane.bottom)
+        if self.target_scope and self.target_scope != (current.scope if current else view.current_section):
+            lines += wrapped(f"편집 대상 · {section_name(self.target_scope, view)}", pane.width, ink="muted")
         if self.queued_review:
             lines += wrapped("현재 작업 후 전체 재평가 예약", pane.width, ink="muted")
             lines.append(OutlineLine(actions=(("cancel_queued_review", "[예약 평가 취소]"),)))
@@ -382,7 +431,9 @@ class OutlinePresentation:
             body_bottom -= 1
             frame.canvas.put(body_bottom, pane.left, "작업 마침" if view.work_paused else "편집 요청" if self.request_edit else "플롯에 답변",
                              pane.width, ink="muted")
-        frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
+        reveal = _CURRENT_QUESTION_TARGET if self.scroll.get("guide") == GUIDE_AUTO_TAIL else None
+        frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
+                          lines, self.scroll, reveal=reveal, previous_viewport=self.guide_viewport)
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,

@@ -17,7 +17,7 @@ from .writing_outline import (
     OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
-from .writing_ui_text import display_notice, idea_author_evidence
+from .writing_ui_text import display_notice, idea_author_evidence, outline_recommendation_text, outline_todo_text
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -431,6 +431,23 @@ class DesktopOutline:
     ) -> dict[str, object]:
         view = session.view()
         todo_statuses = dict(view.todo_statuses)
+        scope_labels = _scope_labels(view)
+        display_text = {
+            todo.id: outline_todo_text(
+                todo.id, todo.issue_key, todo.scope, scope_labels[todo.scope], todo.task, todo.reason,
+                legacy_section_status=(view.structure.structural_status(todo.scope)
+                                       if not view.structure.structured and view.evaluation_state == "current" else None),
+            )
+            for todo in view.todos
+        }
+        recommendation_reason = view.recommendation_reason
+        recommended = next((todo for todo in view.todos if todo.id == view.recommended_todo_id), None)
+        if recommended is not None and not (
+            view.review.recommended_todo_id == view.recommended_todo_id and view.review.recommendation_reason
+        ):
+            recommendation_reason = outline_recommendation_text(
+                recommendation_reason, recommended.reason, display_text[recommended.id][1],
+            )
         evaluation = view.review.evaluation
         evaluation_display = None if evaluation is None else asdict(evaluation)
         if evaluation_display is not None:
@@ -468,14 +485,15 @@ class DesktopOutline:
                      "optional_action": view.optional_action(item.section)}
                     for item in view.section_states
                 ],
-                "scope_labels": _scope_labels(view),
+                "scope_labels": scope_labels,
                 "assessment": [asdict(item) for item in view.assessment],
                 "complete": view.complete,
-                "todos": [_todo_payload(todo, todo_statuses[todo.id], view.actions_for_todo(todo.id))
+                "todos": [_todo_payload(todo, todo_statuses[todo.id], view.actions_for_todo(todo.id), display_text[todo.id])
                           for todo in view.todos],
                 "current_todo_id": view.current_todo_id,
                 "current_section": view.current_section,
                 "recommended_todo_id": view.recommended_todo_id,
+                "display_recommendation_reason": recommendation_reason,
                 "working_context": _working_context_payload(view),
                 "recovery": view.recovery,
                 "restored_work": view.restored_work,
@@ -560,8 +578,11 @@ def _working_context_payload(view: OutlineView) -> dict[str, object]:
     return context
 
 
-def _todo_payload(todo: OutlineTodo, status: OutlineTodoStatus, actions: tuple[str, ...]) -> dict[str, object]:
-    return {**asdict(todo), "status": status, "actions": actions}
+def _todo_payload(
+    todo: OutlineTodo, status: OutlineTodoStatus, actions: tuple[str, ...], display_text: tuple[str, str],
+) -> dict[str, object]:
+    task, reason = display_text
+    return {**asdict(todo), "status": status, "actions": actions, "display_task": task, "display_reason": reason}
 
 
 def _document(view: OutlineView, source: str) -> dict[str, object]:

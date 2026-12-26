@@ -6,7 +6,9 @@ from .writing_outline import (
     OutlineSectionState, OutlineTodo, OutlineTodoEvidence, OutlineTodoStatus, OutlineView, OutlineWritingStatus,
     scope_label,
 )
-from .writing_ui_text import display_notice, idea_author_evidence, status_label as ui_status_label
+from .writing_ui_text import (
+    display_notice, idea_author_evidence, outline_recommendation_text, outline_todo_text, status_label as ui_status_label,
+)
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, wrapped
 
 
@@ -108,6 +110,21 @@ def selected_todo(view: OutlineView, identity: str | None) -> OutlineTodo | None
     return next((todo for todo in view.todos if todo.id == identity), None)
 
 
+def todo_text(view: OutlineView, todo: OutlineTodo) -> tuple[str, str]:
+    return outline_todo_text(
+        todo.id, todo.issue_key, todo.scope, section_name(todo.scope, view), todo.task, todo.reason,
+        legacy_section_status=(view.structure.structural_status(todo.scope)
+                               if not view.structure.structured and view.evaluation_state == "current" else None),
+    )
+
+
+def recommendation_text(view: OutlineView, todo: OutlineTodo, display_reason: str) -> str | None:
+    reason = view.recommendation_reason
+    if view.review.recommended_todo_id == todo.id and view.review.recommendation_reason:
+        return reason
+    return outline_recommendation_text(reason, todo.reason, display_reason)
+
+
 def todo_actions(view: OutlineView, identity: str | None, *, mutable: bool, pending: bool) -> tuple[tuple[str, str], ...]:
     todo = selected_todo(view, identity)
     if todo is None or not mutable:
@@ -174,26 +191,27 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
         selected = todo.id == identity
         marker = ">" if selected else " "
         importance = "R" if todo.importance == "required" else "I"
-        current = (" · 현재" if todo.id == view.current_todo_id else "") + (
-            " · 추천" if todo.id == view.recommended_todo_id else ""
-        )
-        label = f"{marker} {importance} {todo.task}"
+        task, reason = todo_text(view, todo)
+        label = f"{marker} {importance} {task}"
         lines += wrapped(label, pane.width, target=f"todo:{todo.id}", ink="accent" if selected else "ink")
         status_text = "보류됨" if status is OutlineTodoStatus.DEFERRED else ui_status_label(status.value)
-        lines += wrapped(f"  {status_text}{current}", pane.width, target=f"todo:{todo.id}", ink="muted")
+        roles = [label for present, label in ((selected, "선택"), (todo.id == view.current_todo_id, "현재"),
+                                              (todo.id == view.recommended_todo_id, "추천")) if present]
+        lines += wrapped("  " + " · ".join((status_text, *roles)), pane.width, target=f"todo:{todo.id}", ink="muted")
         if selected:
             work_type = "창작 결정" if todo.work_type == "decision" else "작성"
-            lines += wrapped(f"중요도: {ui_status_label(todo.importance)} · {work_type}\n사유: {todo.reason}", pane.width)
+            lines += wrapped(f"중요도: {ui_status_label(todo.importance)} · {work_type}\n사유: {reason}", pane.width)
             for issue_key in todo.prerequisite_issue_keys:
                 prerequisite = next((item for item in view.todos if item.issue_key == issue_key), None)
                 if prerequisite is not None:
-                    lines += wrapped(f"선행 결정 · {prerequisite.task} · {ui_status_label(statuses[prerequisite.id].value)}",
+                    prerequisite_task, _ = todo_text(view, prerequisite)
+                    lines += wrapped(f"선행 결정 · {prerequisite_task} · {ui_status_label(statuses[prerequisite.id].value)}",
                                      pane.width, target=f"todo:{prerequisite.id}")
             if todo.scope_excess:
                 lines += wrapped("범위 초과" + (" · 세부 내용 유지 승인" if todo.author_decision and todo.author_decision.action == "keep_detail" else ""),
                                  pane.width, ink="warning")
             if todo.id == view.recommended_todo_id and view.recommendation_reason:
-                lines += wrapped(f"추천 이유: {view.recommendation_reason}", pane.width)
+                lines += wrapped(f"추천 이유: {recommendation_text(view, todo, reason)}", pane.width)
             lines += _evidence_lines(view, todo.evidence, pane.width)
             if todo.related_sections:
                 lines += wrapped("관련: " + ", ".join(section_name(key, view) for key in todo.related_sections), pane.width)
@@ -323,7 +341,8 @@ def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focuse
                 and (todo.scope == state.section or todo.id in state.related_todo_ids)
             )
             for todo in related:
-                lines += wrapped(f"할 일 · {section_name(todo.scope, view)} · {todo.task}", pane.width,
+                task, _ = todo_text(view, todo)
+                lines += wrapped(f"할 일 · {section_name(todo.scope, view)} · {task}", pane.width,
                                  target=f"todo:{todo.id}", ink="muted")
             lines.append(OutlineLine())
     frame.paint_lines(OutlinePane("sections", pane.left, pane.top + 1, pane.width, pane.bottom),

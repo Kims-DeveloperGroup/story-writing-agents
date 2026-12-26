@@ -27,6 +27,7 @@ private struct AuthorFixture {
     var theme = ""
     var rawOverride: String?
     var currentTodo: String?
+    var recommendedTodo = "fixture-active"
     var paused = false
 
     func document() -> (buffer: String, nodes: [[String: Any]]) {
@@ -83,9 +84,12 @@ private struct AuthorFixture {
     var todos: [[String: Any]] {
         let goal = records[0].key + "/f:goal"
         let related = [goal, Self.other + "/f:motivation", "ending/f:destination"]
-        return [("fixture-active", goal, "첫 인물의 목표 정리", related),
-                ("fixture-idle", "ending/f:destination", "결말 보완", ["ending/f:destination"])].map { id, scope, task, targets in
-            ["id": id, "scope": scope, "task": task, "related_sections": targets,
+        let rawAppTask = "Develop the first character’s unusually long goal."
+        let providerTask = "The final choice · 夜の海"
+        return [("fixture-active", goal, rawAppTask, "첫 인물의 아주 긴 목표와 항구 공동체에 약속한 책임을 개요에 정리하기", related),
+                ("fixture-idle", "ending/f:destination", providerTask, providerTask, ["ending/f:destination"]),
+                ("fixture-other", Self.other + "/f:motivation", providerTask, providerTask, [Self.other + "/f:motivation"])].map { id, scope, task, display, targets in
+            ["id": id, "scope": scope, "task": task, "display_task":display, "related_sections": targets,
              "status": "open", "importance": "required", "reason": "작업 근거를 확인합니다.",
              "evidence": [], "actions": ["start", "complete", "defer", "exclude"]]
         }
@@ -334,11 +338,34 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "original":"The harbour keeper makes a concrete choice.", "replacement":"The keeper chooses loyalty."]
     }
     var heldHistoryReply: [String: Any]?
+    var heldInitialHistory = false
     var dialogueAccepted = false
+    var dialogueAuthor: String?
+    var completedDialogue: [[String: Any]] = []
+    let guideMessage = "The goal and stakes are clear. ‘夜の海’ remains the original phrase."
+    let guideQuestion = "What does Mara fear losing? " + String(repeating:"Where does the choice become visible? ",count:90).trimmingCharacters(in: .whitespaces)
+    let reviewMessage = "The whole outline has been reviewed."
+    let dialogueError = "Fixture evaluation timed out"
     var checkingDialogueOrder: Bool { scenario.hasPrefix("outline-dialogue-order") }
+    var hasFixtureDialogueHistory: Bool { !scenario.hasSuffix("-empty") && !scenario.hasSuffix("-history-error") }
+
+    func completeDialogue() {
+        guard checkingDialogueOrder, let pending, phase != "pending" else { return }
+        let review = pending == "reevaluate", failed = phase == "failed"
+        let question: String? = !review && !failed ? guideQuestion : nil
+        let message: String? = failed ? nil : review ? reviewMessage : guideMessage
+        completedDialogue.append([
+            "id":"fixture-dialogue-\(completedDialogue.count + 1)", "work_key":"scope:overall",
+            "text":dialogueAuthor as Any? ?? NSNull(), "message":message as Any? ?? NSNull(),
+            "question":question as Any? ?? NSNull(), "accepted":true, "plot_accepted":true,
+            "response":message.map { [$0, question].compactMap { $0 }.joined(separator:"\n") } as Any? ?? NSNull(),
+            "error":failed ? dialogueError as Any : NSNull(),
+            "state":failed ? "failed" : "completed", "phase":review ? "outline_review" : "outline_guide",
+        ])
+    }
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
-        if scenario == "outline-structured-editor" || scenario == "outline-structured-small" {
+        if ["outline-structured-editor", "outline-structured-small", "outline-work-heading"].contains(scenario) {
             let fixture = AuthorFixture()
             author = fixture
             authorStartBuffer = fixture.document().buffer
@@ -423,6 +450,23 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "has_conversion_original": false, "notice": NSNull()
             ] as [String:Any]
         ]
+        if checkingDialogueOrder, var state = snapshot["outline"] as? [String:Any] {
+            if let latest = completedDialogue.last, let message = latest["message"] as? String, finished {
+                state["guidance"] = ["message":message, "question":latest["question"] ?? NSNull()]
+                if scenario.hasSuffix("-empty"), latest["question"] is String {
+                    state["proposed_edit"] = [
+                        "id":"fixture-dialogue-proposal", "section":"overall", "basis_revision":revision,
+                        "basis_sha256":String(repeating:"1",count:64), "message":"Clarify Mara’s choice.",
+                        "original":"Mara must decide who to trust.",
+                        "replacement":String(repeating:"Mara chooses between safety and loyalty to the harbour. ",count:24),
+                    ] as [String:Any]
+                }
+            } else { state["guidance"] = NSNull() }
+            let restored = hasFixtureDialogueHistory ? (1...9).map { ["record_id":"history-\($0)"] } : []
+            let recent = completedDialogue.map { ["record_id":$0["id"]!, "work_key":"scope:overall", "plot_accepted":true] }
+            state["history_refs"] = restored + recent
+            snapshot["outline"] = state
+        }
         if let author, var state = snapshot["outline"] as? [String: Any] {
             let document = author.document()
             let known = document.nodes.filter { $0["kind"] as? String != "unclassified" }
@@ -445,7 +489,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             state["todos"] = author.todos
             state["current_todo_id"] = (author.currentTodo as Any?) ?? NSNull()
             state["current_section"] = author.todos.first { $0["id"] as? String == author.currentTodo }?["scope"] ?? NSNull()
-            state["recommended_todo_id"] = "fixture-active"
+            state["recommended_todo_id"] = author.recommendedTodo
+            state["recommendation_reason"] = "추천한 항목의 연결을 먼저 확인하세요."
             state["required_remaining"] = author.todos.count
             state["work_paused"] = author.paused
             state["feedback_pending"] = false
@@ -529,6 +574,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "author-stage" where author != nil:
             authorMilestone = data["stage"] as? String ?? "unknown"
             done()
+        case "author-recommend-other" where author != nil:
+            author?.recommendedTodo = "fixture-other"
+            stateRevision += 1
+            done()
         case "author-hold-view" where author != nil:
             holdNextAuthorView = true
             done()
@@ -587,8 +636,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
-            if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil { fixtureCommand(data) }
+            if let next = data["phase"] as? String { phase = next; completeDialogue() }
+            else if sectionFixture || author != nil || checkingDialogueOrder { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -712,6 +761,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 reply["result"] = ["closed":true]
             case "reevaluate", "guide", "propose":
                 if checkingDialogueOrder || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
+                if checkingDialogueOrder { dialogueAuthor = (args["arguments"] as? [String:Any])?["answer"] as? String }
                 pending = args["operation"] as? String
                 reply["result"] = state()
             case "view":
@@ -728,17 +778,26 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             default: print("unhandled outline request", args); exit(2)
             }
         case "editor-outline-dialogue":
-            if checkingDialogueOrder && !scenario.hasSuffix("-empty") && !scenario.hasSuffix("-history-error") {
+            if checkingDialogueOrder && !scenario.hasSuffix("-history-error") {
                 guard args["group_id"] as? String == "plot-fixture-group" else { print("wrong history group", args); exit(2) }
+                if scenario.hasSuffix("-empty") {
+                    reply["result"] = ["turns":Array(completedDialogue.reversed()), "next_cursor":NSNull()]
+                    break
+                }
                 let olderPage = args["before"] as? String == "older-page"
                 let numbers = olderPage ? [4, 3, 2, 1] : [9, 8, 7, 6, 5]
-                let turns: [[String:Any]] = numbers.map { number in
+                let fixtureHistory: [[String:Any]] = numbers.map { number in
                     ["id":"history-\(number)", "text":number == 6 ? NSNull() as Any : "History question \(number)",
                      "response":number == 2 ? NSNull() as Any : "History answer \(number)",
                      "accepted":true, "state":number == 2 ? "failed" : "completed"]
                 }
+                let turns = olderPage ? fixtureHistory : Array(completedDialogue.reversed()) + fixtureHistory
                 reply["result"] = ["turns":turns, "next_cursor":olderPage ? NSNull() as Any : "older-page"]
-                if olderPage && scenario.hasSuffix("-late") { heldHistoryReply = reply; return }
+                if olderPage && scenario.hasSuffix("-late") && !heldInitialHistory {
+                    heldInitialHistory = true
+                    heldHistoryReply = reply
+                    return
+                }
             } else if scenario.hasSuffix("-history-error") {
                 reply["ok"] = false
                 reply["error"] = "Fixture history unavailable"
@@ -868,7 +927,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await until(() => q('#outline-help').open && !action('close').disabled, 'open Outline Help');
         }
         async function pane(name) {
-            const target = q(`#outline-${name === 'draft' ? 'document' : name}-panel`);
+            const target = q(`#outline-${{draft: 'document', guide: 'plot'}[name] ?? name}-panel`);
             if (!visible(target) && visible(tab(name))) click(tab(name));
             await until(() => visible(target), `${name} pane`);
         }
@@ -1119,8 +1178,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await until(() => visible(editor), 'return from original');
 
         await milestone('idle selection and active work');
+        const workSummary=()=>['outline-focus','outline-selected-target','outline-recommended'].map(id=>q('#'+id).textContent.trim());
+        const hostTitle='첫 인물의 아주 긴 목표와 항구 공동체에 약속한 책임을 개요에 정리하기';
+        const providerTitle='The final choice · 夜の海';
         await pane('todo');
         click(todo('fixture-idle'));
+        await pane('guide');
+        assert(workSummary()[0]==='현재 작업 없음' && workSummary()[1].includes(providerTitle), 'Inspecting a TODO fabricated active work or changed the exact provider title');
         await pane('draft');
         await until(() => scope('selection', ending) && inScroll(row(ending)), 'explicit idle target visible');
         assert(!visible(related) && (await observe()).requests.length === 0, 'Idle selection fabricated related work or authored');
@@ -1130,6 +1194,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         click(q('[data-outline-todo-action="start"]'));
         await until(async () => (await observe()).current_todo_id === 'fixture-active', 'Plot start accepted');
         if (visible(tab('guide'))) await until(() => tab('guide').getAttribute('aria-pressed') === 'true', 'Plot pane after start');
+        await until(() => workSummary()[0].includes('현재 작업 · 선택한 작업 · 추천 작업'), 'Three roles on one work identity');
+        assert(workSummary().filter(Boolean).length===1 && workSummary()[0].endsWith(hostTitle) &&
+            !workSummary()[0].includes('Develop'), 'Same ID repeated the title or used the original app-owned wording');
+        if (scenario==='outline-work-heading') await command('snapshot', {suffix: 'same'});
         await pane('draft');
         await until(() => scope('work', goal) && inScroll(row(goal)), 'active Plot target visible');
         assert(visible(related) && related.getAttribute('aria-expanded') === 'false' && relatedTargets.hidden,
@@ -1153,6 +1221,21 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if (!relatedTargets.hidden) click(related);
         await pane('todo');
         click(todo('fixture-idle'));
+        await pane('guide');
+        assert(workSummary()[0].includes('현재 작업 · 추천 작업') && workSummary()[1].includes(providerTitle) && !workSummary()[2],
+            'Two shared roles repeated the same task or concealed the inspected task');
+        if (scenario==='outline-work-heading') await command('snapshot', {suffix: 'pair'});
+        await command('author-recommend-other');
+        await until(() => workSummary()[2].includes(providerTitle), 'Separate recommended work identity');
+        const [current, selected, recommended] = workSummary();
+        assert(current.includes(hostTitle) && selected.endsWith('도달점') && recommended.endsWith('동기') &&
+            selected.includes(providerTitle) && recommended.includes(providerTitle), 'Different identities with the same title lost their scope qualifiers');
+        const details=q('#outline-recommendation-details');
+        assert(!details.open,'Recommendation details opened over the dialogue');
+        click(details.querySelector('summary'));
+        assert(details.open && details.textContent.includes('추천한 항목의 연결을 먼저 확인하세요.'),'Recommendation reason is not reachable');
+        click(details.querySelector('summary'));
+        if (scenario==='outline-work-heading') await command('snapshot', {suffix: 'distinct'});
         await pane('draft');
         assert(scope('work', goal), 'Inspecting a different TODO replaced active work');
         const afterNavigation = await observe();
@@ -1160,6 +1243,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             afterNavigation.counts['outline.start-todo'] === 1 && !afterNavigation.counts['outline.guide'] &&
             !afterNavigation.counts['outline.reevaluate'], 'Navigation changed draft or Plot work');
         checks.push('SC-05/06 explicit jump, active-work precedence, related exact scopes and return without writes');
+        if (scenario==='outline-work-heading') return {scenario, checks, headings:[current, selected, recommended]};
 
         await milestone('controlled composition');
         row(motivation).scrollIntoView({block: 'center'});
@@ -2139,48 +2223,64 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     await waitFor(()=>visible(q('#outline-guide-scroll')));
                 }
                 const scroll=q('#outline-guide-scroll'), transcript=q('#outline-transcript');
-                const messages=()=>Array.from(transcript.children, e=>{
+                const cards=()=>[...transcript.children].filter(e=>e.matches('.error') || e.querySelector('.advice-copy'));
+                const messages=()=>cards().map(e=>{
                     const author=e.querySelector('strong'), copy=e.querySelector('.advice-copy');
-                    return author ? author.textContent+': '+copy.textContent : 'Error: '+e.textContent;
+                    const question=e.querySelector('.outline-question-text');
+                    return author ? author.textContent+': '+[copy.textContent,question?.textContent].filter(Boolean).join('\\n') : 'Error: '+e.textContent;
                 });
-                const hasHistory=!scenario.endsWith("-empty") && !scenario.endsWith("-history-error");
+                const historyError=scenario.endsWith('-history-error');
+                const hasHistory=!scenario.endsWith('-empty') && !historyError;
                 const late=scenario.endsWith("-late");
                 const history=[];
-                for(let n=hasHistory?9:0;n>=1;n--) {
+                for(let n=1;n<=(hasHistory?9:0);n++) {
                     if(n!==6) history.push('나: History question '+n);
-                    if(n!==2) history.push('플롯 및 구성 설계: History answer '+n);
+                    history.push(n===2?'Error: 요청 미완료':'플롯 및 구성 설계: History answer '+n);
                 }
                 const shortText=text=>text.length>100 ? text.slice(0,100)+'…' : text;
                 const assertMessages=(expected,label)=>assert(JSON.stringify(messages())===JSON.stringify(expected),label+': '+JSON.stringify(messages().map(shortText)));
                 const startVisible=card=>{
                     const viewport=scroll.getBoundingClientRect(), rect=card.getBoundingClientRect();
-                    const copy=(card.querySelector('.advice-copy')||card).getBoundingClientRect();
-                    return visible(scroll) && rect.top>=viewport.top-1 && copy.top<viewport.bottom-1;
+                    return visible(scroll) && rect.top>=viewport.top-1 && rect.top<viewport.bottom-24;
                 };
-                const assertStart=(card,label)=>assert(startVisible(card),label+': card top '+card.getBoundingClientRect().top+', viewport '+scroll.getBoundingClientRect().top+'…'+scroll.getBoundingClientRect().bottom+', offset '+scroll.scrollTop);
                 const exactTop=(expected,label)=>assert(Math.abs(scroll.scrollTop-expected)<=1,label+': '+scroll.scrollTop+' instead of '+expected);
+                const currentQuestions=()=>[...document.querySelectorAll('[data-outline-current-question]')];
+                function assertQuestion(question, fallback) {
+                    const blocks=currentQuestions();
+                    assert(blocks.length===(question?1:0),'Current question appeared more than once or was missing');
+                    if (!question) {
+                        assert(!reply.hasAttribute('aria-describedby'),'Reply still describes a previous question');
+                        return;
+                    }
+                    const block=blocks[0], copy=block.querySelector('.outline-question-text');
+                    assert(block.querySelector('strong').textContent==='질문' && copy.textContent===question,'Question label or exact source text changed');
+                    assert(reply.getAttribute('aria-describedby')===copy.id && copy.id,'Reply does not describe the current question');
+                    assert(transcript.contains(block)!==fallback,'Question came from the wrong authority');
+                }
+                if(historyError) await waitFor(()=>visible(q('#outline-dialogue-warning')));
                 await waitFor(()=>messages().length===(late?0:history.length));
                 assertMessages(late?[]:history,'Restored paginated dialogue order');
-                assert(scroll.scrollTop===0,'Initial history does not start at top');
+                assertQuestion(null);
                 if (hasHistory && !late) assert(scroll.scrollHeight>scroll.clientHeight,'History cannot scroll');
                 const longQuestion='New question: '+('Where should the central choice become clear? ').repeat(220);
                 const failingQuestion='Failing question: '+('What risks should Mara consider? ').repeat(220);
                 const submit=async (text,scrollable)=>{
-                    scroll.scrollTop=scroll.scrollHeight;
-                    if (scrollable) assert(scroll.scrollTop>0,'Cannot reach earlier dialogue');
+                    scroll.scrollTop=0;
+                    if (scrollable) assert(scroll.scrollHeight>scroll.clientHeight,'Cannot reach earlier dialogue');
                     reply.value=text;
                     reply.dispatchEvent(new Event('input',{bubbles:true}));
                     q('[data-outline-action=guide]').click();
-                    await waitFor(()=>transcript.firstElementChild?.dataset.state==='sending' && messages()[0]==='나: '+text);
-                    assertStart(transcript.firstElementChild,'New authored message start not visible');
-                    assert(transcript.firstElementChild.clientHeight>scroll.clientHeight,'Long question fixture did not exceed viewport');
+                    const authored=await waitFor(()=>cards().at(-1)?.dataset.state==='sending' && cards().at(-1));
+                    assert(messages().at(-1)==='나: '+text,'New authored message not shown');
+                    assert(authored.clientHeight>scroll.clientHeight && scroll.scrollTop>0,'Explicit submission did not reveal the long author card');
                     await waitFor(()=>reply.disabled && q('[data-outline-action=guide]').disabled);
                     scroll.scrollTop=160;
                     const readingTop=scroll.scrollTop;
                     assert(readingTop>0,'Pending state fixture cannot scroll');
                     window.webkit.messageHandlers.fixture.postMessage({acceptDialogue:true});
-                    await waitFor(()=>transcript.firstElementChild?.dataset.state==='waiting');
+                    await waitFor(()=>cards().at(-1)?.dataset.state==='waiting');
                     exactTop(readingTop,'Acceptance-only refresh moved the reading position');
+                    assertQuestion(null);
                 };
                 await submit(longQuestion,hasHistory && !late);
                 if (late) {
@@ -2188,60 +2288,81 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     const beforeHistory=scroll.scrollTop;
                     window.webkit.messageHandlers.fixture.postMessage({releaseHistory:true});
                     await waitFor(()=>messages().length===history.length+1);
-                    exactTop(beforeHistory,'Late history restoration moved reading position');
+                    const authorTop=cards().at(-1).getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+                    assert(Math.abs(authorTop+beforeHistory)<=2 || Math.abs(scroll.scrollTop-beforeHistory)<=1,'Late history restoration lost the reading position');
                 }
-                assertMessages(['나: '+longQuestion,...history],'Live question order');
-                scroll.scrollTop=scroll.scrollHeight;
+                assertMessages([...history,'나: '+longQuestion],'Live question order');
+                const followLatest=!hasHistory;
+                scroll.scrollTop=followLatest?scroll.scrollHeight:160;
                 const beforeResponse=scroll.scrollTop;
+                const pendingHeight=scroll.clientHeight;
                 const hideGuide=scenario.endsWith('-hidden');
                 if (hideGuide) {
                     q('[data-outline-view=draft]').click();
                     await waitFor(()=>!visible(scroll));
                 }
                 window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
-                await waitFor(()=>!reply.disabled && messages()[1]?.startsWith('플롯 및 구성 설계: The goal'));
+                const plotMessage='The goal and stakes are clear. ‘夜の海’ remains the original phrase.';
+                const plotQuestion='What does Mara fear losing? '+('Where does the choice become visible? ').repeat(90).trimEnd();
+                const response='플롯 및 구성 설계: '+plotMessage+'\\n'+plotQuestion;
+                await waitFor(()=>!reply.disabled && currentQuestions().length===1 && (historyError || messages().at(-1)===response));
                 if (hideGuide) {
                     assert(!visible(scroll),'Plot result unexpectedly navigated from the draft');
                     q('[data-outline-view=guide]').click();
                     await waitFor(()=>visible(scroll));
                 }
-                const response='플롯 및 구성 설계: The goal and stakes are clear.\\nWhat does Mara fear losing?';
-                assertMessages(['나: '+longQuestion,response,...history],'Completed question and response order');
-                assertStart(transcript.children[1],'New response start not visible');
-                if (hasHistory) assert(scroll.scrollTop<beforeResponse,'Response did not return from older history');
+                assertQuestion(plotQuestion,historyError);
+                const completed=[...history,'나: '+longQuestion,...(historyError?[]:[response])];
+                assertMessages(completed,'Completed question and response order');
+                if (!historyError) assert(cards().at(-1).querySelector('.advice-copy').textContent===plotMessage,'Question duplicated inside the original response');
+                if (!hideGuide && hasHistory) exactTop(beforeResponse,'Incoming response moved away from older history');
+                if (followLatest && !historyError) {
+                    const proposal=q('#outline-edit-review');
+                    const apply=q('[data-outline-action=apply-edit]');
+                    assert(visible(proposal) && visible(apply) && !apply.disabled,'Settlement did not reveal the usable proposal beside the question');
+                    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                    const questionBlock=currentQuestions()[0];
+                    assert(questionBlock.clientHeight>scroll.clientHeight,'Long question fixture did not exceed the viewport');
+                    assert(scroll.clientHeight!==pendingHeight,'Settlement did not resize the guide viewport');
+                    assert(startVisible(questionBlock),`Proposal and composer settlement hid the current question (top ${questionBlock.getBoundingClientRect().top}, guide bottom ${scroll.getBoundingClientRect().bottom})`);
+                    window.webkit.messageHandlers.fixture.postMessage({command:'snapshot', serial:1, suffix:'current-question'});
+                    await waitFor(()=>window.fixtureDone===1);
+                }
+                if (historyError) assert(visible(q('#outline-dialogue-warning')),'History-unavailable notice disappeared');
                 const responseTop=scroll.scrollTop;
                 scroll.scrollTop=160;
-                assert(!startVisible(transcript.children[1]),'Manual scrolling did not leave new response');
+                if (!historyError) assert(!startVisible(currentQuestions()[0]),'Manual scrolling did not leave new response');
                 const userTop=scroll.scrollTop;
                 q('[data-outline-action=preview]').click();
                 q('[data-outline-action=more]').click();
                 q('[data-outline-action=more]').click();
                 await new Promise(r=>setTimeout(r,350));
                 exactTop(userTop,'Repeated completed snapshot or render moved reading position');
-                const completed=['나: '+longQuestion,response,...history];
                 await submit(failingQuestion,true);
-                scroll.scrollTop=scroll.scrollHeight;
+                scroll.scrollTop=hasHistory?160:scroll.scrollHeight;
+                const beforeFailure=scroll.scrollTop;
                 window.webkit.messageHandlers.fixture.postMessage({phase:'failed'});
-                await waitFor(()=>!reply.disabled && messages()[1]==='Error: Fixture evaluation timed out');
-                const failed=['나: '+failingQuestion,'Error: Fixture evaluation timed out',...completed];
-                assertStart(transcript.children[1],'New error start not visible');
+                await waitFor(()=>!reply.disabled && messages().at(-1)==='Error: Fixture evaluation timed out');
+                const failed=[...completed,'나: '+failingQuestion,'Error: Fixture evaluation timed out'];
+                assertQuestion(null);
+                if(hasHistory) exactTop(beforeFailure,'Incoming failure moved away from older history');
                 const errorTop=scroll.scrollTop;
                 assert(draft.value.includes("A lighthouse keeper finds a ledger"),'History availability changed the working draft');
                 assertMessages(failed,'Failed question and error order');
                 assert(reply.value===failingQuestion,'Failed request did not restore submitted input');
-                scroll.scrollTop=160;
-                const beforeReassess=scroll.scrollTop;
+                scroll.scrollTop=scroll.scrollHeight;
                 const reassess=q('[data-outline-action=reevaluate]');
                 if (visible(reassess)) reassess.click();
                 else { q('[data-outline-action=more]').click(); q('[data-outline-action=more-reevaluate]').click(); }
                 await waitFor(()=>reply.disabled);
-                exactTop(beforeReassess,'Response-only request without message moved reading position');
                 window.webkit.messageHandlers.fixture.postMessage({acceptDialogue:true});
                 window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
-                await waitFor(()=>!reply.disabled && messages().length===failed.length+1);
-                const reassessed=[response,...failed];
+                const reviewResult='플롯 및 구성 설계: The whole outline has been reviewed.';
+                await waitFor(()=>!reply.disabled && (historyError || messages().at(-1)===reviewResult));
+                const reassessed=[...failed,...(historyError?[]:[reviewResult])];
                 assertMessages(reassessed,'New response-only result order');
-                assertStart(transcript.firstElementChild,'New response-only result start not visible');
+                assertQuestion(null);
+                if (!historyError) assert(transcript.querySelector('[data-outline-question] .outline-question-text')?.textContent===plotQuestion,'Past question no longer available after review');
                 const responseOnlyTop=scroll.scrollTop;
                 scroll.scrollTop=160;
                 const afterReassess=scroll.scrollTop;
@@ -2258,8 +2379,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     q('[data-outline-view=guide]').click();
                     await waitFor(()=>visible(scroll));
                 }
-                assertMessages(reassessed,'Reopened dialogue order');
-                assert(scroll.scrollTop===0,'Fresh reentry does not start at top');
+                await waitFor(()=>historyError?visible(q('#outline-dialogue-warning')):messages().length===reassessed.length);
+                assertMessages(historyError?[]:reassessed,'Reopened dialogue order');
+                assertQuestion(null);
                 return {scenario, restoredCards:history.length, finalCards:reassessed.length, responseTop, errorTop, responseOnlyTop, retainedScroll:userTop, reopenedScroll:scroll.scrollTop, order:messages().map(shortText)};
             }
             if (scenario === "outline-current") {
@@ -2411,8 +2533,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 }
                 self.capture(to:self.output) {
                     if self.checkingDialogueOrder {
-                        let historyPages = self.scenario.hasSuffix("-empty") || self.scenario.hasSuffix("-history-error") ? 1 : 2
-                        if self.keys["editor-outline-dialogue", default: 0] != historyPages || self.keys["outline.guide", default: 0] != 2 || self.keys["outline.reevaluate", default: 0] != 1 || self.keys["outline.start", default: 0] != 2 {
+                        if self.keys["outline.guide", default: 0] != 2 || self.keys["outline.reevaluate", default: 0] != 1 || self.keys["outline.start", default: 0] != 2 {
                             print("Unexpected dialogue requests", self.keys); exit(2)
                         }
                         exit(0)

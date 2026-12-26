@@ -4849,6 +4849,7 @@ class CliTests(unittest.TestCase):
                              ("overall", ["intent", "reflection"], "open"))
             self.assertEqual(list(todo["evidence"]), semantic_evidence)
             self.assertEqual(set(todo["actions"]), {"start", "complete", "defer", "exclude"})
+            self.assertEqual((todo["display_task"], todo["display_reason"]), (todo["task"], todo["reason"]))
             self.assertEqual(active["working_context"]["intent"], "A personal essay")
             self.assertEqual(active["current_section"], "experience")
             proposal = active["proposed_edit"]
@@ -5015,12 +5016,20 @@ class CliTests(unittest.TestCase):
             todo, = (todo for todo in active["todos"] if todo["scope"] == structured_scope)
             states = {item["section"]: item for item in active["section_states"]}
             self.assertIn("창작 의도", states[structured_scope]["label"])
+            self.assertEqual((todo["id"], todo["issue_key"]), (f"structure:{structured_scope}", "required_field"))
+            self.assertEqual(todo["task"], f"Develop {states[structured_scope]['label']}.")
+            self.assertEqual(todo["display_task"], f"{states[structured_scope]['label']} 작성")
             self.assertEqual(states["overall"]["counts"]["required_remaining"], 1)
             theme = next(row for row in active["sections"] if row["key"] == "intent/f:theme")
             self.assertIn("주의 깊은 삶", structured_text[theme["start"]:theme["end"]])
             held = outline("decide-todo", **revisions(active), todo_id=todo["id"],
                            action="defer", reason="Later.")["outline"]
             self.assertEqual(held["deferred_remaining"], 1)
+            outline("close", **revisions(held))
+            held = outline("start", path=path, buffer=structured_text)["outline"]
+            restored_todo, = (item for item in held["todos"] if item["id"] == todo["id"])
+            self.assertEqual((restored_todo["task"], restored_todo["display_task"], restored_todo["status"]),
+                             (todo["task"], todo["display_task"], "deferred"))
             opened = outline("decide-todo", **revisions(held), todo_id=todo["id"],
                              action="reopen", reason=None)["outline"]
             outline("propose", **revisions(opened), request=structured_value, focus=structured_scope)

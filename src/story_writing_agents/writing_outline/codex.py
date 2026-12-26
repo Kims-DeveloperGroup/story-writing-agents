@@ -113,9 +113,21 @@ def _remember(
     return tuple(by_range.values())[:_MAX_PRIOR_DELIVERIES]
 
 
-def _session_instructions() -> str:
+def _response_language_instruction(language: str) -> str:
+    name = "한국어 (Korean, Hangul)" if language.casefold() == "ko" else language
     return (
-        plot_session_instructions() + "\n\n"
+        f"GUIDE and REVIEW response language: {name}. Write newly composed explanations, questions, proposal "
+        f"reasons, task guidance, and evaluation conclusions in {name}. The language of earlier turns and source "
+        "material does not change this setting. Preserve existing wording, exact quotations, proper names and "
+        "foreign manuscript wording specifically requested by the writer. Use the configured language around quoted "
+        "text. Check new prose separately from quotes before returning the answer."
+    )
+
+
+def _session_instructions(language: str | None) -> str:
+    language_rule = _response_language_instruction(language) + "\n\n" if language is not None else ""
+    return (
+        language_rule + plot_session_instructions() + "\n\n"
         "Only use facts from the current request and its current authorized source manifest. "
         "An earlier conversation is working context, not authority to use obsolete decisions "
         "or sources outside this request. The current document manifest and any version changes govern reuse of earlier information. "
@@ -352,7 +364,7 @@ class PlotConversation:
 
             result = await self._connection.run(
                 invocation, executable=executable, model=model, effort=effort,
-                timeout_seconds=timeout_seconds, instructions=_session_instructions(),
+                timeout_seconds=timeout_seconds, instructions=_session_instructions(language),
                 user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
                 output_schema=schema, observer=observe, whole_review=payload["purpose"] == OutlinePhase.REVIEW,
             )
@@ -453,8 +465,12 @@ async def run_plot_outline(
                 error.add_note(f"Plot conversation cleanup failed: {type(cleanup).__name__}")
         raise
     payload = {**request.payload, "purpose": request.phase}
+    language_rule = ""
     if language is not None:
         payload["response_language"] = language
+        if request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW):
+            language_rule = _response_language_instruction(language)
+            payload = {"response_language_instruction": language_rule, **payload}
     if conversation is not None and scope:
         return await conversation.run(
             invocation, payload, request.output_schema, scope=scope,
@@ -465,9 +481,12 @@ async def run_plot_outline(
     if conversation is not None:
         conversation.invalidate()
     payload["source_changes"] = _source_changes((), _source_manifest(request))
+    instructions = plot_instructions(request.phase) + "\n\n" + _PLOT_READ_INSTRUCTIONS
+    if language_rule:
+        instructions = language_rule + "\n\n" + instructions
     result = await run_codex_native_advice(
         invocation, executable=executable, model=model, effort=effort,
-        timeout_seconds=timeout_seconds, instructions=plot_instructions(request.phase) + "\n\n" + _PLOT_READ_INSTRUCTIONS,
+        timeout_seconds=timeout_seconds, instructions=instructions,
         user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         output_schema=request.output_schema, observer=observer, whole_review=request.phase == OutlinePhase.REVIEW,
     )
