@@ -101,6 +101,9 @@ See GITHUB_WORKFLOW.md#acceptance-gate for completion evidence. -->
 <!-- For design/UI implementation, assign stable IDs to the affected visual criteria.
 Record component/state, accepted Figma node and revision, expected value, and comparison
 environment. Use the same IDs in the design/UI PR and Evidence. -->
+<!-- With Design impact: required, include UI-BIND-01. Identify the affected
+Figma nodes, shared text styles and color variables, appearance baseline, and
+approved exceptions. See docs/design/figma-workflow.md#shared-asset-bindings. -->
 
 <details>
 
