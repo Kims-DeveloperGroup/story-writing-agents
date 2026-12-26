@@ -722,6 +722,13 @@ flat lists remain valid. The PR records `Candidate head: FULL_SHA`. Each checked
 needs a GitHub evidence link. Cite previously integrated evidence with a description beginning
 `Prior evidence:`. Apply the [design QA requirements](docs/design/figma-workflow.md#independent-design-qa-and-pr-checklist)
 when design impact is required, and record `Independent design QA: URL`.
+For a required design change, include the checked `UI-BIND-01` in the Issue and
+PR, even for partial delivery. The linked independent QA comment must belong
+to that PR, come from a repository collaborator, and identify the current head
+and a Figma scope node using the
+[shared asset binding record](docs/design/figma-workflow.md#shared-asset-bindings).
+Edits or deletion of that comment refresh the open PR's status. Completion audits
+of older merged PRs apply this rule only when the Issue adopted the criterion.
 
 When either record includes the design subsection or specification fields, the
 gate checks that the baseline permalink and mapping pairs match, each required Issue

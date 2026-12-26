@@ -120,7 +120,54 @@ function checkSpecifications(pr, issue, required, problems) {
   }
 }
 
-export function checkPullRequest(pr, issue, commitMessages = []) {
+const designBindingCriterion = 'UI-BIND-01';
+const independentDesignQA = 'Independent design QA:';
+
+function hasDesignImpact(issue) {
+  return section(issue?.body, 'Implementation summary').some(line => /^Design impact:\s*required\b/i.test(line));
+}
+
+function needsDesignBindingReview(pr, issue) {
+  return hasDesignImpact(issue) && (pr.state === 'open' ||
+    section(issue.body, 'Acceptance criteria').some(line => itemPattern.exec(line)?.[2] === designBindingCriterion));
+}
+
+export function designBindingCommentId(pr, issue) {
+  if (!needsDesignBindingReview(pr, issue) || !pr.html_url) return undefined;
+  const url = singleValue(section(pr.body, 'Verification'), independentDesignQA);
+  const prefix = pr.html_url + '#issuecomment-';
+  if (!url?.startsWith(prefix)) return undefined;
+  const id = url.slice(prefix.length);
+  return /^[1-9]\d*$/.test(id) ? id : undefined;
+}
+
+function isFigmaNodeLink(value) {
+  if (!value || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === 'https:' && ['www.figma.com', 'figma.com'].includes(url.host) &&
+    !url.username && !url.password && /^\/design\/[a-z\d]+(?:\/[^/]+)?\/?$/i.test(url.pathname) &&
+    /^\d+[:-]\d+$/.test(url.searchParams.get('node-id') || '');
+}
+
+function checkDesignBindings(pr, issue, required, checklist, comment, problems) {
+  if (!needsDesignBindingReview(pr, issue)) return;
+  if (!required.get(designBindingCriterion)?.checked || !checklist.get(designBindingCriterion)?.checked) {
+    problems.push(designBindingCriterion + ': check the design asset binding criterion in the Issue and PR');
+  }
+  const id = designBindingCommentId(pr, issue);
+  if (!id || comment?.html_url !== pr.html_url + '#issuecomment-' + id ||
+      !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(comment.author_association)) {
+    problems.push(designBindingCriterion + ': link an independent design QA comment on this PR from a repository collaborator');
+    return;
+  }
+  const record = markdownLines(comment.body);
+  if (singleValue(record, 'Design asset bindings verified:') !== pr.head.sha ||
+      !isFigmaNodeLink(singleValue(record, 'Figma binding scope:'))) {
+    problems.push(designBindingCriterion + ': the design QA comment needs the current candidate head and a Figma scope node link');
+  }
+}
+
+export function checkPullRequest(pr, issue, commitMessages = [], designBindingReview) {
   const problems = [];
   const { number, mode } = delivery(pr.body);
   if (!number || issue?.number !== number || issue?.pull_request) {
@@ -139,10 +186,10 @@ export function checkPullRequest(pr, issue, commitMessages = []) {
   const recordedHead = singleValue(verification, 'Candidate head:')?.replace(/^\x60|\x60$/g, '');
   if (recordedHead !== pr.head.sha) problems.push('Verification: record the current candidate head ' + pr.head.sha);
   const checklist = criteria(verification, 'PR Verification', problems);
-  const design = section(issue.body, 'Implementation summary').some(line => /^Design impact:\s*required\b/i.test(line));
-  if (design && !githubEvidence(singleValue(verification, 'Independent design QA:'))) {
+  if (hasDesignImpact(issue) && !githubEvidence(singleValue(verification, independentDesignQA))) {
     problems.push('Verification: independent design QA evidence is missing');
   }
+  checkDesignBindings(pr, issue, required, checklist, designBindingReview, problems);
   let delivered = 0;
   let remaining = 0;
   for (const [id, item] of required) {

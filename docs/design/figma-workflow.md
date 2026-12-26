@@ -161,6 +161,37 @@ criteria to existing renderer tests, reports expected and measured output and
 test evidence for the candidate, and identifies cases that require visual QA.
 Use existing test inventory and ownership rules.
 
+### Shared asset bindings
+
+Include `UI-BIND-01` for required design work under the
+[binding requirements](../project-workflow/design-asset-bindings.md). For every
+new or changed Story UI element in scope, link text formatting ranges to shared
+text styles and visible solid fills and strokes to shared color variables. Reuse
+an exact, semantically appropriate asset or add a shared definition for a
+missing role. When reconnecting an existing element, compare its resolved values,
+bounds, content, and interactions with the approved baseline.
+
+Before approval, the independent designer inspects the affected editable Figma
+nodes and state/theme examples, including instances that inherit from a changed
+master. Record the scope, observed style and variable IDs, appearance comparison
+and exact exceptions with their approval. Terminal host samples and transparent
+prototype click targets are examples of exceptions. Direct values and
+unexplained omissions within the inspected scope leave `UI-BIND-01` open.
+
+Root links the reviewer evidence from `Independent design QA:` in the PR
+Verification section. Use a collaborator comment on that PR with these two
+standalone lines, replacing the bracketed values:
+
+```text
+Design asset bindings verified: <full candidate HEAD SHA>
+Figma binding scope: <https://www.figma.com/design/FILE_KEY?node-id=1-2>
+```
+
+Put other scope links and details in the same report. Refresh the record if the
+candidate or relevant Figma inputs change. The Acceptance gate validates the
+comment, candidate and scope link. The independent designer verifies the canvas
+itself.
+
 ## Synchronize and verify
 
 1. Confirm scope, identity, [desktop access](#desktop-access), target access, and
