@@ -1334,7 +1334,8 @@ class OutlineTerminalSession:
                 continue
             live = plot_response_payload(phase, guidance)
             exact = recorded.get(guidance.response_record_id)
-            if exact and exact.get("response") and exact.get("response_metadata") == live["response_metadata"]:
+            if (exact and exact.get("state") == "completed" and exact.get("response") == live["response"]
+                    and exact.get("response_metadata") == live["response_metadata"]):
                 continue
             if exact is None and sent is not None:
                 live.update(text=sent, accepted=accepted)
@@ -1359,9 +1360,10 @@ class OutlineTerminalSession:
                     key: previous.get(key, value) if value == "미확인" and isinstance(previous, dict) else value
                     for key, value in current.items()
                 }
-            payload["response_id"] = live["response_id"]
-            if not payload.get("response"):
-                payload.update(message=live["message"], question=live["question"], response=live["response"], state="completed")
+            payload.update(
+                message=live["message"], question=live["question"], response=live["response"],
+                response_id=live["response_id"], state="completed",
+            )
             projected.append(payload)
         for live in self._live_responses.values():
             record_id = live["record_id"]

@@ -1868,6 +1868,7 @@ from story_writing_agents.writing_commands import (
     WarningCode, WritingWarning,
 )
 from story_writing_agents.writing_editor import WritingEditor
+from story_writing_agents.writing_editor_advice_panel import advice_text_lines
 
 PATH = AuthoringTarget.GLOBAL_OUTLINE.value
 SOURCE = ArtifactReference(PATH, ArtifactLineRange(1, 3))
@@ -1938,10 +1939,12 @@ turn = AdvisoryHistoryTurn("fixture-turn", {"question": QUESTION}, {
 })
 outline_receipt = f"{SourceScope(PATH, 1, 3).label} · rev {revision}"
 rules_receipt = f"{SourceScope(AuthoringTarget.NARRATIVE_RULES.value).label} · rev {revision}"
-assert editor._conversation_history(host, (turn,), None).splitlines() == [
+transcript = advice_text_lines(editor._conversation_history(host, (turn,), None), 180)
+assert transcript[:-2] == [
     "후속 질문", QUESTION, "Recorded fixture answer", "읽은 자료", outline_receipt, rules_receipt,
     "인용 근거", outline_receipt,
 ]
+assert (transcript[-2].lstrip(), transcript[-1]) == ("미확인/미확인  미확인", "")
 theme = MenuTheme.LIGHT if os.environ.get("STORY_TEST_INLINE_ADVICE") else None
 editor.open(terminal, theme=theme)
 assert editor.session.text == EDITED and not editor.session.dirty

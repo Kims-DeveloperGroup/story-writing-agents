@@ -4733,11 +4733,11 @@ class CliTests(unittest.TestCase):
             write_history = writing_history._write
 
             def only_partial_history(directory, name, value, *args, **kwargs):
-                if name.endswith(".json") and value.get("section") == "event":
+                if isinstance(value, dict) and value.get("section") == "event":
                     event = value["content"]
                     if event["kind"] == "thread_configuration":
                         raise OSError("Fixture could not record provider configuration")
-                    if event["kind"] == "outcome":
+                    if event["kind"] == "outcome" and "response_metadata" in event["content"]:
                         facts = event["content"]
                         stored = {**facts["response_metadata"], "model": None, "effort": None}
                         value = {**value, "content": {**event, "content": {**facts, "response_metadata": stored}}}

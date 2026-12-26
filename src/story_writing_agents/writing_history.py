@@ -595,10 +595,14 @@ def is_local_outline_display(
         "That section is deferred. Continue with another part of the outline.",
         "This optional target is intentionally omitted. Reopen its writing decision before developing it.",
     )
-    return any(
-        message == notice or message.startswith(notice + "\n\nScope-excess confirmation required. ")
-        for notice in notices
-    )
+    if message.startswith(provider_message + "\n\n"):
+        return False
+    first, _, remainder = message.partition("\n\n")
+    return first in notices and (not remainder or remainder.startswith((
+        "Scope-excess confirmation required. ",
+        "이전 근거 중 확인할 수 없는 항목이 많아 ",
+        "원문 또는 현재 작업에 적용할 수 없는 결과: ",
+    )))
 
 
 def _completed_response_metadata(event: HistoryEvent) -> ResponseMetadata | None:
