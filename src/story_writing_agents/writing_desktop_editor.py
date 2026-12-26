@@ -47,7 +47,8 @@ from .writing_history_presentation import (
     warning_payload, warning_text,
 )
 from .writing_session import WritingSession
-from .writing_ui_text import command_message, role_label
+from .writing_response_metadata import ResponseMetadata
+from .writing_ui_text import command_message, response_metadata_payload, role_label
 
 PREVIEW_ACTION = "editor-render"
 _PREVIEW_HTML_BYTES = 48 * 1024 * 1024
@@ -323,6 +324,10 @@ class DesktopEditor:
             "activity": snapshot.activity, "reasoning_summary": snapshot.reasoning_summary,
             "outcome": None if snapshot.outcome is None else self._project(snapshot.outcome, arguments),
             "error": snapshot.error,
+            "lead_explanation": None if snapshot.lead_explanation is None else {
+                "response_text": snapshot.lead_explanation.response_text,
+                "response_metadata": response_metadata_payload(snapshot.lead_explanation.response_metadata),
+            },
         }
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
@@ -398,7 +403,9 @@ class DesktopEditor:
             except (SessionArtifactBindingError, OSError, ValueError):
                 # A failed read cannot replace the stale Save outcome.
                 pass
-        projected = _command(result, document=document, advice=outcome.advice)
+        projected = _command(
+            result, document=document, advice=outcome.advice, response_metadata=outcome.response_metadata,
+        )
         if outcome.recorded_advice is not None:
             projected["recorded_advice"] = _recorded_advice(outcome.recorded_advice)
         projected["history_warnings"] = warning_payload(outcome.history_warnings)
@@ -566,6 +573,7 @@ def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
         "request_id": turn.request_id,
         "request": _conversation_request(turn.request),
         "response_text": _text(turn.advice.get("text")),
+        "response_metadata": response_metadata_payload(turn.response_metadata),
         "previous_revision": turn.advice.get("previous_revision") is True,
         "read_sources": read_sources,
         "cited_sources": cited_sources,
@@ -587,7 +595,7 @@ def _revision(mode: AuthoringTarget, revision: DocumentRevision) -> dict[str, ob
 
 def _command(
     result: CommandResult, *, document: dict[str, object] | None = None,
-    advice: AdviceMessage | None = None,
+    advice: AdviceMessage | None = None, response_metadata: ResponseMetadata | None = None,
 ) -> dict[str, object]:
     return {
         "status": result.status.value,
@@ -608,6 +616,7 @@ def _command(
             "agent_id": advice.agent_id,
             "purpose": advice.purpose.value,
             "response_text": advice.response_text,
+            "response_metadata": response_metadata_payload(response_metadata),
             "read_sources": [_source(item) for item in advice.read_sources],
             "cited_sources": [_source(item) for item in advice.cited_sources],
             "previous_revision": advice.previous_revision,

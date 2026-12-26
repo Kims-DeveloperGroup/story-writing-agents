@@ -850,6 +850,15 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .advice-message-header .sent-status { color: var(--success); font-weight: 600; }
 .advice-message p { margin: 0; font: 400 14px / 22px Inter, sans-serif; }
 .advice-message button { margin-top: 8px; }
+.response-metadata {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline;
+  column-gap: 10px; margin-block-start: 6px; min-width: 0;
+  color: var(--muted); text-align: end; white-space: normal;
+  font: 400 14px / 23px "Noto Sans KR", Inter, system-ui, sans-serif;
+}
+.response-metadata > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.response-metadata > span:last-child { white-space: nowrap; }
+#outline-transcript .response-metadata { margin-block-start: 8px; }
 #advice-composer {
   flex: none; min-width: 0; padding: 12px 0; border-top: 1px solid var(--line);
 }

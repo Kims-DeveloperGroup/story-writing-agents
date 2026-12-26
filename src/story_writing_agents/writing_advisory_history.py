@@ -32,6 +32,8 @@ from .history_storage import (
     read_json as _read,
 )
 
+from .writing_response_metadata import ResponseMetadata
+
 _DIRECTORY = "story-advisory-v1"
 _NAME = re.compile(r"[0-9a-f]{32}")
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
@@ -64,6 +66,7 @@ class AdvisoryHistoryTurn:
     request_id: str
     request: dict[str, object] = field(repr=False)
     advice: dict[str, object] = field(repr=False)
+    response_metadata: ResponseMetadata | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

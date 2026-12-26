@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from threading import RLock
@@ -13,6 +14,7 @@ from uuid import uuid4
 import json
 
 from ..errors import AdvisoryResponseTimeout
+from ..writing_response_metadata import ResponseMetadata
 from ..advisory_native_read import CodexNativeReviewSchemaError, NativeVirtualSnapshot
 from ..writing_artifacts import ArtifactReference, MAX_VIEWER_UTF8_BYTES
 from ..writing_artifacts.selection import (
@@ -102,6 +104,14 @@ class OutlineGuidance:
     message: str = field(repr=False)
     question: str | None = field(repr=False)
     focus: Destination | None = None
+    response_metadata: ResponseMetadata | None = field(default=None, compare=False)
+    response_record_id: str | None = field(default=None, compare=False)
+    response_id: str | None = field(default=None, compare=False)
+
+
+_plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
+    "outline_plot_responses", default=None,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +228,9 @@ class _OutlineRecording(Protocol):
     @property
     def record_id(self) -> str | None: ...
 
+    @property
+    def response_metadata(self) -> ResponseMetadata | None: ...
+
     def observe(self, kind: str, content: dict[str, object]) -> None: ...
 
     def finish(self, status: str, *, response: dict[str, object] | None = None) -> None: ...
@@ -238,6 +251,7 @@ class _OutlineResult:
         return {
             **response,
             "displayed": {"message": guidance.message, "question": guidance.question},
+            **({"displayed_local_notice": True} if guidance.response_metadata is None else {}),
             "text": guidance.message + ("\n" + guidance.question if guidance.question else ""),
         }
 
@@ -411,7 +425,10 @@ class OutlineHelp:
             if ref.plot_accepted and turn.plot_message is not None:
                 if ref.work_key == "evaluation":
                     continue
-                guidance = OutlineGuidance(turn.plot_message, turn.plot_question)
+                guidance = OutlineGuidance(
+                    turn.plot_message, turn.plot_question, response_metadata=turn.response_metadata,
+                    response_record_id=ref.record_id, response_id=ref.record_id,
+                )
                 if ref.work_key is None:
                     legacy_guidance = guidance
                 else:
@@ -1993,6 +2010,15 @@ class OutlineHelp:
         self._history_refs.append(OutlineHistoryRef(record_id, answer_id, False, False, work_key))
         self._state_revision += 1
 
+    @contextmanager
+    def capture_plot_responses(self, responses: list[tuple[str, OutlineGuidance]]) -> Iterator[None]:
+        """Expose accepted replies only to the current desktop or terminal job."""
+        token = _plot_responses.set((self, responses))
+        try:
+            yield
+        finally:
+            _plot_responses.reset(token)
+
     @asynccontextmanager
     async def _receive(
         self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
@@ -2044,6 +2070,22 @@ class OutlineHelp:
                 yield result
                 if recording is not None:
                     recording.finish("completed", response=result.history_response())
+                displayed = result.displayed
+                if displayed is not None and displayed.response_metadata is not None:
+                    metadata = getattr(recording, "response_metadata", None)
+                    with self._guard:
+                        updated = replace(
+                            displayed, response_metadata=metadata or displayed.response_metadata,
+                            response_record_id=result.record_id, response_id=result.record_id or uuid4().hex,
+                        )
+                        if self._guidance is displayed:
+                            self._guidance = updated
+                        key = self._work_key()
+                        if self._work_guidance.get(key) is displayed:
+                            self._work_guidance[key] = updated
+                    captured = _plot_responses.get()
+                    if captured is not None and captured[0] is self:
+                        captured[1].append((request.phase.value, updated))
         except AdvisoryResponseTimeout as error:
             raise OutlineUnavailable(str(error)) from error
 
@@ -2092,7 +2134,7 @@ class OutlineHelp:
                             "replace", _digest(original), self._revision), amended,
             )
         self._store_proposal(proposal, history_record_id=history_record_id)
-        self._guidance = OutlineGuidance(reply["message"], None)
+        self._guidance = OutlineGuidance(reply["message"], None, response_metadata=ResponseMetadata())
 
     def _guide_proposal(self, reply: dict[str, object], units: tuple[SourceUnit, ...]) -> tuple[OutlineEdit, str] | None:
         suggestion = reply["suggested_preset"]
@@ -2211,7 +2253,7 @@ class OutlineHelp:
                     "대화에서 전체 개요를 다시 평가해 달라고 요청할 수 있습니다."
                 )
                 message = self._notice
-            self._guidance = OutlineGuidance(message, None)
+            self._guidance = OutlineGuidance(message, None, response_metadata=None if skipped else ResponseMetadata())
             return
         focus = review.current_section or reply["focus"]
         if self._structure.structured:
@@ -2252,11 +2294,13 @@ class OutlineHelp:
         ):
             skipped = (*skipped, proposal[0].section or "overall")
             proposal = None
+        provider_text = True
         if (reply["focus"] is not None and self._structure.is_deferred(reply["focus"])
                 and requested_focus != reply["focus"] and review.current_section != reply["focus"]):
             destination_ = None
             message, question = "That section is deferred. Continue with another part of the outline.", None
             proposal = None
+            provider_text = False
         else:
             message, question = reply["message"], reply["question"]
         omitted = omitted_optional_scopes(review.todos, self._structure)
@@ -2276,6 +2320,7 @@ class OutlineHelp:
         if proposal_omitted or focus_omitted:
             proposal, destination_, question = None, None, None
             message = "This optional target is intentionally omitted. Reopen its writing decision before developing it."
+            provider_text = False
         known = {todo.id for todo in previous.todos}
         discovered = tuple(todo for todo in review.todos if todo.id not in known
                            and scope_excess_current(todo, self._structure))
@@ -2330,7 +2375,9 @@ class OutlineHelp:
             label = scope_label(proposal[0].section or "overall", structured=self._structure.structured)
             question_kind = "proposal_guide"
             question_text = f"{label}의 다른 표현을 보고 싶거나 직접 쓴 문장이 있다면 보내 주세요."
-        self._guidance = OutlineGuidance(message, question_text, destination_)
+        self._guidance = OutlineGuidance(
+            message, question_text, destination_, ResponseMetadata() if provider_text else None,
+        )
         work_key = self._work_key()
         if not basis_overflow:
             self._work_guidance[work_key] = self._guidance

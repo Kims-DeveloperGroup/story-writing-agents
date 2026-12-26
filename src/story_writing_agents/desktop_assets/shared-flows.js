@@ -67,6 +67,20 @@ function renderWaitingSummary(node, text) {
   copy.scrollTop = copy.scrollHeight;
 }
 
+function responseMetadataFooter(metadata) {
+  const field = name => typeof metadata?.[name] === "string" && metadata[name] ? metadata[name] : "미확인";
+  const footer = document.createElement("div");
+  footer.className = "response-metadata";
+  footer.setAttribute("role", "group");
+  footer.setAttribute("aria-label", "응답 실행 정보");
+  const configuration = document.createElement("span");
+  configuration.textContent = field("model") + "/" + field("effort");
+  const elapsed = document.createElement("span");
+  elapsed.textContent = field("elapsed");
+  footer.append(configuration, document.createTextNode("  "), elapsed);
+  return footer;
+}
+
 async function readCodexStatus(request, operation, data, current) {
   let status = await request(operation, data);
   while (status.status === "checking" && current()) {

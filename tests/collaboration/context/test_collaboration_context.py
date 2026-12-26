@@ -949,7 +949,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         def observe_submission(observer, invocation, user_request, stage="accepted"):
             if observer is None or stage == "before":
                 return
-            observer("turn_submit_attempt", {"call_id": invocation.call_id})
+            observer("turn_submit_attempt", {"call_id": invocation.call_id, "thread_id": "fixture-thread"})
             if stage in ("sent", "accepted"):
                 observer("prompt", {"text": user_request, "call_id": invocation.call_id})
             if stage == "accepted":
@@ -1006,8 +1006,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         key, commands.AskSpecialist(PLOT_ARCHITECT, question), request_id=f"{ordinal:032x}",
                     )
 
+                from story_writing_agents.writing_response_metadata import ResponseMetadata
                 with patch("story_writing_agents.writing_history.monotonic", side_effect=[10.0, 12.5]):
-                    self.assertIs((await submit(first, "A", 1)).result.status, status.COMPLETED)
+                    initial = await submit(first, "A", 1)
+                self.assertIs(initial.result.status, status.COMPLETED)
+                self.assertEqual(initial.response_metadata, ResponseMetadata("reported-model", "low", 2.5))
                 self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
                 self.assertIs(observed[0][0], observed[1][0])
                 self.assertNotEqual(observed[0][1], observed[1][1])
@@ -1022,12 +1025,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(conversation_timeouts[-1], 173)
                 self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B"])
                 with WritingSession(root, "draft", **session_options) as second:
-                    self.assertEqual(second.read_advisory_conversation(key)[0], conversation)
+                    reopened, restored, _ = second.read_advisory_conversation(key)
+                    self.assertEqual(reopened, conversation)
+                    self.assertEqual(restored[0].response_metadata, initial.response_metadata)
                     self.assertIs((await submit(second, "C", 4)).result.status, status.COMPLETED)
                     self.assertEqual(observed[-1][3:], (None, None))
                     self.assertEqual(conversation_timeouts[-1], 60)
                     self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned"])
-                self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
+                reused = await submit(first, "B", 2)
+                self.assertIs(reused.result.status, status.COMPLETED)
+                self.assertEqual(reused.response_metadata, restored[1].response_metadata)
+                self.assertEqual(reused.response_metadata.effort, "medium")
                 self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
                 self.assertEqual(len(observed), 4)
                 first.update_advice_settings(None, None)
@@ -1298,6 +1306,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     with patch("story_writing_agents.writing_history._next_sequence", side_effect=OSError("Fixture disk full")):
                         failed_recording = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Advice with no history space"))
                     self.assertIs(failed_recording.result.status, status.COMPLETED)
+                    self.assertIsNotNone(failed_recording.response_metadata.elapsed)
                     self.assertEqual([warning.code for warning in failed_recording.history_warnings], ["unavailable"])
                     observed_failure = first.list_history()
                     self.assertTrue(observed_failure.recording_unavailable)
@@ -1355,6 +1364,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
                     expired = await first.submit(question)
                     self.assertIs(expired.result.status, status.FAILED)
+                    self.assertIsNone(expired.response_metadata)
                     self.assertEqual(expired.result.message, "Agent response timed out after 300 seconds.")
                     self.assertEqual([warning.code for warning in expired.history_warnings], ["incomplete"])
                     entry = first.list_history(activity="ask").entries[0]
@@ -1377,6 +1387,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertGreaterEqual(recorded.entry.elapsed_seconds, 0)
                     self.assertEqual(first.load_document(outline_path), original)
 
+                self._assert_response_metadata_selection()
                 await self._exercise_overall_outline(first, worktree)
                 self._exercise_outline_recovery(first, worktree)
                 self._assert_outline_semantic_codecs()
@@ -1647,6 +1658,47 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                     draft.sha256, (selected,)),
         )
         self.assertEqual(composer.session.previous_reviews, [workspace.advice_for.return_value])
+
+    def _assert_response_metadata_selection(self) -> None:
+        from story_writing_agents.writing_editor_advice_panel import cell_width, response_footer_lines
+        from story_writing_agents.writing_response_metadata import ResponseMetadata, ResponseObservations, elapsed_label
+
+        observed = ResponseObservations("requested", "high")
+
+        def event(kind, **values):
+            observed.observe(kind, {"thread_id": "thread-a", **values})
+
+        def configuration(**values):
+            event("thread_configuration", source="thread/settings/updated", **values)
+
+        def reroute(before, after, turn="active", **values):
+            event("model_rerouted", source="model/rerouted", from_model=before,
+                  to_model=after, turn_id=turn, **values)
+
+        configuration(model="reported", effort="low", inherited=True)
+        event("turn_submit_attempt")
+        reroute("reported", "first-fallback")
+        event("turn_started", turn_id="active")
+        reroute("first-fallback", "last-fallback")
+        reroute("reported", "foreign", thread_id="thread-b")
+        reroute("reported", "earlier", turn="previous")
+        self.assertEqual(observed.finish(8.43), ResponseMetadata("last-fallback", "high", 8.43))
+        configuration(effort="medium")
+        configuration(model="newly-reported")
+        self.assertEqual(observed.finish(0.04), ResponseMetadata("last-fallback", "medium", 0.04))
+        configuration(effort=None)
+        event("turn_submit_attempt")
+        event("turn_started", turn_id="next")
+        self.assertEqual(observed.finish(0), ResponseMetadata("newly-reported", "high", 0))
+        self.assertEqual(ResponseObservations(None, None).finish(None), ResponseMetadata())
+        self.assertEqual([elapsed_label(seconds) for seconds in (None, 0, 0.04, 8.43)],
+                         ["미확인", "0초", "0.1초 미만", "8.4초"])
+        label = {"model": "gpt-5.4", "effort": "높음", "elapsed": "8.4초"}
+        self.assertEqual(response_footer_lines(label, 21), [" gpt-5.4/높음  8.4초"])
+        long_model = "regulated-example-long-model-release-2026"
+        wrapped = response_footer_lines(label | {"model": long_model}, 38)
+        self.assertEqual("".join(line.lstrip() for line in wrapped[:-1]), f"{long_model}/높음")
+        self.assertEqual((wrapped[-1].lstrip(), [cell_width(line) for line in wrapped]), ("8.4초", [37] * 3))
 
     async def _exercise_independent_advice_requests(
         self, session, native_class, outline_path, part_path, missing_ending, complete_outline,
@@ -2126,6 +2178,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         ))
         await empty.guide(empty.view().revision, second_answer, focus="experience")
         self.assertEqual(empty.view().guidance.question, "어떤 느낌이 남았나요?")
+        from story_writing_agents.writing_history_presentation import outline_dialogue_turn
+        entry = session.list_history(conversation_id=empty_group, activity="outline_guide", limit=1).entries[0]
+        recorded_guide = session.read_history(entry.record_id)
+        self.assertIsNotNone(outline_dialogue_turn(recorded_guide)["response_metadata"])
+        for notice in (
+            "That section is deferred. Continue with another part of the outline.",
+            "This optional target is intentionally omitted. Reopen its writing decision before developing it.",
+        ):
+            legacy = replace(recorded_guide, response={"message": "Provider message.",
+                                                       "displayed": {"message": notice, "question": None}})
+            projected = outline_dialogue_turn(legacy)
+            self.assertEqual((projected["message"], projected["response_metadata"]), (notice, None))
         self.assertIn("reflection", empty.view().notice)
         self.assertNotEqual(empty.view().evaluation_state, "current")
         self.assertEqual(empty.take_history_warnings(), ())
@@ -5332,6 +5396,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(checkpoint_review().evaluation, last_review.evaluation)
             self.assertEqual(view.review.evaluation.overall_observation, last_review.evaluation.overall_observation)
             self.assertEqual(view.evaluation_state, "insufficient")
+            self.assertIsNone(view.guidance.response_metadata)
+            from story_writing_agents.writing_history_presentation import outline_dialogue_turn
+            latest = writer.list_history(conversation_id=help_.history_group_id, activity="outline_review", limit=1).entries[0]
+            projected = outline_dialogue_turn(writer.read_history(latest.record_id))
+            self.assertIsNone(projected["response_metadata"])
             self.assertEqual(checkpoint_review().evaluation.outline_sha256, sha256(text.encode()).hexdigest())
             self.assertEqual(view.todos, last_review.todos)
             original_answer = next(answer for answer in view.answers if raw_marker in answer.text)

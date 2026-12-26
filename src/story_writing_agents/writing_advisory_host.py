@@ -28,6 +28,7 @@ from .writing_advisory_history import AdvisoryConversationStore, AdvisoryHistory
 from .writing_artifacts.references import ArtifactContentSnapshot, ArtifactLineRange
 from .writing_document_host import open_session_writing_documents
 from .writing_history import HistoryDisposition, HistoryRecording, HistoryWarning, WritingHistoryStore
+from .writing_response_metadata import ResponseMetadata
 from .writing_request_progress import without_request_acceptance
 from .writing_commands import (
     AdvisoryClaim,
@@ -58,6 +59,7 @@ class AdvisoryCommandOutcome:
     history_warnings: tuple[HistoryWarning, ...] = ()
     history_record_id: str | None = None
     history_started: bool = False
+    response_metadata: ResponseMetadata | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,7 +317,12 @@ class WritingAdvisoryHost:
                 if self._pending_lead is not None and self._pending_lead[0] == job.pending_id:
                     self._pending_lead = None
         if recording is not None:
-            outcome = replace(outcome, history_record_id=recording.record_id, history_started=True)
+            metadata = recording.response_metadata if outcome.advice is not None else None
+            saved = outcome.recorded_advice
+            outcome = replace(
+                outcome, history_record_id=recording.record_id, history_started=True, response_metadata=metadata,
+                recorded_advice=replace(saved, response_metadata=metadata) if saved is not None else None,
+            )
         return self._with_history_warnings(outcome, job.command.request_id)
 
     async def _run_admitted(
@@ -412,8 +419,15 @@ class WritingAdvisoryHost:
                     if not isinstance(text, str):
                         raise AdvisoryHistoryError("The saved advice is invalid.")
                     result = self._commands.finish_advisory(job, text=text)
+                    previous = claim.previous
+                    if self._trace_history is not None:
+                        execution = self._trace_history.advisory_response_metadata(
+                            request.conversation_id, arguments.agent_id, (previous,),
+                        ).get(request_id)
+                        previous = replace(previous, response_metadata=execution)
                     return AdvisoryCommandOutcome(
-                        replace(result, request_id=request_id), recorded_advice=claim.previous,
+                        replace(result, request_id=request_id), recorded_advice=previous,
+                        response_metadata=previous.response_metadata,
                     )
                 history = self._history.history(request.conversation_id)
                 prior = next((turn for turn in history if turn.request_id == request.prior_review_id), None)
