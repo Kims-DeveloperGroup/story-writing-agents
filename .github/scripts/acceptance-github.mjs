@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import { checkCompletion, checkPullRequest, childProblems, completionReference, delivery, managedIssue } from './acceptance-gate.mjs';
+import { checkCompletion, checkPullRequest, childProblems, completionReference, delivery, designBindingCommentId, managedIssue } from './acceptance-gate.mjs';
 import { checkVisualEvidence, readVisualArtifact, visualRunPR } from './visual-acceptance.mjs';
 
 const [mode, repository, argument] = process.argv.slice(2);
@@ -75,17 +75,29 @@ function mergedCommit(number) {
   return repositoryQuery(query, { number }).pullRequest?.mergeCommit?.oid;
 }
 
-function currentProblemIds(pr, issue) {
+function getDesignBindingReview(pr, issue) {
+  const id = designBindingCommentId(pr, issue);
+  if (!id) return undefined;
+  try {
+    return api(root + '/issues/comments/' + id);
+  } catch {
+    // An inaccessible or deleted review cannot support acceptance.
+    return undefined;
+  }
+}
+
+function currentProblemIds(pr, issue, bindingReview) {
   const prefix = root + '/pulls/' + pr.number;
   const commits = api(prefix + '/commits?per_page=100', { pages: true });
   if (commits.length !== pr.commits) throw new Error('Unable to verify every PR commit');
-  return checkPullRequest(pr, issue, commits.map(commit => commit.commit.message));
+  return checkPullRequest(pr, issue, commits.map(commit => commit.commit.message), bindingReview);
 }
 
 function evaluatePull(pr, issue) {
   const owner = delivery(pr.body);
   const children = owner.number && owner.mode === 'complete' ? childrenOf(owner.number) : [];
-  const problems = currentProblemIds(pr, issue);
+  const bindingReview = getDesignBindingReview(pr, issue);
+  const problems = currentProblemIds(pr, issue, bindingReview);
   if (pr.state === 'open' && issue?.state === 'closed') {
     problems.push('The owning Issue is closed');
   }
@@ -93,7 +105,7 @@ function evaluatePull(pr, issue) {
     problems.push('Link the branch or PR in the owning Issue Development section');
   }
   problems.push(...childProblems(children));
-  return { problems, children };
+  return { problems, children, bindingReview };
 }
 
 function issueFor(pr) {
@@ -101,18 +113,19 @@ function issueFor(pr) {
   return number ? getIssue(number) : undefined;
 }
 
-function snapshot(pr, issue, children) {
+function snapshot(pr, issue, children, bindingReview) {
   return createHash('sha256').update(JSON.stringify([
     pr.number, pr.head.sha, pr.base.sha, pr.merge_commit_sha, pr.body, pr.state, pr.draft,
     issue?.number, issue?.body, issue?.state,
     children.map(child => [child.number, child.state, child.state_reason, child.body]),
+    [bindingReview?.html_url, bindingReview?.author_association, bindingReview?.body],
   ])).digest('hex');
 }
 
 function evaluateStable(pr) {
   const issue = issueFor(pr);
-  const { problems, children } = evaluatePull(pr, issue);
-  const before = snapshot(pr, issue, children);
+  const { problems, children, bindingReview } = evaluatePull(pr, issue);
+  const before = snapshot(pr, issue, children, bindingReview);
   if (pr.state === 'open' && !pr.draft && !problems.length) {
     try {
       checkVisualEvidence(pr, { root, api, readArtifact: (id, entry) => readVisualArtifact(root, id, entry) });
@@ -123,8 +136,8 @@ function evaluateStable(pr) {
   const current = getPull(pr.number);
   const latestIssue = issueFor(current);
   const latestChildren = latestIssue && delivery(current.body).mode === 'complete' ? childrenOf(latestIssue.number) : [];
-  if (before !== snapshot(current, latestIssue, latestChildren)) {
-    problems.push('PR or Issue inputs changed during evaluation; run the gate again');
+  if (before !== snapshot(current, latestIssue, latestChildren, getDesignBindingReview(current, latestIssue))) {
+    problems.push('Acceptance inputs changed during evaluation; run the gate again');
   }
   if (current.state === 'open' && latestIssue && !linkedInDevelopment(current, latestIssue.number)) {
     problems.push('The candidate Development link is missing');
@@ -182,7 +195,7 @@ function completion(issue) {
       if (!shaPattern.test(sha || '')) throw new Error('Unable to verify the PR merge commit');
       const compare = api(root + '/compare/' + sha + '...main?per_page=1');
       if (compare.behind_by !== 0) prProblems.push('Completion merge is not integrated on current main');
-      prProblems.push(...currentProblemIds(pr, issue));
+      prProblems.push(...currentProblemIds(pr, issue, getDesignBindingReview(pr, issue)));
     }
   }
   return checkCompletion(issue, children, evidence, prProblems);
@@ -226,6 +239,16 @@ function dispatch() {
   }
   if (['issues', 'push'].includes(process.env.GITHUB_EVENT_NAME)) {
     publishAll(openPulls().map(pr => pr.number));
+    return;
+  }
+  if (process.env.GITHUB_EVENT_NAME === 'issue_comment') {
+    const number = event.issue?.number;
+    const commentId = String(event.comment?.id);
+    if (!event.issue?.pull_request || event.issue.state !== 'open' ||
+        !positive.test(String(number)) || !positive.test(commentId)) return;
+    const pr = getPull(number);
+    if (pr.state === 'open' && pr.base.ref === 'main' &&
+        designBindingCommentId(pr, issueFor(pr)) === commentId) publish(number);
     return;
   }
   const run = event.workflow_run;

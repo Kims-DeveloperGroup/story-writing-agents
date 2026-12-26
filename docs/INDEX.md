@@ -59,6 +59,7 @@ The following references describe the v2 architecture and stored records.
 ## Design and operations
 
 - [Figma design workflow and source map](design/figma-workflow.md)
+- [Figma shared asset binding requirements](project-workflow/design-asset-bindings.md)
 
 - [Current system design](design/overview.md)
 - [Session lifecycle](design/session-lifecycle.md)

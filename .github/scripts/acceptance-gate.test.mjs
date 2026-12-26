@@ -17,6 +17,7 @@ function records({ design = false, mode = 'complete', verification = results, is
   return {
     pr: {
       number: 50,
+      html_url: 'https://github.com/owner/repo/pull/50',
       changed_files: 0,
       state: 'open',
       draft: false,
@@ -59,11 +60,51 @@ test('design QA is required and hidden or duplicate rows do not pass', () => {
   const { issue, pr } = records({ design: true });
   assert.match(checkPullRequest(pr, issue).join('\n'), /independent design QA evidence is missing/);
   pr.body = pr.body.replace('## Verification', '## Verification\nIndependent design QA: ' + evidence);
+  assert.match(checkPullRequest(pr, issue).join('\n'), /UI-BIND-01: check the design asset binding criterion/);
+  pr.state = 'closed';
   assert.deepEqual(checkPullRequest(pr, issue), []);
   const copied = { ...pr, body: pr.body.replace(results, '<!-- ' + results + ' -->') };
   assert.match(checkPullRequest(copied, issue).join('\n'), /no acceptance criteria/);
   pr.body = pr.body.replace(results, results + '\n' + results);
   assert.match(checkPullRequest(pr, issue).join('\n'), /duplicate criterion A1/);
+});
+
+function bindingRecords() {
+  const { issue, pr } = records({ design: true,
+    verification: 'Independent design QA: ' + evidence + '\n' + results + '\n- [x] **UI-BIND-01** ' + evidence });
+  issue.body = issue.body.replace('## Acceptance criteria', '## Acceptance criteria\n- [x] **UI-BIND-01** Bind shared styles');
+  const review = {
+    html_url: evidence,
+    author_association: 'MEMBER',
+    body: 'Design asset bindings verified: ' + head + '\n' +
+      'Figma binding scope: https://www.figma.com/design/fileKey?node-id=42-7',
+  };
+  return { issue, pr, review };
+}
+
+test('design bindings require a current collaborator review for the same PR and a Figma node', () => {
+  const { issue, pr, review } = bindingRecords();
+  assert.deepEqual(checkPullRequest(pr, issue, [], review), []);
+  for (const badReview of [undefined, { ...review, author_association: 'NONE' },
+    { ...review, html_url: review.html_url.replace('/pull/50', '/pull/51') }]) {
+    assert.match(checkPullRequest(pr, issue, [], badReview).join('\n'), /UI-BIND-01: link an independent design QA comment/);
+  }
+  for (const body of [review.body.replace(head, 'b'.repeat(40)),
+    review.body.replace('?node-id=42-7', ''), review.body.replace('www.figma.com', 'www.figma.com.example'),
+    '<!-- ' + review.body + ' -->', review.body + '\n' + review.body]) {
+    assert.match(checkPullRequest(pr, issue, [], { ...review, body }).join('\n'), /UI-BIND-01: .*current candidate head/);
+  }
+  const wrongPR = { ...pr, body: pr.body.replace('Independent design QA: ' + evidence,
+    'Independent design QA: ' + evidence.replace('/pull/50', '/pull/51')) };
+  assert.match(checkPullRequest(wrongPR, issue, [], review).join('\n'), /UI-BIND-01: link an independent design QA comment/);
+});
+
+test('partial delivery cannot leave shared design bindings unverified', () => {
+  const { issue, pr, review } = bindingRecords();
+  issue.body = issue.body.replace('[x] **UI-BIND-01**', '[ ] **UI-BIND-01**');
+  pr.body = pr.body.replace('Delivery: complete', 'Delivery: partial')
+    .replace('- [x] **UI-BIND-01** ' + evidence, '- [ ] **UI-BIND-01** Owner: @owner Next: verify new bindings');
+  assert.match(checkPullRequest(pr, issue, [], review).join('\n'), /UI-BIND-01: check the design asset binding criterion/);
 });
 
 function specifiedRecords() {
@@ -191,6 +232,7 @@ function cliFixture(t, { issue, pr }, options = {}) {
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const log = join(temp, 'calls');
   writeFileSync(join(temp, 'data.json'), JSON.stringify({ issue, pr, log, ...options }));
+  if (options.commentEvent) writeFileSync(join(temp, 'event.json'), JSON.stringify(options.commentEvent));
   writeFileSync(join(temp, 'gh'), '#!' + process.execPath + '\n' + String.raw`
 const fs = require('node:fs');
 const args = process.argv.slice(3);
@@ -214,6 +256,8 @@ else if (target.endsWith('/pulls/50/files?per_page=100')) reply = [f.files || []
 else if (target.endsWith('/git/ref/heads/main')) reply = { object: { sha: f.pr.base.sha } };
 else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [[f.pr]];
 else if (target.endsWith('/pulls/50')) reply = f.pr;
+else if (target.endsWith('/issues/comments/70')) reply = f.staleReview && previous.includes(target)
+  ? { ...f.review, body: 'Old design review' } : f.review ?? null;
 else if (target.endsWith('/compare/' + 'd'.repeat(40) + '...main?per_page=1')) reply = { behind_by: 0 };
 else if (target.endsWith('/issues/49') && method === 'GET') reply = f.stale && previous.includes(target)
   ? { ...f.issue, body: f.issue.body.replace('- [x]', '- [ ]') } : f.issue;
@@ -226,11 +270,36 @@ process.stdout.write(JSON.stringify(reply));
     const script = fileURLToPath(new URL('./acceptance-github.mjs', import.meta.url));
     const run = spawnSync(process.execPath, [script, mode, repository, String(number)], {
       encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH,
-        GATE_FIXTURE: join(temp, 'data.json') },
+        GATE_FIXTURE: join(temp, 'data.json'),
+        ...(options.commentEvent ? { GITHUB_EVENT_NAME: 'issue_comment', GITHUB_EVENT_PATH: join(temp, 'event.json') } : {}),
+      },
     });
     return { run, calls: readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
   };
 }
+
+test('the live gate reads design evidence and rejects a review edited during evaluation', t => {
+  const model = bindingRecords();
+  const valid = cliFixture(t, model, { review: model.review })('pr', 50);
+  assert.equal(valid.run.status, 0, valid.run.stderr);
+  assert.equal(valid.calls.filter(call => call.target.endsWith('/issues/comments/70')).length, 2);
+  const changed = cliFixture(t, model, { review: model.review, staleReview: true })('publish', 50);
+  assert.equal(changed.run.status, 0, changed.run.stderr);
+  assert.match(changed.run.stdout, /inputs changed/);
+  assert.deepEqual(changed.calls.filter(call => call.target.endsWith('/statuses/' + head)).map(call => call.data.state),
+    ['pending', 'failure']);
+});
+
+test('deleting the linked design review invalidates acceptance through the comment event', t => {
+  const model = bindingRecords();
+  const { run, calls } = cliFixture(t, model, {
+    commentEvent: { issue: { number: 50, state: 'open', pull_request: {} }, comment: { id: 70 } },
+  })('dispatch', 50);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /UI-BIND-01: link an independent design QA comment/);
+  assert.deepEqual(calls.filter(call => call.target.endsWith('/statuses/' + head)).map(call => call.data.state),
+    ['pending', 'failure']);
+});
 
 test('publisher invalidates the same head when the Issue body changes mid-check', t => {
   const verify = cliFixture(t, records(), { stale: true });

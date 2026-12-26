@@ -75,6 +75,9 @@ observed result, and independent designer QA evidence. Record the applicable Fig
 revision and PR head. Add Independent design QA: URL. Check verified passes and reopen
 affected items when inputs change. For other required design work, link the applicable
 structural and visual evidence.
+For Design impact: required, include UI-BIND-01 and link a collaborator comment
+on this PR. The comment records Design asset bindings verified: FULL_SHA and
+Figma binding scope: NODE_URL on separate lines, plus the review results.
 See docs/design/figma-workflow.md. -->
 
 Candidate head: {{FULL_SHA}}
