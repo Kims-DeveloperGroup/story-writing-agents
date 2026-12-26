@@ -2619,7 +2619,9 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
             }
             message = "Connect purpose and experience."
             if payload["author_input"] == "Develop the observation.":
-                message += "\nDeveloped Plot response begins." + "\nMore Plot context." * 26 + "\nLast Plot paragraph."
+                paragraphs = ("Developed Plot response begins.", *(f"Plot context {number:02d}." for number in range(26)),
+                              "Last Plot paragraph.")
+                message += "\\n" + "\\n".join(paragraphs)
             return {
                 "message": message,
                 "question": "Which observation matters?" if payload["action"]["kind"] == "discuss" else None,
@@ -3726,8 +3728,14 @@ raise SystemExit(main())
         settled()
         self.assertIn("Connect purpose and experience.", plot_text())
         self.assertNotIn("Last Plot paragraph.", plot_text())
-        process.send_bytes(b"\x1b[6~" * 2)
-        self._wait_pty_pane(process, plot_text, "Warm bread.")
+        for _ in range(12):
+            previous = plot_text()
+            if "Warm bread." in previous:
+                break
+            mark = process.output_mark()
+            process.send_bytes(b"\x1b[6~")
+            process.wait_for_text("", after=mark, readiness=lambda: plot_text() != previous)
+        self.assertIn("Warm bread.", plot_text())
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
         self.assertEqual((wide[22], wide[62]), ("│", "│"))
