@@ -325,6 +325,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (todo) {
       s.directTarget = { key: todo.scope, todoId: todo.id };
       s.targetSerial++;
+      s.todoSelectionSerial = s.targetSerial;
     }
     if (s.selectedTodoId !== identity) {
       s.selectedTodoId = identity;
@@ -1002,7 +1003,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.startedAt = performance.now();
     const text = args.answer ?? args.request ?? args.topic ?? null;
     s.currentTurn = { text, response: null, accepted: false, state: "sending", operation,
-      answerCount: s.view.answers.length, baseline: [...historyRecordIds(s.view)] };
+      answerCount: s.view.answers.length, baseline: [...historyRecordIds(s.view)], targetSerial: s.targetSerial };
     s.accepted = false;
     s.localTurns.push(s.currentTurn);
     if (text !== null) reply.value = "";
@@ -1676,6 +1677,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         s.localTurns = s.localTurns.filter(turn => turn === s.currentTurn);
       }
     }
+    const turnTargetSerial = s.currentTurn?.targetSerial ?? s.targetSerial;
     finishTurn(s, result);
     if (result.error) s.error = result.error;
     s.guidance = view.guidance;
@@ -1693,9 +1695,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       chooser.value = view.preset || view.preset_suggestion?.preset || "novel";
     }
     const visible = visibleTodos(s);
-    if (!visible.some(todo => todo.id === s.selectedTodoId)) {
-      s.selectedTodoId = [view.current_todo_id, view.recommended_todo_id, visible[0]?.id]
-        .find(id => visible.some(todo => todo.id === id));
+    const selected = visible.find(todo => todo.id === s.selectedTodoId);
+    const active = visible.find(todo => todo.id === view.current_todo_id);
+    const workChanged = old?.current_section !== view.current_section ||
+      (active && old?.current_todo_id !== active.id);
+    const followWork = workChanged && (s.todoSelectionSerial ?? -1) <= turnTargetSerial;
+    const defaultTodo = (!view.current_section || view.work_paused) ?
+      visible.find(todo => todo.id === view.recommended_todo_id) ?? visible[0] : undefined;
+    const nextSelection = ((followWork ? active : selected ?? active) ?? defaultTodo)?.id;
+    if (nextSelection !== s.selectedTodoId) {
+      s.selectedTodoId = nextSelection;
       s.reasonOpen = false;
       decisionReason.value = "";
     }
@@ -2164,7 +2173,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (s.view.structured && (action === "guide" || action === "propose")) {
         const local = localFocus(s);
         if (action === "guide") {
-          args = { ...args, focus: local || (!args.answer && !s.view.current_section ? draftFocus(s) : null) };
+          const inspectedTodo = args.answer && s.todoSelectionSerial === s.targetSerial &&
+            s.directTarget?.todoId === s.selectedTodoId &&
+            s.view.todos.find(todo => todo.id === s.selectedTodoId);
+          const focus = args.answer ? inspectedTodo?.scope || local : local || (!s.view.current_section ? draftFocus(s) : null);
+          args = { ...args, focus: focus || null };
         } else {
           const active = s.view.current_section || s.view.guidance?.focus?.section;
           const focus = local || (active && !sectionDeferred(s, active) ? active : draftFocus(s));
