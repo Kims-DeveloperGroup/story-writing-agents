@@ -2618,7 +2618,7 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                 } if correction else None for idea in ideas
             }
             message = "Connect purpose and experience."
-            if payload["author_input"] == "Develop the observation.":
+            if payload["author_input"] == "Develop the observation in a longer reply.":
                 paragraphs = ("Developed Plot response begins.", *(f"Plot context {number:02d}." for number in range(26)),
                               "Last Plot paragraph.")
                 message += "\\n" + "\\n".join(paragraphs)
@@ -3724,7 +3724,7 @@ raise SystemExit(main())
         for quote in ("주제 및 기획 의도: Walk slowly.", "성찰: Awareness grew."):
             process.wait_for_text("", readiness=lambda: " ".join(_cell_text(quote).split()) in " ".join(" ".join(row[:22].split()) for row in rows()))
         select(guide, "[플롯]")
-        select(b"Develop the observation.\r", "Developed Plot response begins.")
+        select(b"Develop the observation in a longer reply.\r", "Developed Plot response begins.")
         settled()
         self.assertIn("Connect purpose and experience.", plot_text())
         self.assertNotIn("Last Plot paragraph.", plot_text())
