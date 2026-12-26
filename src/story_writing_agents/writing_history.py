@@ -578,6 +578,29 @@ class WritingHistoryStore:
                 yield call
 
 
+def is_local_outline_display(
+    activity: str, response: dict[str, object], message: str | None, question: str | None,
+) -> bool:
+    """Identify explicit or legacy host notices without inferring provider metadata."""
+    if response.get("displayed_local_notice") is True:
+        return True
+    provider_message = response.get("message")
+    if not isinstance(provider_message, str) or message == provider_message:
+        return False
+    if activity == "outline_review":
+        return True
+    if activity != "outline_guide" or not isinstance(message, str) or question is not None:
+        return False
+    notices = (
+        "That section is deferred. Continue with another part of the outline.",
+        "This optional target is intentionally omitted. Reopen its writing decision before developing it.",
+    )
+    return any(
+        message == notice or message.startswith(notice + "\n\nScope-excess confirmation required. ")
+        for notice in notices
+    )
+
+
 def _completed_response_metadata(event: HistoryEvent) -> ResponseMetadata | None:
     if event.kind == "outcome" and event.content.get("status") == "completed":
         return decode_response_metadata(event.content.get("response_metadata"))

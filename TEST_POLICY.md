@@ -385,7 +385,7 @@ FR-02·05·15·25·26·27·28·29의 실제 사례 검증에서 동일한 교차
 
 ### #1438 에이전트 응답 실행 정보 표시
 
-[#1438](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1438)의 기존 CLI, Collaboration, Terminal PTY와 모듈 경계 사례에서 응답별 실행 정보의 비교·복원, 누락·취소·호출 귀속, 좁은 폭 및 import 관계를 검증한다. 기준 174,195행에 CLI 72행, Collaboration 51행, Terminal PTY 5행, 모듈 경계 8행을 배정한다. 정규 164,680행, 등록 지원 8,101행, 레거시 1,550행의 합계는 174,331행이다. 정확한 `174195 → 174331` 전이만 허용한다. 정규 ID와 subTest, 시간 및 worker 상한은 유지한다.
+[#1438](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1438)의 기존 CLI, Collaboration, Terminal PTY와 모듈 경계 사례에서 응답별 실행 정보의 비교·복원, 누락·취소·호출 귀속, 좁은 폭 및 import 관계를 검증한다. 기준 174,195행에 CLI 72행, Collaboration 51행, Terminal PTY 5행, 모듈 경계 8행을 배정한다. 정규 164,680행, 등록 지원 8,101행, 레거시 1,550행의 합계는 174,331행이다. 정확한 `174195 → 174331` 전이만 허용한다. 정규 ID와 subTest, 시간 및 worker 상한은 유지한다. 긴 플롯 응답의 첫 줄과 이전 형식의 로컬 알림을 검증하기 위해 Collaboration 12행 및 PTY 6행을 추가했다. 정규 164,698행, 등록 지원 8,101행, 레거시 1,550행의 합계는 174,349행이다. 정확한 `174195 → 174349` 및 `174331 → 174349` 전이를 추가한다.
 
 ### #1305 화면과 Advice 대기 상태 검증
 

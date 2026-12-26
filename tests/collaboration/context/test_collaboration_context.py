@@ -2178,6 +2178,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         ))
         await empty.guide(empty.view().revision, second_answer, focus="experience")
         self.assertEqual(empty.view().guidance.question, "어떤 느낌이 남았나요?")
+        from story_writing_agents.writing_history_presentation import outline_dialogue_turn
+        entry = session.list_history(conversation_id=empty_group, activity="outline_guide", limit=1).entries[0]
+        recorded_guide = session.read_history(entry.record_id)
+        self.assertIsNotNone(outline_dialogue_turn(recorded_guide)["response_metadata"])
+        for notice in (
+            "That section is deferred. Continue with another part of the outline.",
+            "This optional target is intentionally omitted. Reopen its writing decision before developing it.",
+        ):
+            legacy = replace(recorded_guide, response={"message": "Provider message.",
+                                                       "displayed": {"message": notice, "question": None}})
+            projected = outline_dialogue_turn(legacy)
+            self.assertEqual((projected["message"], projected["response_metadata"]), (notice, None))
         self.assertIn("reflection", empty.view().notice)
         self.assertNotEqual(empty.view().evaluation_state, "current")
         self.assertEqual(empty.take_history_warnings(), ())

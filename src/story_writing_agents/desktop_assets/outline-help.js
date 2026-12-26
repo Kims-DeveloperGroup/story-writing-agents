@@ -989,6 +989,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       guideScroll.scrollTop = closeToEnd || s.scrollResult ? guideScroll.scrollHeight : top;
       s.scrollResult = undefined;
     }
+    if (s.scrollResponseId && guideScroll.clientHeight) {
+      const answer = [...transcript.querySelectorAll("[data-outline-history-id]")].find(card =>
+        card.dataset.outlineHistoryId === s.scrollResponseId);
+      if (answer) {
+        guideScroll.scrollTop += answer.getBoundingClientRect().top - guideScroll.getBoundingClientRect().top;
+        s.scrollResponseId = undefined;
+      }
+    }
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control]")) {
       control.disabled = control.dataset.outlineProposalControl.endsWith(":compare") ?
         conflict(s) || Boolean(s.action || s.opening || s.loadingDraft) : busy(s) || Boolean(s.pending) || conflict(s) ||
@@ -1712,6 +1720,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.historyUnavailable = false;
       s.transcriptSignature = undefined;
       s.scrollResult = undefined;
+      s.scrollResponseId = undefined;
     }
     if (view.history_refs) {
       const activeIds = historyRecordIds(view);
@@ -1723,8 +1732,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     const settled = result.settled_request;
     for (const response of settled?.responses || []) {
-      if (!response.response_id || !response.response || !response.response_metadata) continue;
+      if (!response.response_id || !response.response || !response.response_metadata ||
+          s.liveResponses.has(response.response_id)) continue;
       s.liveResponses.set(response.response_id, { ...response, request_id: settled.request_id });
+      s.scrollResponseId = response.record_id || response.response_id;
     }
     const turnTargetSerial = s.currentTurn?.targetSerial ?? s.targetSerial;
     finishTurn(s, result);

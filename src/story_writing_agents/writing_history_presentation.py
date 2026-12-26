@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from .writing_ui_text import display_notice, response_metadata_payload, role_label
 from .writing_history import (
-    HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning,
+    HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning, is_local_outline_display,
 )
 
 
@@ -644,11 +644,7 @@ def outline_dialogue_turn(
     timeout = next((event.content.get("message") for event in reversed(detail.events)
                     if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
     displayed_response = "\n".join(filter(None, (message, question))) or None
-    local_notice = (
-        response.get("displayed_local_notice") is True
-        or detail.entry.activity == "outline_review" and isinstance(response.get("message"), str)
-        and message != response["message"]
-    )
+    local_notice = is_local_outline_display(detail.entry.activity, response, message, question)
     execution = (
         response_metadata_payload(detail.response_metadata)
         if displayed_response and detail.entry.status == "completed" and not local_notice else None

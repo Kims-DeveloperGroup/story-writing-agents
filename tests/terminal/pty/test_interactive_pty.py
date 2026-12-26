@@ -2611,8 +2611,11 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                     "author_evidence": "Keep the walk.",
                 } if correction else None for idea in ideas
             }
+            message = "Connect purpose and experience."
+            if payload["author_input"] == "Develop the observation.":
+                message += "\nDeveloped Plot response begins." + "\nMore Plot context." * 26 + "\nLast Plot paragraph."
             return {
-                "message": "Connect purpose and experience.",
+                "message": message,
                 "question": "Which observation matters?" if payload["action"]["kind"] == "discuss" else None,
                 "focus": "experience", "detail": None, "assessment": assessment,
                 "suggested_preset": None,
@@ -3713,8 +3716,11 @@ raise SystemExit(main())
         for quote in ("주제 및 기획 의도: Walk slowly.", "성찰: Awareness grew."):
             process.wait_for_text("", readiness=lambda: " ".join(_cell_text(quote).split()) in " ".join(" ".join(row[:22].split()) for row in rows()))
         select(guide, "[플롯]")
-        select(b"Develop the observation.\r", "편집 제안")
+        select(b"Develop the observation.\r", "Developed Plot response begins.")
         settled()
+        self.assertIn("Connect purpose and experience.", plot_text())
+        self.assertNotIn("Last Plot paragraph.", plot_text())
+        process.send_bytes(b"\x1b[6~" * 2)
         self._wait_pty_pane(process, plot_text, "Warm bread.")
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))

@@ -20,7 +20,7 @@ from .workspace.session_artifact_binding import (
 from .writing_artifacts.outline_review import OUTLINE_DOCUMENT_PATH
 from .writing_artifacts.repository import ManualDocumentConflict
 from .writing_commands import DocumentRevision
-from .writing_history import WritingHistoryStore
+from .writing_history import WritingHistoryStore, is_local_outline_display
 from .writing_outline import (
     OutlineCheckpointFrame,
     OutlinePersistenceNotice,
@@ -570,7 +570,8 @@ def _hydrate_history(
                     raise ValueError("Missing accepted outline message.")
                 message = _history_text(displayed.get("message"), required=True)
                 question = _history_text(displayed.get("question"))
-                metadata = None if detail.response.get("displayed_local_notice") is True else detail.response_metadata
+                if not is_local_outline_display(entry.activity, detail.response, message, question):
+                    metadata = detail.response_metadata
             size = sum(len(value.encode("utf-8")) for value in (author, message, question) if value is not None)
             if total + size > _MAX_HISTORY_BYTES:
                 raise ValueError("Outline dialogue exceeds restoration limits.")

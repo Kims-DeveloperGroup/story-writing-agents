@@ -202,6 +202,7 @@ class OutlineTerminalSession:
         self.comparison_revision: int | None = None
         self.scroll: dict[str, int] = {}
         self._guide_viewport: tuple[int, int] | None = None
+        self._first_response: str | None = None
         self.selected_todo: str | None = None
         self.reveal_todo = True
         self.selected_section: str | None = None
@@ -318,6 +319,8 @@ class OutlineTerminalSession:
                         continue
                 else:
                     self.host.present(frame.canvas.render())
+                if frame.shown_response_start == self._first_response:
+                    self._first_response = None
                 event = self.host.read_event()
                 if event in (None, "key\teof"):
                     break
@@ -354,7 +357,7 @@ class OutlineTerminalSession:
             reasoning_observed=progress["reasoning_observed"] if progress else False,
             activity=progress["activity"] if progress else None,
             reasoning_summary=progress["reasoning_summary"] if progress else "",
-            interrupting=self.interrupting, guide_viewport=self._guide_viewport,
+            interrupting=self.interrupting, guide_viewport=self._guide_viewport, first_response=self._first_response,
             reference_count=self._reference_count,
         )
         return presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
@@ -1411,7 +1414,9 @@ class OutlineTerminalSession:
             guidance = self._guidance_text(self.help.view())
             if guidance:
                 self.transcript.append(("플롯", guidance))
-        if self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]:
+        if not failed and job.responses:
+            self._first_response = job.responses[-1][1].response_id
+        elif self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]:
             self.scroll["guide"] = 1_000_000
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not self.help.closed:

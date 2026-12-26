@@ -59,6 +59,7 @@ class OutlinePresentation:
     activity: str | None = None
     reasoning_summary: str = ""
     guide_viewport: tuple[int, int] | None = None
+    first_response: str | None = None
     dialogue: tuple[dict[str, object], ...] = ()
     queued_review: bool = False
     comparison_previous: bool = False
@@ -276,14 +277,17 @@ class OutlinePresentation:
                 shown_guidance = True
                 if view.discussion_restored:
                     lines += wrapped("이전 논의 이어가기", width, ink="muted")
+            identity = turn.get("response_id") or turn.get("id")
+            start = identity if turn.get("state") == "completed" and isinstance(identity, str) else None
             if isinstance(message, str) and message:
                 label = "플롯 · 전체 개요 평가" if turn.get("phase") == "outline_review" else (
                     "플롯 · 후속 검토" if action in ("applied", "rejected") else "플롯"
                 )
-                lines += wrapped(label, width, ink="accent")
+                lines += wrapped(label, width, ink="accent", response_start=start)
                 lines += wrapped(message, width)
+                start = None
             if isinstance(question, str) and question:
-                lines += wrapped("플롯 · 질문", width, ink="accent")
+                lines += wrapped("플롯 · 질문", width, ink="accent", response_start=start)
                 lines += wrapped(question, width)
             metadata = turn.get("response_metadata")
             if isinstance(metadata, dict) and turn.get("state") == "completed" and (message or question):
@@ -307,7 +311,7 @@ class OutlinePresentation:
         ):
             if view.discussion_restored:
                 lines += wrapped("이전 논의 이어가기", width, ink="muted")
-            lines += wrapped(guidance.message, width)
+            lines += wrapped(guidance.message, width, response_start=guidance.response_id)
             if guidance.question:
                 lines += wrapped(guidance.question, width)
             if guidance.response_metadata is not None:
@@ -378,7 +382,7 @@ class OutlinePresentation:
             )
             body_bottom = max(pane.top + 1, pane.bottom - rows - len(summary))
             frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
-                              lines, self.scroll, previous_viewport=self.guide_viewport)
+                              lines, self.scroll, previous_viewport=self.guide_viewport, first_response=self.first_response)
             for row in range(body_bottom, pane.bottom):
                 frame.canvas.fill(pane.left, row, pane.width, 1, "surface")
             if hidden_evaluation:
@@ -397,7 +401,8 @@ class OutlinePresentation:
             body_bottom -= 1
             frame.canvas.put(body_bottom, pane.left, "작업 마침" if view.work_paused else "편집 요청" if self.request_edit else "플롯에 답변",
                              pane.width, ink="muted")
-        frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom), lines, self.scroll)
+        frame.paint_lines(OutlinePane("guide", pane.left, pane.top + 1, pane.width, body_bottom),
+                          lines, self.scroll, first_response=self.first_response)
         if field_row <= pane.top:
             return
         frame.paint_field(OutlinePane("guide", pane.left, field_row, pane.width, field_row + 1), self.reply,
