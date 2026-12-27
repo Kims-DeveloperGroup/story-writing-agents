@@ -16,7 +16,7 @@ and their owner/action when suspended.}}
 | --- | --- |
 | Background | {{Why the decision was needed}} |
 | Topic ID | {{T-N matching summary index}} |
-| Initial entries or parent | {{R-N, A-N, derived:T-N with necessity assessment, or review:N}} |
+| Initial entries or parent | {{R-N, A-N, derived:T-N with rationale for the omission or scoped improvement, or review:N}} |
 | Discovery state | {{Matching topic state}} |
 | Discovery rounds | {{Count 0–2; distinct from specification review}} |
 | Decision authority | {{Existing decision, user, or scope of delegation}} |
@@ -33,7 +33,9 @@ and their owner/action when suspended.}}
 | {{Reply when present}} | {{Analyst}} | {{Answer and changes}} | {{Version and result}} |
 
 {{Repeat real rounds and user rulings only. For acceptance without disagreement remove
-unused reply rows. Record unavailable reasons honestly without inventing an objection.
+unused reply rows. Include an actual material challenge and the root reply when present.
+For scoped improvements record the observable benefit, smallest change and impact.
+Record unavailable reasons honestly without inventing an objection.
 Keep earlier decisions when resumed or superseded and show the later change.}}
 
 ## Outcome and impact
