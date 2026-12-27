@@ -149,8 +149,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var authorPlotRequests: [[String: Any]] = []
     var authorReviewChanged: [String] = []
     var staleAuthorReviewScopes: Set<String> = []
+    var authorScopeEditRevisions: [String: Int] = [:]
+    var authorReviewSourceRevisions: [String: Int] = [:]
     var authorReviewResults: [[String: Any]] = []
-    var pendingAuthorReview: (result: [String: Any], scopes: [String], complete: String?)?
+    var pendingAuthorReview: (result: [String: Any], scopes: [String], complete: String?, sourceRevision: Int)?
     var authorProposalStatus = "pending"
     var workSelectionFixture: Bool { scenario == "outline-work-selection" }
     var authorProposalID: String { "fixture-author-proposal" }
@@ -500,7 +502,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 state["item_review"] = ["changed": authorReviewChanged,
                                         "current": related.contains(where: authorReviewChanged.contains) ? related : [],
                                         "current_todo_id": (author.currentTodo as Any?) ?? NSNull(),
-                                        "results": authorReviewResults]
+                                        "results": authorReviewResults.map { record -> [String: Any] in
+                    var result = record
+                    let sourceRevision = authorReviewSourceRevisions[record["id"] as! String]!
+                    result["items"] = (record["items"] as! [[String: Any]]).map { finding -> [String: Any] in
+                        var item = finding
+                        let scope = item["scope"] as! String
+                        item["source_current"] = item["coverage"] as? String == "complete" ?
+                            !authorScopeEditRevisions.contains { authorScopeContains(scope, $0.key) && $0.value > sourceRevision } as Any :
+                            NSNull()
+                        return item
+                    }
+                    return result
+                }]
             }
             snapshot["outline"] = state
             let notice: [String: Any] = ["area": "checkpoint", "code": "unavailable",
@@ -543,7 +557,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
          "checkpoint": authorCheckpointBuffer ?? "", "checkpoint_failed": authorCheckpointFailed,
          "revision": revision, "state_revision": stateRevision, "requests": authorRequests, "counts": keys,
          "current_todo_id": (author?.currentTodo as Any?) ?? NSNull(), "held_view": heldAuthorView != nil,
-         "first_turns": firstAuthorTurns, "plot_requests": authorPlotRequests]
+         "first_turns": firstAuthorTurns, "plot_requests": authorPlotRequests,
+         "stale_review_scopes": staleAuthorReviewScopes.sorted()]
     }
     func fixtureCommand(_ data: [String:Any]) {
         guard let command = data["command"] as? String, let serial = data["serial"] as? Int else { return }
@@ -599,6 +614,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if pending == "start-todo", let todo = author?.currentTodo { visitedAuthorTodos.insert(todo) }
             if let review = pendingAuthorReview {
                 authorReviewResults.append(review.result)
+                authorReviewSourceRevisions[review.result["id"] as! String] = review.sourceRevision
                 authorReviewChanged.removeAll { review.scopes.contains($0) }
                 staleAuthorReviewScopes = staleAuthorReviewScopes.filter { affected in
                     !review.scopes.contains { authorScopeContains($0, affected) }
@@ -651,6 +667,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 if workSelectionFixture, let change = arguments["change"] as? [String: Any],
                    let scope = change["key"] as? String {
                     staleAuthorReviewScopes.insert(scope)
+                    authorScopeEditRevisions[scope] = revision
                     if !authorReviewChanged.contains(where: { authorScopeContains($0, scope) }) {
                         authorReviewChanged.append(scope)
                     }
@@ -813,7 +830,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                         "relationship": related.count > 1 ? ["coverage": "complete", "summary": "목표와 결말의 관계 확인"] as Any : NSNull()
                     ]
                     let complete = !related.isEmpty && related.allSatisfy(scopes.contains) ? author?.currentTodo : nil
-                    pendingAuthorReview = (result, scopes, complete)
+                    pendingAuthorReview = (result, scopes, complete, revision)
                 } else if operation == "reject-edit" {
                     authorProposalStatus = "rejected"
                 }
@@ -1338,10 +1355,20 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(!visible(review), 'Completed review still had an active review prompt');
             click(summary.querySelector('summary'));
             await until(() => summary.open && visible(summary.querySelector('p')), 'expand review summary');
+            const refreshed = await observe();
+            const earlierFinding = q('[data-outline-item-review-id="fixture-review-1"]');
+            const groupFinding = q('[data-outline-item-review-id="fixture-review-2"]');
+            assert(!refreshed.stale_review_scopes.includes(goal) &&
+                groupFinding.textContent.includes('주요 인물 › 인물 · 검토 완료') &&
+                earlierFinding.textContent.includes('가 › 나 › 목표 · 이전 검토 결과'),
+                'Reviewing the parent again relabelled a finding from the earlier child version');
+            earlierFinding.scrollIntoView({block: 'center'});
+            await command('snapshot', {suffix:'child-historical-parent-reviewed'});
             return {checks: ['explicit first selection, failure retry, restoration without a new provider turn',
                 'inline wording and previous card actions', 'shared composer, key hints, Escape, modifiers and omission',
                 'distinct review scopes, completion and expandable summary',
-                'broader pending scope preserves a current child result until that child is edited'],
+                'broader pending scope preserves a current child result until that child is edited',
+                'fresh parent review does not relabel the earlier result for the modified child'],
                 reviewChooserHeight, theme: expectedTheme, width: expectedWidth, height: expectedHeight};
         }
         assert(!visible(raw) && !visible(banner), 'Raw mode or automatic TODO selection replaced the default document');

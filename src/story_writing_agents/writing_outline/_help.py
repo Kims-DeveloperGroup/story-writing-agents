@@ -178,6 +178,25 @@ class OutlineView:
             return (), ()
         return pending_item_review(self.review, self.structure)
 
+    def item_review_source_current(self) -> dict[tuple[str, str], bool]:
+        """Check the evidence captured by each completed result against this draft."""
+        versions: dict[str, str] = {}
+
+        def matches(sources: tuple[tuple[str, str], ...]) -> bool:
+            for scope, digest in sources:
+                if scope not in versions:
+                    versions[scope] = scope_version(self.structure, scope)
+                if versions[scope] != digest:
+                    return False
+            return True
+
+        return {
+            (result.id, item.scope): result.rule_version == FIELD_SPEC_REVISION and matches(item.source_versions)
+            for result in self.review.item_review_results
+            for item in result.items
+            if item.coverage == "complete"
+        }
+
     def actions_for_todo(self, todo_id: str) -> tuple[str, ...]:
         todo = next((item for item in self.todos if item.id == todo_id), None)
         if todo is None:

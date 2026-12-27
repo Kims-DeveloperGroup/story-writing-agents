@@ -2707,6 +2707,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
         self.assertEqual(view.text.count(proposed_line), 1)
         self.assertEqual(view.working_context, context_before_review)
+        first_result = view.review.item_review_results[-1].id
+        self.assertTrue(view.item_review_source_current()[(first_result, "intent")])
         self.assertFalse(next(item for item in view.todos if item.id == todo.id).resolved)
         responses.append(guide())
         view = await helper.start_todo(view.revision, view.state_revision, other.id)
@@ -2729,6 +2731,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         edited = edited.replace(quotes["reflection"], quotes["reflection"] + " Listening uncovers a connection.")
         view = helper.edit(view.revision, edited, state_revision=view.state_revision)
         self.assertEqual(len(calls), calls_before_edit)
+        self.assertFalse(view.item_review_source_current()[(first_result, "intent")])
 
         async def partial(request):
             # A completion claim needs a valid assessment for every applicable scope.

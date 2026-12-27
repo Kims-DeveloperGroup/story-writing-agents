@@ -961,11 +961,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function itemReviewState(s, resultId, item, changed, latestCompleted) {
     const exactState = sectionState(s, item.scope)?.review_state;
-    const exactEvidenceValid = exactState === "current" || exactState === "previous";
+    const exactEvidenceValid = item.source_current === true || exactState === "current" || exactState === "previous";
     // A pending parent may still have current evidence for an individual child.
     const scopePending = changed.some(scope => scopeContains(s, item.scope, scope) ||
       (!exactEvidenceValid && scopeContains(s, scope, item.scope)));
-    const stale = item.coverage === "complete" && (exactState === "stale" || scopePending);
+    const stale = item.coverage === "complete" && (item.source_current === false || exactState === "stale" || scopePending);
     const replaced = latestCompleted.has(item.scope) && latestCompleted.get(item.scope) !== resultId;
     if (stale || replaced) return "이전 검토 결과";
     return item.coverage === "complete" ? "검토 완료" : "다시 검토 필요";
