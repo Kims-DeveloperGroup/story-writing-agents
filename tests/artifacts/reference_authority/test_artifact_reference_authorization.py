@@ -1005,7 +1005,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         effort: str | None = None,
         observer=None, raw_answer: str | None = None, tool_input: object = None, reused_thread: bool = False,
         progress=None,
-        before_ack=(), after_ack=(),
+        before_ack=(), after_ack=(), extra_completions=(), model_frames=None, completion_overrides=None,
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
@@ -1020,10 +1020,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             "exitCode": 0,
             "aggregatedOutput": read.stdout,
         }
+        completion.update(completion_overrides or {})
         model_witness = {
             "type": "custom_tool_call_output",
             "call_id": model_call_id,
-            "output": [] if model_output is None else [{"type": "input_text", "text": model_output}],
+            "output": (model_frames if model_frames is not None else
+                       [] if model_output is None else [{"type": "input_text", "text": model_output}]),
         }
         answer = {"message": "Check the saved outline."}
         events = (
@@ -1032,6 +1034,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             *after_ack,
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_call}},
             {"method": "item/completed", "params": {**correlation, "item": completion}},
+            *({"method": "item/completed", "params": {**correlation, "item": item}}
+              for item in extra_completions),
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_witness}},
             {"method": "rawResponse/completed", "params": {**correlation, "responseId": response_id}},
             {
@@ -1516,6 +1520,87 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     execution_id=_CODEX_EXECUTION,
                 ),))
         asyncio.run(consecutive_turns())
+
+        async def indexed_wrapper_delivery():
+            labels = {"zero": 0, "negative": -1, "string": "source-label", "null": None,
+                      "object": {"source": "untrusted"}, "bool": True, "array": [1], "float": 1.5}
+            for mode in ("complete", "same-label", "rejected", "host-failure", "unrelated", "consumed-errors", "errors-only", "errors-missing-response", *labels):
+                history = []
+                capture = (NativeReadInvocation.capture_virtual((NativeVirtualSnapshot(
+                    "outline/draft", b"First line.\nSecond line.\n", 1, 2),), max_output_utf8_bytes=1024)
+                    if mode in ("host-failure", "consumed-errors", "errors-only", "errors-missing-response") else
+                    NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024))
+                with capture as current:
+                    current._bind_stream()
+                    executor = CodexReadExecutor(current)
+                    executor.bind_thread(_CODEX_THREAD)
+                    reads = []
+                    for index in range(3 if mode == "consumed-errors" else 2):
+                        proof = current.source_proofs[0]
+                        request = NativeReadRequest(current.read_ids[0 if mode == "consumed-errors" else index], current.approved_sources[0].source_id,
+                                                    ArtifactLineRange(99, 99) if (mode == "host-failure" and index == 1) or mode.startswith("errors-")
+                                                    else proof.line_range)
+                        rpc = self._codex_read_rpc(executor, request)
+                        rpc["metadata"]["toolCallId"] = f"indexed-execution-{index}"
+                        rpc["processId"] = f"indexed-process-{index}"
+                        _, read = executor._dispatch("process/start", rpc, initializing=False)
+                        self.assertIsNotNone(read)
+                        reads.append(read)
+                    if mode.startswith("errors-"):
+                        self.assertTrue(all(read.error_code is not None for read in reads))
+                    else:
+                        self.assertIsNone(reads[0].error_code)
+                    if mode == "host-failure":
+                        self.assertIsNotNone(reads[1].error_code)
+                    if mode == "consumed-errors":
+                        self.assertEqual([read.error_code for read in reads[1:]], ["read_id_consumed"] * 2)
+                        self.assertEqual(reads[1].stdout, reads[2].stdout)
+                    frames = [{"type": "input_text", "text": json.dumps({"read": labels[mode] if mode in labels else 1 if mode == "same-label" else index + 1, "result": {
+                        "status": "rejected" if mode == "rejected" and index == 0 else "fulfilled", "value": {
+                            "chunk_id": "df3a2b", "wall_time_seconds": 0.01, "exit_code": 0,
+                            "original_token_count": 47, "output": read.stdout,
+                        }}})} for index, read in reversed(tuple(enumerate(reads)))]
+                    if mode == "unrelated":
+                        frames.insert(1, {"type": "input_text", "text": json.dumps({"read": 3, "result": {
+                            "status": "fulfilled", "value": {"chunk_id": "df3a2b", "wall_time_seconds": 0.01,
+                            "exit_code": 0, "original_token_count": 1, "output": "Unrelated stdout"}}})})
+                    exchange = self._read_advisory_stdio(current, executor, reads[0], model_output=None,
+                        response_id=None if mode == "errors-missing-response" else "followup-response",
+                        tool_input="; ".join(read.request.command for read in reads), model_frames=frames,
+                        extra_completions=({"type": "commandExecution", "id": extra.execution_id,
+                            "cwd": executor.cwd, "command": f"/bin/zsh -c '{extra.request.command}'",
+                            "status": "completed", "exitCode": 0, "aggregatedOutput": extra.stdout} for extra in reads[1:]),
+                        observer=lambda kind, data: history.append((kind, data)))
+                    if mode == "errors-missing-response":
+                        with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
+                            await exchange
+                    else:
+                        await exchange
+                        current._record_native_outcome(success=True)
+                    if mode.startswith("errors-"):
+                        self.assertNotIn("source_read", [kind for kind, _ in history])
+                        self.assertNotIn("source_delivery", [kind for kind, _ in history])
+                expected = [] if mode.startswith("errors-") else reads[1:] if mode == "rejected" else reads[:1] if mode in ("host-failure", "consumed-errors") else reads
+                self.assertEqual({receipt.read_id for receipt in current.receipts},
+                                 {read.request.read_id for read in expected})
+                delivered = [data for kind, data in history if kind == "source_delivery"]
+                self.assertEqual(len(current.receipts), len(expected))
+                self.assertEqual(len(delivered), len(expected))
+                self.assertEqual({(item.read_id, item.execution_id) for item in current.receipts},
+                                 {(read.request.read_id, read.execution_id) for read in expected})
+                self.assertEqual({(data["read_id"], data["execution_id"]) for data in delivered},
+                                 {(read.request.read_id, read.execution_id) for read in expected})
+                self.assertEqual({data["read_id"] for data in delivered}, {read.request.read_id for read in expected})
+                self.assertTrue(all(receipt.call_id == current.call_id for receipt in current.receipts))
+                self.assertTrue(all(data["response_id"] == "followup-response" for data in delivered))
+                by_id = {receipt.read_id: receipt for receipt in current.receipts}
+                for data in delivered:
+                    receipt = by_id[data["read_id"]]
+                    span = receipt.line_range
+                    self.assertEqual(data["line_range"], [span.start, span.end] if span is not None else None)
+                    self.assertEqual((data["sha256"], data["selected_sha256"], data["selected_utf8_bytes"]),
+                                     (receipt.source_sha256, receipt.selected_sha256, receipt.selected_utf8_bytes))
+        asyncio.run(indexed_wrapper_delivery())
 
         async def virtual_thread_scope():
             from tempfile import TemporaryDirectory
@@ -2166,6 +2251,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         for scenario in (
             "stdout-only", "truncated-witness", "wrong-model-call", "missing-response-id",
             "wrapped-truncated", "wrapped-extra-key", "wrapped-duplicate", "wrapped-rejected",
+            "indexed-extra", "indexed-nested", "indexed-rejected", "indexed-label-unmatched", "indexed-truncated", "indexed-forged", "indexed-missing-response",
+            "indexed-duplicate-output", "indexed-foreign-call", "indexed-unfinished",
         ):
             with NativeReadInvocation.capture(
                 self.repository, requested, max_output_utf8_bytes=1024
@@ -2195,7 +2282,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 _, read = executor._dispatch("process/start", start, initializing=False)
                 assert read is not None
                 model_output = {"stdout-only": None, "truncated-witness": read.stdout[:-1]}.get(scenario, read.stdout)
-                if scenario.startswith("wrapped-"):
+                if scenario.startswith(("wrapped-", "indexed-")):
                     envelope = {
                         "chunk_id": "df3a2b", "wall_time_seconds": 0.000007875,
                         "exit_code": 0, "original_token_count": 47,
@@ -2208,28 +2295,56 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         model_output = '{"output":"other",' + model_output[1:]
                     elif scenario == "wrapped-rejected":
                         model_output = json.dumps({"status": "rejected", "value": envelope})
+                if scenario.startswith("indexed-"):
+                    wrapper = {"read": 1, "result": {"status": "fulfilled", "value": envelope}}
+                    if scenario == "indexed-extra":
+                        wrapper["extra"] = True
+                    elif scenario == "indexed-nested":
+                        wrapper["result"] = {"status": "fulfilled", "value": wrapper["result"]}
+                    elif scenario == "indexed-rejected":
+                        wrapper["result"]["status"] = "rejected"
+                    elif scenario == "indexed-truncated":
+                        envelope["output"] = read.stdout[:-1]
+                    if scenario == "indexed-forged":
+                        envelope["output"] = read.stdout + "Forged appended content"
+                    model_output = json.dumps(wrapper)
                 observed_history = []
                 witness = self._read_advisory_stdio(
                     app_native,
                     executor,
                     read,
                     model_output=model_output,
-                    model_call_id="other-model-call" if scenario == "wrong-model-call" else "model-call",
-                    response_id=None if scenario == "missing-response-id" else "followup-response",
+                    model_call_id="other-model-call" if scenario in ("wrong-model-call", "indexed-foreign-call") else "model-call",
+                    response_id=None if scenario in ("missing-response-id", "indexed-missing-response") else "followup-response",
                     observer=lambda kind, content: observed_history.append((kind, content)),
+                    completion_overrides={"status": "inProgress", "exitCode": None} if scenario == "indexed-unfinished" else None,
+                    model_frames=([{"type": "input_text", "text": json.dumps({"read": label, "result": {
+                        "status": "fulfilled", "value": {**envelope, "output": "No matching complete host stdout"}}})}
+                        for label in (0, -1, "source-label", None, {"source": "untrusted"}, True, [1], 1.5)]
+                        if scenario == "indexed-label-unmatched" else [{ "type": "input_text", "text": model_output},
+                                   {"type": "input_text", "text": json.dumps({**wrapper, "read": 2})
+                                    if scenario == "indexed-duplicate-output" else model_output}]
+                                  if scenario == "indexed-duplicate-output" else None),
                 )
-                if scenario == "wrong-model-call":
+                if scenario == "indexed-duplicate-output":
+                    with self.assertRaises(RuntimeError):
+                        asyncio.run(witness)
+                elif scenario == "indexed-unfinished":
+                    with self.assertRaisesRegex(RuntimeError, "completion evidence did not match"):
+                        asyncio.run(witness)
+                elif scenario in ("wrong-model-call", "indexed-foreign-call"):
                     with self.assertRaisesRegex(RuntimeError, "no matching call"):
                         asyncio.run(witness)
-                elif scenario == "missing-response-id":
+                elif scenario in ("missing-response-id", "indexed-missing-response"):
                     with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
                         asyncio.run(witness)
                 else:
                     asyncio.run(witness)
                     app_native._record_native_outcome(success=True)
-                if scenario != "missing-response-id":
+                if scenario not in ("missing-response-id", "indexed-missing-response", "indexed-duplicate-output"):
                     self.assertNotIn("source_read", [kind for kind, _ in observed_history], scenario)
-                self.assertNotIn("source_delivery", [kind for kind, _ in observed_history], scenario)
+                if scenario != "indexed-duplicate-output":
+                    self.assertNotIn("source_delivery", [kind for kind, _ in observed_history], scenario)
             self.assertEqual(app_native.receipts, (), scenario)
 
         # The exact model answer survives rejection by the existing native response validator.

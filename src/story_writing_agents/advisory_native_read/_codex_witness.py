@@ -254,6 +254,7 @@ class CodexTurnWitness:
             return
         expected = {read.stdout: execution for execution, read in self._call_reads.items()}
         matched: set[str] = set()
+        matched_error = False
         for part in parts:
             if type(part) is not dict or part.get("type") != "input_text" or type(part.get("text")) is not str:
                 continue
@@ -263,18 +264,20 @@ class CodexTurnWitness:
             if observed is None or observed not in expected:
                 continue
             identifier = expected[observed]
+            if self._call_reads[identifier].error_code is not None:
+                # Independent rejected reads may have identical error frames.
+                matched_error = True
+                continue
             if identifier in matched:
                 raise RuntimeError("Codex native tool output repeated a read frame")
             matched.add(identifier)
-            if self._call_reads[identifier].error_code is not None:
-                continue
             receipt = self._invocation._observe_model_delivery(
                 self._invocation.call_id, identifier, observed.encode("utf-8"),
             )
             if receipt is not None:
                 self._pending_deliveries.append(receipt)
             self._observe_source_frame(identifier, observed)
-        if matched:
+        if matched or matched_error:
             self._awaiting_followup = True
 
     def _observe_source_frame(self, identifier: str, observed: str) -> None:
@@ -322,6 +325,13 @@ def _exec_output_text(text: str) -> str | None:
         value = decode_evidence_line(text.encode("utf-8") + b"\n", _MAX_EXEC_ENVELOPE_BYTES)
     except ValueError:
         return None
+    if value.keys() == {"read", "result"}:
+        # The model's label is only part of the observed wrapper format; it
+        # does not identify the source or establish delivery.
+        result = value["result"]
+        if type(result) is not dict or result.keys() != {"status", "value"}:
+            return None
+        value = result
     if value.keys() == {"status", "value"}:
         result = value["value"]
         if value["status"] != "fulfilled" or type(result) is not dict:
