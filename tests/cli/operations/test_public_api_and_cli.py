@@ -4804,6 +4804,7 @@ class CliTests(unittest.TestCase):
             result = edit["item_review"]["results"][-1]
             self.assertEqual({row["scope"]: row["coverage"] for row in result["items"]},
                              dict.fromkeys(pending_scopes, "complete"))
+            self.assertTrue(all(row["source_current"] is True for row in result["items"]))
             self.assertEqual(edit["item_review"]["changed"], [])
             self.assertEqual(outline("document", source="draft")["buffer"], written)
             self.assertEqual(edit["revision"], failed["revision"])

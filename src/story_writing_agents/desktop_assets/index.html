@@ -296,10 +296,6 @@
             <option value="original">작성 지원을 열었을 때</option>
             <option value="conversion">변환 전</option>
           </select>
-          <div id="outline-comparison-controls" class="outline-actions" hidden>
-            <button type="button" data-outline-compare="before" aria-pressed="true">이전</button>
-            <button type="button" data-outline-compare="after" aria-pressed="false">이후</button>
-          </div>
           <button type="button" data-outline-action="return-draft">작업 중인 개요</button>
         </div>
         <section id="outline-recovery" class="outline-recovery" aria-label="개요 작업 복구" hidden>
@@ -309,7 +305,7 @@
             <button type="button" data-outline-recovery-source="current" aria-pressed="false">현재 원본</button>
           </div>
         </section>
-        <textarea id="outline-original" aria-label="개요 비교" readonly hidden></textarea>
+        <textarea id="outline-original" aria-label="원본 및 복구 개요" readonly hidden></textarea>
         <div id="outline-recovery-actions" class="outline-actions" hidden>
           <button type="button" class="primary" data-outline-recovery-choice="resume">이전 초안 재개</button>
           <button type="button" data-outline-recovery-choice="current">최신 버전부터 시작</button>
@@ -339,7 +335,8 @@
           <p id="outline-selected-target" hidden></p>
           <p id="outline-recommended" hidden></p>
           <p id="outline-recommendation-reason" hidden></p>
-          <button type="button" class="quiet" data-outline-action="start-recommended" hidden>추천 작업 시작</button>
+          <button type="button" class="quiet" data-outline-action="retry-start-todo" hidden>첫 응답 다시 요청</button>
+          <p id="outline-next-work" hidden></p>
           <p id="outline-review-recommendation" hidden></p>
           <p id="outline-work-paused" hidden>현재 작업을 마쳤습니다.</p>
         </div>
@@ -356,31 +353,18 @@
           <p class="outline-proposal-target" id="outline-edit-target" hidden></p>
           <p id="outline-edit-reason" hidden></p>
           <p id="outline-edit-record-warning" class="outline-task-meta" hidden></p>
-          <div id="outline-edit-before" hidden></div>
-          <p id="outline-edit-after"></p>
+          <div id="outline-edit-original" class="outline-proposal-copy" hidden>
+            <small>변경 전</small>
+            <div id="outline-edit-before"></div>
+          </div>
+          <div class="outline-proposal-copy">
+            <small>작성안</small>
+            <p id="outline-edit-after"></p>
+          </div>
           <div class="outline-actions">
-            <button type="button" class="primary" data-outline-action="apply-edit" hidden>제안 적용</button>
-            <button type="button" data-outline-action="preview-edit" hidden>미리보기</button>
+            <button type="button" class="primary" data-outline-action="apply-edit" hidden>반영</button>
             <button type="button" data-outline-action="discuss-edit" hidden>추가 논의</button>
             <button type="button" class="quiet" data-outline-action="reject-edit" hidden>거절</button>
-          </div>
-          <div id="outline-reject-reason" class="outline-reject-reason" hidden>
-            <label class="editor-field">거절 이유 (선택)
-              <select id="outline-reject-choice">
-                <option value="">이유를 선택하세요</option>
-                <option value="표현 변경">표현 변경</option>
-                <option value="의도 불일치">의도 불일치</option>
-                <option value="작성 범위">작성 범위</option>
-              </select>
-            </label>
-            <label class="editor-field">직접 입력
-              <textarea id="outline-reject-custom" rows="2" maxlength="32768"></textarea>
-            </label>
-            <div class="outline-actions">
-              <button type="button" class="primary" data-outline-action="confirm-reject">거절 확인</button>
-              <button type="button" data-outline-action="omit-reject-reason">이유 없이 거절</button>
-              <button type="button" class="quiet" data-outline-action="cancel-reject">취소</button>
-            </div>
           </div>
         </section>
         </div>
@@ -412,7 +396,7 @@
         <div class="outline-composer">
           <p id="outline-queued-review" role="status" hidden></p>
           <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>예약 평가 취소</button>
-          <div id="outline-composer-pending" class="outline-composer-pending" hidden>
+          <div id="outline-composer-pending" class="outline-composer-pending" tabindex="-1" hidden>
             <div class="advice-composer-head">
               <strong id="outline-composer-label" role="status"></strong>
               <span class="advice-pending-time" id="outline-composer-time"></span>
@@ -421,17 +405,45 @@
             <p id="outline-composer-reason" class="advice-note"></p>
             <div class="waiting-summary" id="outline-composer-summary" hidden></div>
           </div>
-        <label class="editor-field outline-reply-field">
-          <span class="eyebrow" id="outline-reply-label">내 답변</span>
-          <textarea id="outline-reply" rows="2" maxlength="32768"></textarea>
-        </label>
-        <button type="button" class="quiet" id="outline-reference-picker-open" aria-expanded="false"
-                aria-controls="outline-reference-picker">참고 자료 선택 · 0개</button>
-        <div class="outline-actions">
-          <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="F5">플롯 설계에 질문</button>
-          <button type="button" data-outline-action="propose" hidden>수정 요청</button>
-          <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>답변 추가</button>
-        </div>
+          <section id="outline-item-review" class="outline-composer-context" aria-label="작성안 검토" hidden>
+            <div class="outline-review-heading">
+              <p id="outline-item-review-targets" role="status"></p>
+              <details id="outline-item-review-scopes" hidden>
+                <summary>범위 보기</summary>
+                <p id="outline-item-review-current-scope" hidden></p>
+                <p id="outline-item-review-changed-scope" hidden></p>
+              </details>
+            </div>
+            <div class="outline-actions">
+              <button type="button" data-outline-action="review-current-items" hidden>현재 항목 검토</button>
+              <button type="button" data-outline-action="review-changed-items" hidden>변경 항목 모두 검토</button>
+            </div>
+            <div id="outline-applied-review-retries"></div>
+          </section>
+          <div id="outline-feedback-retries"></div>
+          <div id="outline-opinion-context" class="outline-composer-context" hidden>
+            <strong id="outline-opinion-target"></strong>
+            <p id="outline-opinion-quote" class="outline-opinion-quote"></p>
+            <p id="outline-opinion-error" class="error" role="status" hidden></p>
+          </div>
+          <div class="editor-field outline-reply-field">
+            <div class="outline-reply-heading">
+              <label class="eyebrow" id="outline-reply-label" for="outline-reply">내 답변</label>
+              <span id="outline-reply-shortcuts">Enter 줄바꿈</span>
+            </div>
+            <textarea id="outline-reply" aria-describedby="outline-reply-shortcuts" rows="2" maxlength="32768"></textarea>
+          </div>
+          <div class="outline-composer-tools">
+            <button type="button" class="quiet" id="outline-reference-picker-open" aria-expanded="false"
+                    aria-controls="outline-reference-picker">참고 자료 선택 · 0개</button>
+            <div class="outline-actions">
+              <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="Meta+Enter">전송</button>
+              <button type="button" class="primary" data-outline-action="propose" aria-keyshortcuts="Meta+Enter" hidden>수정 요청</button>
+              <button type="button" data-outline-action="omit-opinion" hidden>의견 없이 전송</button>
+              <button type="button" class="quiet" data-outline-action="cancel-opinion" aria-keyshortcuts="Escape" hidden>취소</button>
+              <button type="button" data-outline-action="toggle-answers" aria-expanded="false" aria-controls="outline-answer-picker" hidden>답변 추가</button>
+            </div>
+          </div>
         </div>
         <section id="outline-reference-picker" aria-labelledby="outline-reference-title" hidden>
           <div class="advice-panel-scroll">

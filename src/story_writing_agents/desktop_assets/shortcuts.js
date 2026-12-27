@@ -2,7 +2,7 @@
 
 function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   const focusable = "button, input, textarea, select, a[href], [contenteditable], [tabindex]";
-  const directKeys = /^(?:F[1-9]|F10|Escape|Control\+[GOQRSX])$/;
+  const directKeys = /^(?:F[1-9]|F10|Escape|Meta\+Enter|Control\+[GOQRSX])$/;
   const buttonKeys = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const blocked = ":disabled, [aria-disabled=true], [hidden], [inert]";
   let bindings = new Map();
@@ -34,7 +34,7 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
 
   function setBadge(button, key) {
     if (key) {
-      const label = key === "Escape" ? "Esc" : key.replace(/^Control\+/, "Ctrl+");
+      const label = key === "Escape" ? "Esc" : key.replace(/^Control\+/, "Ctrl+").replace(/^Meta\+Enter$/, "⌘+Enter");
       button.dataset.storyShortcut = label;
     } else {
       delete button.dataset.storyShortcut;
