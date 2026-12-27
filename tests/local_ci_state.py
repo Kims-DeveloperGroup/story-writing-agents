@@ -22,10 +22,19 @@ ACTIVE = {"starting", "running", "cancelling", "quarantined"}
 TERMINAL = {"finished", "cancelled", "stale", "failed"}
 SERVICE_MODULES = ("local_ci.py", "local_ci_coordinator.py", "local_ci_state.py", "local_ci_worker.py")
 SERVICE_ENTRY = b"from tests.local_ci_worker import main\nraise SystemExit(main())\n"
+COORDINATOR_REVISION_BUSY = "another coordinator revision still owns work; wait for its jobs to finish"
 
 
 class LocalCIError(ValueError):
     """A local execution request cannot produce valid evidence."""
+
+
+def quarantine_admission_error(count: int, *, exclusive: bool) -> str | None:
+    if not count or (not exclusive and count < CAPACITY):
+        return None
+    request = "exclusive test reservation" if exclusive else "shared test request"
+    return (f"{request} cannot start: {count} of {CAPACITY} test slots are quarantined; "
+            "inspect them with python -m tests.local_ci status")
 
 
 def owner_directory(path: Path, *, create: bool = False) -> Path:

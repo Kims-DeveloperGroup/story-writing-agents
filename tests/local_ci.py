@@ -16,13 +16,25 @@ from pathlib import Path
 
 from tests.local_ci_state import (TERMINAL, LocalCIError, git, owner_directory,
                                   process_identity, read_json, snapshot, state_root, write_json)
-from tests.local_ci_state import prepare_service, reject_guest_coordinator, service_sources
+from tests.local_ci_state import (COORDINATOR_REVISION_BUSY, prepare_service, quarantine_admission_error,
+                                  reject_guest_coordinator, service_sources)
 
 _OWNERSHIP: dict[str, str] = {}
 
 
 def claim(request: dict) -> str:
-    result = rpc(request)
+    try:
+        result = rpc(request)
+    except LocalCIError as error:
+        if str(error) != COORDINATOR_REVISION_BUSY:
+            raise
+        # An older coordinator rejects mutations before it can explain its quarantine.
+        jobs = rpc({"action": "status"})["jobs"]
+        count = sum(job["state"] == "quarantined" for job in jobs)
+        blocked = quarantine_admission_error(count, exclusive=request["action"] == "reserve")
+        if blocked:
+            raise LocalCIError(blocked) from error
+        raise
     _OWNERSHIP[result["id"]] = result["token"]
     return result["id"]
 
@@ -157,6 +169,8 @@ def wait_job(identifier: str, *, stream: bool = True) -> dict:
                             else:
                                 target.write(raw.decode("utf-8", errors="replace"))
                             target.flush()
+            if result.get("admission_error"):
+                raise LocalCIError(result["admission_error"])
             if result["state"] in TERMINAL or result["state"] == "reserved":
                 return result
             if result["state"] == "quarantined":

@@ -911,6 +911,12 @@ each campaign schedules exactly five complementary full shards. Waiting jobs do 
 execution slot. Use the host coordinator in `tests.local_ci`; guest workers must
 be admitted by that same host queue before they run.
 
+If quarantined jobs hold all four slots, shared requests end with a queue error
+before execution. An exclusive reservation requires all four slots and ends with
+the same error if any are quarantined, so later shared requests can use the
+available slots. Use `python -m tests.local_ci status` to inspect the quarantined
+jobs. A queue error does not release them or produce a test report.
+
 Shared campaigns provide concurrent feedback. Budget-restoration measurements
 use isolated campaigns: drain active jobs, reserve the host, then execute only
 all five complementary shards. Their default concurrency is one for isolated
