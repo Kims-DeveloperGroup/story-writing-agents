@@ -186,6 +186,32 @@ class OutlineScopeReview:
 
 
 @dataclass(frozen=True, slots=True)
+class OutlineItemReviewFinding:
+    coverage: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineItemReview:
+    scope: str
+    coverage: str
+    summary: str
+    source_versions: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineItemReviewResult:
+    id: str
+    message: str
+    items: tuple[OutlineItemReview, ...]
+    current: tuple[str, ...]
+    current_todo_id: str | None
+    relationship: OutlineItemReviewFinding | None
+    basis: tuple[tuple[str, str], ...]
+    rule_version: str
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineReviewState:
     evaluation: OutlineEvaluation | None = None
     todos: tuple[OutlineTodo, ...] = ()
@@ -204,6 +230,8 @@ class OutlineReviewState:
     retired_todos: tuple[OutlineTodo, ...] = ()
     retired_scope_reviews: tuple[OutlineScopeReview, ...] = ()
     retired_ideas: tuple[OutlineIdea, ...] = ()
+    changed_items: tuple[str, ...] = ()
+    item_review_results: tuple[OutlineItemReviewResult, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,7 +429,7 @@ def _mechanical_unmet(structure: OutlineStructure, scope: str) -> tuple[str, ...
     return tuple(dict.fromkeys((*missing, *(("overall",) if scope == "overall" and structure.problems else ()))))
 
 
-def _scope_version(structure: OutlineStructure, key: str) -> str:
+def scope_version(structure: OutlineStructure, key: str) -> str:
     if key == "overall":
         return text_digest("\n".join(section.text for section in structure.sections))
     target = structure.target(key)
@@ -419,8 +447,12 @@ def _scope_version(structure: OutlineStructure, key: str) -> str:
     return text_digest(repr(context))
 
 
-def _scope_versions(structure: OutlineStructure, keys: Iterable[str]) -> tuple[tuple[str, str], ...]:
-    return tuple((key, _scope_version(structure, key)) for key in dict.fromkeys(keys))
+# Preserve the internal fixture import while production callers use scope_version.
+_scope_version = scope_version
+
+
+def scope_versions(structure: OutlineStructure, keys: Iterable[str]) -> tuple[tuple[str, str], ...]:
+    return tuple((key, scope_version(structure, key)) for key in dict.fromkeys(keys))
 
 
 def invalidate_scope_reviews(
@@ -461,7 +493,7 @@ def _scope_review_status(review: OutlineReviewState, structure: OutlineStructure
         # they cannot manufacture independently validated field assessments.
         return "missing", None, None
     if item.rule_version != FIELD_SPEC_REVISION or any(
-        _scope_version(structure, scope) != digest for scope, digest in item.source_versions
+        scope_version(structure, scope) != digest for scope, digest in item.source_versions
     ):
         return "stale", item, "The assessment source or writing rule changed."
     if item.invalidated_reason is not None:
@@ -762,8 +794,8 @@ def decide_optional_scope(
 def review_payload(review: OutlineReviewState | None) -> dict[str, object] | None:
     if review is None:
         return None
-    payload = asdict(review)
-    for key in ("retired_todos", "retired_scope_reviews", "retired_ideas"):
+    payload = asdict(replace(review, item_review_results=(), changed_items=()))
+    for key in ("retired_todos", "retired_scope_reviews", "retired_ideas", "item_review_results", "changed_items"):
         del payload[key]
     if payload["evaluation"] is not None:
         del payload["evaluation"]["quality_observation"]
@@ -926,7 +958,7 @@ def _new_todo(item: dict[str, object], structure: OutlineStructure, draft: str) 
         raise ValueError("Invalid outline task type or prerequisites.")
     return OutlineTodo(identity, key, scope, related, item["task"], item["importance"], reason,
                        evidence, policy_version=version, work_type=work_type,
-                       prerequisite_issue_keys=prerequisites, basis_sources=_scope_versions(structure, related),
+                       prerequisite_issue_keys=prerequisites, basis_sources=scope_versions(structure, related),
                        decision_origin=work_type == "decision")
 
 
@@ -1078,7 +1110,7 @@ def _reconcile_semantic(
     if disposition in ("corrected", "withdrawn"):
         suggestion = None
     return replace(base, resolved=disposition == "resolved", withdrawn=withdrawn, reopen_suggestion=suggestion,
-                   basis_sources=_scope_versions(structure, base.related_sections))
+                   basis_sources=scope_versions(structure, base.related_sections))
 
 
 def _reconcile(
@@ -1323,7 +1355,7 @@ def _validate_prerequisites(todos: tuple[OutlineTodo, ...]) -> None:
         visit(todo, frozenset())
 
 
-def _scope_entries(
+def validate_scope_assessments(
     rows: list[dict[str, object]], structure: OutlineStructure, draft: str,
     *, partial: bool, revision: int,
 ) -> tuple[tuple[OutlineScopeReview, ...], tuple[str, ...]]:
@@ -1358,7 +1390,7 @@ def _scope_entries(
             continue
         entries.append(OutlineScopeReview(
             OutlineAssessment(key, row["satisfied"], row["reason"], quote), text_digest(draft),
-            FIELD_SPEC_REVISION, _scope_versions(structure, (key, *related)), reviewed_revision=revision,
+            FIELD_SPEC_REVISION, scope_versions(structure, (key, *related)), reviewed_revision=revision,
         ))
     if partial and skipped:
         # A finding citing an invalid assessment cannot support a downstream
@@ -1637,7 +1669,7 @@ def update_review(
     if full:
         evaluation = reply["evaluation"]
         assessments = _judge_sections(structure, reply["assessment"])
-        scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft,
+        scoped, skipped = validate_scope_assessments(reply["scope_assessments"], structure, draft,
                                         partial=False, revision=revision)
         mandatory_unmet = {item.assessment.section for item in scoped if not item.assessment.satisfied
                            and (target := structure.target(item.assessment.section)) is not None and target.required}
@@ -1682,7 +1714,7 @@ def update_review(
     if source_scope is not None and not is_current_scope(source_scope, structure):
         source_scope = None
     context = _update_context(previous.working_context, reply["context_updates"], author_text, source_scope)
-    scoped, skipped = _scope_entries(reply["scope_assessments"], structure, draft,
+    scoped, skipped = validate_scope_assessments(reply["scope_assessments"], structure, draft,
                                     partial=True, revision=revision)
     new, skipped_tasks, new_targets = _new_tasks(reply["new_todos"], structure, draft, partial=True)
     insufficient = [*skipped, *skipped_tasks]
@@ -1719,7 +1751,7 @@ def update_review(
             if isinstance(quotes, str) and not any(quotes in (structure.scope_text(key) or "") for key in relevant):
                 raise ValueError("Legacy quote not within admitted related target.")
             if judgment["disposition"] == "resolved" and todo.work_type == "writing" and not todo.resolved:
-                if (todo.basis_sources and all(_scope_version(structure, key) == digest for key, digest in todo.basis_sources)
+                if (todo.basis_sources and all(scope_version(structure, key) == digest for key, digest in todo.basis_sources)
                         or (not todo.basis_sources and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft))):
                     raise ValueError("Required writing issue was not changed in its actual target.")
                 if any(structure.structural_status(key) != "present" and _mechanical_unmet(structure, key) for key in relevant):

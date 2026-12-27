@@ -4070,7 +4070,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(retry["status"], "completed")
 
         first = history(limit=2)
-        self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history()["entries"])
+        self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history(limit=200)["entries"])
         record_dir = session.root / ".git" / "story-agent-history-v1" / session.session_id / session._history._generation / entry["record_id"]
         event_path = record_dir / "00001.json"
         original = event_path.read_bytes()
@@ -4394,11 +4394,15 @@ class CliTests(unittest.TestCase):
         from time import monotonic, sleep
         from story_writing_agents import writing_history
         from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.writing_outline import inspect_outline
+        from story_writing_agents.writing_outline._document import substantive_evidence
         from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
         ready, release = Event(), Event()
         placement_observer = None
         feedback_failed = False
+        item_review_calls = []
+        item_review_failed = False
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
@@ -4437,7 +4441,7 @@ class CliTests(unittest.TestCase):
         policy_text = structured_text.replace("- 핵심 주제: 주의 깊은 삶", "- 핵심 주제: 주의 깊은 삶\n- 창작 의도: " + structured_value).replace("빵 냄새.", "빵 냄새. " + policy_excerpt)
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
-            nonlocal placement_observer, feedback_failed
+            nonlocal placement_observer, feedback_failed, item_review_failed
             if timeout_seconds == 300:
                 self.assertTrue(turn.payload["reevaluate"])
                 raise AdvisoryResponseTimeout(timeout_seconds)
@@ -4579,9 +4583,6 @@ class CliTests(unittest.TestCase):
                              "related_sections": ["intent/f:message"], "task": "Consider a message.",
                              "importance": "improvement", "reason": "The message is optional.", "evidence": None},
                         ]
-                    if payload["action"]["kind"] == "applied" and structured_value in payload["draft"]:
-                        reply["scope_assessments"] = [{"section": structured_scope, "satisfied": True,
-                            "evidence": structured_value, "reason": "Verified adoption.", "related_evidence": []}]
                     if payload["author_input"] == structured_value:
                         self.assertEqual(payload["focus_requested"], structured_scope)
                         reply["focus"] = structured_scope
@@ -4590,6 +4591,27 @@ class CliTests(unittest.TestCase):
                 if payload["author_input"] == reference_topic:
                     reply["proposal"] = {"operation": "append", "section": "experience", "detail": None,
                                          "replacement": "A watchman sees the clouds.", "reason": "Compare the observation."}
+                if action.get("kind") == "review_items":
+                    item_review_calls.append(action)
+                    if action.get("proposal_id") and replacement in payload["draft"] and not item_review_failed:
+                        item_review_failed = True
+                        raise RuntimeError("Fixture interruption after application")
+                    structure = inspect_outline(payload["draft"])
+                    reply.update(question=None, focus=None, suggested_preset=None, switch=None, proposal=None)
+                    reply["scope_assessments"] = []
+                    for key in dict.fromkeys(key for scopes in action["assessment_scopes"].values() for key in scopes):
+                        source = structure.scope_text(key) or ""
+                        quote = next((line[:140] for raw in source.splitlines()
+                                      if (line := raw.strip().removeprefix("- "))
+                                      and substantive_evidence(source, line[:140])), None)
+                        reply["scope_assessments"].append({
+                            "section": key, "satisfied": quote is not None, "evidence": quote,
+                            "reason": "The current item was inspected.", "related_evidence": [],
+                        })
+                    reply["item_reviews"] = {key: {"coverage": "complete", "summary": "Checked the current item."}
+                                             for key in action["required_scopes"]}
+                    reply["relationship_review"] = ({"coverage": "complete", "summary": "Checked the relationship."}
+                                                    if action["relationship_required"] else None)
                 return plot_fixture_result(turn, reply)
             if turn.phase == "placement":
                 selected, = turn.payload["answers"]
@@ -4651,7 +4673,7 @@ class CliTests(unittest.TestCase):
                 arguments={"path": "core_documents/part_outlines.md", "buffer": ""},
             ))
             self.assertFalse(rejected["ok"], rejected)
-            started = outline("start", path=path, buffer="")["outline"]
+            started = outline("start", path=path, buffer="", item_review=True)["outline"]
             self.assertTrue(started["blank"])
             self.assertFalse(started["restored_work"])
             self.assertFalse(started["needs_initial_evaluation"])
@@ -4767,10 +4789,25 @@ class CliTests(unittest.TestCase):
                 release.set()
             proposed = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], draft)
-            applied = outline("apply-edit", revision=proposed["revision"], proposal_id=proposed["proposed_edit"]["id"])
-            self.assertEqual(applied["pending"], "follow-up")
+            proposal_id = proposed["proposed_edit"]["id"]
+            applied = outline("apply-edit", revision=proposed["revision"], proposal_id=proposal_id, review_items=True)
+            self.assertEqual(applied["pending"], "review-items")
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            written = outline("document", source="draft")["buffer"]
+            self.assertEqual(written.count(replacement), 1)
+            self.assertEqual(item_review_calls[-1]["proposal_id"], proposal_id)
+            pending_scopes = failed["item_review"]["changed"]
+            self.assertTrue(pending_scopes)
+            outline("review-items", revision=failed["revision"], state_revision=failed["state_revision"], mode="changed")
             edit = settled()
-            direct = outline("document", source="draft")["buffer"] + "\n별도로 적은 관찰.\n"
+            self.assertEqual(set(item_review_calls[-1]["required_scopes"]), set(pending_scopes))
+            result = edit["item_review"]["results"][-1]
+            self.assertEqual({row["scope"]: row["coverage"] for row in result["items"]},
+                             dict.fromkeys(pending_scopes, "complete"))
+            self.assertEqual(edit["item_review"]["changed"], [])
+            self.assertEqual(outline("document", source="draft")["buffer"], written)
+            self.assertEqual(edit["revision"], failed["revision"])
+            direct = written + "\n별도로 적은 관찰.\n"
             self.assertIn(replacement, direct)
             edited = outline("edit", revision=edit["revision"], buffer=direct)["outline"]
             stale, = exchange(frame(
@@ -5080,7 +5117,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("document", source="draft")["buffer"], latest)
             outline("discard", **revisions(fresh))
 
-            active = outline("start", path=path, buffer=structured_text)["outline"]
+            active = outline("start", path=path, buffer=structured_text, item_review=True)["outline"]
             active = outline("preview", **revisions(active), preset=None)["outline"]
             outline("reevaluate", **revisions(active))
             active = settled()
@@ -5105,9 +5142,12 @@ class CliTests(unittest.TestCase):
             preview = outline("preview-edit", **revisions(guided), proposal_id=proposal["id"])["buffer"]
             self.assertIn("- 창작 의도: " + structured_value, preview)
             self.assertEqual(outline("document", source="draft")["buffer"], structured_text)
-            outline("apply-edit", **revisions(guided), proposal_id=proposal["id"])
+            applying = outline("apply-edit", **revisions(guided), proposal_id=proposal["id"], review_items=True)
+            self.assertEqual(applying["pending"], "review-items")
             applied = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], preview)
+            self.assertEqual(tuple(item_review_calls[-1]["required_scopes"]), (structured_scope,))
+            self.assertEqual(applied["item_review"]["changed"], [])
             self.assertFalse(applied["feedback_pending"])
             completed = applied
             self.assertTrue(completed["complete"])
