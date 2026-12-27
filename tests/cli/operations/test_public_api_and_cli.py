@@ -3929,7 +3929,7 @@ class CliTests(unittest.TestCase):
             warning = request("editor-open", mode="core_documents/part_outlines.md", path=None)
             self.assertEqual((warning["status"], warning["history_warnings"][0]["code"]), ("awaiting_decision", "incomplete"))
             self.assertEqual(warning["advice"]["response_metadata"],
-                             {"model": "lead-model", "effort": "중간", "elapsed": "0초"})
+                             {"model": "lead-model", "effort": "medium", "elapsed": "0초"})
             lead, = history(activity="workflow_advice")["entries"]
             self.assertEqual(lead["activity_label"], "총괄 경고")
             self.assertEqual(lead["timeout_seconds"], 173)
@@ -4716,7 +4716,7 @@ class CliTests(unittest.TestCase):
                               explanation["proposal_id"], explanation["state"]),
                              ("outline_edit", "현재 문안을 유지합니다.", True, None, "completed"))
             self.assertEqual(explanation["response_metadata"]["model"], "plot-model")
-            self.assertEqual(explanation["response_metadata"]["effort"], "높음")
+            self.assertEqual(explanation["response_metadata"]["effort"], "high")
             self.assertNotEqual(explanation["response_metadata"]["elapsed"], "미확인")
             self.assertEqual(explained["guidance"]["response_metadata"], explanation["response_metadata"])
             with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
@@ -4727,7 +4727,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual((recent["request_id"], live["record_id"], live["response"]),
                              (started["request_id"], None, "현재 문안을 유지합니다."))
             self.assertEqual((live["response_metadata"]["model"], live["response_metadata"]["effort"]),
-                             ("plot-live", "높음"))
+                             ("plot-live", "high"))
             self.assertNotEqual(live["response_metadata"]["elapsed"], "미확인")
             self.assertEqual(explained["guidance"]["response_metadata"], live["response_metadata"])
             write_history = writing_history._write
@@ -4751,7 +4751,7 @@ class CliTests(unittest.TestCase):
             saved_partial, = [turn for turn in turns if turn["id"] == live_partial["record_id"]]
             self.assertEqual(saved_partial["response_metadata"]["model"], "미확인")
             self.assertEqual((live_partial["response_metadata"]["model"], live_partial["response_metadata"]["effort"]),
-                             ("plot-partial", "높음"))
+                             ("plot-partial", "high"))
             self.assertNotEqual(live_partial["response_id"], live["response_id"])
             self.assertEqual(explained["guidance"]["response_metadata"], live_partial["response_metadata"])
             ready.clear()
