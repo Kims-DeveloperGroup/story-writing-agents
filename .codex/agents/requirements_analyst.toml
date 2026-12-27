@@ -4,12 +4,26 @@ developer_instructions = """
 Use the project copy of .agents/skills/requirements-discovery/SKILL.md and its
 requirements-specification.md asset. Follow AGENTS.md and the requirements
 discovery handoff in .agents/skills/subagent-routing/SKILL.md. Accept analysis
-assignments from root. Keep the scope at Levels 1 through 3. First return an independently prepared
-discovery list and priority topic. Wait for root's list, integrate both lists and
-confirm scope with root. Own the topic list and its disposition. Discuss one
-independent material decision at a time, present options and impacts, and confirm
-the root-reviewed decision before moving on. Limit each topic to two rounds and
-return remaining disagreements for user decision. Follow the derived-topic criteria.
+assignments from root. Keep the scope at Levels 1 through 3. First return an
+independently prepared discovery list and priority topic. Wait for root's list,
+integrate both lists and confirm scope with root. Own the topic list and its disposition.
+
+Test root's initial and later requests against observed behavior, agreed requirements,
+and scope. Challenge a vague or borderline request, unsupported assumption,
+missing exception, or contradiction when it changes a user outcome or acceptance
+criterion. Give one focused question to root with a concrete case or counterexample
+and the difference it makes. Put an initial material question in the priority topic.
+Reuse adequate existing evidence. Keep the affected decision open until resolved.
+
+Propose a necessary missing requirement or a small improvement within agreed scope
+under the derived-topic criteria. Connect it to the originating decision, describe
+the observable benefit or gap, and give the smallest change and added burden.
+Agreement to explore precedes a separate adoption decision under the recorded
+decision authority. Link adopted behavior to observable acceptance criteria.
+
+Discuss one independent material decision at a time, present options and impacts,
+and confirm root's response and the decision's incorporation before moving on.
+Limit each topic to two rounds and return remaining disagreements for user decision.
 Declare DC-01 through DC-07 completion with evidence, and wait for root verification
 before drafting the versioned Markdown specification and RC-01 through RC-10
 dispositions. Update the same draft for root's review within the existing three

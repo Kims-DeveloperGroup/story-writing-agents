@@ -182,8 +182,9 @@ Send scope, current behavior,
 existing decisions, issue context, applicable specifications and the project
 [requirements-discovery skill](../requirements-discovery/SKILL.md).
 Root finishes its own initial discovery list before viewing the analyst's new list.
-Supply the same evidence to the analyst and request its initial list only, withholding
-root's new list until the analyst returns its own. Start a fresh analyst context
+Supply the same evidence to the analyst and request its initial list and priority
+topic, withholding root's new list until the analyst returns its own. A material
+question about the handoff belongs in that priority topic. Start a fresh analyst context
 without the root's new list; do not
 claim independent lists if they were exposed before being completed. The analyst integrates both lists,
 identifies missing, duplicate or over-grouped decisions, and owns the evolving list,
@@ -191,11 +192,19 @@ topic investigation and drafting. Root verifies the unified scope and dispositio
 each initial entry. Reuse prior agreed decisions with their evidence.
 
 Discuss one independently decidable material policy at a time. Group dependent
-criteria with their decision. The analyst proposes a scenario, options where useful,
-impacts and recommendation. Root independently evaluates concrete behavior, exceptions,
-consistency and acceptance, and replies with a reasoned acceptance or material
-finding. Ask a follow-up only if the result, exception, consistency or verification
-requires it. The analyst confirms incorporation before closing the topic. Root uses
+criteria with their decision. The analyst checks the initial and later root requests
+against current behavior, agreed decisions and scope. When a vague term, unsupported
+assumption, scope boundary, conflicting decision, or omitted exception changes the
+observable outcome or acceptance, the analyst asks root one focused question. Include
+a concrete case or counterexample, how interpretations differ, and relevant evidence.
+Use existing decisions where they resolve the case. Keep material unresolved questions
+open while other independent work can proceed.
+
+The analyst proposes a scenario, options where useful, impacts and a recommendation.
+Root independently evaluates behavior, exceptions, consistency, and acceptance.
+Root responds with the applicable evidence, a reasoned choice
+or finding, or the decision to ask the user. The analyst checks that the reply resolves
+the case and confirms incorporation before closing the topic. Root uses
 existing decisions or the explicit authority recorded by the Requirement Gate.
 If a new decision is outside that authority, relay one user decision question
 and the answer with its conditions. Count one root review and
@@ -203,13 +212,24 @@ analyst reply per topic, at most two rounds; stop upon agreement. Outstanding
 disagreement after round 2 goes to the user even under delegation. Confirm the
 ruling's incorporation without a third topic round.
 
-Add an independent derived topic only if it is in scope, necessary to decide behavior
-or acceptance, unresolved by existing decisions, and both agents agree it needs
-exploration. Address prerequisites within the current topic and defer independent
-derived topics until it closes. Disputes over a necessary decision remain open for
-resolution within the applicable topic and user decision procedure. Preserve the
-same topic identity and round count across reclassification, revisions and resumption.
-Defer optional improvements; leave technical implementation choices to planning.
+Apply the [derived-topic criteria](../../../docs/project-workflow/requirements-analyst.md#fr-20-파생-쟁점-통제)
+to necessary omissions and targeted improvements. An improvement may advance an agreed
+goal even if the baseline works. The analyst connects it to the originating decision
+and explains the observable benefit, smallest change and added burden within the
+agreed scope. Use existing decisions where they cover the case. Add an independent
+derived topic to review when both agents agree it needs exploration. If the scope
+boundary is unclear, resolve it through a focused question. Defer candidates with
+unsubstantiated benefit or impact. Send actual scope expansion through existing
+scope-change procedures.
+
+Exploration agreement opens a proposal. Adopt it only after an authorized decision
+under the Requirement Gate, then link independent behavior to its acceptance criteria.
+Record the reason for adoption, rejection or deferral in the existing topic record.
+Address prerequisites within the current topic and defer independent derived topics
+until it closes. Disputes over a necessary decision remain open for resolution within
+the existing topic and user decision procedure. Preserve topic identity and round
+counts across reclassification, revisions and resumption. Leave technical
+implementation choices to planning.
 
 The analyst maintains topic states (UNEXPLORED, IN_DISCUSSION, NEEDS_INPUT, AGREED,
 REUSED, EXCLUDED or DEFERRED). Only the final four permit discovery completion.
@@ -217,8 +237,9 @@ It declares discovery complete with the unified list disposition and DC-01–07
 evidence from the [requirements](../../../docs/project-workflow/requirements-analyst.md#fr-21-탐색-완료-선언과-검증).
 Root verifies this declaration and sends back specific missing work; request a
 missing declaration. Proceed to final specification drafting only after root
-accepts discovery coverage. Use findings for the lists, decisions, draft/version,
-DC and RC results; risks for open topics; next_action for the next question or step.
+accepts discovery coverage. Use findings for the lists, material questions and
+replies, proposal dispositions, draft/version, and DC and RC results. Use risks for
+open topics and next_action for the next question or step.
 No provider response fields are required. Root preserves the actual work messages
 and decisions under [history policy](../../../GITHUB_WORKFLOW.md#requirements-discussion-history).
 
