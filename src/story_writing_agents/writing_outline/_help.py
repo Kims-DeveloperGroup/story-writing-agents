@@ -1306,7 +1306,10 @@ class OutlineHelp:
                             if not item.item_review:
                                 continue
                             if applied_review_complete(updated, self._structure, self._feedback_scopes(item), item.todo_id):
-                                if item == feedback and item.required_before == 1:
+                                # Edits and failed reviews retire pending status, so this is the
+                                # one-to-zero transition of this initial, verified application.
+                                if (item == feedback and item.state == "pending"
+                                        and item.required_before == 1 and before == 0):
                                     verified_last_apply = True
                                 del self._pending_feedback[item.proposal_id]
                             elif feedback is not None and item.proposal_id == feedback.proposal_id:
