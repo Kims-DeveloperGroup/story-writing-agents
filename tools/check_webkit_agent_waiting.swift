@@ -148,6 +148,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var firstAuthorTurns: [String] = []
     var authorPlotRequests: [[String: Any]] = []
     var authorReviewChanged: [String] = []
+    var staleAuthorReviewScopes: Set<String> = []
     var authorReviewResults: [[String: Any]] = []
     var pendingAuthorReview: (result: [String: Any], scopes: [String], complete: String?)?
     var authorProposalStatus = "pending"
@@ -155,6 +156,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var authorProposalID: String { "fixture-author-proposal" }
     var authorPastProposalID: String { "fixture-author-earlier" }
     var authorProposalScope: String { AuthorFixture.lead + "/f:goal" }
+    func authorScopeContains(_ parent: String, _ key: String) -> Bool {
+        key == parent || key.hasPrefix(parent + "/") || (parent.hasSuffix(":") && key.hasPrefix(parent))
+    }
     let legacyOutline = "# Global outline\n\n## Premise\nA lighthouse keeper finds a ledger with missing entries.\n\n## Characters\nMara, the keeper, wants to protect her brother.\n\n## Plot\nA storm approaches the harbour. Mara must decide who to trust."
     var sectionFixture: Bool { scenario.hasPrefix("outline-sections") }
     var sectionCount: Int {
@@ -454,8 +458,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             state["section_states"] = known.map { node -> [String: Any] in
                 let key = node["key"] as! String
+                let freshness = staleAuthorReviewScopes.contains(key) ? "stale" : "current"
                 return ["section": key, "parent": node["parent"]!, "label": scopeLabel(node),
-                        "status": "required_met", "review_state": "current", "need": node["need"]!,
+                        "status": "required_met", "review_state": freshness, "need": node["need"]!,
                         "required": node["required"]!, "content_status": node["has_content"] as? Bool == true ? "present" : "missing",
                         "counts": ["required_remaining": 0, "improvement_remaining": 0, "deferred_remaining": 0],
                         "related_todo_ids": author.todos.compactMap { todo in
@@ -595,6 +600,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if let review = pendingAuthorReview {
                 authorReviewResults.append(review.result)
                 authorReviewChanged.removeAll { review.scopes.contains($0) }
+                staleAuthorReviewScopes = staleAuthorReviewScopes.filter { affected in
+                    !review.scopes.contains { authorScopeContains($0, affected) }
+                }
                 if let completed = review.complete {
                     author?.completedTodo = completed
                     author?.currentTodo = nil
@@ -641,8 +649,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 failNextAuthorCheckpoint = false
                 if !authorCheckpointFailed { authorCheckpointBuffer = fixture.document().buffer }
                 if workSelectionFixture, let change = arguments["change"] as? [String: Any],
-                   let scope = change["key"] as? String, !authorReviewChanged.contains(scope) {
-                    authorReviewChanged.append(scope)
+                   let scope = change["key"] as? String {
+                    staleAuthorReviewScopes.insert(scope)
+                    if !authorReviewChanged.contains(where: { authorScopeContains($0, scope) }) {
+                        authorReviewChanged.append(scope)
+                    }
                 }
             }
         }
@@ -785,8 +796,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 if operation == "review-items" {
                     let current = author?.todos.first { $0["id"] as? String == author?.currentTodo }
                     let related = current?["related_sections"] as? [String] ?? []
-                    let scopes = arguments["mode"] as? String == "current" ? related : authorReviewChanged
+                    let choosingCurrent = arguments["mode"] as? String == "current"
+                    let scopes = choosingCurrent ? related : authorReviewChanged
                     guard !scopes.isEmpty else { print("empty fixture item review"); exit(2) }
+                    if choosingCurrent {
+                        // An affected record group can remain pending after its individual fields are reviewed.
+                        let broader = AuthorFixture.group
+                        authorReviewChanged.removeAll { authorScopeContains(broader, $0) }
+                        authorReviewChanged.insert(broader, at: 0)
+                        staleAuthorReviewScopes.insert(broader)
+                    }
                     let items = scopes.map { ["scope": $0, "coverage": "complete", "summary": "개선 방향 · 대목 확인 " + $0] }
                     let result: [String: Any] = [
                         "id": "fixture-review-\(authorReviewResults.count + 1)", "message": "항목 검토 결과",
@@ -1298,6 +1317,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(!detail.querySelector('details') && detail.textContent.includes('목표와 결말의 관계 확인') &&
                 !(await observe()).current_todo_id && (await first()).length === 3,
                 'The completed work lost its detailed review or advanced to another task automatically');
+            const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
+            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표 · 검토 완료'),
+                'The pending parent suppressed the child’s current completed result');
+            await command('snapshot', {suffix:'child-current-parent-pending'});
+            await pane('draft');
+            input(goal, '등대에서 장부를 옮기기로 한다.');
+            await expect({kind: 'set-field', key: goal, value: '등대에서 장부를 옮기기로 한다.'});
+            await pane('guide');
+            await until(() => {
+                const card = q('[data-outline-item-review-id="fixture-review-1"]');
+                return visible(card) && card.textContent.includes('가 › 나 › 목표 · 이전 검토 결과') && visible(review) && broaderPending();
+            }, 'direct child edit makes its result historical while broader scope remains pending');
+            await command('snapshot', {suffix:'child-stale-parent-pending'});
             click(action('review-changed-items'));
             const allReview = await until(async () => (await plot())[3], 'requested remaining edited scope');
             assert(allReview.operation === 'review-items' && allReview.arguments.mode === 'changed', 'Changed-item review requested an unintended mode');
@@ -1306,17 +1338,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(!visible(review), 'Completed review still had an active review prompt');
             click(summary.querySelector('summary'));
             await until(() => summary.open && visible(summary.querySelector('p')), 'expand review summary');
-            await pane('draft');
-            input(goal, '등대에서 장부를 옮기기로 한다.');
-            await expect({kind: 'set-field', key: goal, value: '등대에서 장부를 옮기기로 한다.'});
-            await pane('guide');
-            await until(() => {
-                const card = q('[data-outline-item-review-id="fixture-review-1"]');
-                return visible(card) && card.textContent.includes('목표 · 이전 검토 결과') && visible(review);
-            }, 'edited item marks the prior result as historical and can be reviewed again');
             return {checks: ['explicit first selection, failure retry, restoration without a new provider turn',
                 'inline wording and previous card actions', 'shared composer, key hints, Escape, modifiers and omission',
-                'distinct review scopes, completion, expandable summary and previous-result marker after editing'],
+                'distinct review scopes, completion and expandable summary',
+                'broader pending scope preserves a current child result until that child is edited'],
                 reviewChooserHeight, theme: expectedTheme, width: expectedWidth, height: expectedHeight};
         }
         assert(!visible(raw) && !visible(banner), 'Raw mode or automatic TODO selection replaced the default document');

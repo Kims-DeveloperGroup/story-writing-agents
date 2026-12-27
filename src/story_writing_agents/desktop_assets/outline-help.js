@@ -959,6 +959,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return false;
   }
 
+  function itemReviewState(s, resultId, item, changed, latestCompleted) {
+    const exactState = sectionState(s, item.scope)?.review_state;
+    const exactEvidenceValid = exactState === "current" || exactState === "previous";
+    // A pending parent may still have current evidence for an individual child.
+    const scopePending = changed.some(scope => scopeContains(s, item.scope, scope) ||
+      (!exactEvidenceValid && scopeContains(s, scope, item.scope)));
+    const stale = item.coverage === "complete" && (exactState === "stale" || scopePending);
+    const replaced = latestCompleted.has(item.scope) && latestCompleted.get(item.scope) !== resultId;
+    if (stale || replaced) return "이전 검토 결과";
+    return item.coverage === "complete" ? "검토 완료" : "다시 검토 필요";
+  }
+
   function itemReviewCard(s, result, changed, latestCompleted) {
     const card = plotCard("플롯 및 구성 설계", result.message, "항목 검토", "agent outline-item-review-result");
     card.dataset.outlineItemReviewId = result.id;
@@ -968,10 +980,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       card.append(node("strong", status), node("p", result.relationship.summary, "advice-copy"));
     }
     for (const item of result.items) {
-      const stale = item.coverage === "complete" && changed.some(scope =>
-        scopeContains(s, scope, item.scope) || scopeContains(s, item.scope, scope));
-      const historical = stale || latestCompleted.has(item.scope) && latestCompleted.get(item.scope) !== result.id;
-      const state = historical ? "이전 검토 결과" : item.coverage === "complete" ? "검토 완료" : "다시 검토 필요";
+      const state = itemReviewState(s, result.id, item, changed, latestCompleted);
       const title = sectionName(s, item.scope) + " · " + state;
       const detail = node("p", item.summary, "advice-copy");
       if (result.current.some(key => scopeContains(s, key, item.scope)) ||
@@ -1105,8 +1114,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
     const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
     const resumedResponse = s.view?.discussion_restored && s.guidance?.response_record_id;
-    const signature = JSON.stringify([shown, records, [...history], activeId, [...itemReviews], changed, s.labelSignature,
-      currentRecords, s.currentTurn?.accepted, resumedResponse]);
+    const reviewedScopes = new Set([...itemReviews.values()].flatMap(result => result.items.map(item => item.scope)));
+    const reviewFreshness = [...reviewedScopes].map(scope => sectionState(s, scope)?.review_state);
+    const signature = JSON.stringify([shown, records, [...history], activeId, [...itemReviews], changed, reviewFreshness,
+      s.labelSignature, currentRecords, s.currentTurn?.accepted, resumedResponse]);
     if (s.transcriptSignature !== signature) {
       const top = guideScroll.scrollTop;
       const closeToEnd = guideScroll.scrollHeight - guideScroll.clientHeight - top < 30;
