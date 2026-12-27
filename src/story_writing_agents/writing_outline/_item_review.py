@@ -50,7 +50,16 @@ def assessment_scopes(structure: OutlineStructure, scope: str) -> tuple[str, ...
     ))
 
 
-def changed_items(before: OutlineStructure, after: OutlineStructure) -> tuple[str, ...]:
+def _unclassified_text(structure: OutlineStructure, text: str) -> dict[str, tuple[str, ...]]:
+    fragments: dict[str, list[str]] = {}
+    for item in structure.unclassified:
+        fragments.setdefault(item.scope, []).append(text[item.start:item.end].strip())
+    return {scope: tuple(parts) for scope, parts in fragments.items()}
+
+
+def changed_items(
+    before: OutlineStructure, after: OutlineStructure, before_text: str, after_text: str,
+) -> tuple[str, ...]:
     """Use the changed logical item and keep aggregate targets for membership changes."""
     if after.preset is None:
         return ()
@@ -62,7 +71,9 @@ def changed_items(before: OutlineStructure, after: OutlineStructure) -> tuple[st
     # parent's membership, and modifying non-field prose belongs to its section.
     old = {item.key: item for item in before.targets}
     new = {item.key: item for item in after.targets}
-    roots = []
+    old_notes = _unclassified_text(before, before_text)
+    new_notes = _unclassified_text(after, after_text)
+    roots = [scope for scope in keys if old_notes.get(scope) != new_notes.get(scope)]
     for key, record in new.items():
         if record.kind == "record" and key not in old and record.start is not None:
             roots.append(key)
@@ -86,11 +97,12 @@ def changed_items(before: OutlineStructure, after: OutlineStructure) -> tuple[st
 
 
 def track_item_changes(
-    review: OutlineReviewState, before: OutlineStructure, after: OutlineStructure,
+    review: OutlineReviewState, before: OutlineStructure, after: OutlineStructure, before_text: str, after_text: str,
 ) -> OutlineReviewState:
     available = scope_keys(after)
     pending = tuple(key for key in review.changed_items if key in available)
-    return require_item_review(replace(review, changed_items=pending), changed_items(before, after))
+    changes = changed_items(before, after, before_text, after_text)
+    return require_item_review(replace(review, changed_items=pending), changes)
 
 
 def require_item_review(review: OutlineReviewState, scopes: tuple[str, ...]) -> OutlineReviewState:

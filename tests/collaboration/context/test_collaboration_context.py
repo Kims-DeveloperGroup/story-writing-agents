@@ -2783,6 +2783,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         helper.discard(view.revision)
 
         genre = "work/f:main_genre"
+        note = "# 전체 개요\n\n- 기본 조합: 소설\n- 개요 형식: 구조화 1\n\n## 작품 기본 정보\n\n별도 메모.\n\n- 주 장르: 판타지\n"
+        mixed_edit = note.replace("별도 메모.", "기록의 의도.").replace("판타지", "모험 소설")
+        mixed = OutlineHelp(note, provider)
+        mixed.enable_item_review()
+        mixed_view = mixed.open_preview(mixed.view().revision)
+        mixed_view = mixed.edit(mixed_view.revision, mixed_edit, state_revision=mixed_view.state_revision)
+        self.assertEqual(mixed_view.item_review_scopes()[0], ("work",))
+        mixed.discard(mixed_view.revision)
         source = ("# 전체 개요\n\n- 기본 조합: 소설\n- 개요 형식: 구조화 1\n\n"
                   "## 작품 기본 정보\n\n- 주 장르: 판타지\n\n## 주요 인물\n\n" +
                   "".join(f"### 동료 {index}\n\n- 이름: 인물{index}\n- 역할: 고향을 지킨다.\n- 목표: 마을 기록을 보존한다.\n\n"

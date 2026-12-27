@@ -1675,7 +1675,7 @@ class OutlineHelp:
             if item_review:
                 self._item_review_enabled = True
                 scopes = ((edit.section,) if edit.section not in (None, "overall")
-                          else changed_items(self._structure, revised_structure))
+                          else changed_items(self._structure, revised_structure, original, replacement))
             self._replace(replacement, keep_proposal_id=proposal_id)
             if item_review:
                 self._review = require_item_review(self._review or OutlineReviewState(), scopes)
@@ -1969,7 +1969,7 @@ class OutlineHelp:
         review = retirement.review if retirement is not None else self._review or OutlineReviewState()
         review = replace(refresh_structure(review, structure), evaluation_needs_refresh=True, evaluation_failed=False)
         if self._item_review_enabled:
-            review = track_item_changes(review, self._structure, structure)
+            review = track_item_changes(review, self._structure, structure, self._text, text)
         if retirement is not None:
             # Retire native context before publishing the staged local result.
             # Failure leaves the draft, revision and all authority unchanged.
