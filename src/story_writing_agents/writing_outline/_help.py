@@ -1301,10 +1301,13 @@ class OutlineHelp:
                                 replace(ref, plot_accepted=True) if ref.record_id == response.record_id else ref
                                 for ref in self._history_refs
                             ]
+                        verified_last_apply = False
                         for item in self._active_feedback():
                             if not item.item_review:
                                 continue
                             if applied_review_complete(updated, self._structure, self._feedback_scopes(item), item.todo_id):
+                                if item == feedback and item.required_before == 1:
+                                    verified_last_apply = True
                                 del self._pending_feedback[item.proposal_id]
                             elif feedback is not None and item.proposal_id == feedback.proposal_id:
                                 self._pending_feedback[item.proposal_id] = replace(feedback, state="failed")
@@ -1313,9 +1316,12 @@ class OutlineHelp:
                         captured = self._state_revision
                         unresolved_required = {todo.id for todo in previous.todos if todo.importance == "required"
                                                and not todo.resolved and not todo.author_protected}
-                        before_last_resolved = (before == 1 and self.view().required_remaining == 0
-                                                and any(todo.resolved and todo.id in unresolved_required
-                                                        for todo in updated.todos))
+                        if verified_last_apply:
+                            before = 1
+                        before_last_resolved = (before == 1 and self.view().required_remaining == 0 and (
+                            verified_last_apply or any(todo.resolved and todo.id in unresolved_required
+                                                       for todo in updated.todos)
+                        ))
                 if before_last_resolved:
                     await self._maybe_complete(revision, before, requested=_GuideDirection(
                         "none", captured, resolved_last_required=True,

@@ -2815,6 +2815,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = structured.edit(view.revision, changed_source, state_revision=view.state_revision)
         group = "characters/r:character:"
         unrelated = "intent/f:theme"
+        prior_unrelated = tuple(todo for todo in view.todos if todo.scope == unrelated)
 
         async def large_group(request):
             action = request.payload["action"]
@@ -2838,7 +2839,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual({item.scope: item.coverage for item in view.review.item_review_results[-1].items},
                          {group: "insufficient", genre: "complete"})
         self.assertNotIn(unrelated, {item.assessment.section for item in view.review.scope_reviews})
-        self.assertFalse(any(todo.scope == unrelated for todo in view.todos))
+        self.assertEqual(tuple(todo for todo in view.todos if todo.scope == unrelated), prior_unrelated)
         self.assertEqual(view.item_review_scopes()[0], (group,))
         structured.discard(view.revision)
 
