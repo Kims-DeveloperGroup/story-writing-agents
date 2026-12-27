@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 543)
-        self.assertEqual(len(edges), 3425)
+        self.assertEqual(len(modules), 544)
+        self.assertEqual(len(edges), 3429)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2658,13 +2658,14 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'writing_outline._help': (
                 ('advisory_native_read', 'errors', 'writing_artifacts', 'writing_artifacts.selection', 'writing_outline._assembly', 'writing_outline._document',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
-                 'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit', 'writing_response_metadata'),
+                 'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit',
+                 'writing_outline._item_review', 'writing_response_metadata'),
                 ('writing_outline',),
             ),
             'writing_outline._catalog': (
                 (), ('writing_outline._assembly', 'writing_outline._document',
                      'writing_outline._plot', 'writing_outline._review', 'writing_outline._help', 'writing_outline._references',
-                     'writing_outline._author_edit'),
+                     'writing_outline._author_edit', 'writing_outline._item_review'),
             ),
             'writing_outline._author_edit': (
                 ('writing_outline._catalog', 'writing_outline._document'), ('writing_outline._help',),
@@ -2677,7 +2678,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline._catalog',),
                 ('writing_outline', 'writing_outline._assembly', 'writing_outline._help',
                  'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
-                 'writing_outline._work', 'writing_outline._author_edit'),
+                 'writing_outline._work', 'writing_outline._author_edit', 'writing_outline._item_review'),
             ),
             'writing_outline._plot': (
                 ('advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly',
@@ -2687,7 +2688,12 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_outline._review': (
                 ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._references'),
-                ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot'),
+                ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot',
+                 'writing_outline._item_review'),
+            ),
+            'writing_outline._item_review': (
+                ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._review'),
+                ('writing_outline._help',),
             ),
             'writing_outline._persistence': (
                 ('writing_artifacts', 'writing_artifacts.outline_review', 'writing_outline._document', 'writing_outline._review',

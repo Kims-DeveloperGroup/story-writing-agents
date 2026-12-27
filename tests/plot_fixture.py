@@ -125,7 +125,7 @@ def plot_fixture_reply(turn, reply):
         if "quality_review" not in evaluation:
             evaluation["quality_review"] = plot_fixture_quality(turn, assessments)
     else:
-        scopes = turn.output_schema["$defs"]["assessmentScope"]["enum"]
+        scopes = turn.output_schema["$defs"].get("assessmentScope", {}).get("enum", ())
         assessment = result.pop("assessment")
         result.pop("evaluation")
         result.setdefault("scope_assessments", [dict(row, section=key, related_evidence=[])

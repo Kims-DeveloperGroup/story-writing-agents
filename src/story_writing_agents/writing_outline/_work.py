@@ -57,6 +57,7 @@ class OutlineFeedback:
     work_key: str
     state: str = "pending"
     scopes: tuple[str, ...] = ()
+    item_review: bool = False
 
 
 @dataclass(frozen=True, slots=True)

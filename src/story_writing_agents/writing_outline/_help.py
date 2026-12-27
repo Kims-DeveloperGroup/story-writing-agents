@@ -26,6 +26,11 @@ if TYPE_CHECKING:
 from ._catalog import FIELD_SPEC_REVISION
 from ._author_edit import EditorProjection, edit_author_value, project_editor
 from ._references import OutlineProviderResult, text_digest
+from ._item_review import (
+    applied_review_complete, changed_items, item_assessment_requirements, item_todo_requirements,
+    pending_item_review, plan_item_review,
+    reconcile_item_review, require_item_review, track_item_changes,
+)
 from ._work import OutlineContinuation, OutlineEdit, OutlineFeedback, OutlineProposalRecord, OutlineTransition
 from ._assembly import (
     SourceUnit,
@@ -63,7 +68,7 @@ from ._review import (
     invalidate_context_reviews, is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
     projected_assessments, recommended_work, refresh_optional_omissions, refresh_structure, review_status,
     retire_record_work, scope_excess_current, scope_is_omitted, section_states, structural_todo_scope, todo_status,
-    update_review, _explicit_author_evidence, _scope_version,
+    scope_version, update_review, _explicit_author_evidence,
 )
 from ._plot import (
     OutlineBusy,
@@ -166,6 +171,12 @@ class OutlineView:
     def editor_projection(self) -> EditorProjection:
         """Return the exact current draft's read-only direct-edit projection."""
         return project_editor(self.text, self.structure)
+
+    def item_review_scopes(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the pending changed scopes and eligible current work scope."""
+        if self.recovery == "conflict":
+            return (), ()
+        return pending_item_review(self.review, self.structure)
 
     def actions_for_todo(self, todo_id: str) -> tuple[str, ...]:
         todo = next((item for item in self.todos if item.id == todo_id), None)
@@ -323,6 +334,7 @@ class OutlineHelp:
         self._pending_feedback: dict[str, OutlineFeedback] = {}
         self._work_paused = False
         self._initial_evaluation_started = False
+        self._item_review_enabled = False
         self._evaluation_attempt = 0
         self._last_local_verified = False
         self._last_feedback_valid = False
@@ -404,7 +416,7 @@ class OutlineHelp:
                 self._applied.add(ref.answer_id)
             if ref.historical_scope is not None:
                 continue
-            if ref.answer_id is None and (not ref.plot_accepted or ref.work_key == "evaluation"):
+            if ref.answer_id is None and (not ref.plot_accepted or ref.work_key in ("evaluation", "item-review")):
                 continue
             turn = by_record.get(ref.record_id)
             if turn is None or turn.ref != ref:
@@ -460,6 +472,11 @@ class OutlineHelp:
         with self._guard:
             return self._closed
 
+    def enable_item_review(self) -> None:
+        """Opt this attached editor into WebKit's per-item review tracking."""
+        with self._guard:
+            self._item_review_enabled = True
+
     def _work_key(self) -> str:
         review = self._review or OutlineReviewState()
         return "todo:" + review.current_todo_id if review.current_todo_id else "scope:" + (review.current_section or "overall")
@@ -486,7 +503,7 @@ class OutlineHelp:
             version = None
             if kind in ("scope", "decisions") and is_current_scope(identity, self._structure):
                 if kind == "scope":
-                    version = _scope_version(self._structure, identity)
+                    version = scope_version(self._structure, identity)
                 else:
                     version = _digest(repr(tuple((idea.id, idea.status, idea.text) for idea in decisions.values()
                         if identity == "overall" or idea.source_scope is not None and within_scope(idea.source_scope, identity))))
@@ -616,6 +633,8 @@ class OutlineHelp:
 
     def _feedback_scopes(self, feedback: OutlineFeedback) -> tuple[str, ...]:
         scopes = tuple(scope for scope in feedback.scopes if is_current_scope(scope, self._structure))
+        if feedback.item_review:
+            return tuple(scope for scope in scopes if scope != "overall")
         if scopes:
             return scopes
         return (feedback.scope,) if feedback.scope is not None and is_current_scope(feedback.scope, self._structure) else ()
@@ -1204,6 +1223,127 @@ class OutlineHelp:
                 await self._maybe_complete(revision, feedback.required_before)
         return self.view()
 
+    async def review_items(
+        self, revision: int, state_revision: int, *, mode: str, proposal_id: str | None = None,
+    ) -> OutlineView:
+        """Review a derived WebKit scope using the current draft and its rules."""
+        if mode not in ("current", "changed"):
+            raise OutlineError("검토할 개요 범위를 선택하세요.")
+        with self._read(revision, state_revision=state_revision):
+            feedback = None
+            captured = state_revision
+            try:
+                with self._guard:
+                    previous = self._review or OutlineReviewState()
+                    applied: tuple[str, ...] = ()
+                    self._item_review_enabled = True
+                    if proposal_id is not None:
+                        feedback = next((item for item in self._active_feedback()
+                                         if item.proposal_id == proposal_id and item.item_review), None)
+                        if feedback is None:
+                            raise OutlineError("이 작성안의 반영 후 검토를 다시 확인하세요.")
+                        applied = self._feedback_scopes(feedback)
+                        if not applied:
+                            del self._pending_feedback[feedback.proposal_id]
+                            self._state_revision += 1
+                            return self.view()
+                    plan = plan_item_review(
+                        previous, self._structure, mode, applied=applied, todo_id=None if feedback is None else feedback.todo_id,
+                        retry_applied=feedback is not None and feedback.state == "failed",
+                    )
+                    if not plan.scopes and not plan.relationship_required:
+                        if feedback is None or applied and not applied_review_complete(
+                            previous, self._structure, applied, feedback.todo_id,
+                        ):
+                            raise OutlineError("다시 검토할 변경 항목이 없습니다.")
+                        del self._pending_feedback[feedback.proposal_id]
+                        self._state_revision += 1
+                        return self.view()
+                    item_tasks, relationship_tasks = item_todo_requirements(previous, self._structure, plan)
+                    action = {
+                        "kind": "review_items", "required_scopes": plan.scopes, "current_scopes": plan.current,
+                        "assessment_scopes": item_assessment_requirements(previous, self._structure, plan),
+                        "todo_checks": item_tasks, "relationship_todo_checks": relationship_tasks,
+                        "current_todo_id": plan.current_todo_id,
+                        "relationship_required": plan.relationship_required,
+                    }
+                    if feedback is not None:
+                        action["proposal_id"] = feedback.proposal_id
+                    history, proposals = self._history_for_request(None, action)
+                    selected_references, selection_notices = self._selected_reference_snapshots()
+                    request = guide_request(
+                        self._structure, self._text, history, None, (), review=previous, action=action,
+                        work_id=self._provider_work_id, proposal_history=proposals,
+                        selected_references=selected_references, selection_notices=selection_notices,
+                    )
+                    self._notice = None
+                    before = self.view().required_remaining
+
+                def admitted(record_id: str | None) -> None:
+                    nonlocal captured
+                    with self._guard:
+                        self._check(revision, state_revision=captured)
+                        if record_id is not None:
+                            self._admit_history(record_id, None, work_key="item-review")
+                        captured = self._state_revision
+                    self._checkpoint()
+
+                async with self._receive(request, admitted=admitted) as response:
+                    with self._guard:
+                        self._check(revision, state_revision=captured)
+                        updated, _ = reconcile_item_review(
+                            previous, self._structure, self._text, response.response,
+                            plan, revision=self._state_revision, result_id=response.record_id or uuid4().hex,
+                        )
+                        self._review = updated
+                        if response.record_id is not None:
+                            self._history_refs = [
+                                replace(ref, plot_accepted=True) if ref.record_id == response.record_id else ref
+                                for ref in self._history_refs
+                            ]
+                        verified_last_apply = False
+                        for item in self._active_feedback():
+                            if not item.item_review:
+                                continue
+                            if applied_review_complete(updated, self._structure, self._feedback_scopes(item), item.todo_id):
+                                # Edits and failed reviews retire pending status, so this is the
+                                # one-to-zero transition of this initial, verified application.
+                                if (item == feedback and item.state == "pending"
+                                        and item.required_before == 1 and before == 0):
+                                    verified_last_apply = True
+                                del self._pending_feedback[item.proposal_id]
+                            elif feedback is not None and item.proposal_id == feedback.proposal_id:
+                                self._pending_feedback[item.proposal_id] = replace(feedback, state="failed")
+                        self._activate_proposal()
+                        self._state_revision += 1
+                        captured = self._state_revision
+                        unresolved_required = {todo.id for todo in previous.todos if todo.importance == "required"
+                                               and not todo.resolved and not todo.author_protected}
+                        if verified_last_apply:
+                            before = 1
+                        before_last_resolved = (before == 1 and self.view().required_remaining == 0 and (
+                            verified_last_apply or any(todo.resolved and todo.id in unresolved_required
+                                                       for todo in updated.todos)
+                        ))
+                if before_last_resolved:
+                    await self._maybe_complete(revision, before, requested=_GuideDirection(
+                        "none", captured, resolved_last_required=True,
+                    ))
+            except BaseException as error:
+                if not isinstance(error, (OutlineBusy, OutlineStale)):
+                    with self._guard:
+                        if not self._closed and revision == self._revision and captured == self._state_revision:
+                            if feedback is not None and feedback.proposal_id in self._pending_feedback:
+                                self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
+                                self._state_revision += 1
+                            self._notice = "항목 검토를 완료하지 못했습니다. 변경한 초안을 유지하고 검토만 다시 할 수 있습니다."
+                if isinstance(error, ValueError) and not isinstance(error, OutlineError):
+                    raise OutlineError(str(error)) from None
+                raise
+            finally:
+                self._checkpoint()
+        return self.view()
+
     async def _maybe_complete(
         self, revision: int, before: int, *, requested: _GuideDirection | None = None,
     ) -> None:
@@ -1336,7 +1476,7 @@ class OutlineHelp:
                             kind, _, scope = key.partition(":")
                             if (kind == "scope" and is_current_scope(scope, self._structure)
                                     and before_scaffold.scope_text(scope) == self._structure.scope_text(scope)):
-                                version = _scope_version(self._structure, scope)
+                                version = scope_version(self._structure, scope)
                             basis.append((key, version))
                         updated = replace(record.edit, basis_revision=self._revision, basis_sha256=_digest(self._text))
                         self._proposal_history[index] = replace(record, edit=updated, continuity_basis=tuple(basis))
@@ -1515,7 +1655,7 @@ class OutlineHelp:
         return self.view()
 
     def apply_edit(
-        self, revision: int, proposal_id: str, *, state_revision: int | None = None,
+        self, revision: int, proposal_id: str, *, state_revision: int | None = None, item_review: bool = False,
     ) -> OutlineView:
         with self._guard:
             self._check(revision, writable=True, preview=True, state_revision=state_revision)
@@ -1526,16 +1666,24 @@ class OutlineHelp:
             work_key = self._work_key()
             todo_id = self._review.current_todo_id if self._review else None
             original = self._text
+            revised_structure = inspect_outline(replacement)
             before_values = field_inventory(self._structure)
-            after_values = field_inventory(inspect_outline(replacement))
+            after_values = field_inventory(revised_structure)
             changed_fields = tuple(dict.fromkeys(key for key in (*before_values, *after_values) if
                                    before_values.get(key) != after_values.get(key)))
+            scopes = changed_fields or ((edit.section,) if edit.section else ())
+            if item_review:
+                self._item_review_enabled = True
+                scopes = ((edit.section,) if edit.section not in (None, "overall")
+                          else changed_items(self._structure, revised_structure, original, replacement))
             self._replace(replacement, keep_proposal_id=proposal_id)
+            if item_review:
+                self._review = require_item_review(self._review or OutlineReviewState(), scopes)
             if edit.kind == "upgrade_structure":
                 self._conversion_original = original
             self._mark_proposal(proposal_id, "applied")
             self._pending_feedback[proposal_id] = OutlineFeedback(proposal_id, "applied", edit.section, todo_id, None,
-                                             required_before, work_key, scopes=changed_fields or ((edit.section,) if edit.section else ()))
+                                             required_before, work_key, scopes=scopes, item_review=item_review)
             self._proposal = None
             self._state_revision += 1
         self._checkpoint()
@@ -1820,6 +1968,8 @@ class OutlineHelp:
         retirement = self._record_retirement(structure, renamed, keep_proposal_id)
         review = retirement.review if retirement is not None else self._review or OutlineReviewState()
         review = replace(refresh_structure(review, structure), evaluation_needs_refresh=True, evaluation_failed=False)
+        if self._item_review_enabled:
+            review = track_item_changes(review, self._structure, structure, self._text, text)
         if retirement is not None:
             # Retire native context before publishing the staged local result.
             # Failure leaves the draft, revision and all authority unchanged.
