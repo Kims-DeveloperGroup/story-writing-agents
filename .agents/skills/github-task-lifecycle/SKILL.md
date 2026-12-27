@@ -77,17 +77,13 @@ commit message.
 
 ## Verify and finish
 
-Runtime code changes use `PYTHONPATH=src python -m tests.runner run` with exact IDs and JSON
-evidence. Runtime and test changes require full CI under TEST_POLICY.md.
-Policy/docs/templates/skills/development-agent configuration/module-index-only changes use
-static checks and diff review only.
+Use GitHub Actions for affected tests with exact IDs and JSON evidence. Runtime and test
+changes require full CI under TEST_POLICY.md. Policy, documentation, templates, skills,
+development-agent configuration and index-only changes use static checks and diff review.
 
-Confirmed Actions non-execution runs the same selected CI locally without another confirmation.
-Direct AI review requests during outages use Codex only.
-Use the canonical [fallback](../../../GITHUB_WORKFLOW.md#actions-non-execution-fallback) for
-source identity, complete evidence, direct root review requests/manual closure, and preserved
-numbered history. Local evidence never rewrites hosted failures or waives enforced checks and
-approvals. Unknown request outcomes remain outstanding and prevent another Codex request.
+If Actions cannot execute, record pending verification and resume after service restoration.
+The [outage policy](../../../GITHUB_WORKFLOW.md#actions-non-execution) also covers direct Codex
+review requests and numbered history. An unknown request outcome prevents another request.
 
 Use the acceptance gate before merge and verify the integrated evidence before closing the Issue.
 After merge, verify the merged SHA, review closure, current-head checks, Issue closure,

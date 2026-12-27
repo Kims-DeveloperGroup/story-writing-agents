@@ -45,11 +45,8 @@ This adds no lifecycle authority or extra approval stage.
    the action needed from PR/review. Do not enable auto-merge or merge queue.
    Run the [acceptance preflight](../../../GITHUB_WORKFLOW.md#acceptance-gate) on
    the current PR and use its checked head as the squash merge guard.
-   Confirmed Actions non-execution may use complete passing local CI and root-recorded review
-   closure under the canonical [fallback](../../../GITHUB_WORKFLOW.md#actions-non-execution-fallback).
-   Recheck its exact base/head/checkout and artifacts. It never satisfies an enforced hosted
-   check or required approval by itself; keep failed hosted records visible and stop if those
-   gates remain unmet.
+   During [Actions non-execution](../../../GITHUB_WORKFLOW.md#actions-non-execution),
+   preserve failed runs and hold integration until current hosted verification passes.
 3. Manually use GitHub **Squash and merge**. Include the owning Issue number in the squash
    commit. Never bypass protection or treat historical/stale checks as a current pass.
 4. Verify the merged SHA on the target, Development links, and remote branch disposition.

@@ -207,7 +207,7 @@ def change_owner(catalogue: PackageCatalogue | None, path: str) -> str | None:
 
 
 def global_change(path: str) -> bool:
-    return path in GLOBAL_PATHS or path.startswith(("tests/runner/", "tests/local_ci", "vendor/"))
+    return path in GLOBAL_PATHS or path.startswith(("tests/runner/", "vendor/"))
 
 
 def assertion_value(node: ast.expr) -> ast.expr:

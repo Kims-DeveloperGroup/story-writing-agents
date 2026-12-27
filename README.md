@@ -52,4 +52,8 @@ Import the explicit document command types from `story_writing_agents.writing_co
 
 ## Development
 
+Run automated tests with [GitHub Actions](https://github.com/Kims-DeveloperGroup/story-writing-agents/actions/workflows/pr-validation.yml).
+PR validation starts on source changes. For a focused run, choose **Run workflow**,
+select the branch and the `affected` scope, and provide the canonical test IDs.
+
 The Python package is in `src/story_writing_agents/`. The [module index](PYTHON_MODULE_INDEX.md), [test policy](TEST_POLICY.md), [GitHub workflow](GITHUB_WORKFLOW.md), and [Figma workflow](docs/design/figma-workflow.md) describe development and verification. Older v2 design and format references are indexed in [docs](docs/INDEX.md).

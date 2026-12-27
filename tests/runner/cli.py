@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import Callable, Iterable, Sequence, TextIO
 from tests import suite_policy
-from tests.local_ci_state import LocalCIError, snapshot
 from .contracts import CanonicalCollection, RUNNER_NAME, RunnerError, SCHEMA_VERSION
 from .collection import discover_canonical
 from .selection import policy_select
@@ -131,31 +131,11 @@ def parser() -> argparse.ArgumentParser:
     return parser
 
 
-def admission_arguments(arguments, resolved_changed_from=None):
-    """Normalize the closed queue grammar and pin the parent's observed source."""
-    from tests.local_ci_state import ARGUMENT_VALUE_OPTIONS
-
-    result = []
-    tokens = iter(arguments)
-    for token in tokens:
-        if "=" in token and token.split("=", 1)[0] in ARGUMENT_VALUE_OPTIONS:
-            option, value = token.split("=", 1)
-        elif token in ARGUMENT_VALUE_OPTIONS:
-            option, value = token, next(tokens)
-        else:
-            result.append(token)
-            continue
-        if option == "--changed-from":
-            if resolved_changed_from is None:
-                raise RunnerError("changed source was not resolved before queue admission")
-            value = resolved_changed_from
-        result.extend((option, value))
-    return result
-
-
 def main(argv: Sequence[str] | None = None, *, owner_catalogue=None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == "run" and os.environ.get("GITHUB_ACTIONS") != "true":
+            raise RunnerError("test execution is available only in GitHub Actions; use the PR validation workflow")
         if args.command == "reconcile-packages":
             from .package_reporting import reconcile_package_reports
 
@@ -203,19 +183,6 @@ def main(argv: Sequence[str] | None = None, *, owner_catalogue=None) -> int:
                 write_json(args.json, payload)
             print("No tests selected; no execution or complete-suite result.", file=sys.stderr)
             return 0
-        # Hosted shards retain their existing execution behavior. Independent
-        # local invocations share host admission across every checkout.
-        from tests.local_ci import runner_admission
-        from tests.local_ci_state import LocalCIError
-
-        try:
-            source = selected.metadata.get("impact_selection", {}).get("changed_from")
-            pinned_arguments = admission_arguments(list(argv) if argv is not None else sys.argv[1:], source)
-            admitted = runner_admission(pinned_arguments)
-        except LocalCIError as error:
-            raise RunnerError(str(error)) from error
-        if admitted is not None:
-            return admitted
         if hosted is not None:
             report = hosted_execute(canonical, selected, hosted, slowest=args.slowest, stream=sys.stderr)
             write_human_report(report, sys.stderr)
