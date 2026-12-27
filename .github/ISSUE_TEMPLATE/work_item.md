@@ -62,8 +62,13 @@ planning new or changed documents. Link exact versions, including any Figma refe
 
 <!-- Record discovery under GITHUB_WORKFLOW.md#planning-discovery-verification,
 including a no-impact/accepted-criteria rationale for skip/reuse and actual
-assessment for a user-approved fallback. Put the same lines in Boundaries and
-dependencies when the design subsection is omitted. -->
+assessment for a user-approved fallback. Record the Requirement Gate's specification
+path and rationale, the decision owner and applicable delegation evidence, and the
+actual one-time reconfirmation outcome if asked. Include the exact combination
+and rationale shared for a new analyst call. Put the same records in Boundaries
+and dependencies when the design subsection is omitted. -->
+{{Requirement Gate results and evidence}}
+
 Requirements discovery: {{delegated|reused|skipped|root_fallback}}
 
 Discovery rationale: {{Why the selected path applies}}

@@ -8,7 +8,7 @@
 
 ## SPEC-1. Discovery participation
 
-At each Planning entry and product scope change, [the routing policy](../../.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff) determines participation. Root records the chosen path and actual evidence in the Issue. An analyst call, its initial list, or a complete-looking draft alone cannot establish agreement.
+At each Planning entry and product scope change, root applies the [Requirement Gate](../../GITHUB_WORKFLOW.md#requirement-gate) and [routing policy](../../.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff). Root records the document path, analyst decision, and decision authority with actual evidence in the existing Issue discovery record. Preserve the user decision owner when there is no explicit delegation. Record the one-time reconfirmation and any reply without making that reply a prerequisite for discovery. An analyst call, its initial list, or a complete-looking draft alone cannot establish agreement.
 
 ## SPEC-2. Discovery evidence
 
@@ -34,7 +34,7 @@ node .github/scripts/requirements-discovery-check.mjs ISSUE_FILE [SUMMARY_FILE]
 
 ISSUE_FILE is the local Issue body. Its exact discovery disposition is `delegated`, `reused`, `skipped` or `root_fallback` with a rationale, collaboration state (NOT_APPLICABLE for reuse or skip) and evidence naming the actual basis. Delegated work also uses a local summary based on actual exchanged messages before or independently of posting comments. Check its structured metadata, both initial lists, integrated topic coverage, references, states, round counts and completion disposition. For reuse, skip or approved fallback, evidence is checked for presence; root verifies substantive applicability. No new provider response fields or persistent tracking file are required.
 
-Exit 0 reports the checked record structure. Exit 1 lists missing/inconsistent evidence, including a still-open or suspended collaboration. Exit 2 identifies unavailable or unreadable input. These are advisory results: root verifies the actual conversation to distinguish omissions in recording from genuinely missing discovery and decisions. Record failures and recover the existing files or comments under the established workflow. Confirmed unresolved material decisions or omitted required work defer dependent planning. Preserve the existing readiness and accepted specification publication conditions.
+Exit 0 reports the checked record structure. Exit 1 lists missing/inconsistent evidence, including a still-open or suspended collaboration. Exit 2 identifies unavailable or unreadable input. These are advisory results. Root verifies the Requirement Gate and actual conversation to distinguish recording omissions from genuinely missing discovery or decisions. Use the existing discovery fields and actual evidence for this review. Record failures and recover the existing files or comments under the established workflow. Confirmed unresolved material decisions or omitted required work defer dependent planning. Preserve the existing readiness and accepted specification publication conditions.
 
 ## SPEC-6. Project workflow documentation location
 

@@ -147,22 +147,29 @@ role ownership, and lifecycle authority follow their existing rules.
 
 ## Requirements discovery handoff
 
-At entry to authorized planning, root checks the request, current behavior, existing
-decisions and applicable specification. Apply this in project-plan, the coordinator's
-Planning stage, and direct implementation's planning preparation. Reevaluate on product
-scope changes or user-reported acceptance failure during delivery. Follow the user's
-explicit call or skip preference. Call `requirements_analyst` for new or changed
+At entry to authorized Planning, root runs the
+[Requirement Gate](../../../GITHUB_WORKFLOW.md#requirement-gate) to determine the
+specification path, analyst route, and decision authority. Use the same handoff
+in project-plan, the coordinator's Planning stage, and direct implementation's
+planning preparation. Reevaluate affected decisions on product scope changes or
+user-reported acceptance failure during delivery. Follow the user's explicit
+call or skip preference. Call `requirements_analyst` for new or changed
 product behavior or acceptance-failure reopening. Reuse an accepted specification
 that covers the current scope with no pending decision or acceptance failure.
 Skip a defect correction only when existing expected behavior and observable criteria
 cover it, and skip automatic calls for work without product behavior impact.
-Record the applicable existing criteria or no-impact rationale for a skip. Delegated
-decision authority leaves the discovery and review obligations in effect.
+Record the applicable existing criteria or no-impact rationale for a skip. Apply
+the Requirement Gate's decision authority before starting new discovery. When the
+user has not previously made or been asked for a delegation choice for this task,
+send one nonblocking question and proceed with the user as decision owner.
+Delegated decision authority leaves the discovery and review obligations in effect.
 
 Use analysis mode and one role thread per discovery. Before the initial call, root reads
 the [five-option selection table in FR-03](../../../docs/project-workflow/requirements-analyst.md#모델과-추론-수준-선택),
 evaluates the whole discovery scope and chooses the first matching option from top to
 bottom. Apply the higher option when conditions overlap or the boundary is uncertain.
+Before the initial call, share the chosen option, exact model ID, reasoning effort,
+and selection reason with the user. Proceed with that combination after sharing it.
 In the Codex `spawn_agent` call, set `agent_type="requirements_analyst"`,
 `model` to the selected exact model ID, `reasoning_effort` to the selected effort and
 `fork_turns="none"`. Keep the selected combination on the same thread when resuming;
@@ -189,8 +196,9 @@ impacts and recommendation. Root independently evaluates concrete behavior, exce
 consistency and acceptance, and replies with a reasoned acceptance or material
 finding. Ask a follow-up only if the result, exception, consistency or verification
 requires it. The analyst confirms incorporation before closing the topic. Root uses
-existing decisions or expressly delegated authority; otherwise relay one user
-decision question and the answer with its conditions. Count one root review and
+existing decisions or the explicit authority recorded by the Requirement Gate.
+If a new decision is outside that authority, relay one user decision question
+and the answer with its conditions. Count one root review and
 analyst reply per topic, at most two rounds; stop upon agreement. Outstanding
 disagreement after round 2 goes to the user even under delegation. Confirm the
 ruling's incorporation without a third topic round.

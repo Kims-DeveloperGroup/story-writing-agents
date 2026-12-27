@@ -36,7 +36,7 @@ root's full-lifecycle authority; no separate stage invocation or approval checkp
 
 | Order | Skill | Required handoff before continuing |
 | --- | --- | --- |
-| 1. Plan | [project-plan](../project-plan/SKILL.md) | Applicable specification baseline, detailed Issue plan, passed planning gate, and verified specification publication when required. |
+| 1. Plan | [project-plan](../project-plan/SKILL.md) | [Requirement Gate](../../../GITHUB_WORKFLOW.md#requirement-gate) result, applicable specification baseline, detailed Issue plan, passed Planning Gate, and verified specification publication when required. |
 | 2. Implement | [project-implement](../project-implement/SKILL.md) | Verified accepted change, coherent commits, and normal push. |
 | 3. PR/review | [project-pr-review](../project-pr-review/SKILL.md) | Verified review closure and passing current required checks/approvals. |
 | 4. Integrate/close/cleanup | [project-complete](../project-complete/SKILL.md) | Verified integration/closure and safe cleanup, with preserved state reported. |
