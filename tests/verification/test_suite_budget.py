@@ -1865,9 +1865,7 @@ class SuiteBudgetTests(unittest.TestCase):
             for ci_identity in (True, False):
                 environment = worker.test_environment({"ci_identity": ci_identity})
                 expected_identity = {key: ci_identity_values[key.rsplit("_", 1)[1]] for key in caller_identity} if ci_identity else caller_identity
-                self.assertEqual({key: environment[key] for key in caller_identity}, expected_identity)
                 expected_config = {**inherited_config, "GIT_CONFIG_COUNT": "3" if ci_identity else "1"}
-                self.assertEqual({key: environment[key] for key in inherited_config}, expected_config)
                 appended_config = { "GIT_CONFIG_KEY_1": "user.name", "GIT_CONFIG_VALUE_1": "Story Tests",
                     "GIT_CONFIG_KEY_2": "user.email", "GIT_CONFIG_VALUE_2": "story-tests@example.invalid", } if ci_identity else {}
                 self.assertEqual({key: value for key, value in environment.items() if key.startswith("GIT_")},
@@ -1937,16 +1935,17 @@ class SuiteBudgetTests(unittest.TestCase):
         ), patch.object(queue, "boot_identity", return_value="sysctl:100:2") as boot, patch.object(queue.Coordinator, "launch", new=launch), patch.object(queue.os, "killpg") as kill:
             root = Path(temporary)
             coordinator = queue.Coordinator(root)
-            claims = [coordinator.request({ "action": "submit", "owner": {"pid": 100 + index, "identity": "live"},
-                "checkout": str(root), "source": {"digest": "stable"}, "args": arguments, "python": "unused-test-python", "task": f"independent-task-{index}",
-            }) for index in range(8)]
+            def enqueue(service, index, action="submit"):
+                return service.request({"action": action, "owner": {"pid": 100 + index, "identity": "live"},
+                    "checkout": str(root), "source": {"digest": "stable"}, "args": arguments,
+                    "python": "unused-test-python", "task": f"independent-task-{index}"})
+            claims = [enqueue(coordinator, index) for index in range(8)]
             for action in ("submit", "reserve"):
                 with self.assertRaisesRegex(LocalCIError, "still owns work"):
                     coordinator.request({"action": action, "code_identity": "different-revision"})
             self.assertEqual(len(coordinator.state["jobs"]), 8)
             coordinator.tick()
             self.assertEqual(launched, [claim["id"] for claim in claims[:4]])
-            self.assertEqual(len(coordinator.active()), 4)
             self.assertEqual(coordinator.request({"action": "status", "code_identity": "different-revision"})["executing_or_quarantined"], 4)
             with self.assertRaisesRegex(LocalCIError, "ownership"):
                 coordinator.request({"action": "cancel", "id": claims[4]["id"], "token": "wrong"})
@@ -1965,15 +1964,22 @@ class SuiteBudgetTests(unittest.TestCase):
             coordinator.save()
             restarted = queue.Coordinator(root)
             self.assertEqual([job["state"] for job in restarted.active()], ["quarantined"] * 4)
+            later = enqueue(restarted, 8)
             restarted.tick()
             status = restarted.request({"action": "status"})
-            self.assertEqual((status["capacity"], status["executing_or_quarantined"]), (4, 4))
-            self.assertEqual(len(launched), 5)
+            self.assertEqual((status["capacity"], status["executing_or_quarantined"], len(launched)), (4, 4, 5))
+            with patch.object(local_ci, "rpc", side_effect=restarted.request):
+                for claim in (*claims[6:], later):
+                    invoke(lambda: local_ci.wait_job(claim["id"], stream=False), LocalCIError, "4 of 4 test slots are quarantined")
+                    result = restarted.find(claim["id"])
+                    assert_fields(result, state="failed", exit_code=2, source_valid=False)
+                    self.assertNotIn("started_at", result)
+            with patch.object(local_ci, "rpc", side_effect=[LocalCIError(state.COORDINATOR_REVISION_BUSY), status]):
+                invoke(lambda: local_ci.claim({"action": "submit"}), LocalCIError, "4 of 4 test slots are quarantined")
             restarted.request({"action": "cancel", **claims[5]})
             restarted.tick()
             self.assertEqual(len(restarted.active()), 4)
             self.assertEqual(len(launched), 5)
-            kill.assert_not_called()
             uncertain = restarted.find(claims[1]["id"])
             for code in (None, 130):
                 uncertain.update(state="running", descendant_death_uncertain=False)
@@ -2002,7 +2008,6 @@ class SuiteBudgetTests(unittest.TestCase):
                     self.assertEqual(observed.call_args_list, [call(uncertain["pid"])] if identity == "live" else [])
                     self.assertEqual(signals.call_args_list,
                                      [call(child, queue.signal.SIGINT, outside_group=uncertain["pid"])] if expected_state == "cancelling" else [])
-                    kill.assert_not_called()
                     assert_fields(uncertain, owned_processes=expected_owned, state=expected_state)
                     persisted = next(job for job in json.loads(restarted.path.read_text())["jobs"] if job["id"] == uncertain["id"])
                     self.assertEqual(persisted["owned_processes"], expected_owned)
@@ -2031,21 +2036,27 @@ class SuiteBudgetTests(unittest.TestCase):
                     refresh.tick()
                 observed.assert_called_once_with(21000)
                 signals.assert_not_called()
-                kill.assert_not_called()
                 assert_fields(tracked_job, owned_processes=old_owned, state=expected)
                 self.assertEqual(len(refresh.active()), int(expected != "finished"))
                 if expected == "finished":
                     self.assertEqual((tracked_job["exit_code"], tracked_job["source_valid"]), (0, True))
                 if uncertain_before: self.assertTrue(tracked_job["descendant_death_uncertain"])
+            kill.assert_not_called()
             boot.return_value = "sysctl:101:2"
             rebooted = queue.Coordinator(root)
             self.assertEqual(rebooted.active(), [])
-            failed = [job for job in rebooted.state["jobs"] if job["state"] == "failed"]
+            failed = [job for job in rebooted.state["jobs"] if job.get("started_at") and job["state"] == "failed"]
             self.assertEqual(len(failed), 4)
             self.assertTrue(all(job["exit_code"] == 2 and job["source_valid"] is False for job in failed))
 
-            checkout = root / "pinned-checkout"
-            checkout.mkdir()
+            failed[0]["state"] = "quarantined"
+            reservation, shared = enqueue(rebooted, 9, "reserve"), enqueue(rebooted, 10)
+            rebooted.tick()
+            with patch.object(local_ci, "rpc", side_effect=rebooted.request):
+                invoke(lambda: local_ci.wait_job(reservation["id"], stream=False), LocalCIError, "exclusive test reservation cannot start: 1 of 4")
+            self.assertEqual(launched[-1], shared["id"])
+            self.assertEqual([job["state"] for job in rebooted.active()], ["quarantined", "running"])
+            checkout = state.owner_directory(root / "pinned-checkout", create=True)
             self.assertFalse((checkout / "tests/local_ci_worker.py").exists())
             checkout = checkout.resolve(strict=True)
             static_report = (root / "native-static-report").resolve()
@@ -2105,25 +2116,15 @@ class SuiteBudgetTests(unittest.TestCase):
                     ), patch.object( local_ci, "control" ) as control_calls:
                         self.assertEqual(local_ci.campaign(campaign_args), 1)
                         control_calls.assert_not_called()
-                    expected_events = {
-                        1: [("submit", "1/5"), ("wait", "1/5"), ("submit", "2/5"), ("wait", "2/5"),
-                            ("submit", "3/5"), ("wait", "3/5"), ("submit", "4/5"), ("wait", "4/5"),
-                            ("submit", "5/5"), ("wait", "5/5")],
-                        2: [("submit", "1/5"), ("submit", "2/5"), ("wait", "1/5"), ("wait", "2/5"),
-                            ("submit", "3/5"), ("submit", "4/5"), ("wait", "3/5"), ("wait", "4/5"),
-                            ("submit", "5/5"), ("wait", "5/5")],
-                        3: [("submit", "1/5"), ("submit", "2/5"), ("submit", "3/5"), ("wait", "1/5"),
-                            ("wait", "2/5"), ("wait", "3/5"), ("submit", "4/5"), ("submit", "5/5"),
-                            ("wait", "4/5"), ("wait", "5/5")],
-                        4: [("submit", "1/5"), ("submit", "2/5"), ("submit", "3/5"), ("submit", "4/5"),
-                            ("wait", "1/5"), ("wait", "2/5"), ("wait", "3/5"), ("wait", "4/5"),
-                            ("submit", "5/5"), ("wait", "5/5")], }[concurrency]
+                    batches = {1: ("1", "2", "3", "4", "5"), 2: ("12", "34", "5"),
+                               3: ("123", "45"), 4: ("1234", "5")}[concurrency]
+                    expected_events = [(operation, f"{shard}/5") for batch in batches
+                                       for operation in ("submit", "wait") for shard in batch]
                     self.assertEqual(events, expected_events)
                     metadata = json.loads((campaign_report / "campaign.json").read_text())
                     self.assertEqual({key: metadata[key] for key in ("timing_mode", "full_concurrency", "exit_code", "source_valid")}, {
                         "timing_mode": timing_mode, "full_concurrency": concurrency, "exit_code": 1, "source_valid": True, })
-                    starts = {1: (0, 2, 4, 6, 8), 2: (0, 0, 2, 2, 4), 3: (0, 0, 0, 2, 2),
-                              4: (0, 0, 0, 0, 2)}[concurrency]
+                    starts = [2 * index for index, batch in enumerate(batches) for _ in batch]
                     expected_jobs = [{"id": f"{index}/5", "exit_code": int(index == 1), "state": "finished",
                                       "started_at": start, "finished_at": start + 1, "queue_wait_seconds": 0.25} for index, start in enumerate(starts, 1)]
                     self.assertEqual(metadata["jobs"], expected_jobs)
@@ -2149,9 +2150,8 @@ class SuiteBudgetTests(unittest.TestCase):
                     operations = [("cancel", "fast-job"), ("cancel", "reservation"), ("release", "reservation")] if primary_failure else [("release", "reservation")]
                     self.assertEqual([(call.args, call.kwargs) for call in cleanup.call_args_list], [(operation, {}) for operation in operations])
                     metadata = json.loads((cleanup_report / "campaign.json").read_text())
-                    self.assertEqual(metadata["exit_code"], exit_code)
-                    self.assertEqual(metadata["error"], "original wait failure" if primary_failure else
-                                     "interrupted" if exit_code == 130 else "campaign cleanup failed; inspect cleanup_errors")
+                    assert_fields(metadata, exit_code=exit_code, error="original wait failure" if primary_failure else
+                                  "interrupted" if exit_code == 130 else "campaign cleanup failed; inspect cleanup_errors")
                     self.assertEqual(metadata["cleanup_errors"], [{"action": action, "id": identifier,
                                      "error": "interrupted" if interrupted else "cleanup RPC failure"} for action, identifier in operations])
             control = {"directory": "/tmp/durable-lima-control", "python": "/usr/bin/python3", "entry": "/tmp/durable-lima-control/control.py"}

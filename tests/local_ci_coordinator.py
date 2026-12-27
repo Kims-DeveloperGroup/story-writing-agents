@@ -18,7 +18,8 @@ from pathlib import Path
 from tests.local_ci_state import (ARGUMENT_VALUE_OPTIONS, ACTIVE, CAPACITY, TERMINAL, LocalCIError, environment,
                                   group_members, owner_directory, process_identity,
                                   read_json, service_sources, snapshot, state_root, write_json)
-from tests.local_ci_state import boot_identity, live_owned, observed_descendants, prepare_service, signal_owned, verified_boot_change
+from tests.local_ci_state import (COORDINATOR_REVISION_BUSY, boot_identity, live_owned, observed_descendants,
+                                  prepare_service, quarantine_admission_error, signal_owned, verified_boot_change)
 
 MAX_REQUEST = 16 * 1024 * 1024
 
@@ -168,7 +169,7 @@ class Coordinator:
         action = request.get("action")
         if request.get("code_identity", self.code_identity) != self.code_identity and action in {"submit", "reserve"}:
             if any(job["state"] not in TERMINAL for job in self.state["jobs"]):
-                raise LocalCIError("another coordinator revision still owns work; wait for its jobs to finish")
+                raise LocalCIError(COORDINATOR_REVISION_BUSY)
             self.stop_requested = True
             return {"idle_restart": True}
         if action == "status":
@@ -496,7 +497,17 @@ class Coordinator:
                        for job in self.state["jobs"]):
                 reserved.update(state="finished", finished_at=time.time())
                 reserved = None
-        waiting = [job for job in self.state["jobs"] if job["state"] == "queued"]
+        quarantined = sum(job["state"] == "quarantined" for job in self.state["jobs"])
+        waiting = []
+        for job in self.state["jobs"]:
+            if job["state"] != "queued":
+                continue
+            error = quarantine_admission_error(quarantined, exclusive=job["kind"] == "reservation")
+            if error:
+                job.update(state="failed", exit_code=2, source_valid=False, finished_at=time.time(),
+                           admission_error=error)
+            else:
+                waiting.append(job)
         for job in waiting:
             if reserved and job.get("reservation") != reserved["id"]:
                 continue
