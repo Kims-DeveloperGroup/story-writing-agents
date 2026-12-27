@@ -679,10 +679,24 @@ def _exact_scope_pattern(scopes: tuple[str, ...]) -> dict[str, object]:
     """Express the same closed scope set without repeating values in enums."""
     if not scopes:
         return _NULL
-    keys = tuple(dict.fromkeys(scopes))
+    by_parent: dict[str, list[str]] = {}
+    for key in dict.fromkeys(scopes):
+        parent, separator, name = key.rpartition("/")
+        by_parent.setdefault(parent + separator, []).append(name)
+    # Records with identical eligible children can share the child alternatives.
+    # Combining prefixes only within those groups keeps the recognized set exact.
+    by_children: dict[tuple[str, ...], list[str]] = {}
+    for parent, children in by_parent.items():
+        by_children.setdefault(tuple(sorted(children)), []).append(parent)
+
+    def alternative(values: Iterable[str]) -> str:
+        pieces = tuple(re.escape(value) for value in values)
+        return pieces[0] if len(pieces) == 1 else "(?:" + "|".join(pieces) + ")"
+
+    branches = (alternative(parents) + alternative(children) for children, parents in by_children.items())
     return {
-        **_guide_text(max(len(key) for key in keys)),
-        "pattern": r"^(?:" + "|".join(re.escape(key) for key in keys) + r")\z",
+        **_guide_text(max(map(len, scopes))),
+        "pattern": r"^(?:" + "|".join(branches) + r")\z",
     }
 
 
