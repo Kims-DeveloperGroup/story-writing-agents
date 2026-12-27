@@ -363,7 +363,10 @@ def reconcile_item_review(
             "review_recommendation": review.review_recommendation,
             "scope_assessments": [row for row in rows if row["section"] in accepted and _under(row["section"], complete)],
             "new_todos": new, "todo_dispositions": judgments,
-            "context_updates": {"intent": None, "ideas": [], "existing_ideas": {}, "open_questions": [], "next_direction": None},
+            "context_updates": {
+                "intent": None, "ideas": [], "existing_ideas": dict.fromkeys(idea.id for idea in review.working_context.ideas),
+                "open_questions": [], "next_direction": None,
+            },
         }
         updated, insufficient = update_review(review, structure, draft, filtered, None, revision=revision)
         invalid = set(insufficient)
