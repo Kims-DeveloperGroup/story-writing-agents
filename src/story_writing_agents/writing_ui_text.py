@@ -181,14 +181,9 @@ def progress_label(activity: str | None) -> str:
 
 def response_metadata_payload(metadata: ResponseMetadata | None) -> dict[str, str]:
     """Format inert response values consistently for both Story editors."""
-    effort_labels = {
-        "none": "없음", "minimal": "최소", "low": "낮음", "medium": "중간",
-        "high": "높음", "xhigh": "매우 높음", "max": "최대",
-    }
     metadata = metadata if metadata is not None else ResponseMetadata()
-    effort = metadata.effort or "미확인"
     return {
         "model": metadata.model or "미확인",
-        "effort": effort_labels.get(effort, effort),
+        "effort": metadata.effort or "미확인",
         "elapsed": elapsed_label(metadata.elapsed),
     }
