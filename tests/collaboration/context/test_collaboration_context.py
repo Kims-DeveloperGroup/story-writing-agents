@@ -2785,7 +2785,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         genre = "work/f:main_genre"
         source = ("# 전체 개요\n\n- 기본 조합: 소설\n- 개요 형식: 구조화 1\n\n"
                   "## 작품 기본 정보\n\n- 주 장르: 판타지\n\n## 주요 인물\n\n" +
-                  "".join(f"### 동료 {index}\n\n- 이름: 인물{index}\n- 역할: 고향을 지킨다.\n\n"
+                  "".join(f"### 동료 {index}\n\n- 이름: 인물{index}\n- 역할: 고향을 지킨다.\n- 목표: 마을 기록을 보존한다.\n\n"
                           for index in range(180)))
         structured = OutlineHelp(source, provider)
         structured.enable_item_review()
@@ -2810,7 +2810,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = await structured.review_items(view.revision, view.state_revision, mode="changed")
         self.assertTrue(any(item.scope_excess and item.scope == genre for item in view.todos))
         self.assertEqual(view.review.item_review_results[-1].items[0].coverage, "complete")
-        without_member = view.text.replace("### 동료 0\n\n- 이름: 인물0\n- 역할: 고향을 지킨다.\n\n", "", 1)
+        without_member = view.text.replace("### 동료 0\n\n- 이름: 인물0\n- 역할: 고향을 지킨다.\n- 목표: 마을 기록을 보존한다.\n\n", "", 1)
         changed_source = without_member.replace("모험 소설", "모험 이야기")
         view = structured.edit(view.revision, changed_source, state_revision=view.state_revision)
         group = "characters/r:character:"

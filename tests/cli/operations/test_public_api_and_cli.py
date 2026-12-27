@@ -4798,7 +4798,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(item_review_calls[-1]["proposal_id"], proposal_id)
             pending_scopes = failed["item_review"]["changed"]
             self.assertTrue(pending_scopes)
-            outline("review-items", **revisions(failed), mode="changed")
+            outline("review-items", revision=failed["revision"], state_revision=failed["state_revision"], mode="changed")
             edit = settled()
             self.assertEqual(set(item_review_calls[-1]["required_scopes"]), set(pending_scopes))
             result = edit["item_review"]["results"][-1]
@@ -5146,7 +5146,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(applying["pending"], "review-items")
             applied = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], preview)
-            self.assertEqual(item_review_calls[-1]["required_scopes"], [structured_scope])
+            self.assertEqual(tuple(item_review_calls[-1]["required_scopes"]), (structured_scope,))
             self.assertEqual(applied["item_review"]["changed"], [])
             self.assertFalse(applied["feedback_pending"])
             completed = applied
