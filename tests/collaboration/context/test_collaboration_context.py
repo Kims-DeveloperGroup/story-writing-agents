@@ -2152,6 +2152,35 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
         )
 
+        # §9 FR-20: every Plot route rejects AGY before capture or provider activity.
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock
+        from story_writing_agents.writing_outline import codex as plot_wire
+
+        preserved = {"text": "Synthetic local draft", "evaluation": "Prior Codex evaluation",
+                     "pending": ["Writer decision"]}
+        conversation = Mock()
+        with patch.object(plot_wire, "_capture") as capture, patch.object(
+            plot_wire, "run_codex_native_advice", new=AsyncMock(),
+        ) as execute:
+            for phase in ("guide", "conversation", "proposal", "revision", "conversion",
+                          "answer_placement", "comparison", "item_review", "followup", "review"):
+                request = SimpleNamespace(phase=phase, payload=preserved)
+                with self.assertRaises(OutlineUnavailable):
+                    await plot_wire.run_plot_outline(
+                        request, provider="antigravity", executable=None,
+                        model="gemini-4-hydrogen-low", effort="low", language="ko",
+                        timeout_seconds=5, conversation=conversation,
+                    )
+                self.assertIs(request.payload, preserved)
+                self.assertEqual(preserved, {
+                    "text": "Synthetic local draft", "evaluation": "Prior Codex evaluation",
+                    "pending": ["Writer decision"],
+                })
+            capture.assert_not_called()
+            execute.assert_not_awaited()
+            conversation.invalidate.assert_not_called()
+
         calls = []
         responses = deque()
 
