@@ -599,40 +599,12 @@ Record the authorization and reason in the owning Issue and PR before applying
 reports and every non-time verification, review, approval, and integration gate
 remain mandatory. Keep actual durations and earlier failures visible.
 
-### Actions non-execution fallback
+### Actions non-execution
 
-When annotations, logs, or service status establish that Actions cannot execute because of
-billing/quota, disabled execution, or an infrastructure outage, the root records the evidence
-and runs the applicable CI commands locally without another confirmation. Use the canonical
-[local CI procedure](.agents/skills/github-task-lifecycle/references/local-ci-fallback.md):
-
-pin base/head and checkout tree, use the locked Python 3.11 environment, and
-retain commands, exact selections, exit codes, artifacts and platform limits.
-Run the applicable static, package or numeric lanes and their reconciliation.
-Run the complete package campaign before integration when package validation applies.
-
-The host-wide `tests.local_ci` coordinator admits up to four executing top-level
-test processes across Native and Lima. Isolated campaigns reserve the host and run
-one shard at a time by default. Shared campaigns permit up to four jobs.
-The `--full-concurrency` option accepts 1, 2, 3 or 4, and campaign metadata records
-the selected value.
-Queue wait and uncertain-worker quarantine remain visible in durable job state.
-An actual validation failure must be diagnosed and fixed; switching execution locations does
-not erase it. Unknown failure causes are not an established outage.
-
-An authorized implementation or PR/review stage includes narrowly scoped creation and cleanup
-of one root-owned disposable, detached validation worktree when the prospective merge must be
-tested separately. Record its path, base/head, temporary test-merge commit/tree, and ownership;
-create no remote branch and leave the delivery history untouched. Remove only that clean,
-recoverable temporary checkout after retaining evidence, without force. This exception grants
-no delivery-worktree/branch cleanup, integration, or unrelated-resource authority; preserve and
-report a temporary checkout that cannot be safely removed.
-
-Complete passing local evidence satisfies the repository's validation gate during confirmed
-non-execution. Keep the hosted failure/skips visible and label the evidence as local, never as
-a successful GitHub check. Enforced GitHub checks and required approvals remain mandatory;
-if they cannot be satisfied, integration stops with the exact owner/action. No admin bypass,
-fabricated check result, auto-merge, or merge queue is authorized.
+When annotations, logs, or service status show that Actions cannot execute, record the
+affected lanes, exact source and cause. Keep validation incomplete until the applicable
+GitHub Actions run completes. Resume the affected checks after service restoration and
+verify the current source before integration.
 
 If the managed review workflow also cannot execute, the root may orchestrate the same authorized
 review directly. First inventory native requests, reviews, comments, and existing bot records;
@@ -648,12 +620,12 @@ repository writer. Codex is the sole provider for direct requests during outages
 record any provider blocker and continue independent work. Keep one root-authored
 reconciliation record per round, marked
 `<!-- ai-review-manual:v1:PR_NUMBER:ROUND -->`, with provider/attempt history, base/head, request
-and response URLs, proven non-delivery, findings/dispositions, local validation, and closure
+and response URLs, proven non-delivery, findings/dispositions, hosted validation, and closure
 assessment. Preserve the original reviewed SHA separately from later fixes. A posted request,
 eyes reaction, or absent reply is not a completed review. Never impersonate bot-authored
 `ai-review-state` records or silently restart numbering.
 
-Root-recorded manual closure is allowed once the same acceptance, finding, local/hosted
+Root-recorded manual closure is allowed once the same acceptance, finding, hosted
 validation, enforced-check/approval, and final-diff gates pass. When Actions resumes and the
 PR is still open, reconcile any original non-delivered bot attempt as `not_sent`/`failed`
 with its proof. A numeric provider review may be reconciled as `completed` only if the writer's
@@ -721,13 +693,18 @@ the frozen inventory, source and suite timing budgets on the current pinned
 validation tree. Existing numeric validation remains available for the authorized
 wall-time exception. Other changes need static validation and diff review.
 
-For an explicit client-test request or a criterion requiring the real Story
-window, apply the [WebKit client handoff](.agents/skills/subagent-routing/SKILL.md#webkit-client-handoff)
-and carry its observed result and screenshot into PR Verification.
+Actual agent calls and actual client scenarios can run directly on the local host.
+Start the selected Story client or live harness from the candidate environment and
+stop that run through its entry point or its owned process. These runs use no shared
+queue or execution slots. Follow the existing live call authorization and
+[WebKit client handoff](.agents/skills/subagent-routing/SKILL.md#webkit-client-handoff)
+where applicable. Record the observed scenario and artifacts in PR Verification.
 
-An absent, cancelled, stale, incomplete, or over-budget check is not a pass.
-Evidence names the source, command, observed result and any gaps. Confirmed Actions
-non-execution uses the [local CI fallback](#actions-non-execution-fallback).
+GitHub Actions is the execution environment for automated tests, including automated client suites. PR validation runs
+automatically on source changes. For a focused diagnostic, dispatch PR validation with
+`validation_scope=affected` and newline-delimited canonical `test_ids`. Use the normal
+package campaign for complete verification. Record source, run, observed result and
+any gaps. When [Actions cannot execute](#actions-non-execution), verification is incomplete.
 Enforced protection and approvals remain applicable.
 
 ## Templates and Records

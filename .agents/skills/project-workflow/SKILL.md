@@ -38,8 +38,10 @@ unavailable or its use cannot be verified, record the cause and leave the
 affected criterion unverified; do not count a substitute model as a pass.
 
 This constraint does not change Story's default settings, deterministic tests,
-or the selection of development requirements analysts and PR reviewers. Follow
-the existing authorization and source-bound admission rules for live calls.
+or the selection of development requirements analysts and PR reviewers. Run actual
+agent calls and actual client scenarios directly when verifying them locally, and stop
+the owned run when done. Follow the existing provider authorization and source
+requirements for live calls.
 
 ## Coordinate the stages
 

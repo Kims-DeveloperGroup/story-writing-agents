@@ -21,6 +21,11 @@ mutable fixture·이력·권한은 매번 새로 준비한다. 재사용은 불�
 
 ## 변경 중에는 정확한 기존 사례를 선택한다
 
+테스트는 GitHub Actions의 **PR validation**에서 실행한다. 집중 검증은 **Run workflow**에서
+브랜치와 `affected`를 선택하고 `test_ids`에 정규 ID를 한 줄에 하나씩 입력한다.
+아래 `tests.runner run` 예시는 Actions 작업 안에서 적용하는 선택 및 보고서 형식이다.
+`tests.runner list`로 실행 전에 ID를 확인할 수 있다.
+
 현재 제공하는 정규 ID 선택으로 필요한 검증부터 실행한다. 다음은 기존 순수 계약의
 실행 예시이며 전체 검증의 통과 증거는 아니다.
 
@@ -382,7 +387,7 @@ PYTHONPATH=src python -m tests.runner run \
 | `tests.lead_fixtures.test_artifact_authority_boundaries` | 2 | ordinary discussion과 provider 권한 경계 |
 | `tests.lead_fixtures.test_artifact_review_recovery` | 1 | 합성 실패와 재시작의 권한/결과 |
 
-예를 들어 저장소 루트에서 기여자의 canonical runner로 후보 생성의 기존2개 Case를 선택한다.
+예를 들어 Actions의 체크아웃에서 canonical runner로 후보 생성의 기존2개 Case를 선택한다.
 
 ```bash
 report_dir="$(mktemp -d "${TMPDIR:-/tmp}/story-artifact-feedback.XXXXXXXXXX")"
