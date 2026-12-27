@@ -922,6 +922,246 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             service.advise.assert_awaited_once_with(fresh_review)
             host.execute.assert_not_called()
 
+            # §9: restrictions precede inspection, warning advice and source capture.
+            from pathlib import Path
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            from story_writing_agents.writing_advice import AdviceProviderBinding, AdviceFailure
+            from story_writing_agents.writing_advisory_host import AdvisoryConversationRequest
+            from story_writing_agents.advisory_native_read import NativeReadInvocation
+            from story_writing_agents.advisory_native_read import antigravity_advice as agy
+            from story_writing_agents.advisory_provider import AdvisoryProviderUnavailable
+            from story_writing_agents.antigravity_recovery_matching import native_steps
+
+            repository = Mock()
+            repository.read_current.side_effect = AssertionError("Source observation is forbidden")
+            binding = AdviceProviderBinding(
+                "antigravity", Path("/fixture/agy"), "gemini-4-hydrogen-low",
+                language="ko", effort="low",
+            )
+            isolated_service = WritingAdviceService(repository, bindings={PLOT_ARCHITECT: binding})
+            host.reset_mock(side_effect=True)
+            host.inspect.side_effect = AssertionError("Restricted requests must not inspect")
+            host.execute.side_effect = AssertionError("Advice must not edit local documents")
+            isolated_host = WritingAdvisoryHost(
+                commands.WritingCommandSession("restricted", "worktree", host, text_only_guard=lambda command: None),
+                isolated_service,
+            )
+            ordinary = commands.AskSpecialist(PLOT_ARCHITECT, "Do not convert this question")
+            attached = commands.AskTextSpecialist(PLOT_ARCHITECT, "Keep my selection", (target,))
+            with patch.object(isolated_service, "explain", new=AsyncMock()) as lead, patch(
+                "story_writing_agents.writing_advice.resolve_advisory_provider",
+            ) as select_provider:
+                for request in (ordinary, replace(ordinary, sources=(target,)), review, attached):
+                    blocked = await isolated_host.submit(request)
+                    self.assertIs(blocked.result.status, status.NEEDS_INPUT)
+                    self.assertIsNone(blocked.advice)
+                    self.assertTrue(blocked.result.message)
+                blocked = await isolated_host.submit_in_conversation(
+                    ordinary, AdvisoryConversationRequest("existing-conversation"),
+                )
+                self.assertIs(blocked.result.status, status.NEEDS_INPUT)
+                lead.assert_not_awaited()
+                select_provider.assert_not_called()
+            self.assertEqual(attached.sources, (target,))
+            self.assertEqual(ordinary.question, "Do not convert this question")
+            repository.read_current.assert_not_called()
+            host.inspect.assert_not_called()
+            host.execute.assert_not_called()
+
+            answer = "  독립 답변입니다.\n "
+            provider = SimpleNamespace(run_once=AsyncMock(return_value=SimpleNamespace(
+                response={"response_text": answer}, receipts=(),
+            )))
+            explicit = commands.AskTextSpecialist(PLOT_ARCHITECT, "Only this current question", ())
+            with patch("story_writing_agents.writing_advice.resolve_advisory_provider", return_value=provider):
+                with patch.object(isolated_service, "explain", new=AsyncMock()) as lead:
+                    completed = await isolated_host.submit(explicit)
+                    self.assertIs(completed.result.status, status.COMPLETED)
+                    self.assertEqual(completed.advice.response_text, answer)
+                    self.assertIs(completed.advice.purpose, AdvicePurpose.TEXT_ONLY_ANSWER)
+                    self.assertEqual((completed.advice.read_sources, completed.advice.cited_sources), ((), ()))
+                    lead.assert_not_awaited()
+                provider.run_once.assert_awaited_once()
+                invocation = provider.run_once.call_args.args[0]
+                submitted = provider.run_once.call_args.kwargs
+                self.assertEqual(invocation.source_proofs, ())
+                self.assertEqual((submitted["model"], submitted["effort"], submitted["executable"]),
+                                 (binding.model, "low", Path("/fixture/agy")))
+                import json
+                self.assertEqual(json.loads(submitted["user_request"]), {
+                    "question": explicit.question, "response_language": "ko",
+                })
+                schema = submitted["output_schema"]
+                self.assertEqual(set(schema["properties"]), {"response_text"})
+                self.assertEqual(schema["required"], ["response_text"])
+                self.assertIs(schema["additionalProperties"], False)
+                self.assertEqual(schema["properties"]["response_text"]["maxLength"], 2000)
+                for invalid in ({"response_text": answer, "cited_read_ids": []},
+                                {"response_text": "\x00"}, {"response_text": "\u2003"},
+                                {"response_text": "x" * 2001}, {"response_text": "\ud800"},
+                                {"response_text": 5}, {}):
+                    provider.run_once.return_value = SimpleNamespace(response=invalid, receipts=())
+                    with self.assertRaises(AdviceFailure):
+                        await isolated_service.advise_text_only(explicit)
+            repository.read_current.assert_not_called()
+            host.inspect.assert_not_called()
+            host.execute.assert_not_called()
+            self.assertEqual(isolated_service._bindings[PLOT_ARCHITECT], binding)
+
+            # Lead receives warning metadata and the separate 500-character contract.
+            isolated_service._bindings[LEAD_ORCHESTRATOR] = binding
+            provider.run_once.reset_mock()
+            provider.run_once.return_value = SimpleNamespace(response={"response_text": "  Warning advice.  "}, receipts=())
+            with patch("story_writing_agents.writing_advice.resolve_advisory_provider", return_value=provider):
+                explained = await isolated_service.explain((warning,))
+                self.assertEqual(explained.response_text, "  Warning advice.  ")
+                self.assertIs(explained.purpose, AdvicePurpose.WORKFLOW_ADVICE)
+                provider.run_once.assert_awaited_once()
+                lead_request = provider.run_once.call_args.kwargs
+                lead_payload = json.loads(lead_request["user_request"])
+                self.assertEqual(set(lead_payload), {"warnings", "response_language"})
+                self.assertEqual(len(lead_payload["warnings"]), 1)
+                self.assertNotIn("question", lead_payload)
+                lead_schema = lead_request["output_schema"]
+                self.assertEqual(set(lead_schema["properties"]), {"response_text"})
+                self.assertEqual(lead_schema["properties"]["response_text"]["maxLength"], 500)
+                self.assertEqual(agy._render_schema(lead_schema)["properties"]["response_text"]["maxLength"], 500)
+                provider.run_once.return_value = SimpleNamespace(response={"response_text": "x" * 501}, receipts=())
+                with self.assertRaises(AdviceFailure):
+                    await isolated_service.explain((warning,))
+            repository.read_current.assert_not_called()
+
+            # Exact submitted schema and same-call completion are independent evidence.
+            native_schema = agy._render_schema(schema)
+            result = {"event": "result", "result": {
+                "conversation_id": "current", "status": "SUCCESS", "num_turns": 1,
+                "json_schema": native_schema, "structured_output": {"response_text": answer},
+            }}
+
+            def wire(*events):
+                stream = asyncio.StreamReader()
+                for event in events:
+                    stream.feed_data(json.dumps(event).encode() + b"\n")
+                stream.feed_eof()
+                return stream
+
+            self.assertEqual(await agy._read_result(wire(result), "current", native_schema),
+                             {"response_text": answer})
+            for altered in (
+                {key: value for key, value in result["result"].items() if key != "json_schema"},
+                {**result["result"], "json_schema": schema},
+                {**result["result"], "conversation_id": "previous"},
+                {**result["result"], "num_turns": 2},
+                {**result["result"], "num_turns": True},
+                {**result["result"], "status": "ERROR"},
+            ):
+                with self.assertRaises(RuntimeError):
+                    await agy._read_result(wire({"event": "result", "result": altered}), "current", native_schema)
+            with self.assertRaises(RuntimeError):
+                await agy._read_result(wire(result, result), "current", native_schema)
+            with self.assertRaises(RuntimeError):
+                await agy._read_result(wire({"event": "step_update", "step_update": {
+                    "conversation_id": "current", "tool_name": "read_file", "step_type": "tool",
+                }}, result), "current", native_schema)
+            with self.assertRaises(RuntimeError):
+                await agy._read_result(wire({"event": "step_update", "step_update": {
+                    "conversation_id": "current", "tool_name": "finish", "step_type": "tool",
+                    "tool_info": {"name": "read_file"},
+                }}, result), "current", native_schema)
+            with self.assertRaises(ValueError):
+                native_steps(b'{"step_index":0,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"\\ud800"}\n',
+                             strict_unicode=True)
+
+            # Admission must withhold stdin even when a process starts successfully.
+            from contextlib import nullcontext
+            session = SimpleNamespace(
+                cwd=Path("/private/fixture"), agent="story-advice-finish-only",
+                native_state=Path("/private/fixture/state"), command=("/fixture/agy",), environment={},
+            )
+            startup = {"event": "init", "conversation_id": "current", "init": {
+                "model": binding.model, "effort": "low", "agent": session.agent,
+                "cwd": str(session.cwd), "tools": ["finish", "read_file"],
+                "permission_mode": "strict",
+            }}
+            process = SimpleNamespace(stdin=Mock(), stdout=wire(startup), stderr=wire())
+            with patch.object(agy, "isolated_session", return_value=nullcontext(session)), patch.object(
+                agy, "native_recovery_baseline", return_value=object(),
+            ), patch.object(agy.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=process)) as spawn, patch.object(
+                agy, "stop_process", new=AsyncMock(),
+            ) as stop:
+                fresh = NativeReadInvocation.capture(repository, (), max_output_utf8_bytes=1024)
+                with self.assertRaises(AdvisoryProviderUnavailable):
+                    await agy.run_antigravity_advice(
+                        fresh, executable=binding.executable, model=binding.model, effort="low",
+                        timeout_seconds=5, instructions="Fixed role", user_request="Current question",
+                        output_schema=schema,
+                    )
+                spawn.assert_awaited_once()
+                stop.assert_awaited_once_with(process)
+                process.stdin.write.assert_not_called()
+                process.stdin.drain.assert_not_called()
+
+            permitted = {**startup, "init": {**startup["init"], "tools": ["finish"]}}
+            self.assertEqual(agy._require_startup(
+                permitted, cwd=session.cwd, model=binding.model, effort="low", agent=session.agent,
+            ), "current")
+            for field, value in (("model", "other-model"), ("effort", "high"),
+                                 ("cwd", "/other/workspace"), ("agent", "other-agent"),
+                                 ("permission_mode", "bypass")):
+                with self.assertRaises(AdvisoryProviderUnavailable):
+                    agy._require_startup(
+                        {**permitted, "init": {**permitted["init"], field: value}},
+                        cwd=session.cwd, model=binding.model, effort="low", agent=session.agent,
+                    )
+            process = SimpleNamespace(
+                stdin=Mock(drain=AsyncMock()), stdout=wire(permitted, result), stderr=wire(), wait=AsyncMock(return_value=0),
+            )
+            observer = Mock()
+            with patch.object(agy, "isolated_session", return_value=nullcontext(session)), patch.object(
+                agy, "native_recovery_baseline", return_value=object(),
+            ), patch.object(agy.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=process)) as spawn, patch.object(
+                agy, "stop_process", new=AsyncMock(),
+            ), patch.object(agy, "has_current_finish", return_value=True) as finish:
+                response = await agy.run_antigravity_advice(
+                    NativeReadInvocation.capture(repository, (), max_output_utf8_bytes=1024),
+                    executable=binding.executable, model=binding.model, effort="low", timeout_seconds=5,
+                    instructions="Fixed role", user_request="Current question", output_schema=schema,
+                    observer=observer,
+                )
+                self.assertEqual((response.response, response.receipts), ({"response_text": answer}, ()))
+                spawn.assert_awaited_once()
+                finish.assert_called_once()
+                process.stdin.write.assert_called_once()
+                self.assertEqual(json.loads(process.stdin.write.call_args.args[0]), {
+                    "event": "user", "message": {"content": "Fixed role\n\nCurrent question"},
+                })
+                process.stdin.close.assert_called_once()
+                self.assertEqual([call.args[0] for call in observer.call_args_list],
+                                 ["turn_submit_attempt", "prompt", "turn_started", "raw_response"])
+                process.stdout = wire(permitted, result)
+                finish.return_value = False
+                observer.reset_mock()
+                with self.assertRaisesRegex(RuntimeError, "current completion"):
+                    await agy.run_antigravity_advice(
+                        NativeReadInvocation.capture(repository, (), max_output_utf8_bytes=1024),
+                        executable=binding.executable, model=binding.model, effort="low", timeout_seconds=5,
+                        instructions="Fixed role", user_request="Current question", output_schema=schema,
+                        observer=observer,
+                    )
+                self.assertEqual(spawn.await_count, 2)
+                self.assertEqual([call.args[0] for call in observer.call_args_list], ["turn_submit_attempt", "prompt"])
+            with patch.object(agy, "isolated_session", side_effect=AdvisoryProviderUnavailable("No isolation")), patch.object(
+                agy.asyncio, "create_subprocess_exec", new=AsyncMock(),
+            ) as spawn:
+                with self.assertRaises(AdvisoryProviderUnavailable):
+                    await agy.run_antigravity_advice(
+                        NativeReadInvocation.capture(repository, (), max_output_utf8_bytes=1024),
+                        executable=binding.executable, model=binding.model, effort="low", timeout_seconds=5,
+                        instructions="Fixed role", user_request="Current question", output_schema=schema,
+                    )
+                spawn.assert_not_awaited()
+
         asyncio.run(exercise_advisory())
 
         from pathlib import Path

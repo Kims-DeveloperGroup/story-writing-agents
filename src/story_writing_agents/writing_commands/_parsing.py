@@ -20,6 +20,7 @@ _ARGV = {
     "rename_manuscript": ("path", "new_path", "expected_sha256"),
     "delete_manuscript": ("path", "expected_sha256", "--confirmed"),
     "ask_specialist": ("agent_id", "question", "--mode", "--sources"),
+    "ask_text_specialist": ("agent_id", "question", "--no-sources"),
     "review_document": ("agent_id", "target", "expected_sha256", "--sources"),
     "commit_documents": ("preview_id",),
 }
@@ -64,7 +65,9 @@ def parse_writing_arguments(argv: Sequence[str]) -> WritingArguments:
         raise ValueError("select a writing command")
     parser = _CommandParser(prog=name, add_help=False, allow_abbrev=False)
     for spec in _ARGV[name]:
-        if spec in {"--sources", "--confirmed"}:
+        if spec == "--no-sources":
+            parser.add_argument(spec, action="store_true", required=True)
+        elif spec in {"--sources", "--confirmed"}:
             action = "append" if spec == "--sources" else "store_true"
             parser.add_argument(spec, action=action, default=None)
         elif spec.endswith("?"):
@@ -72,7 +75,9 @@ def parse_writing_arguments(argv: Sequence[str]) -> WritingArguments:
         else:
             parser.add_argument(spec)
     values = vars(parser.parse_args(tokens))
-    if values.get("sources") is None:
+    if values.pop("no_sources", False):
+        values["sources"] = ()
+    elif values.get("sources") is None:
         values.pop("sources", None)
     return decode_writing_arguments(name, values)
 

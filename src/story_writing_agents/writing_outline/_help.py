@@ -117,6 +117,7 @@ class OutlineGuidance:
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
     "outline_plot_responses", default=None,
 )
+_plot_execution: ContextVar[OutlineHelp | None] = ContextVar("outline_plot_execution", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,6 +318,7 @@ class OutlineHelp:
         persistence: OutlinePersistence | None = None,
         invalidate_provider: Callable[[], None] | None = None,
         reference_access: ArtifactSelectionAccess | None = None,
+        capture_execution: Callable[[], Callable[[], AbstractContextManager[None]]] | None = None,
     ) -> None:
         _validate_text(buffer)
         self._original = self._text = buffer
@@ -326,6 +328,7 @@ class OutlineHelp:
         self._persistence = persistence
         self._invalidate_provider = invalidate_provider
         self._reference_access = reference_access
+        self._capture_execution = capture_execution
         self._reference_selections: tuple[ArtifactReferenceSelection, ...] = ()
         self._reference_statuses: tuple[ArtifactSelectionStatus, ...] = ()
         self._unavailable_reference_grants: frozenset[ArtifactReference] = frozenset()
@@ -1060,6 +1063,19 @@ class OutlineHelp:
         return scope
 
     async def _continue_author_transition(self, revision: int, directed: _GuideDirection) -> _GuideDirection | None:
+        try:
+            context = self.capture_plot_execution()
+        except OutlineUnavailable as error:
+            with self._guard:
+                if not self._closed and self._revision == revision:
+                    self._notice = f"자동 후속 작업을 실행하지 않았습니다. {error}"
+            return None
+        with context():
+            return await self._continue_author_transition_admitted(revision, directed)
+
+    async def _continue_author_transition_admitted(
+        self, revision: int, directed: _GuideDirection,
+    ) -> _GuideDirection | None:
         work_key = directed.transition_work_key
         assert work_key is not None and directed.answer_id is not None
         kind, _, identity = work_key.partition(":")
@@ -1142,12 +1158,13 @@ class OutlineHelp:
     async def discuss(
         self, revision: int, state_revision: int, topic: str | None = None, proposal_id: str | None = None,
     ) -> OutlineView:
-        with self._guard:
-            self._check(revision, state_revision=state_revision)
-            if proposal_id is not None and not any(record.id == proposal_id for record in self._proposal_history):
-                raise OutlineStale("확인 가능한 개요 제안을 선택하세요.")
-        return await self.guide(revision, topic, state_revision=state_revision,
-                                _action={"kind": "discuss", "proposal_id": proposal_id})
+        with self._plot_execution_scope():
+            with self._guard:
+                self._check(revision, state_revision=state_revision)
+                if proposal_id is not None and not any(record.id == proposal_id for record in self._proposal_history):
+                    raise OutlineStale("확인 가능한 개요 제안을 선택하세요.")
+            return await self.guide(revision, topic, state_revision=state_revision,
+                                    _action={"kind": "discuss", "proposal_id": proposal_id})
 
     def finish_work(self, revision: int, state_revision: int) -> OutlineView:
         with self._guard:
@@ -1398,9 +1415,18 @@ class OutlineHelp:
                 # intent. The actual whole review is a separate invocation.
                 action = {"kind": kind, "source": "author"}
             captured = self._state_revision
+        try:
+            context = self.capture_plot_execution()
+        except OutlineUnavailable as error:
+            self.note_skipped_review(str(error))
+            return
+        with self._guard:
+            if self._closed or self._revision != revision or self._state_revision != captured or self._work_paused:
+                return
             self._evaluating = True
         try:
-            await self._guide(revision, state_revision=captured, reevaluate=True, action=action)
+            with context():
+                await self._guide(revision, state_revision=captured, reevaluate=True, action=action)
         except OutlineError:
             # Keep the verified local result and permit explicit retry of the
             # failed completing evaluation, without repeating the author action.
@@ -1590,6 +1616,12 @@ class OutlineHelp:
         self, revision: int, request: str, *, state_revision: int | None = None, focus: str | None = None,
     ) -> OutlineView:
         """Offer a revision to one exact range; keep the current working copy."""
+        with self._plot_execution_scope():
+            return await self._propose_edit(revision, request, state_revision=state_revision, focus=focus)
+
+    async def _propose_edit(
+        self, revision: int, request: str, *, state_revision: int | None, focus: str | None,
+    ) -> OutlineView:
         _validate_turn_input(request)
         with self._guard:
             self._check(revision, preview=True, state_revision=state_revision)
@@ -1676,6 +1708,12 @@ class OutlineHelp:
     def apply_edit(
         self, revision: int, proposal_id: str, *, state_revision: int | None = None, item_review: bool = False,
     ) -> OutlineView:
+        try:
+            self.capture_plot_execution()
+        except OutlineUnavailable as error:
+            skipped_review = str(error)
+        else:
+            skipped_review = None
         with self._guard:
             self._check(revision, writable=True, preview=True, state_revision=state_revision)
             edit, replacement = self._require_proposal(proposal_id)
@@ -1705,6 +1743,8 @@ class OutlineHelp:
                                              required_before, work_key, scopes=scopes, item_review=item_review)
             self._proposal = None
             self._state_revision += 1
+        if skipped_review is not None:
+            self.note_skipped_review(skipped_review)
         self._checkpoint()
         return self.view()
 
@@ -1748,12 +1788,18 @@ class OutlineHelp:
             self._checkpoint()
             # Keep the conversion lease through the follow-up evaluation so an
             # author edit cannot interleave between the two phases.
-            with self._guard:
-                self._evaluating = True
             try:
-                await self._guide(converted_revision, reevaluate=True)
-            except OutlineError:
-                pass
+                context = self.capture_plot_execution()
+            except OutlineUnavailable as error:
+                self.note_skipped_review(str(error))
+            else:
+                with self._guard:
+                    self._evaluating = True
+                try:
+                    with context():
+                        await self._guide(converted_revision, reevaluate=True)
+                except OutlineError:
+                    pass
         return self.view()
 
     def decline_transform(
@@ -2141,34 +2187,65 @@ class OutlineHelp:
         self, revision: int, *, preview: bool = False, state_revision: int | None = None,
         evaluating: bool = False,
     ) -> Iterator[None]:
-        with self._guard:
-            self._check(revision, writable=True, preview=preview, state_revision=state_revision)
-            if self._reader is not None:
-                raise OutlineBusy("Plot is already preparing guidance.")
-            self._reader = object()
-            self._evaluating = evaluating
-        try:
-            yield
-        finally:
+        with self._plot_execution_scope():
             with self._guard:
-                self._reader = None
-                self._evaluating = False
+                self._check(revision, writable=True, preview=preview, state_revision=state_revision)
+                if self._reader is not None:
+                    raise OutlineBusy("Plot is already preparing guidance.")
+                self._reader = object()
+                self._evaluating = evaluating
+            try:
+                yield
+            finally:
+                with self._guard:
+                    self._reader = None
+                    self._evaluating = False
 
     @contextmanager
     def _write(
         self, revision: int, *, preview: bool = False, state_revision: int | None = None,
     ) -> Iterator[None]:
-        with self._guard:
-            self._check(revision, writable=True, preview=preview, state_revision=state_revision)
-            if self._reader is not None:
-                raise OutlineBusy("Wait for the current Plot request before starting another.")
-            self._writer = object()
-        try:
-            yield
-        finally:
+        with self._plot_execution_scope():
             with self._guard:
-                self._writer = None
-                self._evaluating = False
+                self._check(revision, writable=True, preview=preview, state_revision=state_revision)
+                if self._reader is not None:
+                    raise OutlineBusy("Wait for the current Plot request before starting another.")
+                self._writer = object()
+            try:
+                yield
+            finally:
+                with self._guard:
+                    self._writer = None
+                    self._evaluating = False
+
+    def capture_plot_execution(self) -> Callable[[], AbstractContextManager[None]]:
+        """Capture provider admission before a Plot request enters a worker."""
+        context = nullcontext if self._capture_execution is None else self._capture_execution()
+
+        @contextmanager
+        def bind() -> Iterator[None]:
+            token = _plot_execution.set(self)
+            try:
+                with context():
+                    yield
+            finally:
+                _plot_execution.reset(token)
+
+        return bind
+
+    @contextmanager
+    def _plot_execution_scope(self) -> Iterator[None]:
+        if _plot_execution.get() is self:
+            yield
+        else:
+            with self.capture_plot_execution()():
+                yield
+
+    def note_skipped_review(self, reason: str) -> None:
+        """Show that an automatic review was not run after a local author action."""
+        with self._guard:
+            if not self._closed:
+                self._notice = f"자동 검토를 실행하지 않았습니다. {reason}"
 
     def _admit_history(self, record_id: str, answer_id: str | None, *, work_key: str) -> None:
         if len(self._history_refs) >= MAX_OUTLINE_HISTORY_REFS:

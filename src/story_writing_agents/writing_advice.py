@@ -9,6 +9,12 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from .advisory_provider import (
+    AdvisoryProviderEvidenceError,
+    AdvisoryProviderRejected,
+    AdvisoryProviderUnavailable,
+    resolve_advisory_provider,
+)
 from .advisory_native_read import (
     NativeReadInvocation,
     NativeReadReceipt,
@@ -37,14 +43,18 @@ from .writing_artifacts.references import (
     ArtifactReference,
     coalesce_reference_aliases,
 )
-from .writing_commands import AskSpecialist, ReviewDocument, WritingWarning
+from .writing_commands import AskSpecialist, AskTextSpecialist, ReviewDocument, WritingWarning
 
 __all__ = (
     "AdviceFailure",
+    "AdviceEvidenceFailure",
+    "AdviceFeatureUnavailable",
     "AdviceMessage",
     "AdviceProviderBinding",
+    "AdviceProviderRejection",
     "AdvicePurpose",
     "AdviceSourceFailure",
+    "AdviceRuntimeUnavailable",
     "AdviceStale",
     "AdviceUnavailable",
     "WritingAdviceService",
@@ -52,6 +62,13 @@ __all__ = (
 
 _LEAD_LIMIT = 500
 _SPECIALIST_LIMIT = 2000
+_AGY_RUNTIME_GUIDANCE = {
+    "auth": "Story 전용 AGY 실행 환경의 인증을 확인한 뒤 다시 요청하세요.",
+    "finish_only": "AGY의 안전한 단일 응답 실행을 확인할 수 없습니다. 실행 환경을 확인한 뒤 다시 요청하세요.",
+    "model": "선택한 AGY 모델과 추론 수준을 확인한 뒤 다시 요청하세요.",
+    "runtime": "AGY의 격리 실행 환경을 사용할 수 없습니다. 실행 환경을 확인한 뒤 다시 요청하세요.",
+}
+_AGY_EVIDENCE_GUIDANCE = "AGY 응답의 제출·완료 근거를 확인할 수 없습니다. 질문과 실행 환경을 확인한 뒤 다시 요청하세요."
 _NON_NUL = r"[^\u0000]"
 _NONBLANK_NON_NUL = NONBLANK_TEXT_PATTERN.replace("[^", r"[^\u0000", 1)
 _ADVICE_TEXT_PATTERN = rf"^{_NON_NUL}*{_NONBLANK_NON_NUL}{_NON_NUL}*\z"
@@ -73,6 +90,12 @@ _SPECIALIST_INSTRUCTIONS = (
     "question may also use an empty array after reading all required sources. Return only "
     "the supplied JSON format with concise prose. Use the requested response language if specified."
 )
+_TEXT_SPECIALIST_INSTRUCTIONS = (
+    "Answer only the standalone question supplied by the user. Offer editorial guidance "
+    "only; do not draft or invent story text, perform actions, request or inspect files, "
+    "or assume previous conversation or access to story sources. Return only the supplied "
+    "JSON format with concise prose. Use the requested response language if specified."
+)
 _LEAD_INSTRUCTIONS = (
     "Explain the host's writing readiness warnings briefly. Use only the supplied warning "
     "metadata and explain what the user might address. Give advice only. Do not inspect files, "
@@ -90,6 +113,7 @@ class AdvicePurpose(StrEnum):
     WORKFLOW_ADVICE = "workflow_advice"
     SPECIALIST_ANSWER = "specialist_answer"
     SPECIALIST_REVIEW = "specialist_review"
+    TEXT_ONLY_ANSWER = "text_only_specialist_answer"
 
 
 class AdviceUnavailable(RuntimeError):
@@ -100,8 +124,24 @@ class AdviceUnavailable(RuntimeError):
         self.provider = provider
 
 
+class AdviceFeatureUnavailable(AdviceUnavailable):
+    """The selected provider does not offer this kind of advice."""
+
+
+class AdviceRuntimeUnavailable(AdviceUnavailable):
+    """The isolated runtime for an offered feature is not ready."""
+
+
 class AdviceFailure(RuntimeError):
     """The single advisory request did not produce a usable result."""
+
+
+class AdviceEvidenceFailure(AdviceFailure):
+    """The provider response could not be tied to this request."""
+
+
+class AdviceProviderRejection(AdviceFailure):
+    """The provider explicitly rejected the selected request."""
 
 
 class AdviceSourceFailure(AdviceFailure):
@@ -209,6 +249,11 @@ class WritingAdviceService:
             raise TypeError("advice requires an explicit specialist request")
 
         agent_id = arguments.agent_id
+        if self.provider_for(agent_id) == "antigravity":
+            raise AdviceFeatureUnavailable(
+                "AGY는 원고 기반 질문, 검토 또는 이어 묻기를 지원하지 않습니다. "
+                "참조 없는 별도 질문을 사용하거나 공급자를 직접 변경하세요.", provider="antigravity",
+            )
         binding = self._binding(agent_id)
         required, approved = _select_sources(arguments)
         request["required_sources"] = [_reference_metadata(reference) for reference in required]
@@ -219,13 +264,38 @@ class WritingAdviceService:
             approved=approved, required=required, expected_sha256=expected, turn=turn, observer=observer,
         )
 
+    async def advise_text_only(
+        self, arguments: AskTextSpecialist, *,
+        observer: Callable[[str, dict[str, object]], None] | None = None,
+    ) -> AdviceMessage:
+        """Answer one explicit question without source observation or prior history."""
+        if type(arguments) is not AskTextSpecialist or arguments.sources:
+            raise ValueError("A text-only question requires an explicitly empty reference selection.")
+        agent_id = arguments.agent_id
+        role = AGENT_SPECS[agent_id].display_name
+        return await self._run(
+            agent_id, self._binding(agent_id), AdvicePurpose.TEXT_ONLY_ANSWER,
+            {"question": arguments.question},
+            f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_TEXT_SPECIALIST_INSTRUCTIONS}",
+            observer=observer,
+        )
+
+    def provider_for(self, agent_id: str) -> str | None:
+        binding = self._bindings.get(agent_id)
+        return binding.provider if type(binding) is AdviceProviderBinding else None
+
     def _binding(self, agent_id: str) -> AdviceProviderBinding:
         binding = self._bindings.get(agent_id)
         if type(binding) is not AdviceProviderBinding:
             raise AdviceUnavailable("No writing advice provider is configured.")
-        if binding.provider != "codex":
+        if binding.provider not in {"codex", "antigravity"}:
             raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.", provider=binding.provider)
         if binding.executable is None:
+            if binding.provider == "antigravity":
+                raise AdviceRuntimeUnavailable(
+                    _AGY_RUNTIME_GUIDANCE["runtime"],
+                    provider="antigravity",
+                )
             raise AdviceUnavailable("The configured Codex executable is unavailable.")
         return binding
 
@@ -244,6 +314,13 @@ class WritingAdviceService:
         observer: Callable[[str, dict[str, object]], None] | None = None,
     ) -> AdviceMessage:
         assert binding.executable is not None
+        if binding.provider == "antigravity" and (
+            purpose not in {AdvicePurpose.WORKFLOW_ADVICE, AdvicePurpose.TEXT_ONLY_ANSWER}
+            or approved or required or expected_sha256 or turn is not None
+        ):
+            raise AdviceFeatureUnavailable(
+                "AGY는 원고 기반 질문, 검토 또는 이어 묻기를 지원하지 않습니다.", provider="antigravity",
+            )
         try:
             invocation = NativeReadInvocation.capture(
                 self._repository, approved,
@@ -261,10 +338,12 @@ class WritingAdviceService:
         if binding.language is not None:
             request["response_language"] = binding.language
         source_scope = None
-        request = {"purpose": purpose.value, **request}
+        if binding.provider == "codex" and purpose is not AdvicePurpose.TEXT_ONLY_ANSWER:
+            request = {"purpose": purpose.value, **request}
         try:
             if turn is None:
-                result = await run_codex_native_advice(
+                provider = resolve_advisory_provider(binding.provider, codex_runner=run_codex_native_advice)
+                result = await provider.run_once(
                     invocation, executable=binding.executable, model=binding.model,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
@@ -284,19 +363,36 @@ class WritingAdviceService:
                     previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
                     **({"observer": observer} if observer is not None else {}),
                 )
+        except AdvisoryProviderEvidenceError as error:
+            raise AdviceEvidenceFailure(_AGY_EVIDENCE_GUIDANCE) from error
+        except AdvisoryProviderRejected as error:
+            raise AdviceProviderRejection(
+                "AGY가 이 요청 조건을 거절했습니다. 모델과 실행 조건을 확인한 뒤 직접 다시 요청하세요."
+            ) from error
+        except AdvisoryProviderUnavailable as error:
+            raise AdviceRuntimeUnavailable(
+                _AGY_RUNTIME_GUIDANCE.get(error.reason, _AGY_RUNTIME_GUIDANCE["runtime"]),
+                provider=binding.provider,
+            ) from error
         except (AdvisoryResponseTimeout, AdviceStale, AdvisoryHistoryError):
             raise
         except (OSError, RuntimeError, ValueError):
-            raise AdviceFailure("Codex writing advice could not be completed.") from None
+            provider_name = "Codex" if binding.provider == "codex" else "AGY"
+            raise AdviceFailure(f"{provider_name} writing advice could not be completed.") from None
 
         response = result.response
-        if diagnose_value(response, schema):
-            raise AdviceFailure("Codex returned invalid writing advice.")
+        provider_name = "Codex" if binding.provider == "codex" else "AGY"
+        if diagnose_value(response, schema) or (binding.provider == "antigravity" and result.receipts != ()):
+            if binding.provider == "antigravity":
+                raise AdviceEvidenceFailure(_AGY_EVIDENCE_GUIDANCE)
+            raise AdviceFailure(f"{provider_name} returned invalid writing advice.")
         response_text = response["response_text"]
         try:
             response_text.encode("utf-8")
         except UnicodeEncodeError:
-            raise AdviceFailure("Codex returned invalid Unicode writing advice.") from None
+            if binding.provider == "antigravity":
+                raise AdviceEvidenceFailure(_AGY_EVIDENCE_GUIDANCE) from None
+            raise AdviceFailure(f"{provider_name} returned invalid Unicode writing advice.") from None
         reads = _verified_reads(invocation, required, result.receipts)
         try:
             citation_ids = dict.fromkeys(response.get("cited_read_ids", ()))
@@ -325,6 +421,7 @@ class WritingAdviceService:
 
 def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[str, object]:
     lead = purpose is AdvicePurpose.WORKFLOW_ADVICE
+    source_free = lead or purpose is AdvicePurpose.TEXT_ONLY_ANSWER
     properties = {
         "response_text": {
             "type": "string",
@@ -332,7 +429,7 @@ def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[
             "maxLength": _LEAD_LIMIT if lead else _SPECIALIST_LIMIT,
         },
     }
-    if not lead:
+    if not source_free:
         properties["cited_read_ids"] = {
             "type": "array",
             "items": {"type": "string", "enum": list(read_ids)},

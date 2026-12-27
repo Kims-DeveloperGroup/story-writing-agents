@@ -15,9 +15,13 @@ from .errors import AdvisoryResponseTimeout
 from .provider_adapter import AgentExecutionProfile
 from .workspace.session_artifact_binding import SessionArtifactBinding
 from .writing_advice import (
+    AdviceEvidenceFailure,
+    AdviceFeatureUnavailable,
     AdviceMessage,
     AdviceProviderBinding,
+    AdviceProviderRejection,
     AdvicePurpose,
+    AdviceRuntimeUnavailable,
     AdviceSourceFailure,
     AdviceStale,
     AdviceUnavailable,
@@ -34,6 +38,7 @@ from .writing_commands import (
     AdvisoryClaim,
     AdvisoryJob,
     AskSpecialist,
+    AskTextSpecialist,
     CommandDecision,
     CommandResult,
     CommandStatus,
@@ -112,6 +117,7 @@ class WritingAdvisoryHost:
         profiles: Mapping[str, AgentExecutionProfile],
         *,
         codex_executable: Path | None,
+        antigravity_executable: Path | None = None,
         language_by_agent: Mapping[str, str],
         timeout_seconds: float,
         on_opened: Callable[[str, DocumentRevision], None] | None = None,
@@ -124,7 +130,8 @@ class WritingAdvisoryHost:
         bindings = {
             agent_id: AdviceProviderBinding(
                 provider=profile.provider,
-                executable=codex_executable if profile.provider == "codex" else None,
+                executable=(codex_executable if profile.provider == "codex" else
+                            antigravity_executable if profile.provider == "antigravity" else None),
                 model=profile.model,
                 timeout_seconds=timeout_seconds,
                 language=language_by_agent.get(agent_id),
@@ -157,7 +164,30 @@ class WritingAdvisoryHost:
     async def submit(
         self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
     ) -> AdvisoryCommandOutcome:
+        blocked = self._admission_block(arguments)
+        if blocked is not None:
+            return AdvisoryCommandOutcome(blocked)
         return await self._resolve(self._commands.begin(arguments), run_advice)
+
+    def _admission_block(self, arguments: WritingArguments) -> CommandResult | None:
+        if type(arguments) is AskTextSpecialist and arguments.sources:
+            return CommandResult(
+                CommandStatus.NEEDS_INPUT,
+                message="참조 없는 질문을 사용하려면 선택한 참조를 먼저 해제하세요.",
+            )
+        if isinstance(arguments, (AskSpecialist, ReviewDocument)):
+            profile = self._trace_profiles.get(arguments.agent_id)
+            provider_for = getattr(self._service, "provider_for", None)
+            provider = provider_for(arguments.agent_id) if callable(provider_for) else None
+            if type(provider) is not str:
+                provider = profile.provider if profile is not None else None
+            if provider == "antigravity":
+                return CommandResult(
+                    CommandStatus.NEEDS_INPUT,
+                    message="AGY는 원고 기반 질문, 검토 또는 이어 묻기를 지원하지 않습니다. "
+                            "참조 없는 별도 질문을 사용하거나 공급자를 직접 변경하세요.",
+                )
+        return None
 
     async def submit_in_conversation(
         self,
@@ -166,7 +196,12 @@ class WritingAdvisoryHost:
         *,
         run_advice: RunWritingAdvice | None = None,
     ) -> AdvisoryCommandOutcome:
-        if self._history is None or not isinstance(arguments, (AskSpecialist, ReviewDocument)):
+        if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
+            raise ValueError("Choose a specialist advisory request in an open writing session.")
+        blocked = self._admission_block(arguments)
+        if blocked is not None:
+            return AdvisoryCommandOutcome(blocked)
+        if self._history is None:
             raise ValueError("Choose a specialist advisory request in an open writing session.")
         if request.prior_review_id is not None and not isinstance(arguments, ReviewDocument):
             raise ValueError("Choose a saved review to reassess.")
@@ -298,6 +333,11 @@ class WritingAdvisoryHost:
                     outcome = replace(outcome, result=replace(result, message=f"{result.message} {error}"))
                 if recording is not None:
                     recording.finish_timeout(error)
+            except (AdviceEvidenceFailure, AdviceFeatureUnavailable, AdviceProviderRejection, AdviceRuntimeUnavailable) as error:
+                record_error = type(error).__name__
+                outcome = self._fail(job, str(error))
+                if outcome.result.status is CommandStatus.AWAITING_DECISION:
+                    outcome = replace(outcome, result=replace(outcome.result, message=str(error)))
             except AdviceUnavailable as error:
                 record_error = type(error).__name__
                 provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"
@@ -346,6 +386,8 @@ class WritingAdvisoryHost:
             if job.pending_id is not None:
                 with without_request_acceptance():
                     return await self._service.explain(job.warnings, **options)
+            if type(arguments) is AskTextSpecialist:
+                return await self._service.advise_text_only(arguments, **options)
             assert isinstance(arguments, (AskSpecialist, ReviewDocument))
             return await self._service.advise(arguments, **options)
 
@@ -379,6 +421,9 @@ class WritingAdvisoryHost:
                  "heading": item.heading, "line": item.line, "related_path": item.related_path}
                 for item in job.warnings
             ]}
+        elif type(arguments) is AskTextSpecialist:
+            activity, agent_id, title = "ask", arguments.agent_id, f"문구 전용 · {arguments.question}"
+            request = {"purpose": AdvicePurpose.TEXT_ONLY_ANSWER.value, "question": arguments.question}
         else:
             assert isinstance(arguments, (AskSpecialist, ReviewDocument))
             request = _advisory_request(arguments, conversation.prior_review_id if conversation else None)

@@ -231,6 +231,7 @@ def has_current_finish(
     prompt: str,
     structured_output: dict[str, Any],
     native_error: str,
+    *, strict_unicode: bool = False,
 ) -> bool:
     """Require a new matching request/finish/completion in one exact trace."""
 
@@ -256,7 +257,7 @@ def has_current_finish(
             != baseline.prefix_sha256
         ):
             return False
-        steps = antigravity_recovery_matching.native_steps(content)[
+        steps = antigravity_recovery_matching.native_steps(content, strict_unicode=strict_unicode)[
             baseline.prior_steps:
         ]
         return antigravity_recovery_matching.matches_current_finish(

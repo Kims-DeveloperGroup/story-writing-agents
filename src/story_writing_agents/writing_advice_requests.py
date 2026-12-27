@@ -13,13 +13,13 @@ from uuid import uuid4
 from .agents import LEAD_ORCHESTRATOR
 from .writing_advice import AdvicePurpose
 from .writing_advisory_host import AdvisoryCommandOutcome, AdvisoryConversationRequest, WritingAdvisoryHost
-from .writing_commands import AskSpecialist, CommandDecision, CommandResult, CommandStatus, DecisionChoice, ReviewDocument
+from .writing_commands import AskSpecialist, AskTextSpecialist, CommandDecision, CommandResult, CommandStatus, DecisionChoice, ReviewDocument
 from .writing_request_progress import RequestProgress
 from .writing_response_metadata import ResponseMetadata
 
 
 AdviceRequestState = Literal["sending", "waiting", "awaiting_decision", "completed", "failed", "cancelled"]
-AdviceArguments = AskSpecialist | ReviewDocument
+AdviceArguments = AskSpecialist | AskTextSpecialist | ReviewDocument
 _Lane = tuple[str, ...]
 _HostFactory = Callable[[], WritingAdvisoryHost]
 

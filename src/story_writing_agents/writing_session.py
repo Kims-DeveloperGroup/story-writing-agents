@@ -48,6 +48,7 @@ from .writing_artifacts.outline_review import SavedOutlineReviewSnapshot
 from .writing_commands import (
     AuthoringTarget,
     AskSpecialist,
+    AskTextSpecialist,
     CommandDecision,
     CommandResult,
     CommandStatus,
@@ -59,7 +60,7 @@ from .writing_commands import (
     WritingArguments,
     WritingWarningAcknowledgements,
 )
-from .writing_codex_path import find_story_codex
+from .writing_codex_path import find_story_antigravity, find_story_codex
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
 from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
@@ -234,6 +235,34 @@ class WritingSession:
         explicit_executable = self._explicit_codex_executable
         root = self.root
         current_call: ContextVar[_OutlineCallRecording | None] = ContextVar("outline_call", default=None)
+        current_execution: ContextVar[tuple[AgentExecutionProfile, str | None, float, Path | None] | None] = (
+            ContextVar("outline_execution", default=None)
+        )
+
+        def capture_execution():
+            with self._advice_guard:
+                self._require_open()
+                self._refresh_advice_profiles()
+                profiles = self._profiles
+                profile = profiles[PLOT_ARCHITECT]
+                if profile.provider == "antigravity":
+                    raise OutlineUnavailable(
+                        "AGY는 전체 개요의 Plot 작업을 지원하지 않습니다. Codex를 선택한 뒤 다시 요청하세요."
+                    )
+                execution = (
+                    profile, self._languages.get(PLOT_ARCHITECT), self._timeout_seconds,
+                    _codex_path(explicit_executable, profiles, root),
+                )
+
+            @contextmanager
+            def bind() -> Iterator[None]:
+                token = current_execution.set(execution)
+                try:
+                    yield
+                finally:
+                    current_execution.reset(token)
+
+            return bind
 
         def require_current(call: _OutlineCallRecording) -> None:
             try:
@@ -247,14 +276,10 @@ class WritingSession:
 
         @contextmanager
         def record_call(request: OutlineRequest):
-            # An open guide spans multiple requests; each admission takes its own
-            # immutable execution values, including the History projection.
-            with self._advice_guard:
-                self._refresh_advice_profiles()
-                profiles = self._profiles
-                profile = profiles[PLOT_ARCHITECT]
-                language = self._languages.get(PLOT_ARCHITECT)
-                timeout = self._timeout_seconds
+            execution = current_execution.get()
+            if execution is None:
+                raise OutlineUnavailable("개요 요청의 실행 설정을 확인할 수 없습니다.")
+            profile, language, timeout, executable = execution
             try:
                 binding = persistence.operation_binding()
                 # No repository lock or creator-owned access crosses an await.
@@ -289,7 +314,7 @@ class WritingSession:
                 ) as recording:
                     call = _OutlineCallRecording(
                         recording, persistence, binding, pin, profile=profile,
-                        executable=_codex_path(explicit_executable, profiles, root),
+                        executable=executable,
                         language=language, timeout_seconds=timeout,
                     )
                     require_current(call)
@@ -346,6 +371,7 @@ class WritingSession:
             take_history_warnings=lambda: history.take_warnings(group_id=group_id),
             restore=restore, persistence=persistence,
             invalidate_provider=self._plot_conversation.invalidate,
+            capture_execution=capture_execution,
         )
         return self._outline_help
 
@@ -458,12 +484,12 @@ class WritingSession:
             )
 
     def start_advice_request(
-        self, arguments: AskSpecialist | ReviewDocument, *, document_path: str,
+        self, arguments: AskSpecialist | AskTextSpecialist | ReviewDocument, *, document_path: str,
         conversation_id: str | None = None, prior_review_id: str | None = None,
         retry_of_request_id: str | None = None,
     ) -> AdviceRequestSnapshot:
         """Admit one independent editor request without blocking the presenting interface."""
-        if not isinstance(arguments, (AskSpecialist, ReviewDocument)):
+        if not isinstance(arguments, (AskSpecialist, AskTextSpecialist, ReviewDocument)):
             raise ValueError("Choose a specialist advisory request.")
         if canonical_artifact_kind(document_path) is None:
             raise ValueError("Choose a writing document.")
@@ -472,6 +498,17 @@ class WritingSession:
         with self._advice_guard:
             self._ensure_binding()
             self._refresh_advice_profiles()
+            profile = self._profiles.get(arguments.agent_id)
+            if isinstance(arguments, (AskSpecialist, ReviewDocument)) and profile is not None and profile.provider == "antigravity":
+                raise ValueError(
+                    "AGY는 원고 기반 질문, 검토 또는 이어 묻기를 지원하지 않습니다. "
+                    "참조 없는 별도 질문을 사용하거나 공급자를 직접 변경하세요."
+                )
+            if type(arguments) is AskTextSpecialist:
+                if arguments.sources:
+                    raise ValueError("참조 없는 질문을 사용하려면 선택한 참조를 먼저 해제하세요.")
+                if conversation_id is not None or prior_review_id is not None or retry_of_request_id is not None:
+                    raise ValueError("참조 없는 질문은 대화 내역 없이 별도로 요청하세요.")
             conversation = None
             if conversation_id is not None:
                 selected = self._advisory_history.get(conversation_id)
@@ -488,16 +525,18 @@ class WritingSession:
             profiles, languages = dict(self._profiles), dict(self._languages)
             timeout = self._timeout_seconds
             executable = _codex_path(self._explicit_codex_executable, profiles, self.root)
+            antigravity = _antigravity_path(profiles, self.root)
 
             def open_host() -> WritingAdvisoryHost:
                 return WritingAdvisoryHost.open_session(
                     binding.transfer_to_current_thread(), profiles, codex_executable=executable,
+                    antigravity_executable=antigravity,
                     language_by_agent=languages, timeout_seconds=timeout, history=history, trace_history=trace,
                     acknowledgements=acknowledgements,
                 )
 
             return self._advice_requests.start(
-                arguments, document_path, conversation, (profiles, languages, timeout, executable), open_host,
+                arguments, document_path, conversation, (profiles, languages, timeout, executable, antigravity), open_host,
             )
 
     def poll_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
@@ -813,6 +852,7 @@ class WritingSession:
             self._binding,
             profiles,
             codex_executable=_codex_path(self._explicit_codex_executable, profiles, self.root),
+            antigravity_executable=_antigravity_path(profiles, self.root),
             language_by_agent=languages,
             timeout_seconds=timeout_seconds,
             on_opened=self._workspace.remember_opened,
@@ -900,7 +940,7 @@ class _EditorCommands:
         )
 
     def start_advice_request(
-        self, arguments: AskSpecialist | ReviewDocument, *, document_path: str,
+        self, arguments: AskSpecialist | AskTextSpecialist | ReviewDocument, *, document_path: str,
         conversation_id: str | None = None, prior_review_id: str | None = None,
         retry_of_request_id: str | None = None,
     ) -> AdviceRequestSnapshot:
@@ -983,4 +1023,9 @@ def _codex_path(
     if explicit is not None:
         return explicit
     executable = find_story_codex(root) if any(profile.provider == "codex" for profile in profiles.values()) else None
+    return None if executable is None or not executable.current() else executable.path
+
+
+def _antigravity_path(profiles: Mapping[str, AgentExecutionProfile], root: Path) -> Path | None:
+    executable = find_story_antigravity(root) if any(profile.provider == "antigravity" for profile in profiles.values()) else None
     return None if executable is None or not executable.current() else executable.path

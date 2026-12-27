@@ -99,6 +99,19 @@ class AskSpecialist:
 
 
 @dataclass(frozen=True, slots=True)
+class AskTextSpecialist:
+    """An explicit standalone question with an explicit source selection."""
+
+    agent_id: str
+    question: str = field(repr=False)
+    sources: tuple[ArtifactReference, ...]
+
+    def __post_init__(self) -> None:
+        _specialist(self.agent_id, self.sources)
+        _text(self.question)
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewDocument:
     agent_id: str
     target: ArtifactReference
@@ -128,6 +141,7 @@ COMMAND_ARGUMENTS = {
     "rename_manuscript": RenameManuscript,
     "delete_manuscript": DeleteManuscript,
     "ask_specialist": AskSpecialist,
+    "ask_text_specialist": AskTextSpecialist,
     "review_document": ReviewDocument,
     "commit_documents": CommitDocuments,
 }
@@ -135,7 +149,7 @@ COMMAND_NAMES = {arguments: name for name, arguments in COMMAND_ARGUMENTS.items(
 
 WritingArguments = (
     OpenDocument | CreateManuscript | SaveDocument | RenameManuscript
-    | DeleteManuscript | AskSpecialist | ReviewDocument | CommitDocuments
+    | DeleteManuscript | AskSpecialist | AskTextSpecialist | ReviewDocument | CommitDocuments
 )
 
 

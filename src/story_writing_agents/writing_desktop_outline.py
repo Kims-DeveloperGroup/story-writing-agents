@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from dataclasses import asdict
 from threading import Lock
 from uuid import uuid4
@@ -14,7 +15,7 @@ from .writing_commands import AuthoringTarget
 from .writing_history_presentation import plot_response_payload, warning_payload, warning_text
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlinePersistenceNotice,
-    OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
+    OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineUnavailable, OutlineView, scope_label,
 )
 from .writing_request_progress import RequestProgress
 from .writing_ui_text import display_notice, idea_author_evidence, response_metadata_payload
@@ -64,13 +65,14 @@ _WRITES = {"add", "transform"}
 _EVALUATIONS = {"reevaluate", "confirm-completion"}
 _EVALUATION_MESSAGE = "플롯 및 구성 설계에서 개요를 평가 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입니다. 끝나면 편집을 계속할 수 있습니다."
+_ExecutionContext = Callable[[], AbstractContextManager[None]]
 
 
 class _PlotJob:
     def __init__(
         self, session: OutlineHelp, operation: str, worker: ThreadPoolExecutor,
         run: Callable[[], Awaitable[OutlineView]], *,
-        evaluating: bool,
+        evaluating: bool, execution_context: _ExecutionContext,
     ) -> None:
         self.operation = operation
         self.evaluating = evaluating
@@ -80,11 +82,13 @@ class _PlotJob:
         self._active: tuple[asyncio.AbstractEventLoop, asyncio.Task[None]] | None = None
         self._retired = False
         self.responses: list[tuple[str, OutlineGuidance]] = []
-        self.future: Future[None] = worker.submit(lambda: asyncio.run(self._receive(session, run)))
+        self.future: Future[None] = worker.submit(lambda: asyncio.run(self._receive(session, run, execution_context)))
 
-    async def _receive(self, session: OutlineHelp, run: Callable[[], Awaitable[OutlineView]]) -> None:
+    async def _receive(
+        self, session: OutlineHelp, run: Callable[[], Awaitable[OutlineView]], execution_context: _ExecutionContext,
+    ) -> None:
         async def work() -> None:
-            with self.progress.observe(), session.capture_plot_responses(self.responses):
+            with execution_context(), self.progress.observe(), session.capture_plot_responses(self.responses):
                 await run()
 
         with self._guard:
@@ -116,7 +120,7 @@ class DesktopOutline:
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-outline")
         self._job: _PlotJob | None = None
         self._settled_request: dict[str, object] | None = None
-        self._queued_review: tuple[str, int] | None = None
+        self._queued_review: tuple[str, int, _ExecutionContext] | None = None
 
     def close(self) -> None:
         self._queued_review = None
@@ -220,13 +224,14 @@ class DesktopOutline:
         # worker's own lease then protects the domain until cleanup completes.
         job = self._job
         if job is not None and action in _EVALUATIONS:
+            execution_context = help_session.capture_plot_execution()
             view = help_session.view()
             if revision != view.revision or state_revision != view.state_revision:
                 raise OutlineStale("현재 개요가 변경되었습니다. 현재 초안을 다시 여세요.")
             if not (job.evaluating or view.evaluating or job.operation in _WRITES):
                 queued = self._queued_review
                 if queued is None or action == "reevaluate":
-                    self._queued_review = action, view.evaluation_attempt
+                    self._queued_review = action, view.evaluation_attempt, execution_context
             return self._state(help_session)
         if job is not None and action != "preview-edit":
             if job.evaluating or help_session.view().evaluating:
@@ -268,7 +273,10 @@ class DesktopOutline:
                     raise OutlineError("개요 검토 모드를 확인하세요.")
                 applied = help_session.apply_edit(revision, proposal_id, item_review=item_review, **expected)
                 start = self._start_item_review if item_review else self._start_feedback
-                start(help_session, applied, proposal_id)
+                try:
+                    start(help_session, applied, proposal_id)
+                except OutlineUnavailable as error:
+                    help_session.note_skipped_review(str(error))
             case "transform":
                 preset = _preset(args["preset"])
                 proposal = _optional_text(args["proposal_id"])
@@ -306,7 +314,10 @@ class DesktopOutline:
                 proposal_id = _text(args["proposal_id"])
                 rejected = help_session.reject_edit(revision, state_revision, proposal_id,
                                                     reason=_optional_text(args.get("reason")))
-                self._start_feedback(help_session, rejected, proposal_id)
+                try:
+                    self._start_feedback(help_session, rejected, proposal_id)
+                except OutlineUnavailable as error:
+                    help_session.note_skipped_review(str(error))
             case "follow-up":
                 proposal_id = _optional_text(args.get("proposal_id"))
                 view = help_session.view()
@@ -382,13 +393,16 @@ class DesktopOutline:
 
     def _launch(
         self, operation: str, run: Callable[[], Awaitable[OutlineView]], *, evaluating: bool = False,
+        execution_context: _ExecutionContext | None = None,
     ) -> None:
         if self._job is not None:
             raise OutlineBusy("다른 요청을 시작하기 전에 현재 플롯 설계 요청을 기다리세요.")
 
         assert self._help is not None
+        context = self._help.capture_plot_execution() if execution_context is None else execution_context
         self._job = _PlotJob(
             self._help, operation, self._worker, run, evaluating=evaluating or operation in _EVALUATIONS,
+            execution_context=context,
         )
         self._settled_request = None
 
@@ -446,7 +460,7 @@ class DesktopOutline:
         }
         queued, self._queued_review = self._queued_review, None
         if queued is not None and self._help is not None and not self._help.closed:
-            action, attempt = queued
+            action, attempt, execution_context = queued
             view = self._help.view()
             if view.evaluation_attempt == attempt and not view.work_paused:
                 settled = self._settled_request
@@ -454,7 +468,8 @@ class DesktopOutline:
                 if action == "confirm-completion" and view.evaluation_state == "current":
                     asyncio.run(run(view.revision, view.state_revision))
                 else:
-                    self._launch(action, lambda: run(view.revision, view.state_revision))
+                    self._launch(action, lambda: run(view.revision, view.state_revision),
+                                 execution_context=execution_context)
                 self._settled_request = settled
         return error_text
 

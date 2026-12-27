@@ -18,6 +18,7 @@ from ._contracts import (
     AdvisoryClaim,
     AdvisoryJob,
     AskSpecialist,
+    AskTextSpecialist,
     CommandDecision,
     CommandInspection,
     CommandResult,
@@ -103,11 +104,13 @@ class WritingCommandSession:
         *,
         explain: Callable[[tuple[WritingWarning, ...]], str | None] | None = None,
         acknowledgements: WritingWarningAcknowledgements | None = None,
+        text_only_guard: Callable[[WritingCommand], CommandResult | None] | None = None,
     ) -> None:
         self._session_id = session_id
         self._worktree_id = worktree_id
         self._host = host
         self._explain = explain
+        self._text_only_guard = text_only_guard
         self._owns_acknowledgements = acknowledgements is None
         self._warning_acknowledgements = acknowledgements or WritingWarningAcknowledgements()
         # Admission and acknowledgement mutations are short synchronous sections.
@@ -170,6 +173,33 @@ class WritingCommandSession:
                     CommandStatus.NEEDS_INPUT, command.request_id,
                     message="Finish or cancel the active advisory request first.",
                 )
+            if type(arguments) is AskTextSpecialist:
+                if arguments.sources:
+                    return CommandResult(
+                        CommandStatus.NEEDS_INPUT, command.request_id,
+                        message="Remove the selected references before asking a text-only question.",
+                    )
+                if not advisory:
+                    return CommandResult(
+                        CommandStatus.NEEDS_INPUT, command.request_id,
+                        message="Submit a text-only question through the advisory service.",
+                    )
+                try:
+                    blocked = self._text_only_guard(command) if self._text_only_guard is not None else CommandResult(
+                        CommandStatus.NEEDS_INPUT, message="Text-only advice is unavailable in this session."
+                    )
+                    if blocked is not None:
+                        if type(blocked) is not CommandResult or blocked.status not in {
+                            CommandStatus.NEEDS_INPUT, CommandStatus.FAILED,
+                            CommandStatus.STALE, CommandStatus.RECOVERY_REQUIRED,
+                        }:
+                            raise ValueError("invalid text-only admission")
+                        return CommandResult(blocked.status, command.request_id, message=blocked.message)
+                except Exception:
+                    return CommandResult(CommandStatus.STALE, command.request_id, message=_ADVISORY_STALE)
+                job = AdvisoryJob(command)
+                self._advisory = _AdvisoryDispatch(job, (), ())
+                return job
             try:
                 inspected = self._host.inspect(command)
                 self._prune_observed_revisions(inspected)
@@ -347,6 +377,13 @@ class WritingCommandSession:
 
     def _advisory_current(self, dispatch: _AdvisoryDispatch) -> bool:
         command = dispatch.job.command
+        if type(command.arguments) is AskTextSpecialist:
+            if self._closed or command.arguments.sources or self._text_only_guard is None:
+                return False
+            try:
+                return self._text_only_guard(command) is None
+            except Exception:
+                return False
         try:
             inspected = self._host.inspect(command)
             return (

@@ -439,6 +439,10 @@ async def run_plot_outline(
     scope: tuple[str, ...] = (),
 ) -> OutlineProviderResult:
     """Use the configured Plot profile and the current immutable request sources only."""
+    if provider == "antigravity":
+        raise OutlineUnavailable(
+            "AGY는 전체 개요의 Plot 작업을 지원하지 않습니다. Codex를 선택한 뒤 다시 요청하세요."
+        )
     if provider != "codex" or executable is None:
         if conversation is not None:
             conversation.invalidate()

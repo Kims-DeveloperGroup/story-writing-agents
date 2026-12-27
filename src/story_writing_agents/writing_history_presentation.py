@@ -145,10 +145,16 @@ _TRANSCRIPT_FIELD_LABELS = {
 def _record_text(values: dict[str, object], *, transcript: bool = False) -> str:
     if transcript:
         return "\n\n".join(
-            f"{_TRANSCRIPT_FIELD_LABELS.get(name, '필드: ' + name)}\n{_literal(value)}"
+            f"{_TRANSCRIPT_FIELD_LABELS.get(name, '필드: ' + name)}\n{_transcript_value(name, value)}"
             for name, value in values.items()
         )
     return "\n\n".join(f"{name.replace('_', ' ').capitalize()}\n{_literal(value)}" for name, value in values.items())
+
+
+def _transcript_value(name: str, value: object) -> str:
+    if name == "purpose" and value == "text_only_specialist_answer":
+        return "문구 전용 독립 질문"
+    return _literal(value)
 
 
 _JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\[\s\S])*(?:"|\\?\Z)|[{}\[\],:]|[^"{}\[\],: \t\r\n]+')

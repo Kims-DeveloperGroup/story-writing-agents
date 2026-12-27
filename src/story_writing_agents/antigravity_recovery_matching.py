@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .agent_context.accounting import canonical_provider_json
 from .antigravity_response_decoding import parse_result
 
 
@@ -26,7 +27,7 @@ class NativeEvidenceUnavailable(ValueError):
     """Reject unsafe or incomplete recovery evidence without native content."""
 
 
-def native_steps(content: bytes) -> list[dict[str, Any]]:
+def native_steps(content: bytes, *, strict_unicode: bool = False) -> list[dict[str, Any]]:
     """Validate finite JSONL structure; private thinking is never evidence."""
 
     if not content.endswith(b"\n"):
@@ -45,6 +46,8 @@ def native_steps(content: bytes) -> list[dict[str, Any]]:
         if not 0 < len(line) <= _NATIVE_TRACE_MAX_LINE_BYTES:
             raise NativeEvidenceUnavailable
         step = parse_result(line)
+        if strict_unicode:
+            canonical_provider_json(step)
         step.pop("thinking", None)
         kind = step.get("type")
         if (

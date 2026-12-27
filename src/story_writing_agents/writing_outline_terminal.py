@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from concurrent.futures import CancelledError, Future
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from threading import Event, Thread
 from time import monotonic
@@ -16,7 +17,7 @@ from .interactive_terminal import MenuTheme
 from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, paint_advice_panel
 from .writing_editor_advice_view import InlineAdvice
-from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineView
+from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineUnavailable, OutlineView
 from .writing_history_presentation import plot_response_payload, warning_text
 from .writing_ui_text import display_notice, progress_label, status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 _Move = frozenset(("left", "right", "up", "down", "home", "end", "page_up", "page_down", "ctrl_a", "ctrl_e"))
 _DOCUMENT_PANES = frozenset(("draft", "original", "conversion", "before", "after", "recovered",
                              "context", "sections", "warnings"))
+_ExecutionContext = Callable[[], AbstractContextManager[None]]
 
 
 class _PlotWorker:
@@ -215,7 +217,7 @@ class OutlineTerminalSession:
         self.finished = False
         self.worker = _PlotWorker()
         self.job: _Job | None = None
-        self._queued_review: int | None = None
+        self._queued_review: tuple[int, _ExecutionContext] | None = None
         self.interrupting = False
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
@@ -952,6 +954,7 @@ class OutlineTerminalSession:
             else:
                 picker.marked.add(choice)
             return
+        conversion_context = self.help.capture_plot_execution() if picker.kind == "convert" else None
         self.picker = None
         if picker.kind == "actions":
             self._activate(choice, view)
@@ -965,7 +968,7 @@ class OutlineTerminalSession:
                     view = self.help.open_preview(view.revision, **_expected(view))
                 self._set_pane("draft")
                 self._launch("convert", view, lambda: self.help.transform(view.revision, preset, **_expected(view)),
-                             writing=True)
+                             writing=True, execution_context=conversion_context)
         elif picker.kind == "proposal_preset" and choice != "cancel":
             self._accept_proposal(view, preset=OutlinePreset(choice))
         elif picker.kind == "reject_reason":
@@ -1185,8 +1188,13 @@ class OutlineTerminalSession:
             return
         rejected = self.help.reject_edit(*_revisions(view), identity, reason=reason)
         self.previous_status = "제안 거절됨"
-        self._start_feedback(rejected, identity)
-        self.notice = "제안을 거절했습니다. 초안을 유지했습니다."
+        try:
+            self._start_feedback(rejected, identity)
+        except OutlineUnavailable as error:
+            self.help.note_skipped_review(str(error))
+            self.notice = f"제안을 거절했습니다. 자동 검토를 실행하지 않았습니다. {error}"
+        else:
+            self.notice = "제안을 거절했습니다. 초안을 유지했습니다."
 
     def _accept_proposal(self, view: OutlineView, *, preset: OutlinePreset | None = None) -> None:
         proposal = view.proposed_edit
@@ -1207,8 +1215,13 @@ class OutlineTerminalSession:
         applied = self.help.apply_edit(view.revision, proposal.id, **_expected(view))
         self.previous_status = "적용된 제안"
         self.document_tab = "draft"
-        self._start_feedback(applied, proposal.id)
-        self.notice = "임시 초안에 제안을 적용했습니다."
+        try:
+            self._start_feedback(applied, proposal.id)
+        except OutlineUnavailable as error:
+            self.help.note_skipped_review(str(error))
+            self.notice = f"임시 초안에 제안을 적용했습니다. 자동 검토를 실행하지 않았습니다. {error}"
+        else:
+            self.notice = "임시 초안에 제안을 적용했습니다."
 
     def _start_feedback(self, view: OutlineView, proposal_id: str | None = None) -> None:
         if self.job is not None or view.work_paused:
@@ -1253,13 +1266,17 @@ class OutlineTerminalSession:
             self.help.decide_todo(*_revisions(view), picker.todo_id, picker.decision, reason)
             self.notice = None
 
-    def _reevaluate(self, view: OutlineView, *, initial: bool = False) -> None:
+    def _reevaluate(
+        self, view: OutlineView, *, initial: bool = False, execution_context: _ExecutionContext | None = None,
+    ) -> None:
+        context = self.help.capture_plot_execution() if execution_context is None else execution_context
         if self.job is not None:
             if not view.work_paused and not self._evaluating(view) and not self.job.writing and self._queued_review is None:
-                self._queued_review = view.evaluation_attempt
+                self._queued_review = view.evaluation_attempt, context
                 self.notice = "현재 작업 후 전체 개요를 재평가합니다."
             return
-        self._launch("initial" if initial else "reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)))
+        self._launch("initial" if initial else "reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)),
+                     execution_context=context)
 
     def _send(self, view: OutlineView) -> None:
         text = self.reply.text
@@ -1284,16 +1301,17 @@ class OutlineTerminalSession:
             return
         self._check_picker(picker, view)
         selected = tuple(answer.id for answer in picker.view.answers if answer.id in picker.marked)
-        self.picker = None
         self._launch("placement", view, lambda: self.help.add_answers(view.revision, selected, **_expected(view)),
                      writing=True)
 
     def _launch(
         self, action: str, view: OutlineView, operation: Callable[[], Coroutine[Any, Any, OutlineView]], *,
         writing: bool = False, sent: str | None = None, focus: str | None = None, proposal_id: str | None = None,
+        execution_context: _ExecutionContext | None = None,
     ) -> None:
         if self.job is not None or view.work_paused or not self._mutable(view):
             return
+        context = self.help.capture_plot_execution() if execution_context is None else execution_context
         self.notice = None
         self.history_warning = ""
         self._on_history_warning("")
@@ -1301,7 +1319,7 @@ class OutlineTerminalSession:
         responses: list[tuple[str, OutlineGuidance]] = []
 
         async def perform() -> OutlineView:
-            with progress.observe(), self.help.capture_plot_responses(responses):
+            with context(), progress.observe(), self.help.capture_plot_responses(responses):
                 return await operation()
 
         evaluating = action in ("reevaluate", "initial", "confirm_completion")
@@ -1422,9 +1440,10 @@ class OutlineTerminalSession:
             self.scroll["guide"] = 1_000_000
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not self.help.closed:
+            attempt, execution_context = queued
             view = self.help.view()
-            if view.evaluation_attempt == queued and not view.work_paused:
-                self._reevaluate(view)
+            if view.evaluation_attempt == attempt and not view.work_paused:
+                self._reevaluate(view, execution_context=execution_context)
 
 
 _CHANGE_EVENTS = frozenset(f"key\t{key}" for key in ("backspace", "delete", "enter", "ctrl_u", "ctrl_k", "ctrl_w"))

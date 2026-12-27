@@ -48,7 +48,10 @@ def open_session_writing_documents(
     host = _SessionWritingDocumentHost(
         binding, allow_advice=allow_advice, on_opened=on_opened, on_saved=on_saved,
     )
-    return WritingCommandSession(host.session_id, host.worktree_id, host, acknowledgements=acknowledgements)
+    return WritingCommandSession(
+        host.session_id, host.worktree_id, host, acknowledgements=acknowledgements,
+        text_only_guard=host.admit_text_only if allow_advice else None,
+    )
 
 
 def load_session_writing_document(binding: SessionArtifactBinding, path: str) -> DocumentRevision:
@@ -79,6 +82,17 @@ class _SessionWritingDocumentHost:
         if not head:
             raise ValueError("writing documents require a ready branch tip")
         self._head = head
+
+    def admit_text_only(self, command: WritingCommand) -> CommandResult | None:
+        """Validate attachment authority without observing writing sources or readiness."""
+        if not self._allow_advice or not self._matches(command):
+            return CommandResult(CommandStatus.STALE, message="The writing worktree changed.")
+        try:
+            with self._binding.open_ready_resources():
+                pass
+        except SessionArtifactBindingError:
+            return CommandResult(CommandStatus.STALE, message="The saved document or writing worktree changed.")
+        return None
 
     def inspect(self, command: WritingCommand) -> CommandInspection:
         if not self._matches(command):
