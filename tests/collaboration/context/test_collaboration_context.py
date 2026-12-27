@@ -2615,11 +2615,232 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertNotIn("Morning light.", different_preset.view().text)
         different_preset.discard(different_preset.view().revision)
         await self._exercise_plot_creative_work(provider, responses, guide, judgment, calls)
+        await self._exercise_webkit_item_review(provider, responses, guide, judgment, calls)
         await self._exercise_outline_continuity_basis(provider, responses, guide, calls)
         await self._exercise_active_outline_review(session, responses, guide, judgment, calls)
         await self._exercise_structured_outline(session, provider, responses, guide, judgment)
         provider_patch.stop()
         self.assertFalse(responses)
+
+    async def _exercise_webkit_item_review(self, provider, responses, guide, judgment, calls) -> None:
+        import asyncio
+
+        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint
+
+        text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+                "## 주제 및 기획 의도\n\nListen carefully.\n\n"
+                "## 경험 또는 관찰\n\nThe bakery opens.\n\n"
+                "## 성찰\n\nThe neighborhood changes.\n")
+        quotes = {"intent": "Listen carefully.", "experience": "The bakery opens.",
+                  "reflection": "The neighborhood changes."}
+        relation = ("intent", "reflection")
+        evidence = [{"section": key, "quote": quotes[key]} for key in relation]
+        responses.append(guide({key: judgment(quote) for key, quote in quotes.items()}, new_todos=[{
+            "issue_key": "connect.intent.reflection", "scope": "overall",
+            "related_sections": list(relation), "importance": "improvement",
+            "task": "Connect the original purpose and reflection.",
+            "reason": "Explain how the reflection supports the purpose.", "evidence": evidence,
+        }, {
+            "issue_key": "experience.actor", "scope": "experience", "related_sections": ["experience"],
+            "importance": "improvement", "task": "Describe the shopkeeper.",
+            "reason": "Make the observed actor clear.", "evidence": quotes["experience"],
+        }]))
+        helper = OutlineHelp(text, provider)
+        helper.enable_item_review()
+        view = helper.open_preview(helper.view().revision)
+        view = await helper.reevaluate(view.revision, view.state_revision)
+        whole_digest = view.evaluated_sha256
+        initial_revisions = {item.assessment.section: item.reviewed_revision for item in view.review.scope_reviews}
+        todo = next(item for item in view.todos if item.scope == "overall")
+        other = next(item for item in view.todos if item.scope == "experience")
+        proposed_line = "Notice who opens the bakery."
+        responses.append(guide(proposal={"operation": "append", "section": "intent", "detail": None,
+                                         "replacement": proposed_line, "reason": "Ground the purpose in a person."}))
+        view = await helper.start_todo(view.revision, view.state_revision, todo.id)
+        proposal_id = view.proposed_edit.id
+
+        def scoped(request, expected, *, covered, relation_complete=None, resolution=False, omit=False):
+            self.assertEqual(request.phase, "guide")
+            action = request.payload["action"]
+            self.assertEqual(action["kind"], "review_items")
+            self.assertEqual(set(action["required_scopes"]), set(expected))
+            self.assertEqual(action["relationship_required"], relation_complete is not None)
+            self.assertEqual(set(request.output_schema["properties"]["item_reviews"]["required"]), set(expected))
+            dispositions = dict.fromkeys(request.output_schema["properties"]["todo_dispositions"]["properties"])
+            if not omit:
+                for identity in (*action["relationship_todo_checks"],
+                                 *(key for keys in action["todo_checks"].values() for key in keys)):
+                    self.assertIn(identity, dispositions)
+                    dispositions[identity] = {"disposition": "continuing", "reason": "The issue remains.", "evidence": None}
+            if resolution:
+                dispositions[todo.id] = {"disposition": "resolved", "reason": "The purpose now supports the reflection.",
+                                         "evidence": evidence}
+            return guide(
+                {key: judgment(quotes[key] if key != "experience" else None) for key in covered},
+                todo_dispositions=dispositions,
+                item_reviews={key: {"coverage": "complete", "summary": f"Checked the {key} criterion."}
+                              for key in expected},
+                relationship_review=None if relation_complete is None else {
+                    "coverage": "complete" if relation_complete else "insufficient",
+                    "summary": "Compare what the shopkeeper observes with the concluding reflection.",
+                },
+            )
+
+        async def adopted(request):
+            self.assertEqual(request.payload["action"]["proposal_id"], proposal_id)
+            self.assertIn(proposed_line, plot_fixture_source(request, "outline/draft"))
+            return scoped(request, relation, covered=relation, relation_complete=False, resolution=True)
+
+        responses.append(adopted)
+        view = helper.apply_edit(view.revision, proposal_id, state_revision=view.state_revision, item_review=True)
+        view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
+        self.assertEqual(view.text.count(proposed_line), 1)
+        self.assertFalse(next(item for item in view.todos if item.id == todo.id).resolved)
+        responses.append(guide())
+        view = await helper.start_todo(view.revision, view.state_revision, other.id)
+
+        async def relationship_only(request):
+            self.assertEqual(request.payload["action"]["current_todo_id"], todo.id)
+            self.assertEqual(request.payload["previous_review"]["current_todo_id"], other.id)
+            self.assertEqual(request.output_schema["properties"]["scope_assessments"]["maxItems"], 0)
+            return scoped(request, (), covered=(), relation_complete=True)
+
+        responses.append(relationship_only)
+        view = await helper.review_items(view.revision, view.state_revision, mode="changed", proposal_id=proposal_id)
+        self.assertEqual(view.current_todo_id, other.id)
+        self.assertEqual(view.review.item_review_results[-1].relationship.coverage, "complete")
+        view = await helper.start_todo(view.revision, view.state_revision, todo.id)
+        self.assertEqual(view.current_todo_id, todo.id)
+        calls_before_edit = len(calls)
+        edited = view.text.replace(quotes["intent"], quotes["intent"] + " Include the shopkeeper.")
+        edited = edited.replace(quotes["experience"], quotes["experience"] + " It opens early.")
+        edited = edited.replace(quotes["reflection"], quotes["reflection"] + " Listening uncovers a connection.")
+        view = helper.edit(view.revision, edited, state_revision=view.state_revision)
+        self.assertEqual(len(calls), calls_before_edit)
+
+        async def partial(request):
+            # A completion claim needs a valid assessment for every applicable scope.
+            return scoped(request, relation, covered=("intent",), relation_complete=True, resolution=True)
+
+        responses.append(partial)
+        view = await helper.review_items(view.revision, view.state_revision, mode="current")
+        self.assertEqual(view.current_todo_id, todo.id)
+        self.assertFalse(next(item for item in view.todos if item.id == todo.id).resolved)
+        checked = {item.assessment.section: item.reviewed_revision for item in view.review.scope_reviews}
+        self.assertGreater(checked["intent"], checked["reflection"])
+        self.assertEqual(checked["experience"], initial_revisions["experience"])
+        self.assertEqual(view.evaluated_sha256, whole_digest)
+
+        async def completed_relation(request):
+            return scoped(request, ("reflection",), covered=("reflection",), relation_complete=True, resolution=True)
+
+        responses.append(completed_relation)
+        view = await helper.review_items(view.revision, view.state_revision, mode="current")
+        self.assertIsNone(view.current_todo_id)
+        self.assertTrue(next(item for item in view.todos if item.id == todo.id).resolved)
+        self.assertEqual(view.evaluated_sha256, whole_digest)
+
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(request):
+            started.set()
+            await release.wait()
+            return scoped(request, ("experience",), covered=("experience",))
+
+        responses.append(delayed)
+        turn = asyncio.create_task(helper.review_items(view.revision, view.state_revision, mode="changed"))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        during = helper.view()
+        newer = edited.replace("It opens early.", "A quiet crowd gathers.")
+        try:
+            helper.edit(during.revision, newer, state_revision=during.state_revision)
+        finally:
+            release.set()
+        with self.assertRaises(OutlineStale):
+            await turn
+        view = helper.view()
+        self.assertEqual(view.text, newer)
+
+        async def unchecked_task(request):
+            return scoped(request, ("experience",), covered=("experience",), omit=True)
+
+        responses.append(unchecked_task)
+        view = await helper.review_items(view.revision, view.state_revision, mode="changed")
+        self.assertEqual(view.review.item_review_results[-1].items[0].coverage, "insufficient")
+        self.assertEqual(view.item_review_scopes()[0], ("experience",))
+
+        async def revisit_changed(request):
+            return scoped(request, ("experience",), covered=("experience",))
+
+        responses.append(revisit_changed)
+        view = await helper.review_items(view.revision, view.state_revision, mode="changed")
+        experience = next(item for item in view.review.scope_reviews if item.assessment.section == "experience")
+        self.assertFalse(experience.assessment.satisfied)
+        self.assertGreater(experience.reviewed_revision, checked["experience"])
+        self.assertEqual(view.evaluated_sha256, whole_digest)
+        checkpoint = decode_checkpoint(encode_checkpoint(helper._frame()))
+        self.assertEqual(checkpoint.review.item_review_results, view.review.item_review_results)
+        helper.discard(view.revision)
+
+        genre = "work/f:main_genre"
+        source = ("# 전체 개요\n\n- 기본 조합: 소설\n- 개요 형식: 구조화 1\n\n"
+                  "## 작품 기본 정보\n\n- 주 장르: 판타지\n\n## 주요 인물\n\n" +
+                  "".join(f"### 동료 {index}\n\n- 이름: 인물{index}\n- 역할: 고향을 지킨다.\n\n"
+                          for index in range(180)))
+        structured = OutlineHelp(source, provider)
+        structured.enable_item_review()
+        view = structured.open_preview(structured.view().revision)
+        self.assertGreater(sum(target.kind == "field" and target.has_content for target in view.structure.targets), 334)
+        view = structured.edit(view.revision, view.text.replace("판타지", "모험 소설"), state_revision=view.state_revision)
+
+        async def checked_genre(request):
+            self.assertEqual(request.payload["action"]["required_scopes"], (genre,))
+            self.assertEqual(request.output_schema["$defs"]["scopeExcessField"]["enum"], [genre])
+            return guide({genre: judgment("모험 소설")}, item_reviews={
+                genre: {"coverage": "complete", "summary": "장르와 범위 근거를 확인했습니다."},
+            }, relationship_review=None, new_todos=[{
+                "issue_key": "scope_excess.genre", "scope": genre, "related_sections": [genre],
+                "task": "정확한 장르 표기의 길이를 검토합니다.", "importance": "required",
+                "reason": {"purpose_and_range": "장르를 표시한다.", "why": "부수 수식어가 있다.",
+                           "later_document": "작품 기획", "condensed_version": "모험"},
+                "evidence": ["모험 소설"],
+            }])
+
+        responses.append(checked_genre)
+        view = await structured.review_items(view.revision, view.state_revision, mode="changed")
+        self.assertTrue(any(item.scope_excess and item.scope == genre for item in view.todos))
+        self.assertEqual(view.review.item_review_results[-1].items[0].coverage, "complete")
+        without_member = view.text.replace("### 동료 0\n\n- 이름: 인물0\n- 역할: 고향을 지킨다.\n\n", "", 1)
+        changed_source = without_member.replace("모험 소설", "모험 이야기")
+        view = structured.edit(view.revision, changed_source, state_revision=view.state_revision)
+        group = "characters/r:character:"
+        unrelated = "intent/f:theme"
+
+        async def large_group(request):
+            action = request.payload["action"]
+            self.assertEqual(set(action["required_scopes"]), {group, genre})
+            self.assertGreater(len(action["assessment_scopes"][group]), 334)
+            from story_writing_agents.structured_output_validation import diagnose_value
+
+            wire_defs = request.output_schema["$defs"]
+            for field in ("itemScopeKey", "assessmentScope", "itemEvidenceKey", "scopeExcessField"):
+                self.assertTrue(diagnose_value(unrelated, wire_defs[field]))
+                self.assertFalse(diagnose_value(genre, wire_defs[field]))
+            return guide(item_reviews={
+                group: {"coverage": "complete", "summary": "모든 구성원을 검토했다고 주장합니다."},
+                genre: {"coverage": "complete", "summary": "현재 장르를 검토했습니다."},
+            }, scope_assessments=[
+                dict(judgment("모험 이야기"), section=genre, related_evidence=[]),
+            ], relationship_review=None)
+
+        responses.append(large_group)
+        view = await structured.review_items(view.revision, view.state_revision, mode="changed")
+        self.assertEqual({item.scope: item.coverage for item in view.review.item_review_results[-1].items},
+                         {group: "insufficient", genre: "complete"})
+        self.assertNotIn(unrelated, {item.assessment.section for item in view.review.scope_reviews})
+        self.assertFalse(any(todo.scope == unrelated for todo in view.todos))
+        self.assertEqual(view.item_review_scopes()[0], (group,))
+        structured.discard(view.revision)
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio

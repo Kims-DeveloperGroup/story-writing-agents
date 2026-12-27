@@ -42,6 +42,7 @@ _OPERATIONS = {
     "apply": {"revision", "path", "buffer"},
     "discard": {"revision"},
     "reevaluate": {"revision", "state_revision"},
+    "review-items": {"revision", "state_revision", "mode"},
     "start-todo": {"revision", "state_revision", "todo_id"},
     "decide-todo": {"revision", "state_revision", "todo_id", "action", "reason"},
     "decide-optional": {"revision", "state_revision", "section", "action"},
@@ -147,6 +148,10 @@ class DesktopOutline:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         required = _OPERATIONS[action]
         optional = {"state_revision"} if "revision" in required else set()
+        if action == "start":
+            optional.add("item_review")
+        if action == "apply-edit":
+            optional.add("review_items")
         if action == "propose":
             optional.add("focus")
         if action == "reject-edit":
@@ -158,9 +163,13 @@ class DesktopOutline:
         if not required <= args.keys() <= required | optional:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
+            if type(args.get("item_review", False)) is not bool:
+                raise OutlineError("개요 검토 모드를 확인하세요.")
             if self._job is not None or (self._help is not None and not self._help.closed):
                 raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
+            if args.get("item_review", False):
+                self._help.enable_item_review()
             self._settled_request = None
             return self._state(self._help, include_references=True)
         help_session = self._help
@@ -254,8 +263,12 @@ class DesktopOutline:
                 ))
             case "apply-edit":
                 proposal_id = _text(args["proposal_id"])
-                applied = help_session.apply_edit(revision, proposal_id, **expected)
-                self._start_feedback(help_session, applied, proposal_id)
+                item_review = args.get("review_items", False)
+                if type(item_review) is not bool:
+                    raise OutlineError("개요 검토 모드를 확인하세요.")
+                applied = help_session.apply_edit(revision, proposal_id, item_review=item_review, **expected)
+                start = self._start_item_review if item_review else self._start_feedback
+                start(help_session, applied, proposal_id)
             case "transform":
                 preset = _preset(args["preset"])
                 proposal = _optional_text(args["proposal_id"])
@@ -271,6 +284,9 @@ class DesktopOutline:
                 return {"buffer": buffer, **self._warnings(help_session)}
             case "reevaluate":
                 self._launch(action, lambda: help_session.reevaluate(revision, state_revision))
+            case "review-items":
+                mode = _text(args["mode"])
+                self._launch(action, lambda: help_session.review_items(revision, state_revision, mode=mode))
             case "start-todo":
                 self._launch(action, lambda: help_session.start_todo(revision, state_revision, _text(args["todo_id"])))
             case "decide-todo":
@@ -292,9 +308,19 @@ class DesktopOutline:
                                                     reason=_optional_text(args.get("reason")))
                 self._start_feedback(help_session, rejected, proposal_id)
             case "follow-up":
-                self._launch(action, lambda: help_session.follow_up(
-                    revision, state_revision, proposal_id=_optional_text(args.get("proposal_id")),
-                ))
+                proposal_id = _optional_text(args.get("proposal_id"))
+                view = help_session.view()
+                if view.revision != revision or view.state_revision != state_revision:
+                    raise OutlineStale("현재 개요가 변경되었습니다. 현재 초안을 다시 여세요.")
+                feedback = view.feedback if proposal_id is None else next(
+                    (item for item in view.pending_feedback if item.proposal_id == proposal_id), None,
+                )
+                if feedback is not None and feedback.item_review:
+                    self._start_item_review(help_session, view, feedback.proposal_id)
+                else:
+                    self._launch(action, lambda: help_session.follow_up(
+                        revision, state_revision, proposal_id=proposal_id,
+                    ))
             case "discuss":
                 self._launch(action, lambda: help_session.discuss(
                     revision, state_revision, topic=_optional_text(args["topic"]),
@@ -341,6 +367,12 @@ class DesktopOutline:
             raise OutlineBusy("플롯 요청이 끝난 뒤 참고 자료를 변경하세요.")
         if view.recovery == "conflict":
             raise OutlineError("복구할 개요를 선택한 뒤 참고 자료를 변경하세요.")
+
+    def _start_item_review(self, session: OutlineHelp, view: OutlineView, proposal_id: str) -> None:
+        if any(record.proposal_id == proposal_id for record in view.pending_feedback):
+            self._launch("review-items", lambda: session.review_items(
+                view.revision, view.state_revision, mode="changed", proposal_id=proposal_id,
+            ))
 
     def _start_feedback(self, session: OutlineHelp, view: OutlineView, proposal_id: str) -> None:
         if any(record.proposal_id == proposal_id for record in view.pending_feedback):
@@ -437,6 +469,7 @@ class DesktopOutline:
     ) -> dict[str, object]:
         view = session.view()
         todo_statuses = dict(view.todo_statuses)
+        changed, current = view.item_review_scopes()
         evaluation = view.review.evaluation
         evaluation_display = None if evaluation is None else asdict(evaluation)
         if evaluation_display is not None:
@@ -465,6 +498,17 @@ class DesktopOutline:
                 "evaluated_sha256": view.evaluated_sha256,
                 "evaluation": evaluation_display,
                 "evaluation_needs_refresh": view.review.evaluation_needs_refresh,
+                "item_review": {
+                    "changed": list(changed), "current": list(current), "current_todo_id": view.current_todo_id,
+                    "results": [
+                        {"id": item.id, "message": item.message, "current": list(item.current),
+                         "current_todo_id": item.current_todo_id,
+                         "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary}
+                                   for row in item.items],
+                         "relationship": asdict(item.relationship) if item.relationship is not None else None}
+                        for item in view.review.item_review_results
+                    ],
+                },
                 "required_remaining": view.required_remaining,
                 "improvement_remaining": view.improvement_remaining,
                 "deferred_remaining": view.deferred_remaining,
@@ -551,6 +595,10 @@ def _scope_labels(view: OutlineView) -> dict[str, str]:
         for evidence in (todo.evidence, todo.reopen_suggestion.evidence if todo.reopen_suggestion else None):
             if isinstance(evidence, tuple):
                 scopes.update(item.section for item in evidence)
+    scopes.update(view.review.changed_items)
+    for result in view.review.item_review_results:
+        scopes.update(item.scope for item in result.items)
+        scopes.update(result.current)
     if view.current_section:
         scopes.add(view.current_section)
     if view.guidance and view.guidance.focus:

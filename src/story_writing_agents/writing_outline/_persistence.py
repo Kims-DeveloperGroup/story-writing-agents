@@ -19,7 +19,8 @@ from ._document import (
 )
 from ._review import (
     MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH,
-    OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineIdeaVersion, OutlineScopeReview, OutlineReviewState, OutlineTodo,
+    OutlineAssessment, OutlineEvaluation, OutlineEvidenceQuote, OutlineIdea, OutlineIdeaVersion,
+    OutlineItemReview, OutlineItemReviewFinding, OutlineItemReviewResult, OutlineScopeReview, OutlineReviewState, OutlineTodo,
     OutlineTodoDecision, OutlineTodoEvidence, OutlineTodoReconsideration, OutlineWorkingContext,
     exact_scope_quotes, related_sections, scope_excess_identity, structural_todo_scope, valid_issue_key,
     valid_scope_guidance,
@@ -390,6 +391,38 @@ def _context(value: object) -> OutlineWorkingContext:
                                  _optional_text(item["next_direction"]))
 
 
+def _review_coverage(value: object) -> str:
+    if value not in ("complete", "insufficient"):
+        raise ValueError("Invalid outline item review coverage.")
+    return value
+
+
+def _item_review_result(value: object) -> OutlineItemReviewResult:
+    entry = _object(value, "id", "message", "items", "current", "current_todo_id", "relationship", "basis", "rule_version")
+    items = []
+    for value in _list(entry["items"]):
+        item = _object(value, "scope", "coverage", "summary", "source_versions")
+        scope = _scope(item["scope"])
+        versions = _source_versions(item["source_versions"])
+        if scope not in {key for key, _ in versions}:
+            raise ValueError("Saved item review lacks its source version.")
+        items.append(OutlineItemReview(scope, _review_coverage(item["coverage"]), _text(item["summary"]), versions))
+    if len({row.scope for row in items}) != len(items):
+        raise ValueError("Duplicate saved item review scope.")
+    relationship = None
+    if entry["relationship"] is not None:
+        row = _object(entry["relationship"], "coverage", "summary")
+        relationship = OutlineItemReviewFinding(_review_coverage(row["coverage"]), _text(row["summary"]))
+    current = tuple(_scope(key) for key in _list(entry["current"]))
+    basis = _source_versions(entry["basis"])
+    rule_version = _rule_version(entry["rule_version"])
+    if tuple(key for key, _ in basis) != current or rule_version is None:
+        raise ValueError("Saved relationship does not match its review scope.")
+    todo_id = None if entry["current_todo_id"] is None else _todo_id(entry["current_todo_id"])
+    return OutlineItemReviewResult(_id(entry["id"]), _text(entry["message"]), tuple(items),
+                                   current, todo_id, relationship, basis, rule_version)
+
+
 def _review(value: object) -> OutlineReviewState | None:
     if value is None:
         return None
@@ -398,7 +431,7 @@ def _review(value: object) -> OutlineReviewState | None:
     # The first semantic version can also contain the earlier review shape.
     has_section = type(value) is dict and "current_section" in value
     optional = ("current_section", "scope_reviews", "recommendation_reason", "review_recommendation", "last_scope_revision", "evaluation_failed",
-                "retired_todos", "retired_scope_reviews", "retired_ideas")
+                "retired_todos", "retired_scope_reviews", "retired_ideas", "changed_items", "item_review_results")
     item = _object(value, *keys, *(key for key in optional if type(value) is dict and key in value))
     todos = tuple(_todo(entry) for entry in _list(item["todos"]))
     ids = {todo.id for todo in todos}
@@ -436,6 +469,10 @@ def _review(value: object) -> OutlineReviewState | None:
     scope_reviews = tuple(_scope_review(row) for row in _list(item.get("scope_reviews", [])))
     if len({entry.assessment.section for entry in scope_reviews}) != len(scope_reviews):
         raise ValueError("Duplicate scope assessment identity.")
+    changed = tuple(_scope(key) for key in _list(item.get("changed_items", [])))
+    results = tuple(_item_review_result(row) for row in _list(item.get("item_review_results", [])))
+    if len(set(changed)) != len(changed) or len({row.id for row in results}) != len(results):
+        raise ValueError("Duplicate outline item review state.")
     return OutlineReviewState(evaluation, todos, _context(item["working_context"]),
                               current, recommended, _bool(item["evaluation_needs_refresh"]), section, scope_reviews,
                               _optional_text(item.get("recommendation_reason")), _optional_text(item.get("review_recommendation")),
@@ -443,7 +480,7 @@ def _review(value: object) -> OutlineReviewState | None:
                               _bool(item.get("evaluation_failed", False)),
                               tuple(_todo(row) for row in _list(item.get("retired_todos", []))),
                               tuple(_scope_review(row) for row in _list(item.get("retired_scope_reviews", []))),
-                              tuple(_idea(row) for row in _list(item.get("retired_ideas", []))))
+                              tuple(_idea(row) for row in _list(item.get("retired_ideas", []))), changed, results)
 
 
 def _declined(value: object) -> OutlineDeclinedPreset:
@@ -557,13 +594,14 @@ def _feedback(value: object) -> OutlineFeedback | None:
     if value is None:
         return None
     row = _object(value, "proposal_id", "action", "scope", "todo_id", "reason", "required_before", "work_key", "state",
-                  *(("scopes",) if type(value) is dict and "scopes" in value else ()))
+                  *(key for key in ("scopes", "item_review") if type(value) is dict and key in value))
     return OutlineFeedback(_id(row["proposal_id"]), _choice(row["action"], ("applied", "rejected")),
                            None if row["scope"] is None else _scope(row["scope"], overall=True),
                            None if row["todo_id"] is None else _todo_id(row["todo_id"]),
                            _optional_text(row["reason"]), _number(row["required_before"]), _text(row["work_key"]),
                            _choice(row["state"], ("pending", "failed")),
-                           tuple(_scope(key, overall=True) for key in _list(row.get("scopes", []))))
+                           tuple(_scope(key, overall=True) for key in _list(row.get("scopes", []))),
+                           _bool(row.get("item_review", False)))
 
 
 def _reference_selection(value: object) -> ArtifactReferenceSelection:
@@ -584,7 +622,7 @@ def _omit_empty_review_fields(review: dict[str, object] | None) -> None:
         evaluation = review["evaluation"]
         if evaluation is not None and evaluation["quality_observation"] is None:
             del evaluation["quality_observation"]
-        for key in ("retired_todos", "retired_scope_reviews", "retired_ideas"):
+        for key in ("retired_todos", "retired_scope_reviews", "retired_ideas", "changed_items", "item_review_results"):
             if not review[key]:
                 del review[key]
 
@@ -603,6 +641,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
             del proposal["historical"]
         if not proposal["continuity_basis"]:
             del proposal["continuity_basis"]
+    for feedback in (value["feedback"], *value["pending_feedback"]):
+        if feedback is not None and not feedback["item_review"]:
+            del feedback["item_review"]
     for key in ("continuations", "pending_transitions"):
         if not value[key]:
             del value[key]

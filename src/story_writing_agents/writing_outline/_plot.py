@@ -362,7 +362,8 @@ def plot_instructions(phase: OutlinePhase) -> str:
         start, end = common.index("After a complete evaluation"), common.index("Every meaningful remaining task")
         common = common[:start] + common[end:]
         common = common.replace("For each ID offered in todo_dispositions explicitly account for the same issue;",
-                                "For each changed local TODO in todo_dispositions account for the same issue; use null for unchanged ordinary dispositions where the schema permits it;")
+                                "For each changed local TODO in todo_dispositions account for the same issue; use null for unchanged ordinary dispositions "
+            "where the schema permits it, except for IDs listed in a review_items action's required checks;")
         common = common.replace("Use insufficient coverage if the exact excess text cannot be identified.",
                                 "If the exact excess text cannot be identified, state the unresolved source and never fabricate an excerpt.")
         common = common.replace("Evaluate EVERY actual field and parent ", "Review only the relevant field and its direct context ")
@@ -418,6 +419,27 @@ def plot_instructions(phase: OutlinePhase) -> str:
             "An unavailable source listed there is not an available read grant. Drop a former key only when the current "
             "question or independently usable suggestion no longer relies on it. If continuity.unavailable_overflow is "
             "nonzero, retain the previous basis, explain the recovery needed, and withhold a new candidate. "
+            "For action.kind review_items, perform only the scoped review instead of generating new wording. "
+            "Use action.assessment_scopes: each key is an exact item and its values name every applicable scope "
+            "whose current draft and rule must be checked. Read those scopes through their admitted locations. "
+            "Return exactly one item_reviews entry per requested item. Use complete only when the entire item was "
+            "actually reviewed and all required scope_assessments are returned with valid reasons and exact quotes "
+            "for written judgments. A complete review may find unmet criteria. Use insufficient with the missing "
+            "evidence when any part remains unchecked. For a complete item, return an explicit disposition for "
+            "each action.todo_checks ID listed for that item. For a completed relationship, account for each "
+            "action.relationship_todo_checks ID even if previous_review.current_todo_id is now different. "
+            "If the issue remains, return continuing with a reason and null evidence when the prior evidence is "
+            "unchanged. Never use null for a required task disposition accompanying a complete claim. Cite exact "
+            "current evidence for a supported resolution. For many related targets, use insufficient if the bounded "
+            "evidence cannot establish their relationship and safely support a proposed resolution. "
+            "only revise or resolve their judgments using current draft evidence. Consult unchanged context needed "
+            "for the judgment without claiming complete coverage of unrequested items. If relationship_required is "
+            "true, return relationship_review for all current_scopes, explaining their consistency or the remaining "
+            "contradiction. Use insufficient if the relationship cannot be decided. Only consider resolving the "
+            "current shared TODO when that relationship and all of its relevant evidence can be assessed. "
+            "Write message as a concise summary and each item or relationship summary as the reason and "
+            "useful improvement direction. Return null for question, proposal, suggested_preset, switch, focus, "
+            "detail and recommendation. Do not route the author or declare completion of the whole outline. "
             "For applied or rejected feedback, the author action has already succeeded. Read the exact "
             "proposal identified by action.proposal_id using the proposal locations in outline/index and outline/history, and the current draft and "
             "rule ranges for each action.required_scopes target. For an explicitly selected past proposal, read that exact range first. "
@@ -653,11 +675,25 @@ def _array(items: dict[str, object], maximum: int) -> dict[str, object]:
     return {"type": "array", "items": items, "maxItems": maximum}
 
 
-def _todo_evidence_schema(sections: tuple[str, ...], *, allow_bare: bool = True) -> dict[str, object]:
+def _exact_scope_pattern(scopes: tuple[str, ...]) -> dict[str, object]:
+    """Express the same closed scope set without repeating values in enums."""
+    if not scopes:
+        return _NULL
+    keys = tuple(dict.fromkeys(scopes))
+    return {
+        **_guide_text(max(len(key) for key in keys)),
+        "pattern": r"^(?:" + "|".join(re.escape(key) for key in keys) + r")\z",
+    }
+
+
+def _todo_evidence_schema(
+    sections: tuple[str, ...], *, allow_bare: bool = True, named_scope: dict[str, object] | None = None,
+) -> dict[str, object]:
     variants = [_guide_text(), _NULL] if allow_bare else [_NULL]
     if sections:
         variants.append({
-            **_array(_object(section=_enum(sections), quote=_guide_text(MAX_TODO_QUOTE_LENGTH)),
+            **_array(_object(section=named_scope if named_scope is not None else _enum(sections),
+                             quote=_guide_text(MAX_TODO_QUOTE_LENGTH)),
                      MAX_TODO_EVIDENCE_QUOTES),
             "minItems": 1,
         })
@@ -814,7 +850,8 @@ def _special_issue_key(prefix: str) -> dict[str, object]:
 
 def _new_todo_schema(
     structure: OutlineStructure, scope_schema: dict[str, object], sections: dict[str, object],
-    evidence: dict[str, object], definitions: dict[str, object],
+    evidence: dict[str, object], definitions: dict[str, object], *, allowed: frozenset[str] | None = None,
+    compact_scope_keys: bool = False,
 ) -> dict[str, object]:
     common = {"related_sections": sections, "task": _guide_text()}
     ordinary = _object(
@@ -826,9 +863,10 @@ def _new_todo_schema(
     variants = [ordinary]
     if structure.structured:
         present_fields = tuple(target.key for target in structure.targets
-                               if target.kind == "field" and target.start is not None and target.text.strip())
+                               if target.kind == "field" and target.start is not None and target.text.strip()
+                               and (allowed is None or target.key in allowed))
         if present_fields:
-            definitions["scopeExcessField"] = _enum(present_fields)
+            definitions["scopeExcessField"] = _exact_scope_pattern(present_fields) if compact_scope_keys else _enum(present_fields)
             field_scope_ref = {"$ref": "#/$defs/scopeExcessField"}
             guidance = _object(
                 purpose_and_range=_guide_text(200), why=_guide_text(200),
@@ -839,10 +877,12 @@ def _new_todo_schema(
                 importance=_enum(("required",)), reason=guidance,
                 evidence={**_array(_guide_text(MAX_TODO_QUOTE_LENGTH), MAX_TODO_EVIDENCE_QUOTES), "minItems": 1},
             ))
-        optional = tuple(target.key for target in structure.targets if optional_scope_blank(target.key, structure))
+        optional = tuple(target.key for target in structure.targets
+                         if (allowed is None or target.key in allowed) and optional_scope_blank(target.key, structure))
         if optional:
             variants.append(_object(
-                issue_key=_special_issue_key("optional_omission."), scope=_enum(optional), **common,
+                issue_key=_special_issue_key("optional_omission."),
+                scope=_exact_scope_pattern(optional) if compact_scope_keys else _enum(optional), **common,
                 importance=_enum(("improvement",)), reason=_guide_text(), evidence=_NULL,
             ))
     return {"anyOf": variants} if len(variants) > 1 else ordinary
@@ -925,22 +965,31 @@ def _guide_schema(
     allowed: frozenset[str] | None = None, author_sections: tuple[str, ...] = (),
     author_transition: bool = False, basis_ideas: tuple[str, ...] = (),
     basis_references: tuple[str, ...] = (), basis_unavailable: tuple[str, ...] = (),
+    item_action: dict[str, object] | None = None, compact_item_scopes: bool = False,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
     evidence = {"$ref": "#/$defs/todoEvidence"}
     scopes = scope_keys(structure)
+    if item_action is not None:
+        context = (*item_action["required_scopes"], *(
+            item_action["current_scopes"] if item_action["relationship_required"] else ()
+        ))
+        scopes = tuple(key for key in scopes if any(within_scope(key, root) for root in context))
     relevant = frozenset(scopes) if allowed is None else allowed
+    legacy_scopes = SECTION_TITLES if item_action is None else scopes
     sections = _array({"$ref": "#/$defs/targetScope"}, len(scopes)) if structure.structured else _array(
-        _enum(SECTION_TITLES), len(SECTION_TITLES),
+        _enum(legacy_scopes), len(legacy_scopes),
     )
     evidence_sections = tuple(
         key for key in scopes if structure.scope_text(key) is not None and (
             not structure.structured or bool(structure.scope_text(key).strip())
         )
     )
+    item_scope = {"$ref": "#/$defs/itemScopeKey"} if compact_item_scopes else None
     definitions = {
-        "todoEvidence": _todo_evidence_schema(evidence_sections, allow_bare=not structure.structured),
+        "todoEvidence": _todo_evidence_schema(evidence_sections, allow_bare=not structure.structured,
+                                              named_scope={"$ref": "#/$defs/itemEvidenceKey"} if compact_item_scopes else None),
         "unsatisfied": _object(satisfied={"type": "boolean", "enum": [False]},
                                evidence=_nullable(_guide_text()), reason=_guide_text()),
         "satisfied": _object(satisfied={"type": "boolean", "enum": [True]},
@@ -963,8 +1012,11 @@ def _guide_schema(
             reason=_guide_text(), evidence=_NULL,
         ),
     }
+    if item_scope is not None:
+        definitions["itemScopeKey"] = _exact_scope_pattern(scopes)
+        definitions["itemEvidenceKey"] = _exact_scope_pattern(evidence_sections)
     if structure.structured:
-        definitions["targetScope"] = _enum(scopes)
+        definitions["targetScope"] = item_scope if item_scope is not None else _enum(scopes)
         definitions["outlineScope"] = {"anyOf": [{"$ref": "#/$defs/targetScope"}, _enum(("overall",))]}
     if structure.structured or structure.blank:
         definitions.update(_structured_value_definitions())
@@ -998,8 +1050,11 @@ def _guide_schema(
         not local and structure.structured and review is not None and review.evaluation is not None
         and review.evaluation.outline_sha256 == draft_sha256
     )
+    checked_ids = frozenset((*item_action["relationship_todo_checks"],
+                             *(identity for tasks in item_action["todo_checks"].values() for identity in tasks)
+                            )) if item_action is not None else frozenset()
     for todo in todos:
-        if local and todo.id != (review.current_todo_id if review else None) and not any(
+        if local and todo.id not in checked_ids and todo.id != (review.current_todo_id if review else None) and not any(
             candidate in relevant for candidate in (todo.scope, *todo.related_sections)
         ):
             continue
@@ -1019,7 +1074,10 @@ def _guide_schema(
         if evidence_key not in scoped_suffixes:
             suffix = f"Scoped{len(scoped_suffixes)}"
             scoped_suffixes[evidence_key] = suffix
-            definitions["todoEvidence" + suffix] = _todo_evidence_schema(related, allow_bare=allow_bare)
+            definitions["todoEvidence" + suffix] = _todo_evidence_schema(
+                related, allow_bare=allow_bare,
+                named_scope=_exact_scope_pattern(related) if compact_item_scopes else None,
+            )
             scoped_evidence = {"$ref": "#/$defs/todoEvidence" + suffix}
             for name in ("todoDisposition", "withdrawnTodoDisposition"):
                 definitions[name + suffix] = _object(
@@ -1119,11 +1177,11 @@ def _guide_schema(
                 reason=_guide_text(),
             ))
     proposal = {"anyOf": [*proposals, _NULL]} if proposals else _NULL
-    scope_schema = {"$ref": "#/$defs/outlineScope"} if structure.structured else _enum(("overall", *SECTION_TITLES))
+    scope_schema = {"$ref": "#/$defs/outlineScope"} if structure.structured else _enum(("overall", *legacy_scopes))
     assessment_scopes = tuple(key for key in (scopes if local or structure.structured else keys) if (not local or key in relevant) and (
         (target := structure.target(key)) is None or target.kind not in ("group", "fixed_group")
     ))
-    if local and not assessment_scopes:
+    if local and not assessment_scopes and item_action is None:
         assessment_scopes = ("overall",)
     related_evidence = _array(_object(section={"$ref": "#/$defs/targetScope"} if structure.structured else _enum(scopes),
                                       quote=_guide_text(MAX_TODO_QUOTE_LENGTH)), MAX_TODO_EVIDENCE_QUOTES)
@@ -1137,15 +1195,16 @@ def _guide_schema(
                 reason=_guide_text(), evidence=_nullable(_guide_text()), related_evidence={"$ref": "#/$defs/assessmentEvidence"}),
     ]}
     if local:
-        definitions["assessmentScope"] = _enum(assessment_scopes)
-        if structure.structured and all(key in scopes for key in assessment_scopes):
+        definitions["assessmentScope"] = (_exact_scope_pattern(assessment_scopes) if compact_item_scopes
+                                          else _enum(assessment_scopes))
+        if item_scope is None and assessment_scopes and structure.structured and all(key in scopes for key in assessment_scopes):
             # Reuse the exact non-group assessment IDs for other target
             # fields. The disjoint residual admits group/fixed-group scopes
             # only where the original targetScope allowed them.
             residual = tuple(key for key in scopes if key not in assessment_scopes)
             assessed = {"$ref": "#/$defs/assessmentScope"}
             definitions["targetScope"] = {"anyOf": [assessed, _enum(residual)]} if residual else assessed
-        scope_assessments = _array(scope_assessment, len(assessment_scopes))
+        scope_assessments = _array(scope_assessment, len(assessment_scopes)) if assessment_scopes else _array(_NULL, 0)
     else:
         definitions["reviewScopeAssessment"] = scope_assessment
         definitions["reviewScopeAssessments"] = _object(**{key: {"$ref": "#/$defs/reviewScopeAssessment"} for key in assessment_scopes})
@@ -1161,7 +1220,10 @@ def _guide_schema(
     common = dict(
         message=_guide_text(),
         todo_dispositions=_object(**dispositions),
-        new_todos=_array(_new_todo_schema(structure, scope_schema, sections, evidence, definitions), 64),
+        new_todos=_array(_new_todo_schema(
+            structure, scope_schema, sections, evidence, definitions,
+            allowed=frozenset(scopes) if item_action is not None else None, compact_scope_keys=compact_item_scopes,
+        ), 64),
         **({"scope_assessments": scope_assessments} if local else {}),
         recommendation=_nullable(_object(target_key=recommendation_target, reason=_guide_text())),
     )
@@ -1219,6 +1281,19 @@ def _guide_schema(
         else:
             evaluation = insufficient
         body = _object(**common, assessment=_object(**assessment), evaluation=evaluation)
+    if item_action is not None:
+        finding = _object(coverage=_enum(("complete", "insufficient")), summary=_guide_text())
+        definitions["itemReviewFinding"] = finding
+        finding_ref = {"$ref": "#/$defs/itemReviewFinding"}
+        properties = {
+            **body["properties"],
+            **dict.fromkeys(("question", "proposal", "suggested_preset", "switch", "focus",
+                             "detail", "recommendation"), _NULL),
+            "item_reviews": _object(**{scope: finding_ref for scope in item_action["required_scopes"]}),
+            "relationship_review": finding_ref if item_action["relationship_required"] else _NULL,
+            "affected_scopes": _array(_NULL, 0),
+        }
+        body = _object(**properties)
     # Drop definitions which are only reachable through removed phase branches.
     used: set[str] = set()
     def mark(value: object) -> None:
@@ -1345,6 +1420,8 @@ def guide_request(
         # Only current work routing and creative continuity belong in the
         # direct input; other task judgments and detailed history are readable.
         visible_todos = {review.current_todo_id, review.recommended_todo_id}
+        if action is not None and action["kind"] == "review_items":
+            visible_todos.add(action["current_todo_id"])
         summary = {
             "current_section": review_context["current_section"],
             "current_todo_id": review_context["current_todo_id"],
@@ -1428,12 +1505,25 @@ def guide_request(
         }
     task = {"answer": None if continued else answer, "answer_id": None if continued else answer_id,
             "focus": focus, "reevaluate": reevaluate, "work_id": work_id, "action": action or {"kind": "guide"}}
-    request = _request(phase, payload, _guide_schema(
-        structure, review, units, answer, current_focus, sha256(text.encode("utf-8")).hexdigest(), foreign_sections,
-        local=not reevaluate, allowed=None, author_sections=author_sections,
-        author_transition=continued, basis_ideas=basis_ideas,
-        basis_references=basis_references, basis_unavailable=basis_unavailable,
-    ), task)
+    item_action = action if not reevaluate and action is not None and action["kind"] == "review_items" else None
+    assessed = None if item_action is None else frozenset(
+        key for scopes in item_action["assessment_scopes"].values() for key in scopes
+    )
+    def response_schema(*, compact: bool = False) -> dict[str, object]:
+        return _guide_schema(
+            structure, review, units, answer, current_focus, payload["draft_sha256"], foreign_sections,
+            local=not reevaluate, allowed=assessed, author_sections=author_sections,
+            author_transition=continued, basis_ideas=basis_ideas, basis_references=basis_references,
+            basis_unavailable=basis_unavailable, item_action=item_action, compact_item_scopes=compact,
+        )
+
+    schema = response_schema()
+    if item_action is not None and structure.structured and _schema_enum_overflow(schema):
+        # The action still names its exact item keys, assessment set and
+        # associated work. Avoid repeating large scope lists inside the output
+        # schema; exact patterns preserve scope membership at the wire boundary.
+        schema = response_schema(compact=True)
+    request = _request(phase, payload, schema, task)
     return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
                           index.references, index)
 
@@ -1514,6 +1604,18 @@ def _schema_name_cost(schema: object) -> int:
     return cost + sum(_schema_name_cost(value) for value in schema.values())
 
 
+def _schema_enum_overflow(schema: dict[str, object]) -> str | None:
+    enums = tuple(_schema_enums(schema))
+    if sum(len(values) for values in enums) > _MAX_SCHEMA_ENUM_VALUES:
+        return "The outline response schema exceeds Codex's supported enum limit. Continue editing or reduce the review scope."
+    for values in enums:
+        strings = tuple(value for value in values if type(value) is str)
+        if len(strings) > _LARGE_ENUM_THRESHOLD and sum(len(value) for value in strings) > _MAX_LARGE_ENUM_CHARS:
+            return ("An outline response enum exceeds Codex's supported character limit. "
+                    "Continue editing or reduce the review scope.")
+    return None
+
+
 def _request(
     phase: OutlinePhase, payload: dict[str, object], schema: dict[str, object], writer_task: dict[str, object],
 ) -> OutlineRequest:
@@ -1524,13 +1626,8 @@ def _request(
         },
         "sections": dict(SECTION_TITLES), "detail_parents": dict(DETAIL_PARENTS), **payload,
     }
-    enums = tuple(_schema_enums(schema))
-    if sum(len(values) for values in enums) > _MAX_SCHEMA_ENUM_VALUES:
-        raise OutlineUnavailable("The outline response schema exceeds Codex's supported enum limit. Continue editing or reduce the review scope.")
-    for values in enums:
-        strings = tuple(value for value in values if type(value) is str)
-        if len(strings) > _LARGE_ENUM_THRESHOLD and sum(len(value) for value in strings) > _MAX_LARGE_ENUM_CHARS:
-            raise OutlineUnavailable("An outline response enum exceeds Codex's supported character limit. Continue editing or reduce the review scope.")
+    if overflow := _schema_enum_overflow(schema):
+        raise OutlineUnavailable(overflow)
     if _schema_name_cost(schema) > 120_000:
         raise OutlineUnavailable("The outline response schema exceeds Codex's supported property and enum text limit. "
                                  "Continue editing or reduce the review scope.")
