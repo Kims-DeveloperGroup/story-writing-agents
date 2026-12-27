@@ -25,8 +25,11 @@ description: >-
 
 ## Project Planning에 위임된 요구사항 탐색
 
-[공통 탐색 인계](../subagent-routing/SKILL.md#requirements-discovery-handoff)와
+루트가 [공통 탐색 인계](../subagent-routing/SKILL.md#requirements-discovery-handoff)에서 확인한
+[Requirement Gate](../../../GITHUB_WORKFLOW.md#requirement-gate) 결과와
 [요구사항](../../../docs/project-workflow/requirements-analyst.md#fr-18-독립-목록-작성과-통합)을 적용한다.
+명시적 위임이 확인된 범위에서만 루트가 대리 결정한다. 위임 재확인에 답이 없으면 사용자에게
+결정권을 둔 채 탐색을 이어가고, 실제로 필요한 새 제품 결정은 해당 쟁점에서 요청한다.
 분석가는 최초 응답에서 독립 탐색 목록과 우선 쟁점을 제출하고, 루트의 독립 목록을 받은 후
 통합 목록을 관리한다. 기존 합의와 미탐색 영역을 구분한다. 한 결정에 종속된 조건은 묶고,
 독립 결정은 각각 제안·루트의 독립 검토·결정 반영을 거친다. 사용자의 결정권 위임은

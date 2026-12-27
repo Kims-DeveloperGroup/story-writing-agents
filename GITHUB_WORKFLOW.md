@@ -99,9 +99,10 @@ policies instead of reproducing their full text in every Issue. A policy referen
 generic sequence of inspect, implement, test, and merge does not replace the owning
 Issue's detailed plan.
 
-Planning resolves scope, constraints, criteria, and readiness. Apply the
-[requirements discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff)
-at the start of planning. Before the gate passes, write only authorized Issue and
+Planning resolves scope, constraints, criteria, and readiness. Run the
+[Requirement Gate](#requirement-gate) at the start of Planning through the
+[requirements discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff).
+Before the Planning Gate passes, write only authorized Issue and
 Project records and native relationships. The applicable baseline, detailed plan,
 metadata, unblocked dependencies, and Ready status for new work support the gate
 decision. Planning completes after the gate passes and applicable specification
@@ -117,11 +118,57 @@ for a separate plan approval. Neither path may bypass a blocked dependency or mi
 scope decision. The other standalone stages validate their prerequisites and report missing
 owner/actions instead of automatically executing earlier stages.
 
+### Requirement Gate
+
+At entry to authorized Planning, root reads the request, current behavior, and
+existing decisions. Apply the same procedure in standalone Planning, the
+coordinator's Planning stage, and direct implementation's planning preparation.
+Reevaluate affected decisions on material scope changes or acceptance-failure
+reopening. Reuse verified decisions and inquiry history on resumption.
+
+1. **Specification path.** Apply the [specification baseline](#design-and-specification-baseline)
+   and determine which document work is needed.
+
+   | Path | When it applies |
+   | --- | --- |
+   | Create | New durable requirements lack an owning specification. |
+   | Update | The accepted requirements in an existing specification change. |
+   | Reuse | A pinned approved specification and its applicable criteria cover the requested scope. |
+   | Omit | A mechanical change has no material behavior, contract, or design decision. Record the reason and applicable Issue criteria. |
+
+   Recheck the path if discovery changes the applicable requirements.
+2. **Analyst and model.** Decide whether to call the analyst separately from the
+   document path. Use the [discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff)
+   for the call and reuse criteria. For a new call, root selects the model and
+   reasoning level from the existing table, shares the selection and reason with
+   the user before the call, and proceeds with the selected combination.
+3. **Requirements decision authority.** Apply explicit delegation only to the
+   named scope. Otherwise record the user as the decision owner. If new
+   discovery is needed and the user has not already made or been asked for a
+   delegation choice for this task, ask once before starting. Continue discovery
+   with the user as decision owner while the answer is outstanding. If a new
+   product decision falls outside delegated scope and an existing agreement
+   cannot resolve it, ask the user about that decision and defer only dependent
+   plan finalization. Apply late delegation to remaining decisions within the
+   granted scope and preserve earlier user decisions. Keep the record of the one inquiry across the same
+   task's resumption and scope reevaluation. Escalate remaining disagreements
+   under the [discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff).
+
+Record the result through [Planning discovery verification](#planning-discovery-verification).
+Use the resulting requirements and criteria in the implementation plan and
+[Planning Gate](#planning-gate) evaluation. The Planning Gate governs repository
+write access. Publish required specifications only under the
+[Planning publication rule](#planning-specification-publication).
+
 ### Planning discovery verification
 
-Root applies the common [discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff)
-before finalizing the implementation plan. Record in the owning Issue's design
-subsection (or boundaries when that subsection is omitted) the applicable
+Root verifies the [Requirement Gate](#requirement-gate) outcome and the common
+[discovery handoff](.agents/skills/subagent-routing/SKILL.md#requirements-discovery-handoff)
+evidence before finalizing the implementation plan. In the owning Issue's design subsection
+(or boundaries when that subsection is omitted), record the specification path
+and rationale, the decision owner and the scope and basis of any explicit delegation,
+and any reconfirmation with its actual outcome. Preserve these facts before Issue
+creation and carry them into that Issue. Record the applicable
 `Requirements discovery: delegated|reused|skipped|root_fallback` and
 `Discovery rationale: ...`, `Discovery collaboration: ...`, and
 `Discovery evidence: ...` lines. Use the actual collaboration state or
@@ -129,9 +176,10 @@ subsection (or boundaries when that subsection is omitted) the applicable
 DC-01–07 declaration, root verification, agreed version and RC-01–10 result.
 For reuse, skip or user-approved fallback, identify the applicable accepted
 criteria, no-impact rationale or explicit user decision and actual assessment.
-For each new analyst discovery, root records the option, exact model ID, reasoning effort
-and selection rationale at the call. Include the record in the owning Issue's design
-subsection with the discovery evidence, for example
+For each new analyst discovery, root shares the option, exact model ID, reasoning
+effort and selection rationale before the call and records the actual invocation.
+Include the record in the owning Issue's design subsection with the discovery
+evidence, for example
 `Requirements analyst: P3 — gpt-6.3-astra / high — writing quality directly affected`.
 If the Issue has yet to be created, preserve the call record and add it when authoring
 the Issue. Retain earlier selections on resumption and append selections for new

@@ -32,7 +32,8 @@ This adds no lifecycle authority or extra approval stage.
 ## Prepare the plan
 
 1. Inspect current behavior, the user's objective, scope, constraints, acceptance criteria,
-   and verification needs. Follow the [requirements discovery handoff](../subagent-routing/SKILL.md#requirements-discovery-handoff)
+   and verification needs. Run the [Requirement Gate](../../../GITHUB_WORKFLOW.md#requirement-gate)
+   through the [requirements discovery handoff](../subagent-routing/SKILL.md#requirements-discovery-handoff)
    to obtain or reuse the accepted requirements before the implementation plan.
 2. Record the planning gate with its reason. While pending, write only authorized Issue/Project
    planning records; a blocked gate is read-only. Search open and closed Issues before creating
