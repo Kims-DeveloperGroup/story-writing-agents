@@ -4070,7 +4070,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(retry["status"], "completed")
 
         first = history(limit=2)
-        self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history()["entries"])
+        self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history(limit=200)["entries"])
         record_dir = session.root / ".git" / "story-agent-history-v1" / session.session_id / session._history._generation / entry["record_id"]
         event_path = record_dir / "00001.json"
         original = event_path.read_bytes()
