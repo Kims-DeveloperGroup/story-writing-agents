@@ -908,8 +908,8 @@ execution or a shared wire-capture directory.
 
 ## Automated test execution
 
-Run the canonical suite and developer test selections in GitHub Actions. PR validation
-selects the applicable lanes for the candidate. For a focused check use the manual
+Run automated tests in GitHub Actions, including the canonical regression suite, targeted
+regression checks and automated PTY cases. PR validation selects the applicable lanes for the candidate. For a focused check use the manual
 `affected` scope and canonical IDs, then use the required package campaign for delivery.
 The runner's `list` and `plan-shards` commands can inspect scope before dispatch.
 
@@ -917,6 +917,14 @@ Retain the evidence for the tested checkout, including source identity, scope, r
 and reconciliation. Record incomplete verification during an Actions outage and resume
 checks when Actions is available. Preserve the existing time ceilings and report setup
 duration separately.
+
+## Local live and client verification
+
+Run an actual agent call or a selected actual Story client scenario directly in the candidate
+environment. Use the existing live harness or open the actual WebKit or Terminal client.
+Start and stop each run independently of any central queue or execution slot. For real provider calls follow the applicable
+authorization, source, model and usage requirements. Record local observations against the
+actual scenario and environment. Required Actions suite results still come from Actions.
 
 ## Explicit wall-time exception
 

@@ -693,11 +693,14 @@ the frozen inventory, source and suite timing budgets on the current pinned
 validation tree. Existing numeric validation remains available for the authorized
 wall-time exception. Other changes need static validation and diff review.
 
-For an explicit client-test request or a criterion requiring the real Story
-window, apply the [WebKit client handoff](.agents/skills/subagent-routing/SKILL.md#webkit-client-handoff)
-and carry its observed result and screenshot into PR Verification.
+Actual agent calls and actual client scenarios can run directly on the local host.
+Start the selected Story client or live harness from the candidate environment and
+stop that run through its entry point or its owned process. These runs use no shared
+queue or execution slots. Follow the existing live call authorization and
+[WebKit client handoff](.agents/skills/subagent-routing/SKILL.md#webkit-client-handoff)
+where applicable. Record the observed scenario and artifacts in PR Verification.
 
-GitHub Actions is the execution environment for automated tests. PR validation runs
+GitHub Actions is the execution environment for automated tests, including automated client suites. PR validation runs
 automatically on source changes. For a focused diagnostic, dispatch PR validation with
 `validation_scope=affected` and newline-delimited canonical `test_ids`. Use the normal
 package campaign for complete verification. Record source, run, observed result and
