@@ -4139,7 +4139,7 @@ raise SystemExit(main())
             self.assertTrue(any("Stored advice" in line for line in rows()))
             self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), _cell_text('! 이력.*불완전'))
             elapsed = r"[0-9]+(?:\.[0-9])?" + _cell_text("초") + "|" + re.escape(_cell_text("0.1초 미만"))
-            footer = re.compile(re.escape(_cell_text("fallback/낮음  ")) + f"(?:{elapsed})[ │┃]*$")
+            footer = re.compile(re.escape(_cell_text("fallback/low  ")) + f"(?:{elapsed})[ │┃]*$")
             self.assertEqual(sum(footer.search(line) is not None for line in rows()), 1, "\n".join(rows()))
 
         select(b"HISTORY-DRAFT", "수정됨")

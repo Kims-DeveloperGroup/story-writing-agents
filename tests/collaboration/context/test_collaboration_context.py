@@ -1693,11 +1693,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(ResponseObservations(None, None).finish(None), ResponseMetadata())
         self.assertEqual([elapsed_label(seconds) for seconds in (None, 0, 0.04, 8.43)],
                          ["미확인", "0초", "0.1초 미만", "8.4초"])
-        label = {"model": "gpt-5.4", "effort": "높음", "elapsed": "8.4초"}
-        self.assertEqual(response_footer_lines(label, 21), [" gpt-5.4/높음  8.4초"])
+        label = {"model": "gpt-5.4", "effort": "high", "elapsed": "8.4초"}
+        self.assertEqual(response_footer_lines(label, 21), [" gpt-5.4/high  8.4초"])
         long_model = "regulated-example-long-model-release-2026"
         wrapped = response_footer_lines(label | {"model": long_model}, 38)
-        self.assertEqual("".join(line.lstrip() for line in wrapped[:-1]), f"{long_model}/높음")
+        self.assertEqual("".join(line.lstrip() for line in wrapped[:-1]), f"{long_model}/high")
         self.assertEqual((wrapped[-1].lstrip(), [cell_width(line) for line in wrapped]), ("8.4초", [37] * 3))
 
     async def _exercise_independent_advice_requests(
