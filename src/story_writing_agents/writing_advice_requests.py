@@ -445,7 +445,7 @@ class WritingAdviceRequests:
             self._settle(request, outcome)
         except asyncio.CancelledError:
             self._settle(request, AdvisoryCommandOutcome(CommandResult(
-                CommandStatus.CANCELLED, message="Advice request interrupted.",
+                CommandStatus.CANCELLED, message="요청이 취소됐습니다.",
             )))
             # Cancellation may occur before consuming an outstanding warning.
             self._retire_host(request.lane)
@@ -494,7 +494,7 @@ class WritingAdviceRequests:
         with self._guard:
             for request_id in tuple(self._busy.values()):
                 self._settle(self._requests[request_id], AdvisoryCommandOutcome(CommandResult(
-                    CommandStatus.CANCELLED, message="Advice request interrupted.",
+                    CommandStatus.CANCELLED, message="요청이 취소됐습니다.",
                 )))
 
     def _retire_host(self, lane: _Lane) -> None:

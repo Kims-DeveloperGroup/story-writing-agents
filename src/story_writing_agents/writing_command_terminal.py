@@ -56,13 +56,13 @@ def run_file_command_on_host(
             if cancelling:
                 detail, prompt = "요청을 안전하게 중단하고 있습니다.", "잠시 기다려 주세요."
             elif status == "required":
-                detail, prompt = "계속하려면 Google 로그인이 필요합니다.", "Enter 로그인 · Esc 취소"
+                detail, prompt = "Google 로그인이 필요합니다.", "Enter 로그인 · Esc 취소"
             elif status == "signing_in":
-                detail, prompt = "브라우저에서 Google 로그인을 진행하세요.", "Esc 취소"
+                detail, prompt = "브라우저에서 로그인하세요.", "Esc 취소"
             elif status == "code_required":
                 detail, prompt = "Google 인증 코드 · " + "•" * min(len(code), 40), "Enter 확인 · Esc 취소"
             elif status == "authenticated":
-                detail, prompt = "로그인 완료 · 원래 요청을 확인하고 있습니다.", "Esc 취소"
+                detail, prompt = "로그인 완료 · 원래 요청 확인 중", "Esc 취소"
             else:
                 detail, prompt = "이 작업의 경고를 확인하고 있습니다.", "Esc 취소"
             canvas.put(3, 2, detail)

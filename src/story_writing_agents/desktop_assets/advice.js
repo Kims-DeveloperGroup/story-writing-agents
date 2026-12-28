@@ -739,7 +739,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           isReviewTurn && !active ? () => review(context.thread, turn) : undefined);
       }
       for (const item of records) {
-        const label = item.accepted ? "✓ 전송됨" : item.state === "sending" ? "전송 중…" :
+        const awaitingAuthentication = ["required", "signing_in", "code_required"].includes(item.authentication?.status);
+        const label = item.accepted ? "✓ 전송됨" : item.state === "sending"
+          ? (awaitingAuthentication ? "인증 대기 중" : "전송 중…") :
           item.state === "awaiting_decision" ? "결정 대기 중" :
           item.state === "cancelled" ? "취소됨" : item.state === "failed" ? "확인되지 않음" : "완료됨";
         const card = messageCard("나", requestText(item), label, "author");
@@ -848,7 +850,6 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       code.type = "password";
       code.autocomplete = "off";
       code.maxLength = 2048;
-      code.setAttribute("aria-label", "Google 인증 코드");
       const submit = control("코드 확인", () => {
         const value = code.value.trim();
         code.value = "";
@@ -859,7 +860,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         event.preventDefault();
         submit.click();
       });
-      box.append(note("Google에서 발급한 인증 코드를 입력하세요."), code, submit);
+      box.append(note("Google에서 발급한 인증 코드를 입력하세요."), field("Google 인증 코드", code), submit);
       if (visible() && !document.querySelector("dialog:modal")) focusControl(code);
     }
     view.backButton.removeAttribute("aria-keyshortcuts");

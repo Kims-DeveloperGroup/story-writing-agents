@@ -493,7 +493,7 @@ function createEditorFlows({
         fields.push(node("p", "이름을 바꾼 뒤 참조하는 곳도 수정하세요.", "editor-dialog-description"));
       }
       if (remove) fields.push(node("p", "원고를 삭제한 뒤 연결된 링크는 직접 고쳐야 합니다.", "editor-dialog-description"));
-      controls.push([commit ? "한 번 무시하고 커밋" : "한 번 무시", () => decide("ignore"), remove ? "danger" : "primary"]);
+      controls.push(["한 번 무시", () => decide("ignore"), remove ? "danger" : "primary"]);
       show({ title, view, description, fields, controls, cancel: back, historyWarning: context?.historyWarning });
       context?.onWarningShown?.(version);
     }
