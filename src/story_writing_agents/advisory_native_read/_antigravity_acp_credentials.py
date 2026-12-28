@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+from hashlib import sha256
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -95,6 +96,20 @@ class CredentialLease:
         if _identity(self.directory.lstat()) != _identity(os.fstat(self.descriptor)):
             raise AntigravityCredentialError("AGY login storage changed during use.")
 
+    def authorization_generation(self) -> str | None:
+        """Return a content-free local change marker while holding the login lock.
+
+        This identifies observable changes to the private file, not the provider
+        account or its remote entitlements. No credential bytes are read.
+        """
+        self.check_directory()
+        metadata = _credential_metadata(self.descriptor, links=2)
+        if metadata is None:
+            return None
+        parts = (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
+        raw = ("story-agy-auth-metadata-v1:" + ":".join(map(str, parts))).encode("ascii")
+        return sha256(raw).hexdigest()
+
     def stage(self, private_directory: int) -> os.stat_result | None:
         self.check_directory()
         _recover_stale_links(self.descriptor)
@@ -154,3 +169,12 @@ def credential_lease() -> Iterator[CredentialLease]:
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+def antigravity_authorization_generation() -> str | None:
+    """Observe the current local generation without opening credential content."""
+    try:
+        with credential_lease() as lease:
+            return lease.authorization_generation()
+    except (OSError, RuntimeError, ValueError):
+        return None

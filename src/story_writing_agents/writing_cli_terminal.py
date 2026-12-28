@@ -356,6 +356,9 @@ class _WritingMenu:
         discovery = self.catalog.snapshot()
         settings = self.settings.for_catalog(discovery)
         profiles = settings.profiles(self.root)
+        for profile in profiles.values():
+            if profile.provider == "antigravity":
+                self.catalog.antigravity_snapshot(self.root, profile.model)
         opening = WritingSession.create if create else WritingSession
         update = self._settings_updates.get(self.root)
         session = opening(
@@ -507,16 +510,21 @@ class _WritingMenu:
 
     def _show_agent_fields(self, agent: str, label: str) -> None:
         selected = None
+        initial = next(choice for choice in self.settings.agent_choices(self.root) if choice["agent"] == agent)
+        if initial["provider"] == "antigravity":
+            self.catalog.antigravity_snapshot(self.root, initial["model"], refresh=True)
         while True:
             settings = self.settings.for_catalog(self.catalog.snapshot())
             profile = next(choice for choice in settings.agent_choices(self.root) if choice["agent"] == agent)
             codex = profile["provider"] == "codex"
+            if not codex:
+                self.catalog.antigravity_snapshot(self.root, profile["model"])
             field = self.ui.choose(
                 label,
                 (
                     Choice("provider", "제공자 · " + ("Codex" if codex else "AGY")),
-                    Choice("model", "모델 · " + (profile["model"] or "기본값"), enabled=codex),
-                    Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값"), enabled=codex),
+                    Choice("model", "모델 · " + (profile["model"] or "기본값")),
+                    Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값")),
                     Choice("back", "뒤로"),
                 ),
                 theme=self._theme, highlighted_id=selected,
@@ -530,12 +538,15 @@ class _WritingMenu:
         discovery = self.catalog.snapshot()
         settings = self.settings.for_catalog(discovery)
         profile = next(choice for choice in settings.agent_choices(self.root) if choice["agent"] == agent)
+        if profile["provider"] == "antigravity" and field in ("model", "effort"):
+            discovery = self.catalog.antigravity_snapshot(self.root, profile["model"], retry_failed=True)
+            settings = self.settings.for_catalog(discovery)
         catalog = discovery.catalog if discovery is not None else None
         empty = None
         match field:
             case "provider":
                 title = "제공자"
-                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY", enabled=False))
+                options = (Choice("value:codex", "Codex"), Choice("value:antigravity", "AGY"))
             case "model":
                 title = "모델"
                 options = tuple(Choice(f"value:{model.identity}", model.label) for model in catalog.models) if catalog else ()
@@ -544,11 +555,14 @@ class _WritingMenu:
                 model = catalog.model_for(profile["model"]) if catalog is not None else None
                 options = tuple(Choice(f"value:{effort.identity}", effort.label) for effort in model.efforts) if model else ()
                 if not options and catalog is not None:
-                    empty = "이 모델의 추론 수준 없음" if model else "목록에서 모델 선택"
+                    empty = ("이 모델의 추론 수준 미확인" if profile["provider"] == "antigravity" else
+                             "이 모델의 추론 수준 없음") if model else "목록에서 모델 선택"
             case _:
                 raise ValueError("에이전트 설정을 선택하세요.")
         if not options:
-            empty = empty or ("Codex 모델 불러오는 중…" if discovery is None else "Codex 모델 목록 사용 불가")
+            name = "Codex" if profile["provider"] == "codex" else "AGY"
+            unavailable = "Codex 모델 목록 사용 불가" if name == "Codex" else "AGY 모델 목록 미확인"
+            empty = empty or (f"{name} 모델 불러오는 중…" if discovery is None else unavailable)
         choices = (Choice("default", "기본값"), *options)
         if empty:
             choices += (Choice("unavailable", empty, enabled=False),)

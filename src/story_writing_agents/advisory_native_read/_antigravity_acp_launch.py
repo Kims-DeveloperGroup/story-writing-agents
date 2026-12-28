@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -148,7 +148,9 @@ def prepare_browser_login(executable: Path) -> Iterator[BrowserLoginLaunch]:
 
 
 @contextmanager
-def prepare_acp_launch(executable: Path) -> Iterator[_AcpLaunch]:
+def prepare_acp_launch(
+    executable: Path, *, on_authorization_generation: Callable[[str | None], None] | None = None,
+) -> Iterator[_AcpLaunch]:
     """Stage the native file token, approved workspace and logs in a disposable home."""
     executable = _native_executable(executable)
     with credential_lease() as credentials:
@@ -182,6 +184,7 @@ def prepare_acp_launch(executable: Path) -> Iterator[_AcpLaunch]:
                     yield launch
                 finally:
                     if initial is not None:
-                        credentials.publish(descriptor, initial=initial)
+                        if credentials.publish(descriptor, initial=initial) and on_authorization_generation is not None:
+                            on_authorization_generation(credentials.authorization_generation())
             finally:
                 os.close(descriptor)

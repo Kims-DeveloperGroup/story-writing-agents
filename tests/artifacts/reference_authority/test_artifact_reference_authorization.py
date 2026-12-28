@@ -2294,15 +2294,18 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         from types import SimpleNamespace
 
         from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
+        from story_writing_agents.advisory_native_read.antigravity_capabilities import observe_antigravity_capabilities
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpError
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
 
         async def exercise(cwd, fault):
-            invocation = NativeReadInvocation.capture(
-                self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
-            )
-            schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
+            observing = fault is not None and fault.startswith("observe-")
+            if not observing:
+                invocation = NativeReadInvocation.capture(
+                    self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
+                )
+                schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
             process = mock.Mock(returncode=None)
             process.stdin.is_closing.return_value = False
             process.stdin.drain = mock.AsyncMock()
@@ -2319,6 +2322,21 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 options[1]["options"] = [{"value": "gemini-4-neon"}]
             async def replies():
                 yield {"id": 1, "result": {"protocolVersion": 1}}
+                if fault == "observe-timeout":
+                    await asyncio.Event().wait()
+                if observing:
+                    plan, model, effort = options
+                    neon = {"value": "gemini-4-neon", "name": "Neon"}
+                    models = [neon] if fault == "observe-omission" else [neon, {"value": choices["model"], "name": "Hydrogen"}]
+                    selected = {**model, "currentValue": neon["value"], "options": models}
+                    unselected_effort = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
+                    initial_mode = {**plan, "currentValue": "fast", "options": [*plan["options"], {"value": "fast"}]}
+                    yield {"id": 2, "result": {**opened, "configOptions": [initial_mode, selected, unselected_effort]}}
+                    yield {"id": 3, "result": {"configOptions": [plan, selected, unselected_effort]}}
+                    if fault == "observe-options":
+                        levels = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
+                        yield {"id": 4, "result": {"configOptions": [plan, {**selected, "currentValue": choices["model"]}, levels]}}
+                    return
                 yield {"id": 2, "result": opened}
                 prompt = sent[-1]
                 self.assertEqual(prompt["method"], "session/prompt")
@@ -2388,12 +2406,52 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.stdin.write.side_effect = on_write
             process.stdout.readline = mock.AsyncMock(side_effect=readline)
             executable = Path("/fixture/agy")
-            launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={})
+            launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={},
+                                     authorization_generation="a" * 64)
             owner = "story_writing_agents.advisory_native_read._antigravity_acp"
             expected = AdvisoryResponseTimeout if fault == "timeout" else AntigravityAcpError
             with mock.patch(owner + ".prepare_acp_launch", return_value=nullcontext(launch)), mock.patch(
                 owner + ".asyncio.create_subprocess_exec", new=mock.AsyncMock(return_value=process),
             ), mock.patch(owner + ".stop_process", new_callable=mock.AsyncMock) as stop:
+                if observing:
+                    stop.side_effect = lambda process: setattr(process, "returncode", 0)
+                    timeout = 0.01 if fault == "observe-timeout" else 5
+                    call = observe_antigravity_capabilities(executable, selected_model=choices["model"], timeout_seconds=timeout)
+                    with mock.patch.object(NativeReadInvocation, "capture") as capture, mock.patch.object(
+                        NativeReadInvocation, "capture_virtual",
+                    ) as capture_virtual:
+                        if fault == "observe-timeout":
+                            with self.assertRaises(TimeoutError):
+                                await call
+                        else:
+                            observation = await call
+                            self.assertEqual(observation.authorization_generation, launch.authorization_generation)
+                            self.assertEqual(observation.catalog.provider, "antigravity")
+                            self.assertEqual(observation.catalog.models[0].efforts, ())
+                            if fault == "observe-options":
+                                model = observation.catalog.model_for(choices["model"])
+                                self.assertEqual((observation.effort_model, model.default_effort), (choices["model"], "high"))
+                                self.assertEqual(tuple(level.identity for level in model.efforts), ("low", "high"))
+                            else:
+                                self.assertIsNone(observation.effort_model)
+                                self.assertIsNone(observation.catalog.model_for(choices["model"]))
+                    capture.assert_not_called()
+                    capture_virtual.assert_not_called()
+                    methods = ["initialize", "session/new"]
+                    self.assertEqual(sent[0]["params"]["clientCapabilities"], {})
+                    self.assertEqual(sent[1]["params"], {"cwd": str(cwd), "mcpServers": []})
+                    if fault != "observe-timeout":
+                        methods.append("session/set_config_option")
+                        self.assertEqual(sent[2]["params"], {"sessionId": _AGY_CONVERSATION, "configId": "mode", "value": "plan"})
+                    if fault == "observe-options":
+                        methods.append("session/set_config_option")
+                        self.assertEqual(sent[3]["params"], {"sessionId": _AGY_CONVERSATION,
+                                                             "configId": "model", "value": choices["model"]})
+                    self.assertEqual([request["method"] for request in sent], methods)
+                    self.assertEqual(tuple(cwd.iterdir()), ())
+                    stop.assert_awaited_once_with(process)
+                    return
+
                 def run():
                     return run_antigravity_acp_advice(
                         invocation, executable=executable, model=choices["model"], effort=choices["thought_level"],
@@ -2418,7 +2476,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertEqual(invocation.receipts, (), fault)
             self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
 
-        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt", "timeout"):
+        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt", "timeout",
+                      "observe-options", "observe-omission", "observe-timeout"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 

@@ -151,6 +151,9 @@ class ProviderCatalogDiscovery:
     catalog: ProviderCatalog | None = None
     executable_identity: tuple[Path, int, int] | None = None
     executable_digest: str | None = None
+    authorization_generation: str | None = None
+    executable_stamp: tuple[int, int, int, int] | None = None
+    effort_model: str | None = None
 
     def __post_init__(self) -> None:
         _require_provider(self.provider)
@@ -176,6 +179,28 @@ class ProviderCatalogDiscovery:
             or re.fullmatch(r"[0-9a-f]{64}", self.executable_digest) is None
         ):
             raise ValueError("catalog executable digest requires a physical identity and SHA-256")
+        if self.authorization_generation is not None and (
+            self.state is not ProviderCatalogState.READY or self.provider != "antigravity"
+            or self.executable_digest is None or type(self.authorization_generation) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", self.authorization_generation) is None
+        ):
+            raise ValueError("authorization generation requires a scoped AGY observation")
+        if self.executable_stamp is not None and (
+            self.authorization_generation is None or type(self.executable_stamp) is not tuple
+            or len(self.executable_stamp) != 4
+            or any(type(part) is not int or part < 0 for part in self.executable_stamp)
+        ):
+            raise ValueError("executable stamp requires a scoped AGY observation")
+        if self.effort_model is not None and (
+            self.authorization_generation is None or self.catalog is None
+            or self.catalog.model_for(self.effort_model) is None
+        ):
+            raise ValueError("effort observation requires its exact AGY model")
+        if self.authorization_generation is not None and (
+            self.executable_stamp is None or self.catalog is None
+            or any(model.efforts and model.identity != self.effort_model for model in self.catalog.models)
+        ):
+            raise ValueError("scoped AGY efforts require their exact observed model and executable stamp")
 
     @property
     def ready(self) -> bool:

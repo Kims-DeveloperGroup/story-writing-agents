@@ -14,9 +14,10 @@ from .provider_auth import ProviderAuthService
 from .provider_catalog import ProviderCatalog, ProviderCatalogDiscovery
 from .workspace.writing_workspace import require_writing_workspace
 from .writing_advice_availability import (
-    AvailabilityDecision, AvailabilityEvidence, AvailabilityState, ProviderObservationScope, decide_availability,
+    AvailabilityDecision, AvailabilityEvidence, AvailabilitySource, AvailabilityState, ProviderObservationScope,
+    decide_availability,
 )
-from .writing_advice_catalog import catalog_executable_digest
+from .writing_advice_catalog import catalog_executable_digest, confirmed_antigravity_catalogs, current_antigravity_scope
 from .writing_advice_preferences import (
     PreferenceCommitState, PreferenceSnapshot, PreferenceUpdateTicket, load_preferences_for_refresh,
     load_preferences_snapshot,
@@ -25,7 +26,7 @@ from .writing_advice_preferences import (
 from .writing_advice_selection import (
     AgentSelection, PROVIDERS, decode_selections, encode_selections, stored_effort, stored_model,
 )
-from .writing_codex_path import LocalPathIdentity, find_story_codex
+from .writing_codex_path import LocalPathIdentity, find_story_antigravity, find_story_codex
 from .writing_session import resolve_writing_advice_profiles
 
 
@@ -44,6 +45,7 @@ class AdviceSettings:
     _revision: str | None = None
     _scopes: tuple[ProviderObservationScope, ...] = ()
     _evidence: tuple[AvailabilityEvidence, ...] = ()
+    _selection_guards: tuple[tuple[str, str, ProviderCatalogDiscovery], ...] = ()
 
     def for_workspace(
         self, root: Path, discovery: ProviderCatalogDiscovery | None = None,
@@ -58,11 +60,34 @@ class AdviceSettings:
         if type(timeout) is not int or not 0 < timeout <= _MAX_TIMEOUT:
             timeout = _DEFAULT_TIMEOUT
         return replace(self, _agents=options, timeout_seconds=timeout, _revision=snapshot.revision,
-                       _scopes=(), _evidence=())
+                       _scopes=(), _evidence=(), _selection_guards=())
 
     def for_catalog(self, discovery: ProviderCatalogDiscovery | None) -> AdviceSettings:
-        """Keep confirmed selections independently of incomplete catalog observations."""
-        return self
+        """Attach positive scoped observations without modifying confirmed selections."""
+        if (discovery is None or not discovery.ready or discovery.provider != "antigravity"
+                or discovery.catalog is None or discovery.executable_identity is None
+                or discovery.authorization_generation is None or discovery.executable_stamp is None):
+            return self
+        path, device, inode = discovery.executable_identity
+        scope = ProviderObservationScope("antigravity", path, device, inode, discovery.authorization_generation)
+        models = {model.identity for model in discovery.catalog.models}
+        retained = tuple(
+            item for item in self._evidence if item.scope == scope and item.effort is not None
+            and item.state is AvailabilityState.SUPPORTED and item.model in models
+            and item.model != discovery.effort_model
+        )
+        unavailable = tuple(item for item in self._evidence if item.scope == scope
+                            and item.state is AvailabilityState.UNAVAILABLE)
+        model_rows = tuple(AvailabilityEvidence(scope, model.identity, None, AvailabilityState.SUPPORTED,
+                                                AvailabilitySource.CATALOG_PRESENCE)
+                           for model in discovery.catalog.models)
+        effort_rows = tuple(
+            AvailabilityEvidence(scope, model.identity, effort.identity, AvailabilityState.SUPPORTED,
+                                 AvailabilitySource.CATALOG_PRESENCE)
+            for model in discovery.catalog.models if model.identity == discovery.effort_model
+            for effort in model.efforts
+        )
+        return self.with_availability(scope, (*retained, *model_rows, *effort_rows, *unavailable))
 
     def refreshed_for_workspace(self, root: Path) -> AdviceSettings | None:
         """Read a complete current snapshot, retaining transient launch options."""
@@ -90,7 +115,7 @@ class AdviceSettings:
     def with_workspace_selection(self, other: AdviceSettings) -> AdviceSettings:
         """Adopt verified workspace values while retaining this launch's transient options."""
         return replace(self, _agents=other._agents, timeout_seconds=other.timeout_seconds,
-                       _revision=other._revision, _scopes=(), _evidence=())
+                       _revision=other._revision, _scopes=(), _evidence=(), _selection_guards=())
 
     def profiles_after_catalog(
         self, root: Path, snapshot: Callable[[], ProviderCatalogDiscovery | None],
@@ -112,15 +137,43 @@ class AdviceSettings:
         profiles = settings.profiles(root)
         return profiles, settings.availability_for(profiles)
 
+    def execution_with_catalogs(
+        self, root: Path, discoveries: tuple[ProviderCatalogDiscovery | None, ...],
+    ) -> tuple[dict[str, AgentExecutionProfile], dict[str, AvailabilityDecision]]:
+        """Resolve choices and only currently qualified catalog evidence together."""
+        settings = self
+        scopes: dict[str, ProviderObservationScope] = {}
+        executables: dict[str, Path] = {}
+        if not any(discovery is not None and discovery.provider == "antigravity" and discovery.ready
+                   for discovery in discoveries):
+            profiles = self.profiles(root)
+            return profiles, self.availability_for(profiles)
+        executable = _selected_executable(root, "antigravity")
+        for discovery in discoveries:
+            scope = current_antigravity_scope(discovery, executable)
+            if scope is not None:
+                settings = settings.for_catalog(discovery)
+                scopes[scope.provider] = scope
+                executables[scope.provider] = scope.executable
+        profiles = settings.profiles(root)
+        decisions = settings.availability_for(profiles, current_scopes=scopes, executables=executables)
+        for agent, profile in profiles.items():
+            if (profile.provider == "antigravity" and (profile.model is None or profile.effort is None)
+                    and decisions[agent].state is AvailabilityState.SUPPORTED):
+                decisions[agent] = replace(decisions[agent], state=AvailabilityState.UNKNOWN)
+        return profiles, decisions
+
     def save(self, root: Path, *, ticket: PreferenceUpdateTicket | None = None) -> AdviceSettings:
         """Publish confirmed selections and return a new revision-qualified snapshot."""
         value = {
             "agents": encode_selections(self._agents),
             "timeout_seconds": self.timeout_seconds,
         }
-        revision = (save_preferences(root, value, revision=self._revision) if ticket is None else
-                    save_preferences(root, value, revision=self._revision, ticket=ticket))
-        return replace(self, _revision=revision)
+        observations = tuple(item[2] for item in self._selection_guards)
+        with confirmed_antigravity_catalogs(root, observations):
+            revision = (save_preferences(root, value, revision=self._revision) if ticket is None else
+                        save_preferences(root, value, revision=self._revision, ticket=ticket))
+        return replace(self, _revision=revision, _selection_guards=())
 
     def update_timeout(self, value: object) -> AdviceSettings:
         """Accept positive seconds representable exactly by the shared UI and runtime."""
@@ -231,6 +284,15 @@ class AdviceSettings:
         others = tuple(old for old in self._agents if old.agent != option.agent)
         return replace(self, _agents=others if option == AgentSelection(option.agent) else (*others, option))
 
+    def _guard_selection(
+        self, agent: str, field: str, discovery: ProviderCatalogDiscovery | None, *, clear_effort: bool = False,
+    ) -> AdviceSettings:
+        guards = tuple(item for item in self._selection_guards
+                       if item[0] != agent or (item[1] != field and not (clear_effort and item[1] == "effort")))
+        if discovery is not None:
+            guards = (*guards, (agent, field, discovery))
+        return replace(self, _selection_guards=guards)
+
     def update_agent(
         self, root: Path, agent: str, field: str, value: str | None,
         discovery: ProviderCatalogDiscovery | None, *, current_scope: ProviderObservationScope | None = None,
@@ -238,6 +300,7 @@ class AdviceSettings:
         """Validate one dropdown selection and return a revised value."""
         if agent not in ROSTER:
             raise ValueError("집필 에이전트를 선택하세요.")
+        previous = self
         self = self.for_catalog(discovery)
         option = self._options(agent)
         match field:
@@ -250,11 +313,17 @@ class AdviceSettings:
                 provider = profile.provider
                 choice = option.for_provider(provider)
                 if value == choice.model:
-                    return self
+                    return previous
                 if value is None and choice.effort is None:
-                    return self._with_options(option.with_provider_selection(provider, replace(choice, model=None)))
+                    updated = self._with_options(option.with_provider_selection(provider, replace(choice, model=None)))
+                    return (updated._guard_selection(agent, "model", None, clear_effort=True)
+                            if provider == "antigravity" else updated)
                 executable = _selected_executable(root, provider)
                 catalog = _catalog_for_executable(discovery, provider, executable)
+                if provider == "antigravity":
+                    current_scope = current_antigravity_scope(discovery, executable)
+                    if current_scope is None:
+                        catalog = None
                 scope = _scope_for_executable(self._scopes, provider, executable, current_scope=current_scope)
                 if value is not None:
                     _validated, valid = stored_model(value, provider)
@@ -264,52 +333,75 @@ class AdviceSettings:
                     if observed.state is AvailabilityState.UNAVAILABLE:
                         raise ValueError("이 모델을 사용할 수 없습니다. 다시 확인하거나 다른 모델을 선택하세요.")
                     listed = catalog is not None and catalog.provider == provider and catalog.model_for(value) is not None
-                    if not listed and observed.state is not AvailabilityState.SUPPORTED:
+                    supported = listed or (provider == "codex" and observed.state is AvailabilityState.SUPPORTED)
+                    if not supported:
                         name = "Codex" if provider == "codex" else "AGY"
                         raise ValueError(f"{name} 모델 목록에서 모델을 선택하세요.")
+                    if (provider == "antigravity" and
+                            (scope is None or current_antigravity_scope(discovery, executable) != scope)):
+                        raise ValueError("AGY 모델 목록을 다시 확인한 뒤 선택하세요.")
                 choice = replace(choice, model=value)
                 option = option.with_provider_selection(provider, choice)
                 updated = self._with_options(option)
                 selected_profile = updated.profiles(root)[agent]
                 effective = selected_profile.model
                 if choice.effort is None or choice.effort_model == effective:
-                    return updated
+                    return (updated._guard_selection(agent, "model", discovery if value is not None else None,
+                                                     clear_effort=choice.effort is None)
+                            if provider == "antigravity" else updated)
                 observed = decide_availability(replace(selected_profile, effort=choice.effort), scope, self._evidence)
                 supported = (catalog is not None and catalog.provider == provider
-                             and _supports_effort(catalog, effective, choice.effort))
-                if (observed.state is not AvailabilityState.UNAVAILABLE and
-                        (supported or observed.state is AvailabilityState.SUPPORTED)):
-                    return self._with_options(option.with_provider_selection(
+                             and _supports_effort(catalog, effective, choice.effort, discovery=discovery))
+                qualified = supported or (provider == "codex" and observed.state is AvailabilityState.SUPPORTED)
+                if observed.state is not AvailabilityState.UNAVAILABLE and qualified:
+                    updated = self._with_options(option.with_provider_selection(
                         provider, replace(choice, effort_model=effective),
                     ))
-                return self._with_options(option.with_provider_selection(
-                    provider, replace(choice, effort=None, effort_model=None),
-                ))
+                else:
+                    updated = self._with_options(option.with_provider_selection(
+                        provider, replace(choice, effort=None, effort_model=None),
+                    ))
+                return (updated._guard_selection(agent, "model", discovery if value is not None else None,
+                                                 clear_effort=True)
+                        if provider == "antigravity" else updated)
             case "effort":
                 profile = self.profiles(root)[agent]
                 choice = option.for_provider(profile.provider)
+                if value == choice.effort and (value is None or choice.effort_model == profile.model):
+                    return previous
                 if value is None:
-                    return self._with_options(option.with_provider_selection(
+                    updated = self._with_options(option.with_provider_selection(
                         profile.provider, replace(choice, effort=None, effort_model=None),
                     ))
-                if value == choice.effort and choice.effort_model == profile.model:
-                    return self
+                    return (updated._guard_selection(agent, "effort", None)
+                            if profile.provider == "antigravity" else updated)
                 _validated, valid = stored_effort(value, profile.provider)
                 if not valid:
                     raise ValueError("안전한 추론 수준을 선택하세요.")
                 executable = _selected_executable(root, profile.provider)
                 catalog = _catalog_for_executable(discovery, profile.provider, executable)
                 model_supported = (catalog is not None and catalog.provider == profile.provider
-                                   and _supports_effort(catalog, profile.model, value))
+                                   and _supports_effort(catalog, profile.model, value, discovery=discovery))
+                if profile.provider == "antigravity":
+                    current_scope = current_antigravity_scope(discovery, executable)
+                    if current_scope is None:
+                        model_supported = False
                 scope = _scope_for_executable(self._scopes, profile.provider, executable, current_scope=current_scope)
                 observed = decide_availability(replace(profile, effort=value), scope, self._evidence)
+                supported = model_supported or (profile.provider == "codex"
+                                                and observed.state is AvailabilityState.SUPPORTED)
                 if (observed.state is AvailabilityState.UNAVAILABLE or
-                        (not model_supported and observed.state is not AvailabilityState.SUPPORTED)):
+                        not supported):
                     name = "Codex" if profile.provider == "codex" else "AGY"
                     raise ValueError(f"이 {name} 모델이 지원하는 추론 수준을 선택하세요.")
-                return self._with_options(option.with_provider_selection(
+                if (profile.provider == "antigravity" and
+                        (scope is None or current_antigravity_scope(discovery, executable) != scope)):
+                    raise ValueError("AGY 추론 수준을 다시 확인한 뒤 선택하세요.")
+                updated = self._with_options(option.with_provider_selection(
                     profile.provider, replace(choice, effort=value, effort_model=profile.model),
                 ))
+                return (updated._guard_selection(agent, "effort", discovery)
+                        if profile.provider == "antigravity" else updated)
         raise ValueError("에이전트 설정을 선택하세요.")
 
     def agent_choices(self, root: Path) -> tuple[dict[str, str | None], ...]:
@@ -386,7 +478,7 @@ class AdviceSettingsUpdate:
         if state is PreferenceCommitState.COMMITTED:
             candidate = self.ticket.observation[2]
             if candidate is not None:
-                return replace(self.proposed, _revision=candidate)
+                return replace(self.proposed, _revision=candidate, _selection_guards=())
         if accept_current and current is not None:
             # An unrelated revision says nothing about whether this write happened.
             # Explicit recheck can adopt only a complete verified v2 file.
@@ -395,8 +487,8 @@ class AdviceSettingsUpdate:
 
 
 def _selected_executable(root: Path, provider: str) -> LocalPathIdentity | None:
-    # The AGY execution/discovery owner has not been integrated into Story yet.
-    executable = find_story_codex(root) if provider == "codex" else None
+    executable = (find_story_codex(root) if provider == "codex" else
+                  find_story_antigravity(root) if provider == "antigravity" else None)
     return executable if executable is not None and executable.current() else None
 
 
@@ -405,6 +497,8 @@ def _catalog_for_executable(
 ) -> ProviderCatalog | None:
     if discovery is None or discovery.provider != provider or executable is None or not executable.current():
         return None
+    if provider == "antigravity":
+        return discovery.catalog if current_antigravity_scope(discovery, executable) is not None else None
     if discovery.executable_identity != (executable.path, executable.device, executable.inode):
         return None
     if discovery.executable_digest is None or catalog_executable_digest(executable) != discovery.executable_digest:
@@ -422,10 +516,16 @@ def _scope_for_executable(
                  and scope == current_scope and scope.matches_executable(executable.path)), None)
 
 
-def _supports_effort(catalog: ProviderCatalog | None, model_id: str | None, value: str) -> bool:
+def _supports_effort(
+    catalog: ProviderCatalog | None, model_id: str | None, value: str, *,
+    discovery: ProviderCatalogDiscovery | None = None,
+) -> bool:
     # AGY's legacy parser fabricates low/medium/high for every model. Those
     # rows are not model-specific support evidence for new selections.
-    model = catalog.model_for(model_id) if catalog is not None and catalog.provider == "codex" else None
+    qualifies = (catalog is not None and (catalog.provider == "codex" or
+                 (catalog.provider == "antigravity" and discovery is not None
+                  and discovery.effort_model == model_id)))
+    model = catalog.model_for(model_id) if catalog is not None and qualifies else None
     return model is not None and any(effort.identity == value for effort in model.efforts)
 
 
