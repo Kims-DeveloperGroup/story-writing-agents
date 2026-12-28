@@ -43,16 +43,16 @@ class WritingAdvisoryContinuation:
         self._published_request_id: str | None = None
 
     def close(self) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.abort()
         if self._idle is not None:
             self._idle.cancel()
             self._idle = None
-        thread = self._thread
         self._thread = None
         self._scope = None
         self._loop = None
         self._published_request_id = None
-        if thread is not None:
-            thread.abort()
 
     def published(self, request_id: str) -> None:
         """Record the Story history cursor corresponding to this connection."""

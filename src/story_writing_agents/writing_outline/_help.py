@@ -117,6 +117,7 @@ class OutlineGuidance:
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
     "outline_plot_responses", default=None,
 )
+_plot_execution: ContextVar[OutlineHelp | None] = ContextVar("outline_plot_execution", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,11 +318,13 @@ class OutlineHelp:
         persistence: OutlinePersistence | None = None,
         invalidate_provider: Callable[[], None] | None = None,
         reference_access: ArtifactSelectionAccess | None = None,
+        capture_execution: Callable[[], Callable[[], AbstractContextManager[None]]] | None = None,
     ) -> None:
         _validate_text(buffer)
         self._original = self._text = buffer
         self._provider = provider
         self._record_call = record_call
+        self._capture_execution = capture_execution
         self._take_history_warnings = take_history_warnings
         self._persistence = persistence
         self._invalidate_provider = invalidate_provider
@@ -2148,7 +2151,8 @@ class OutlineHelp:
             self._reader = object()
             self._evaluating = evaluating
         try:
-            yield
+            with self._plot_execution_scope():
+                yield
         finally:
             with self._guard:
                 self._reader = None
@@ -2164,7 +2168,8 @@ class OutlineHelp:
                 raise OutlineBusy("Wait for the current Plot request before starting another.")
             self._writer = object()
         try:
-            yield
+            with self._plot_execution_scope():
+                yield
         finally:
             with self._guard:
                 self._writer = None
@@ -2187,6 +2192,29 @@ class OutlineHelp:
             yield
         finally:
             _plot_responses.reset(token)
+
+    def capture_plot_execution(self) -> Callable[[], AbstractContextManager[None]]:
+        """Capture one UI job's execution values before transferring it to a worker."""
+        context = nullcontext if self._capture_execution is None else self._capture_execution()
+
+        @contextmanager
+        def bind() -> Iterator[None]:
+            token = _plot_execution.set(self)
+            try:
+                with context():
+                    yield
+            finally:
+                _plot_execution.reset(token)
+
+        return bind
+
+    @contextmanager
+    def _plot_execution_scope(self) -> Iterator[None]:
+        if _plot_execution.get() is self:
+            yield
+        else:
+            with self.capture_plot_execution()():
+                yield
 
     @asynccontextmanager
     async def _receive(

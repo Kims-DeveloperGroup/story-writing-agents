@@ -398,7 +398,8 @@ function createAgentSettings({ byId, request, getWorkspace }) {
       profile?.effortOverride, profile?.effort);
     fields.effort.disabled = pending || !codex || !efforts.length;
 
-    const message = error || (
+    const warnings = [error, snapshot?.refreshWarning, snapshot?.cleanupWarning].filter(Boolean).join(" ");
+    const message = warnings || (
       !hasWorkspace ? "에이전트 설정을 변경하려면 v3 집필 워크스페이스를 여세요." :
       profile && !codex ? "모델과 추론 수준을 선택하려면 Codex를 선택하세요." :
       !snapshot || snapshot.catalogState === "loading" ? "Codex 모델 불러오는 중…" :
@@ -410,10 +411,10 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     status.hidden = !message;
   }
 
-  async function refresh(read, afterEdit = false) {
+  async function refresh(read, afterEdit = false, recheck = false) {
     if (!isCurrent(read)) return;
     try {
-      const result = await request("advice-settings");
+      const result = await request("advice-settings", recheck ? { recheck: true } : {});
       if (!isCurrent(read)) return;
       if (afterEdit || !snapshot || snapshot.catalogState !== "loading" || result.catalogState !== "loading") {
         snapshot = result;
@@ -439,7 +440,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     error = "";
     if (!dialog.open) return;
     render();
-    if (workspace !== null) refresh(read);
+    if (workspace !== null) refresh(read, false, true);
   }
 
   agent.addEventListener("change", () => {

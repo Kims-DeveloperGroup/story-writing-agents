@@ -74,9 +74,11 @@ def _parser() -> argparse.ArgumentParser:
     chat.add_argument("session", nargs="?")
     chat.add_argument("--workspace", type=Path)
     chat.add_argument("--codex-model")
+    chat.add_argument("--antigravity-model")
     desktop = commands.add_parser("gui", help="macOS 그래픽 워크스페이스 열기")
     desktop.add_argument("--workspace", type=Path)
     desktop.add_argument("--codex-model")
+    desktop.add_argument("--antigravity-model")
     initialize = commands.add_parser("init", help="새 v3 집필 워크스페이스 초기화")
     initialize.add_argument("workspace", nargs="?", type=Path, default=Path("."))
     inspect = commands.add_parser("inspect", help="집필 워크스페이스를 변경 없이 검사")
@@ -178,7 +180,10 @@ def _run(args: argparse.Namespace) -> int:
         from .writing_desktop import DesktopUnavailableError, run_writing_desktop
 
         try:
-            return run_writing_desktop(root, codex_model=getattr(args, "codex_model", None))
+            options = {"codex_model": getattr(args, "codex_model", None)}
+            if getattr(args, "antigravity_model", None) is not None:
+                options["antigravity_model"] = args.antigravity_model
+            return run_writing_desktop(root, **options)
         except DesktopUnavailableError as error:
             if not desktop_default:
                 raise ValueError(str(error)) from error
@@ -214,7 +219,10 @@ def _run(args: argparse.Namespace) -> int:
         ]})
     from .writing_cli_terminal import run_writing_terminal
 
-    return run_writing_terminal(root, getattr(args, "session", None), codex_model=getattr(args, "codex_model", None))
+    options = {"codex_model": getattr(args, "codex_model", None)}
+    if getattr(args, "antigravity_model", None) is not None:
+        options["antigravity_model"] = args.antigravity_model
+    return run_writing_terminal(root, getattr(args, "session", None), **options)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

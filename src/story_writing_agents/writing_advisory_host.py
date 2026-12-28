@@ -8,16 +8,20 @@ from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
+from logging import getLogger
 from pathlib import Path
+from threading import RLock
 
 from .agents import LEAD_ORCHESTRATOR
 from .errors import AdvisoryResponseTimeout
 from .provider_adapter import AgentExecutionProfile
 from .workspace.session_artifact_binding import SessionArtifactBinding
+from .writing_advice_availability import AvailabilityDecision
 from .writing_advice import (
     AdviceMessage,
     AdviceProviderBinding,
     AdvicePurpose,
+    AdviceSelectionUnavailable,
     AdviceSourceFailure,
     AdviceStale,
     AdviceUnavailable,
@@ -47,6 +51,11 @@ from .writing_commands import (
 
 
 RunWritingAdvice = Callable[[Awaitable[AdviceMessage], str], Awaitable[AdviceMessage]]
+ADVICE_CLEANUP_WARNING = "이전 에이전트 연결 정리가 아직 완료되지 않았습니다."
+
+
+class AdviceCleanupPending(OSError):
+    """An old provider connection still needs cleanup on its owner thread."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +110,9 @@ class WritingAdvisoryHost:
         self._trace_history = trace_history
         self._trace_profiles = trace_profiles or {}
         self._connection = WritingAdvisoryContinuation()
+        self._retired_connections: list[WritingAdvisoryContinuation] = []
+        self._cleanup_guard = RLock()
+        self._closed = False
         self._conversation_id: str | None = None
         self._pending_conversation: tuple[str, AdvisoryConversationRequest] | None = None
         self._pending_lead: tuple[str, str, HistoryRecording] | None = None
@@ -114,6 +126,7 @@ class WritingAdvisoryHost:
         codex_executable: Path | None,
         language_by_agent: Mapping[str, str],
         timeout_seconds: float,
+        availability: Mapping[str, AvailabilityDecision] | None = None,
         on_opened: Callable[[str, DocumentRevision], None] | None = None,
         on_saved: Callable[[str, DocumentRevision], str | None] | None = None,
         history: AdvisoryConversationStore | None = None,
@@ -121,6 +134,7 @@ class WritingAdvisoryHost:
         acknowledgements: WritingWarningAcknowledgements | None = None,
     ) -> WritingAdvisoryHost:
         """Use the workspace's resolved provider choices for explicit advice."""
+        available = availability or {}
         bindings = {
             agent_id: AdviceProviderBinding(
                 provider=profile.provider,
@@ -137,7 +151,7 @@ class WritingAdvisoryHost:
             acknowledgements=acknowledgements,
         )
         return cls(
-            commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings),
+            commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings, availability=available),
             binding=binding, history=history, trace_history=trace_history, trace_profiles=bindings,
         )
 
@@ -147,12 +161,41 @@ class WritingAdvisoryHost:
         The original host retains warning decisions and command acknowledgements.
         A new provider connection uses the new settings on its next request.
         """
-        self._service = prepared._service
-        self._trace_profiles = prepared._trace_profiles
-        previous = self._connection
-        self._connection = WritingAdvisoryContinuation()
-        self._conversation_id = None
-        previous.close()
+        with self._cleanup_guard:
+            previous = self._connection
+            if all(connection is not previous for connection in self._retired_connections):
+                self._retired_connections.append(previous)
+            self._service = prepared._service
+            self._trace_profiles = prepared._trace_profiles
+            self._connection = WritingAdvisoryContinuation()
+            self._conversation_id = None
+        self.retry_cleanup()
+
+    @property
+    def cleanup_pending(self) -> bool:
+        with self._cleanup_guard:
+            return bool(self._retired_connections)
+
+    def retry_cleanup(self) -> None:
+        """Retain connections until cleanup succeeds on their owning thread."""
+        with self._cleanup_guard:
+            for connection in tuple(self._retired_connections):
+                if connection is self._connection and not self._closed:
+                    continue
+                try:
+                    connection.close()
+                except Exception as error:
+                    try:
+                        getLogger(__name__).warning("Previous Advice connection cleanup is still pending (%s).",
+                                                    type(error).__name__)
+                    except Exception:
+                        pass
+                else:
+                    self._retired_connections.remove(connection)
+
+    def has_pending(self) -> bool:
+        """Keep the command owner's pending decision with this execution."""
+        return self._commands.has_pending()
 
     async def submit(
         self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
@@ -186,15 +229,17 @@ class WritingAdvisoryHost:
                 request = replace(request, retry_of_request_id=None)
         return await self._resolve(self._commands.begin(arguments), run_advice, request)
 
-    async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
-        prepared = self._commands.begin_decision(decision)
+    async def decide(self, decision: CommandDecision, *, allow_advisory: bool = True) -> AdvisoryCommandOutcome:
+        prepared = (self._commands.begin_decision(decision) if allow_advisory else
+                    self._commands.begin_decision(decision, allow_advisory=False))
         request = None
         pending = self._pending_conversation
         if (
             pending is not None
             and type(decision) is CommandDecision
             and decision.pending_id == pending[0]
-            and (isinstance(prepared, AdvisoryJob) or prepared.status is not CommandStatus.NEEDS_INPUT)
+            and (isinstance(prepared, AdvisoryJob) or prepared.status not in
+                 (CommandStatus.NEEDS_INPUT, CommandStatus.AWAITING_DECISION))
         ):
             request = pending[1]
             self._pending_conversation = None
@@ -202,7 +247,8 @@ class WritingAdvisoryHost:
         command_id = prepared.command.request_id if isinstance(prepared, AdvisoryJob) else prepared.request_id
         consumed = (
             lead is not None and type(decision) is CommandDecision and lead[0] == decision.pending_id
-            and lead[1] == command_id and (isinstance(prepared, AdvisoryJob) or prepared.status is not CommandStatus.NEEDS_INPUT)
+            and lead[1] == command_id and (isinstance(prepared, AdvisoryJob) or prepared.status not in
+                                           (CommandStatus.NEEDS_INPUT, CommandStatus.AWAITING_DECISION))
         )
         if consumed:
             self._pending_lead = None
@@ -246,9 +292,15 @@ class WritingAdvisoryHost:
         self._pending_conversation = None
         lead, self._pending_lead = self._pending_lead, None
         self._commands.close()
-        self._connection.close()
+        with self._cleanup_guard:
+            self._closed = True
+            if all(connection is not self._connection for connection in self._retired_connections):
+                self._retired_connections.append(self._connection)
+        self.retry_cleanup()
         if lead is not None:
             self._lead_disposition(lead[2], "detach", "detached", "closed")
+        if self.cleanup_pending:
+            raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING)
 
     def _with_history_warnings(self, outcome: AdvisoryCommandOutcome, command_id: str | None) -> AdvisoryCommandOutcome:
         if self._trace_history is None or command_id is None:
@@ -298,6 +350,14 @@ class WritingAdvisoryHost:
                     outcome = replace(outcome, result=replace(result, message=f"{result.message} {error}"))
                 if recording is not None:
                     recording.finish_timeout(error)
+            except AdviceSelectionUnavailable as error:
+                record_error = type(error).__name__
+                outcome = self._fail(job, str(error))
+                if outcome.result.status is CommandStatus.AWAITING_DECISION:
+                    result = outcome.result
+                    outcome = replace(outcome, result=replace(
+                        result, message="\n".join(filter(None, (result.message, str(error)))),
+                    ))
             except AdviceUnavailable as error:
                 record_error = type(error).__name__
                 provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"

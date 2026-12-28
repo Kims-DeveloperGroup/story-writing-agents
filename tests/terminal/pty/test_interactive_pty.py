@@ -2871,11 +2871,17 @@ raise SystemExit(main())
         assert_inline(process.wait_for_text("|[취소할 이름▏                ]|", after=name_input_mark), lobby, name_rows)
         name_wait("[생성] <F9>")
         dismiss_inline("[취소] <Esc>", lobby, name_rows)
-        preference_key = ".git/story-advice-settings.json"
+        preference_key = ".git/story-advice-settings-v2.json"
 
         def assert_private_preferences_only():
             snapshot = workspace_snapshot(root)
             self.assertIsNotNone(snapshot.pop(preference_key))
+            lock_key = ".git/.story-advice-settings-v2.lock"
+            self.assertEqual(snapshot.pop(lock_key), b"")
+            lock = root / lock_key
+            self.assertTrue(lock.is_file())
+            self.assertFalse(lock.is_symlink())
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
             self.assertEqual(snapshot, before)
             self.assertEqual((root / preference_key).stat().st_mode & 0o777, 0o600)
 

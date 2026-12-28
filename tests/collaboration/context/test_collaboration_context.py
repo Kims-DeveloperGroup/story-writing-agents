@@ -749,6 +749,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         _assert_invalid(self, awaiting, wrong_batch)
 
+        self._assert_worker_retirement_timeout_contract()
+        self._assert_interrupted_session_close_contract()
+
         from unittest.mock import Mock
 
         from story_writing_agents import writing_commands as commands
@@ -863,6 +866,26 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             def advisory_session():
                 return WritingAdvisoryHost(commands.WritingCommandSession("advice", "worktree", host), service)
+
+            from story_writing_agents.writing_advice import AdviceSelectionUnavailable
+            from story_writing_agents.writing_ui_text import command_message
+            host.inspect.return_value = inspection
+            recovery_notice = "선택한 모델 또는 추론 수준을 사용할 수 없습니다. 설정에서 변경하거나 다시 확인하세요."
+            service.explain = AsyncMock(side_effect=AdviceSelectionUnavailable(recovery_notice, provider="codex"))
+            service.advise = AsyncMock()
+            unavailable_lead = advisory_session()
+            lead_failed = await unavailable_lead.submit(review)
+            self.assertIs(lead_failed.result.status, status.AWAITING_DECISION)
+            self.assertEqual(lead_failed.result.warnings, (warning,))
+            self.assertIsNone(lead_failed.advice)
+            self.assertIn(recovery_notice, lead_failed.result.message)
+            localized = command_message(lead_failed.result.message, lead_failed.result.status.value)
+            self.assertIn(recovery_notice, localized)
+            self.assertNotIn("Specialist advice was unavailable.", localized)
+            service.explain.assert_awaited_once_with((warning,))
+            service.advise.assert_not_awaited()
+            host.execute.assert_not_called()
+            unavailable_lead.close()
 
             host.inspect.return_value = inspection
             advisory = advisory_session()
@@ -1395,11 +1418,28 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 from subprocess import check_output
 
                 before_commit = first.list_history(limit=200).entries
+                saved_before_commit = first.load_document(outline_path)
+                head_before_commit = check_output(["git", "rev-parse", "HEAD"], cwd=worktree).decode().strip()
                 preview = first.prepare_commit((outline_path,), "Save history fixture outline")
-                committed = first.confirm_commit(preview.preview_id)
-                if committed.status is status.AWAITING_DECISION:
-                    committed = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
+                from story_writing_agents.writing_advisory_host import AdviceCleanupPending
+                retire_worker = first._advice_requests.retire
+                cleanup_failures = [AdviceCleanupPending("이전 에이전트 연결 정리가 아직 완료되지 않았습니다.")]
+                def interrupted_post_commit_retirement():
+                    if cleanup_failures:
+                        raise cleanup_failures.pop()
+                    return retire_worker()
+                with patch.object(first._advice_requests, "retire", side_effect=interrupted_post_commit_retirement):
+                    committed = first.confirm_commit(preview.preview_id)
+                    if committed.status is status.AWAITING_DECISION:
+                        committed = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
                 self.assertIs(committed.status, status.COMPLETED)
+                self.assertEqual(cleanup_failures, [])
+                head_after_commit = check_output(["git", "rev-parse", "HEAD"], cwd=worktree).decode().strip()
+                self.assertNotEqual(head_after_commit, head_before_commit)
+                self.assertEqual(check_output(["git", "rev-list", "--count", head_before_commit + "..HEAD"], cwd=worktree), b"1\n")
+                self.assertEqual(first.load_document(outline_path).text, saved_before_commit.text)
+                self.assertFalse(first._rebind_after_commit)
+                self.assertEqual(check_output(["git", "rev-parse", "HEAD"], cwd=worktree).decode().strip(), head_after_commit)
                 committed_paths = check_output(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], cwd=worktree)
                 self.assertEqual(committed_paths.decode().splitlines(), [outline_path])
                 self.assertEqual(first.list_history(limit=200).entries, before_commit)
@@ -1508,14 +1548,24 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 with WritingSession(root, "draft", **session_options) as reopened:
                     self.assertEqual(reopened.list_history(limit=200).entries, before_retirement)
 
+                from story_writing_agents.writing_codex_path import LocalPathIdentity
+                from story_writing_agents.writing_advice_catalog import catalog_executable_digest
+                from story_writing_agents import writing_cli_settings as settings_module
+                binary = root.parent / "preference-catalog-binary"
+                binary.write_bytes(b"controlled catalog identity")
+                identity = LocalPathIdentity.capture(binary, directory=False)
+                selected_binary = patch.object(settings_module, "_selected_executable", return_value=identity)
+                selected_binary.start()
+                self.addCleanup(selected_binary.stop)
                 catalog = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", (
                     ProviderModel("gpt-example", "Example", None, "medium", (ProviderEffort("medium", "Medium"),)),
                     ProviderModel("gpt-replacement", "Replacement", None, "high", (ProviderEffort("high", "High"),)),
-                )))
-                settings = AdviceSettings(None).update_timeout("300")
+                )), executable_identity=(identity.path, identity.device, identity.inode),
+                    executable_digest=catalog_executable_digest(identity))
+                settings = AdviceSettings(None).for_workspace(root).update_timeout("300")
                 for field, value in (("provider", "codex"), ("model", "gpt-example"), ("effort", "medium")):
                     settings = settings.update_agent(root, PLOT_ARCHITECT, field, value, catalog)
-                settings.save(root)
+                settings = settings.save(root)
                 restored = AdviceSettings(None).for_workspace(root)
                 with WritingSession(root, "draft", profiles=restored.profiles(root),
                                     timeout_seconds=restored.timeout_seconds, **session_options) as configured:
@@ -1571,6 +1621,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     await self._exercise_independent_advice_requests(
                         configured, NativeAdvice, outline_path, part_path, missing_ending, completed_outline.text,
                     )
+
+                    # Independent-request recovery deliberately closed configured.
+                    # Reopen its saved session for the separate admission contract.
+                    with WritingSession(root, "draft", profiles=dict(configured._profiles),
+                                        timeout_seconds=configured._timeout_seconds, **session_options) as available:
+                        await self._exercise_availability_admission(available, NativeAdvice, completed_outline.text)
 
         boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice), workspace_git_identity():
@@ -1659,6 +1715,138 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(composer.session.previous_reviews, [workspace.advice_for.return_value])
 
+    def _assert_worker_retirement_timeout_contract(self) -> None:
+        from concurrent.futures import Future
+        from unittest.mock import Mock, patch
+        from story_writing_agents import writing_advice_requests as requests_module
+        from story_writing_agents.writing_advisory_host import AdviceCleanupPending
+
+        requests = requests_module.WritingAdviceRequests()
+        owner_loop = Mock()
+        owner_loop.is_closed.return_value = False
+        owner_loop.is_running.return_value = True
+        owner_thread = Mock()
+        owner_thread.is_alive.return_value = True
+        requests._loop, requests._thread = owner_loop, owner_thread
+        settlement = Future()
+        real_result = settlement.result
+        observed_timeouts = []
+
+        def bounded_result(*, timeout):
+            observed_timeouts.append(timeout)
+            self.assertEqual(timeout, 10)
+            if not settlement.done():
+                raise TimeoutError("controlled shutdown deadline")
+            return real_result(timeout=0)
+
+        def schedule_shutdown(coroutine, loop):
+            self.assertIs(loop, owner_loop)
+            coroutine.close()
+            return settlement
+
+        with patch.object(requests_module.asyncio, "run_coroutine_threadsafe", side_effect=schedule_shutdown) as scheduled, patch.object(
+            settlement, "result", side_effect=bounded_result,
+        ):
+            for _attempt in range(2):
+                with self.assertRaises(AdviceCleanupPending):
+                    requests.retire()
+                self.assertIs(requests._retirement, settlement)
+                self.assertIs(requests._thread, owner_thread)
+                self.assertIs(requests._loop, owner_loop)
+                self.assertFalse(settlement.cancelled())
+                owner_thread.join.assert_not_called()
+            scheduled.assert_called_once()
+            self.assertEqual(observed_timeouts, [10, 10])
+            settlement.set_result(None)
+            with self.assertRaises(AdviceCleanupPending):
+                requests.retire()
+            owner_thread.join.assert_called_once_with(timeout=10)
+            self.assertIs(requests._thread, owner_thread)
+            self.assertIs(requests._loop, owner_loop)
+            self.assertTrue(requests.cleanup_pending)
+            # A failed physical join is not reported as a successful exit.
+            owner_thread.is_alive.return_value = False
+            requests.retire()
+            scheduled.assert_called_once()
+            self.assertIsNone(requests._thread)
+            self.assertIsNone(requests._loop)
+            join_count = owner_thread.join.call_count
+            requests.retire()
+            self.assertEqual(owner_thread.join.call_count, join_count)
+
+    def _assert_interrupted_session_close_contract(self) -> None:
+        from concurrent.futures import Future
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        from tests.helpers import workspace_git_identity
+        from story_writing_agents import WritingSession, initialize_writing_workspace
+        from story_writing_agents import writing_advice_requests as requests_module
+
+        with TemporaryDirectory() as directory, workspace_git_identity():
+            root = Path(directory)
+            initialize_writing_workspace(root)
+            for boundary in ("settlement", "join"):
+                session = WritingSession.create(root, "interrupt-" + boundary)
+                requests = session._advice_requests
+                loop, thread = Mock(), Mock()
+                loop.is_closed.return_value = False
+                loop.is_running.return_value = True
+                thread.is_alive.return_value = False
+                requests._loop, requests._thread = loop, thread
+                settlement = Future()
+                if boundary == "join":
+                    settlement.set_result(None)
+                result = settlement.result
+                interrupted = [KeyboardInterrupt("controlled " + boundary)]
+
+                def settle(*, timeout):
+                    self.assertEqual(timeout, 10)
+                    if boundary == "settlement" and interrupted:
+                        raise interrupted.pop()
+                    return result(timeout=0)
+
+                def join(*, timeout):
+                    self.assertEqual(timeout, 10)
+                    if boundary == "join" and interrupted:
+                        raise interrupted.pop()
+
+                def schedule(coroutine, owner):
+                    self.assertIs(owner, loop)
+                    coroutine.close()
+                    return settlement
+
+                thread.join.side_effect = join
+                commit_host, editor_runner = Mock(), Mock()
+                session._commit_host, session._editor_runner = commit_host, editor_runner
+                with patch.object(requests_module.asyncio, "run_coroutine_threadsafe", side_effect=schedule) as scheduled, patch.object(
+                    settlement, "result", side_effect=settle,
+                ):
+                    try:
+                        with self.assertRaisesRegex(KeyboardInterrupt, "controlled " + boundary):
+                            session.close()
+                        self.assertTrue(session._closed)
+                        self.assertIs(requests._thread, thread)
+                        self.assertIs(requests._loop, loop)
+                        self.assertFalse(settlement.cancelled())
+                        if not settlement.done():
+                            self.assertIs(requests._retirement, settlement)
+                            settlement.set_result(None)
+                        session.close()
+                        self.assertIsNone(requests._thread)
+                        self.assertIsNone(requests._loop)
+                        commit_host.close.assert_called_once_with()
+                        editor_runner.close.assert_called_once_with()
+                        session.close()
+                        commit_host.close.assert_called_once_with()
+                        editor_runner.close.assert_called_once_with()
+                        scheduled.assert_called_once()
+                    finally:
+                        interrupted.clear()
+                        if not settlement.done():
+                            settlement.set_result(None)
+                        session.close()
+
     def _assert_response_metadata_selection(self) -> None:
         from story_writing_agents.writing_editor_advice_panel import cell_width, response_footer_lines
         from story_writing_agents.writing_response_metadata import ResponseMetadata, ResponseObservations, elapsed_label
@@ -1700,6 +1888,287 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual("".join(line.lstrip() for line in wrapped[:-1]), f"{long_model}/high")
         self.assertEqual((wrapped[-1].lstrip(), [cell_width(line) for line in wrapped]), ("8.4초", [37] * 3))
 
+    async def _exercise_availability_admission(self, session, native_class, text, *, refresh_only=False):
+        import asyncio
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+        from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.writing_commands import AskSpecialist, CommandStatus
+        from story_writing_agents.writing_outline import OutlineUnavailable
+        from story_writing_agents.writing_advice_availability import AvailabilityDecision, AvailabilityState, ProviderObservationScope
+
+        from story_writing_agents.advisory_native_read import NativeReadInvocation
+        profiles = dict(session._profiles)
+        profile = profiles[PLOT_ARCHITECT]
+        binary = Path(sys.executable).resolve()
+        stat = binary.stat()
+        scope = ProviderObservationScope("codex", binary, stat.st_dev, stat.st_ino, "controlled-admission")
+        path = "core_documents/global_outline.md"
+        if not refresh_only:
+            from story_writing_agents.writing_advice_preferences import PreferenceUpdateTicket
+            prior_profiles = dict(session._profiles)
+            prior_ticket = session._settings_ticket
+            for error_type in (OSError, KeyboardInterrupt):
+                def failed_persist():
+                    raise error_type("fixture legacy persist interrupted")
+                with self.assertRaises(error_type):
+                    session.update_advice_settings(prior_profiles, None, persist=failed_persist)
+                self.assertEqual(session._profiles, prior_profiles)
+                self.assertIs(session._settings_ticket, prior_ticket)
+                self.assertIsNone(session._staged_commands)
+                session.update_advice_settings(prior_profiles, None)
+            from tempfile import TemporaryDirectory
+            with TemporaryDirectory() as external_directory:
+                external = Path(external_directory) / "caller-owned-write"
+                def externally_changed_persist():
+                    external.write_bytes(b"callback committed its own external effect")
+                    raise OSError("external callback failed after writing")
+                with self.assertRaises(OSError):
+                    session.update_advice_settings(prior_profiles, None, persist=externally_changed_persist)
+                self.assertEqual(external.read_bytes(), b"callback committed its own external effect")
+                self.assertEqual(session._profiles, prior_profiles)
+                self.assertIs(session._settings_ticket, prior_ticket)
+            committed_callbacks = []
+            cleanup_attempts = []
+            actual_retire = session._retire_commands
+            cleanup_profile = replace(profile, model="committed-before-cleanup", effort="high")
+            def committed_persist():
+                committed_callbacks.append(True)
+            def post_commit_cleanup(prepared):
+                actual_retire(prepared)
+                cleanup_attempts.append(prepared)
+                if len(cleanup_attempts) == 1:
+                    raise OSError("fixture cleanup after successful persistence")
+            with patch.object(session, "_retire_commands", side_effect=post_commit_cleanup):
+                session.update_advice_settings({**profiles, PLOT_ARCHITECT: cleanup_profile}, None,
+                    persist=committed_persist)
+            self.assertEqual(committed_callbacks, [True])
+            self.assertTrue(cleanup_attempts)
+            self.assertEqual(session._profiles[PLOT_ARCHITECT].model, "committed-before-cleanup")
+            self.assertEqual(session._commands._service._bindings[PLOT_ARCHITECT].model, "committed-before-cleanup")
+            session.update_advice_settings(profiles, None)
+            # This time abort itself fails before releasing the resource.
+            # The host must retain the old continuation until owner-thread retry.
+            from threading import get_ident
+            from unittest.mock import Mock
+            cleanup_owner = get_ident()
+            abort_calls = []
+            release_resource = [False]
+            old_host = session._commands
+            old_connection = old_host._connection
+            native_resource = Mock()
+            def abort_resource():
+                abort_calls.append(get_ident())
+                if get_ident() != cleanup_owner:
+                    raise RuntimeError("fixture native resource belongs to its owner thread")
+                if not release_resource[0]:
+                    raise OSError("fixture abort failed before resource release")
+            native_resource.abort.side_effect = abort_resource
+            old_connection._thread = native_resource
+            old_connection._loop = asyncio.get_running_loop()
+            persisted = []
+            session.update_advice_settings({**profiles, PLOT_ARCHITECT: cleanup_profile}, None,
+                persist=lambda: persisted.append(True))
+            self.assertEqual(persisted, [True])
+            self.assertEqual(session._profiles[PLOT_ARCHITECT].model, "committed-before-cleanup")
+            self.assertTrue(session.advice_cleanup_pending)
+            self.assertIn(old_connection, old_host._retired_connections)
+            self.assertIs(old_connection._thread, native_resource)
+            self.assertFalse(session.retry_advice_cleanup())
+            self.assertIs(old_connection._thread, native_resource)
+            self.assertIn(old_connection, old_host._retired_connections)
+            self.assertGreaterEqual(len(abort_calls), 2)
+            self.assertFalse(await asyncio.to_thread(session.retry_advice_cleanup))
+            self.assertIs(old_connection._thread, native_resource)
+            self.assertIn(old_connection, old_host._retired_connections)
+            release_resource[0] = True
+            self.assertTrue(session.retry_advice_cleanup())
+            self.assertIsNone(old_connection._thread)
+            self.assertNotIn(old_connection, old_host._retired_connections)
+            released_call_count = len(abort_calls)
+            self.assertTrue(session.retry_advice_cleanup())
+            self.assertEqual(len(abort_calls), released_call_count)
+            self.assertEqual(abort_calls[-1], cleanup_owner)
+            session.update_advice_settings(profiles, None)
+            previous_timeout = session._timeout_seconds
+            owner = session._commands
+            prior_binding = owner._service._bindings[PLOT_ARCHITECT]
+            next_profile = replace(profile, model="staged-next", effort="high")
+            install_ticket = PreferenceUpdateTicket()
+            with self.assertRaises(KeyboardInterrupt):
+                with patch.object(owner, "adopt_execution", side_effect=KeyboardInterrupt("fixture staged install interruption")):
+                    with session._command_admission() as (active_owner, allowed):
+                        self.assertIs(active_owner, owner)
+                        self.assertTrue(allowed)
+                        session.update_advice_settings({**profiles, PLOT_ARCHITECT: next_profile}, None,
+                            timeout_seconds=173, ticket=install_ticket)
+                        staged = session._staged_commands
+                        self.assertIsNotNone(staged)
+                        self.assertIs(owner._service._bindings[PLOT_ARCHITECT], prior_binding)
+                        self.assertEqual(staged._service._bindings[PLOT_ARCHITECT].model, "staged-next")
+                        self.assertTrue(session._settings_recheck_required())
+                        install_ticket.settle()
+            self.assertIs(session._staged_commands, staged)
+            self.assertEqual(session._active_command_calls, 0)
+            self.assertIs(owner._service._bindings[PLOT_ARCHITECT], prior_binding)
+            with session._command_admission() as (recovered_owner, allowed):
+                self.assertIs(recovered_owner, owner)
+                self.assertTrue(allowed)
+                self.assertIsNone(session._staged_commands)
+                binding = recovered_owner._service._bindings[PLOT_ARCHITECT]
+                self.assertEqual((binding.model, binding.effort, binding.timeout_seconds), ("staged-next", "high", 173))
+            session.update_advice_settings(profiles, None, timeout_seconds=previous_timeout, availability={})
+
+        if not refresh_only:
+            from story_writing_agents.advisory_native_read import CodexNativeAdviceResult, NativeReadReceipt
+            from story_writing_agents.agents import CHARACTER_CUSTODIAN
+            started, release = asyncio.Event(), asyncio.Event()
+            observed = []
+            from threading import Event
+            editor_started, editor_release = Event(), Event()
+            c_profile = replace(profile, model="snapshot-C", effort="low")
+            d_profile = replace(profile, model="snapshot-D", effort="high")
+            c_profiles = {**profiles, PLOT_ARCHITECT: c_profile}
+            session.update_advice_settings(c_profiles, None, timeout_seconds=60,
+                availability={PLOT_ARCHITECT: AvailabilityDecision(c_profile, None, AvailabilityState.UNKNOWN)})
+
+            async def delivered(invocation, *, model, effort, timeout_seconds, user_request, observer=None, **_):
+                observed.append((model, effort, timeout_seconds))
+                if json.loads(user_request).get("question") == "Editor snapshot C":
+                    editor_started.set()
+                    if not await asyncio.to_thread(editor_release.wait, 5):
+                        raise AssertionError("Editor snapshot barrier timed out")
+                if len(observed) == 1:
+                    started.set()
+                    await release.wait()
+                if observer is not None:
+                    observer("turn_submit_attempt", {"call_id": invocation.call_id, "thread_id": "snapshot-thread"})
+                    observer("prompt", {"text": user_request, "call_id": invocation.call_id})
+                    observer("turn_started", {"thread_id": "snapshot-thread", "turn_id": invocation.call_id})
+                receipts = tuple(NativeReadReceipt(invocation.call_id, read_id, proof.source.reference.path,
+                    proof.line_range, True, proof.source_sha256, proof.source_sha256, 1, "snapshot-fixture")
+                    for read_id, proof in zip(invocation.read_ids, invocation.source_proofs))
+                return CodexNativeAdviceResult({"response_text": "Snapshot retained.", "cited_read_ids": []}, receipts)
+
+            with patch("story_writing_agents.writing_advice.run_codex_native_advice", delivered):
+                active = asyncio.create_task(session.submit(AskSpecialist(PLOT_ARCHITECT, "Snapshot admission C")))
+                try:
+                    await asyncio.wait_for(started.wait(), 5)
+                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                        availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
+                finally:
+                    release.set()
+                self.assertIs((await asyncio.wait_for(active, 5)).result.status, CommandStatus.COMPLETED)
+                self.assertIs((await session.submit(AskSpecialist(PLOT_ARCHITECT, "Snapshot admission D"))).result.status,
+                              CommandStatus.COMPLETED)
+                self.assertEqual(observed[:2], [("snapshot-C", "low", 60), ("snapshot-D", "high", 173)])
+                entries = session.list_history().entries
+                c_entry = next(entry for entry in entries if entry.title == "Snapshot admission C")
+                self.assertEqual((c_entry.model, c_entry.effort, c_entry.timeout_seconds), ("snapshot-C", "low", 60))
+                session.update_advice_settings(c_profiles, None, timeout_seconds=60,
+                    availability={PLOT_ARCHITECT: AvailabilityDecision(c_profile, None, AvailabilityState.UNKNOWN)})
+                editor = session.start_advice_request(AskSpecialist(PLOT_ARCHITECT, "Editor snapshot C"), document_path=path)
+                try:
+                    self.assertTrue(await asyncio.to_thread(editor_started.wait, 5))
+                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                        availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
+                finally:
+                    editor_release.set()
+                async def editor_finished(request):
+                    while True:
+                        result = session.poll_advice_request(request.request_id)
+                        if result.state in {"completed", "failed", "cancelled"}:
+                            return result
+                        await asyncio.sleep(0.01)
+                self.assertEqual((await asyncio.wait_for(editor_finished(editor), 5)).state, "completed")
+                next_editor = session.start_advice_request(AskSpecialist(PLOT_ARCHITECT, "Editor snapshot D"), document_path=path)
+                self.assertEqual((await asyncio.wait_for(editor_finished(next_editor), 5)).state, "completed")
+                self.assertEqual(observed[-2:], [("snapshot-C", "low", 60), ("snapshot-D", "high", 173)])
+                editor_entry = next(entry for entry in session.list_history().entries if entry.title == "Editor snapshot C")
+                self.assertEqual((editor_entry.model, editor_entry.effort, editor_entry.timeout_seconds), ("snapshot-C", "low", 60))
+                session.update_advice_settings(profiles, None,
+                    availability={PLOT_ARCHITECT: AvailabilityDecision(profile, None, AvailabilityState.UNKNOWN, exact_choice_safe=False)})
+                self.assertIs((await session.submit(AskSpecialist(CHARACTER_CUSTODIAN, "Independent role"))).result.status,
+                              CommandStatus.COMPLETED)
+        try:
+            decisions = ((None,) if refresh_only else (
+                AvailabilityDecision(profile, None, AvailabilityState.UNKNOWN, exact_choice_safe=False),
+                AvailabilityDecision(profile, scope, AvailabilityState.UNAVAILABLE)))
+            for decision in decisions:
+                if decision is not None:
+                    session.update_advice_settings(profiles, None, availability={PLOT_ARCHITECT: decision})
+                with patch("story_writing_agents.writing_advice.run_codex_native_advice", side_effect=AssertionError("blocked native call")) as once, patch.object(
+                    native_class, "run", side_effect=AssertionError("blocked retained call"),
+                ) as retained, patch.object(NativeReadInvocation, "capture", wraps=NativeReadInvocation.capture) as saved_capture, patch.object(
+                    NativeReadInvocation, "capture_virtual", wraps=NativeReadInvocation.capture_virtual) as virtual_capture, patch("story_writing_agents.advisory_native_read._codex_app_server._validate_launch",
+                    side_effect=AssertionError("blocked Plot launch")) as plot_launch:
+                    result = await session.submit(AskSpecialist(PLOT_ARCHITECT, "Blocked selection"))
+                    self.assertIs(result.result.status, CommandStatus.FAILED)
+                    request = session.start_advice_request(AskSpecialist(PLOT_ARCHITECT, "Blocked editor selection"), document_path=path)
+                    async def finished():
+                        while True:
+                            snapshot = session.poll_advice_request(request.request_id)
+                            if snapshot.state in {"completed", "failed", "cancelled"}:
+                                return snapshot
+                            await asyncio.sleep(0.01)
+                    snapshot = await asyncio.wait_for(finished(), 5)
+                    self.assertEqual(snapshot.state, "failed")
+                    helper = session.open_outline_help(text)
+                    try:
+                        before = helper.view()
+                        with self.assertRaisesRegex(OutlineUnavailable, "모델 또는 추론 수준"):
+                            await helper.reevaluate(before.revision, before.state_revision)
+                        self.assertEqual(helper.view().text, before.text)
+                    finally:
+                        helper.discard(helper.view().revision)
+                    once.assert_not_called()
+                    retained.assert_not_called()
+                    plot_launch.assert_not_called()
+                    saved_capture.assert_not_called()
+                    virtual_capture.assert_not_called()
+                    self.assertIn("모델 또는 추론 수준", snapshot.error or "")
+                    entries = session.list_history().entries
+                    self.assertTrue(any(entry.status == "failed" for entry in entries))
+                    if refresh_only:
+                        self.assertEqual(session._profiles[PLOT_ARCHITECT].model, "model-B")
+                        self.assertFalse(session._availability[PLOT_ARCHITECT].exact_choice_safe)
+        finally:
+            session.update_advice_settings(profiles, None, availability={})
+
+        if not refresh_only:
+            from tempfile import TemporaryDirectory
+            from story_writing_agents import WritingSession, initialize_writing_workspace
+            from story_writing_agents.writing_cli_settings import AdviceSettings
+            from story_writing_agents.provider_catalog import ProviderCatalogDiscovery, ProviderCatalogState
+            with TemporaryDirectory() as temporary:
+                root = Path(temporary) / "catalog-refresh"
+                initialize_writing_workspace(root)
+                config_path = root / "config" / "agent_configs.json"
+                config = json.loads(config_path.read_text())
+                config[PLOT_ARCHITECT]["codex_model"] = "model-A"
+                config_path.write_text(json.dumps(config))
+                legacy = root / ".git" / "story-advice-settings.json"
+                legacy.write_text(json.dumps({"version": 1, "agents": {PLOT_ARCHITECT: {
+                    "provider": "codex", "model": None, "effort": "high", "effort_model": "model-A",
+                }}}))
+                settings = AdviceSettings(None).for_workspace(root)
+                pending = [None]
+                initial_profiles = settings.profiles(root)
+                initial_availability = settings.availability_for(initial_profiles)
+                self.assertEqual((initial_profiles[PLOT_ARCHITECT].model, initial_profiles[PLOT_ARCHITECT].effort),
+                                 ("model-A", "high"))
+                with WritingSession.create(root, "refresh", profiles=initial_profiles,
+                    availability=initial_availability, codex_executable=binary,
+                    refresh_profiles=lambda: settings.execution_after_catalog(root, lambda: pending[0])) as refreshed:
+                    config[PLOT_ARCHITECT]["codex_model"] = "model-B"
+                    config_path.write_text(json.dumps(config))
+                    pending[0] = ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED)
+                    await self._exercise_availability_admission(refreshed, native_class, text, refresh_only=True)
+                    self.assertEqual(initial_profiles[PLOT_ARCHITECT].model, "model-A")
+                    self.assertTrue(initial_availability[PLOT_ARCHITECT].exact_choice_safe)
+                self.assertFalse((root / ".git" / "story-advice-settings-v2.json").exists())
+
     async def _exercise_independent_advice_requests(
         self, session, native_class, outline_path, part_path, missing_ending, complete_outline,
     ) -> None:
@@ -1716,6 +2185,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         entered, accept, finish = Event(), Event(), Event()
         named_entered, named_finish = Event(), Event()
+        warning_executions = []
+        worker_connections = []
+        from story_writing_agents.writing_artifacts import ArtifactReference
 
         async def wait_gate(gate):
             while not gate.is_set():
@@ -1736,6 +2208,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 observer("prompt", {"text": user_request, "call_id": invocation.call_id})
                 observer("turn_started", {"thread_id": "lane-fixture", "turn_id": invocation.call_id})
             specialist = request["purpose"] != "workflow_advice"
+            if specialist:
+                warning_executions.append((_.get("model"), _.get("effort"), timeout_seconds))
             mark_request_accepted()
             if not specialist:
                 self.assertIsNone(request_progress_observer())
@@ -1761,6 +2235,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             return CodexNativeAdviceResult(response, receipts)
 
         async def fake_named(connection, invocation, **kwargs):
+            worker_connections.append(connection)
             connection.is_open = True
             return await fake_provider(invocation, **kwargs)
 
@@ -1860,10 +2335,26 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     session.decide_advice_request(guarded.request_id, commands.CommandDecision(
                         other_pending_id, commands.DecisionChoice.IGNORE,
                     ))
+                from story_writing_agents.writing_advice_preferences import PreferenceUpdateTicket
+                pending_settings = PreferenceUpdateTicket()
+                session.update_advice_settings(None, None, ticket=pending_settings)
+                before_ignore = session.poll_advice_request(guarded.request_id)
+                with self.assertRaisesRegex(ValueError, "에이전트 설정을 다시 확인"):
+                    session.decide_advice_request(guarded.request_id, commands.CommandDecision(
+                        pending_id, commands.DecisionChoice.IGNORE,
+                    ))
+                after_ignore = session.poll_advice_request(guarded.request_id)
+                self.assertEqual(after_ignore.state, "awaiting_decision")
+                self.assertEqual(after_ignore.outcome, before_ignore.outcome)
+                self.assertEqual(after_ignore.outcome.result.pending_id, pending_id)
+                self.assertFalse(after_ignore.accepted)
                 session.decide_advice_request(other_warning.request_id, commands.CommandDecision(
                     other_pending_id, commands.DecisionChoice.CANCEL,
                 ))
                 self.assertFalse((await observe(other_warning, "cancelled")).accepted)
+                self.assertTrue(pending_settings.pending)
+                pending_settings.settle()
+                self.assertFalse(session._settings_recheck_required())
                 independent = await observe(start("While warning pending"), "completed")
                 self.assertEqual(independent.outcome.advice.response_text, "While warning pending")
                 session.decide_advice_request(guarded.request_id, commands.CommandDecision(
@@ -1882,20 +2373,98 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     warning.outcome.result.pending_id, commands.DecisionChoice.CANCEL,
                 ))
                 self.assertFalse((await observe(guarded, "cancelled")).accepted)
+                original_profiles = dict(session._profiles)
+                from story_writing_agents.writing_advice_availability import AvailabilityDecision, AvailabilityState
+                for named_request in (False, True):
+                    for reviewing in (False, True):
+                        a_profile = replace(original_profiles[PLOT_ARCHITECT], model="warning-A", effort="low")
+                        b_profile = replace(a_profile, model="warning-B", effort="high")
+                        session.update_advice_settings({**original_profiles, PLOT_ARCHITECT: a_profile}, None, timeout_seconds=60,
+                            availability={PLOT_ARCHITECT: AvailabilityDecision(a_profile, None, AvailabilityState.UNKNOWN)})
+                        if reviewing:
+                            revision = session.load_document(outline_path)
+                            arguments = commands.ReviewDocument(PLOT_ARCHITECT, ArtifactReference(outline_path), revision.sha256)
+                        else:
+                            arguments = commands.AskSpecialist(PLOT_ARCHITECT, "Warning snapshot request", mode=commands.AuthoringTarget.PART_OUTLINES)
+                        conversation = session.create_advisory_conversation(PLOT_ARCHITECT, "Warning snapshot") if named_request else None
+                        async def submit_snapshot():
+                            return (await session.submit_advisory_turn(conversation.conversation_id, arguments)
+                                    if conversation is not None else await session.submit(arguments))
+                        initial = await submit_snapshot()
+                        self.assertIs(initial.result.status, commands.CommandStatus.AWAITING_DECISION)
+                        pending = initial.result.pending_id
+                        before_settings = len(warning_executions)
+                        session.update_advice_settings({**original_profiles, PLOT_ARCHITECT: b_profile}, None, timeout_seconds=173)
+                        session.update_advice_settings({**original_profiles, PLOT_ARCHITECT: replace(b_profile, model="warning-C")}, None, timeout_seconds=174)
+                        session.update_advice_settings({**original_profiles, PLOT_ARCHITECT: b_profile}, None, timeout_seconds=173)
+                        self.assertEqual(len(warning_executions), before_settings)
+                        decision = commands.CommandDecision(pending, commands.DecisionChoice.IGNORE)
+                        ignored = await session.decide(decision)
+                        self.assertIs(ignored.result.status, commands.CommandStatus.COMPLETED)
+                        self.assertEqual(warning_executions[-1], ("warning-A", "low", 60))
+                        record = session.read_history(ignored.history_record_id)
+                        self.assertEqual((record.entry.model, record.entry.effort, record.entry.timeout_seconds), ("warning-A", "low", 60))
+                        duplicate = await session.decide(decision)
+                        self.assertIs(duplicate.result.status, commands.CommandStatus.STALE)
+                        next_request = await submit_snapshot()
+                        if next_request.result.status is commands.CommandStatus.AWAITING_DECISION:
+                            next_request = await session.decide(commands.CommandDecision(next_request.result.pending_id, commands.DecisionChoice.IGNORE))
+                        self.assertIs(next_request.result.status, commands.CommandStatus.COMPLETED)
+                        self.assertEqual(warning_executions[-1], ("warning-B", "high", 173))
+                session.update_advice_settings(original_profiles, None, availability={})
             finally:
                 (worktree / outline_path).write_text(complete_outline, encoding="utf-8")
+            cleanup_conversation = session.create_advisory_conversation(PLOT_ARCHITECT, "Cleanup owner lifetime")
+            cleanup_request = start("Cleanup owner lifetime", conversation_id=cleanup_conversation.conversation_id)
+            self.assertEqual((await observe(cleanup_request, "completed")).state, "completed")
+            native_owner = worker_connections[-1]
+            owner_worker = session._advice_requests._thread
+            owner_loop = session._advice_requests._loop
+            from threading import get_ident
+            from story_writing_agents.writing_advisory_host import AdviceCleanupPending
+            abort_threads = []
+            permit_cleanup, cleanup_completed = Event(), Event()
+            original_abort = native_owner.abort
+            def abort_on_owner():
+                abort_threads.append(get_ident())
+                self.assertEqual(get_ident(), owner_worker.ident)
+                if not permit_cleanup.is_set():
+                    raise OSError("owner cleanup has not completed")
+                original_abort()
+                cleanup_completed.set()
+
             entered.clear()
             accept.clear()
             finish.clear()
             retiring = start("First independent question")
             try:
                 await observe(retiring, "sending", predicate=lambda _: entered.is_set())
-                session.close()
+                with patch.object(native_owner, "abort", side_effect=abort_on_owner):
+                    with self.assertRaises(AdviceCleanupPending):
+                        session.close()
+                    self.assertGreaterEqual(len(abort_threads), 2)
+                    self.assertTrue(session.advice_cleanup_pending)
+                    self.assertTrue(owner_worker.is_alive())
+                    self.assertFalse(owner_loop.is_closed())
+                    self.assertTrue(session._advice_requests._retired_hosts)
+                    self.assertFalse(cleanup_completed.is_set())
+                    permit_cleanup.set()
+                    session.retry_advice_cleanup()
+                    self.assertTrue(await asyncio.to_thread(cleanup_completed.wait, 5))
+                    await asyncio.wait_for(asyncio.to_thread(session.close), 5)
+                    self.assertFalse(owner_worker.is_alive())
+                    self.assertTrue(owner_loop.is_closed())
+                    self.assertFalse(session.advice_cleanup_pending)
+                    successful_close_count = len(abort_threads)
+                    session.close()
+                    self.assertEqual(len(abort_threads), successful_close_count)
                 with self.assertRaises(RuntimeError):
                     session.poll_advice_request(retiring.request_id)
             finally:
                 accept.set()
                 finish.set()
+                permit_cleanup.set()
+                await asyncio.wait_for(asyncio.to_thread(session.close), 5)
 
     async def _exercise_overall_outline(self, session, worktree) -> None:
         import asyncio
@@ -1981,6 +2550,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from types import SimpleNamespace
         from story_writing_agents.advisory_native_read import NativeReadRequest
         plot_started, plot_release = Event(), Event()
+        snapshot_plot = [False]
 
         async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, whole_review=False, **_):
             payload = json.loads(user_request)
@@ -1988,7 +2558,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             native_requests.append((invocation, payload, output_schema))
             plot_timeouts.append(timeout_seconds)
             plot_profiles.append((model, effort))
-            if len(native_requests) == 1:
+            if len(native_requests) == 1 or snapshot_plot[0]:
+                snapshot_plot[0] = False
                 plot_started.set()
                 while not plot_release.is_set():
                     await asyncio.sleep(0.01)
@@ -2129,6 +2700,88 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             resumed = session.open_outline_help(edited)
             self.assertEqual(resumed.view().text, edited)
             resumed.discard(resumed.view().revision)
+            from story_writing_agents.writing_advice_availability import AvailabilityDecision, AvailabilityState
+            c_profile = replace(profile, model="plot-C", effort="low")
+            d_profile = replace(profile, model="plot-D", effort="high")
+            session.update_advice_settings({PLOT_ARCHITECT: c_profile}, None, timeout_seconds=60,
+                availability={PLOT_ARCHITECT: AvailabilityDecision(c_profile, None, AvailabilityState.UNKNOWN)})
+            snapshot_help = session.open_outline_help(unsaved)
+            plot_started.clear()
+            plot_release.clear()
+            snapshot_plot[0] = True
+            view = snapshot_help.view()
+            submitted_execution = snapshot_help.capture_plot_execution()
+            session.update_advice_settings({PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
+            async def queued_plot():
+                with submitted_execution():
+                    return await snapshot_help.reevaluate(view.revision, view.state_revision)
+            pending_plot = asyncio.create_task(queued_plot())
+            try:
+                self.assertTrue(await asyncio.to_thread(plot_started.wait, 5))
+                session.update_advice_settings({PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                    availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
+            finally:
+                plot_release.set()
+            await asyncio.wait_for(pending_plot, 5)
+            self.assertEqual((plot_profiles[-1], plot_timeouts[-1]), (("plot-C", "low"), 60))
+            entry = session.list_history(activity="outline_review").entries[0]
+            self.assertEqual((entry.model, entry.effort, entry.timeout_seconds), ("plot-C", "low", 60))
+            view = snapshot_help.view()
+            await snapshot_help.reevaluate(view.revision, view.state_revision)
+            self.assertEqual((plot_profiles[-1], plot_timeouts[-1]), (("plot-D", "high"), 173))
+            snapshot_help.discard(snapshot_help.view().revision)
+            from story_writing_agents.writing_desktop_outline import DesktopOutline
+            from story_writing_agents.writing_outline_terminal import OutlineTerminalSession
+            for interface in ("desktop", "terminal"):
+                session.update_advice_settings({PLOT_ARCHITECT: c_profile}, None, timeout_seconds=60,
+                    availability={PLOT_ARCHITECT: AvailabilityDecision(c_profile, None, AvailabilityState.UNKNOWN)})
+                ui_help = session.open_outline_help(unsaved)
+                barrier_ready, barrier_release = Event(), Event()
+                def hold_ui_worker():
+                    barrier_ready.set()
+                    if not barrier_release.wait(5):
+                        raise AssertionError("UI submission barrier timed out")
+                if interface == "desktop":
+                    ui = DesktopOutline(session.open_outline_help)
+                    ui._help = ui_help
+                    blocker = ui._worker.submit(hold_ui_worker)
+                else:
+                    ui = OutlineTerminalSession(ui_help, lambda: unsaved)
+                    async def initialize_worker():
+                        return ui_help.view()
+                    await asyncio.wait_for(asyncio.wrap_future(ui.worker.submit(initialize_worker)), 5)
+                    ui.worker._loop.call_soon_threadsafe(hold_ui_worker)
+                try:
+                    self.assertTrue(await asyncio.to_thread(barrier_ready.wait, 5))
+                    view = ui_help.view()
+                    run = lambda: ui_help.reevaluate(view.revision, view.state_revision)
+                    if interface == "desktop":
+                        ui._launch("reevaluate", run)
+                        queued = ui._job.future
+                    else:
+                        ui._launch("reevaluate", view, run)
+                        self.assertIsNotNone(ui.job)
+                        queued = ui.job.future
+                    native_count = len(native_requests)
+                    self.assertFalse(queued.done())
+                    session.update_advice_settings({PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                        availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
+                    self.assertEqual(len(native_requests), native_count)
+                    barrier_release.set()
+                    await asyncio.wait_for(asyncio.wrap_future(queued), 5)
+                    self.assertEqual((plot_profiles[-1], plot_timeouts[-1]), (("plot-C", "low"), 60))
+                    entry = session.list_history(activity="outline_review").entries[0]
+                    self.assertEqual((entry.model, entry.effort, entry.timeout_seconds), ("plot-C", "low", 60))
+                    view = ui_help.view()
+                    await ui_help.reevaluate(view.revision, view.state_revision)
+                    self.assertEqual((plot_profiles[-1], plot_timeouts[-1]), (("plot-D", "high"), 173))
+                    ui_help.discard(ui_help.view().revision)
+                finally:
+                    barrier_release.set()
+                    ui.close()
+
+
 
         # Run the existing multi-step Plot workflows through the real session host so their
         # separate physical requests also exercise the shared history grouping.
