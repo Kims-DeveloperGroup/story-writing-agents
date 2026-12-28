@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -389,10 +390,17 @@ def _validate_launch(executable: Path, timeout_seconds: float) -> Path:
     return launched
 
 
+def _advisory_environment() -> dict[str, str]:
+    environment = os.environ.copy()
+    # Let app-server identify itself using Story's initialize clientInfo.
+    environment.pop("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", None)
+    return environment
+
+
 async def _launch(executable: Path, directory: str) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         str(executable), "app-server", *_CONFIG_FLAGS,
-        cwd=directory, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        cwd=directory, env=_advisory_environment(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES,
     )
 
@@ -408,7 +416,7 @@ async def _launch_thread_process(
 
     transport, protocol = await loop.subprocess_exec(
         make_protocol, str(executable), "app-server", *_CONFIG_FLAGS,
-        cwd=directory, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        cwd=directory, env=_advisory_environment(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
     return asyncio.subprocess.Process(transport, protocol, loop), transport

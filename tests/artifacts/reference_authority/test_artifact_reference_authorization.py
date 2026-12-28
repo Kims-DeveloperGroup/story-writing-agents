@@ -1160,6 +1160,90 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(sent["params"]["environments"][0]["cwd"], executor.cwd)
             self.assertEqual(sent["params"]["input"], [{"type": "text", "text": read.request.read_id}])
 
+    @staticmethod
+    def _codex_final_answer_frames(raw_answer: str) -> tuple[bytes, ...]:
+        correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+        frames = (
+            {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}},
+            {"method": "item/completed", "params": {
+                **correlation, "item": {"type": "agentMessage", "id": "strict-answer", "text": raw_answer},
+            }},
+            {"method": "turn/completed", "params": {
+                **correlation, "turn": {"id": _CODEX_TURN, "status": "completed"},
+            }},
+        )
+        return tuple(json.dumps(frame).encode() + b"\n" for frame in frames)
+
+    async def _exercise_codex_advice_schema(self) -> None:
+        from story_writing_agents.structured_output_validation import diagnose_value
+        from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
+
+        text = "response_text"
+        citations = "cited_read_ids"
+        lead = {text: "\U0001f318" * 500}
+        specialist = {text: "\U0001f318" * 2000, citations: ["r01"] * 16}
+        extra = "$: contains 1 unexpected properties"
+        missing = "required property is missing"
+        for purpose, approved, valid, invalid in (
+            (AdvicePurpose.WORKFLOW_ADVICE, (), lead, (
+                ({text: "\U0001f318" * 501}, "$.response_text: expected at most 500 characters, got 501"),
+                ({**lead, citations: ["r01"]}, extra),
+                ({}, f"$.{text}: {missing}"),
+            )),
+            (AdvicePurpose.SPECIALIST_REVIEW, (ArtifactReference(_CORE_PATH),), specialist, (
+                ({**specialist, text: "\U0001f318" * 2001}, "$.response_text: expected at most 2000 characters, got 2001"),
+                ({**specialist, "extra": True}, extra),
+                ({**specialist, citations: ["r17"]}, "$.cited_read_ids[0]: expected one of"),
+                ({**specialist, citations: ["r01"] * 17}, "$.cited_read_ids: expected at most 16 items, got 17"),
+                ({citations: specialist[citations]}, f"$.{text}: {missing}"),
+                ({text: specialist[text]}, f"$.{citations}: {missing}"),
+                ({**specialist, citations: "r01"}, "$.cited_read_ids: expected array, got string"),
+                ({**specialist, citations: [1]}, "$.cited_read_ids[0]: expected string, got integer"),
+            )),
+        ):
+            invalid_text = (
+                ({**valid, text: value}, "$.response_text: expected pattern")
+                for value in (" \t\n", "\u00a0", "\u3000", "앞\x00뒤")
+            )
+            cases = ((valid, None), *invalid, *invalid_text,
+                     ({**valid, text: 1}, "$.response_text: expected string, got integer"))
+            for reply, problem in cases:
+                raw = json.dumps(reply, ensure_ascii=False)
+                process = mock.Mock()
+                process.stdin.drain = mock.AsyncMock()
+                process.stdin.is_closing.return_value = False
+                process.stdout.readline = mock.AsyncMock(side_effect=self._codex_final_answer_frames(raw))
+                invocation = NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024)
+                schema = _response_schema(purpose, invocation.read_ids)
+                events = []
+                with invocation:
+                    invocation._bind_stream()
+                    executor = CodexReadExecutor(invocation)
+                    executor.bind_thread(_CODEX_THREAD)
+                    call = _AppServer(process).turn(
+                        _CODEX_THREAD, "Check the writing advice.", schema, invocation, executor,
+                        observer=lambda kind, data: events.append((kind, data)),
+                    )
+                    if problem is None:
+                        self.assertEqual(await call, reply)
+                        self.assertEqual(events[-1], ("outcome", {"status": "completed", "stage": "turn"}))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Codex advisory response violates its schema"):
+                            await call
+                        self.assertEqual(events[-1], ("outcome", {
+                            "status": "failed", "stage": "response_validation", "error": "RuntimeError",
+                        }))
+                sent = json.loads(process.stdin.write.call_args.args[0])
+                wire_schema = sent["params"]["outputSchema"]
+                self.assertEqual((sent["method"], wire_schema), ("turn/start", schema))
+                self.assertEqual([data["text"] for kind, data in events if kind == "raw_response"], [raw])
+                issues = diagnose_value(json.loads(raw), wire_schema)
+                if problem is None:
+                    self.assertEqual(issues, ())
+                else:
+                    issue, = issues
+                    self.assertTrue(issue.startswith(problem), (purpose, problem, issue))
+
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
     ) -> None:
@@ -1528,7 +1612,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         async def indexed_wrapper_delivery():
             labels = {"zero": 0, "negative": -1, "string": "source-label", "null": None,
                       "object": {"source": "untrusted"}, "bool": True, "array": [1], "float": 1.5}
-            for mode in ("complete", "same-label", "rejected", "host-failure", "unrelated", "consumed-errors", "errors-only", "errors-missing-response", *labels):
+            modes = (
+                "complete", "same-label", "rejected", "host-failure", "unrelated", "consumed-errors",
+                "errors-only", "errors-missing-response", *labels, "flat", "flat-same-index",
+                "flat-rejected", "flat-invalid-index", "flat-altered", "flat-extra", "flat-duplicate",
+            )
+            for mode in modes:
                 history = []
                 capture = (NativeReadInvocation.capture_virtual((NativeVirtualSnapshot(
                     "outline/draft", b"First line.\nSecond line.\n", 1, 2),), max_output_utf8_bytes=1024)
@@ -1559,11 +1648,30 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if mode == "consumed-errors":
                         self.assertEqual([read.error_code for read in reads[1:]], ["read_id_consumed"] * 2)
                         self.assertEqual(reads[1].stdout, reads[2].stdout)
-                    frames = [{"type": "input_text", "text": json.dumps({"read": labels[mode] if mode in labels else 1 if mode == "same-label" else index + 1, "result": {
-                        "status": "rejected" if mode == "rejected" and index == 0 else "fulfilled", "value": {
-                            "chunk_id": "df3a2b", "wall_time_seconds": 0.01, "exit_code": 0,
-                            "original_token_count": 47, "output": read.stdout,
-                        }}})} for index, read in reversed(tuple(enumerate(reads)))]
+                    frames = []
+                    for index, read in reversed(tuple(enumerate(reads))):
+                        settled = {
+                            "status": "rejected" if index == 0 and mode in {"rejected", "flat-rejected"} else "fulfilled",
+                            "value": {
+                                "chunk_id": "df3a2b", "wall_time_seconds": 0.01, "exit_code": 0,
+                                "original_token_count": 47, "output": read.stdout,
+                            },
+                        }
+                        if index == 0 and mode == "flat-altered":
+                            settled["value"]["output"] = read.stdout[:-1]
+                        if mode.startswith("flat"):
+                            label = 0 if mode == "flat-same-index" else index
+                            if index == 0 and mode == "flat-invalid-index":
+                                label = True
+                            wrapper = {"i": label, **settled}
+                            if index == 0 and mode == "flat-extra":
+                                wrapper["extra"] = None
+                        else:
+                            wrapper = {"read": labels[mode] if mode in labels else 1 if mode == "same-label" else index + 1,
+                                       "result": settled}
+                        frames.append({"type": "input_text", "text": json.dumps(wrapper)})
+                    if mode == "flat-duplicate":
+                        frames.append(frames[0])
                     if mode == "unrelated":
                         frames.insert(1, {"type": "input_text", "text": json.dumps({"read": 3, "result": {
                             "status": "fulfilled", "value": {"chunk_id": "df3a2b", "wall_time_seconds": 0.01,
@@ -1578,13 +1686,24 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if mode == "errors-missing-response":
                         with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
                             await exchange
+                    elif mode == "flat-duplicate":
+                        with self.assertRaisesRegex(RuntimeError, "repeated a read frame"):
+                            await exchange
+                        self.assertNotIn("source_delivery", [kind for kind, _ in history])
                     else:
                         await exchange
                         current._record_native_outcome(success=True)
                     if mode.startswith("errors-"):
                         self.assertNotIn("source_read", [kind for kind, _ in history])
                         self.assertNotIn("source_delivery", [kind for kind, _ in history])
-                expected = [] if mode.startswith("errors-") else reads[1:] if mode == "rejected" else reads[:1] if mode in ("host-failure", "consumed-errors") else reads
+                if mode.startswith("errors-") or mode == "flat-duplicate":
+                    expected = []
+                elif mode in {"rejected", "flat-rejected", "flat-invalid-index", "flat-altered", "flat-extra"}:
+                    expected = reads[1:]
+                elif mode in {"host-failure", "consumed-errors"}:
+                    expected = reads[:1]
+                else:
+                    expected = reads
                 self.assertEqual({receipt.read_id for receipt in current.receipts},
                                  {read.request.read_id for read in expected})
                 delivered = [data for kind, data in history if kind == "source_delivery"]
@@ -1606,11 +1725,19 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                      (receipt.source_sha256, receipt.selected_sha256, receipt.selected_utf8_bytes))
         asyncio.run(indexed_wrapper_delivery())
 
+        originator_override = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+        inherited_environment = {originator_override: "fixture-originator", "CODEX_HOME": "/fixture/codex-home"}
+
+        def assert_launch_environment(launch, parent_environment):
+            expected = parent_environment.copy()
+            del expected[originator_override]
+            self.assertTrue(launch.await_args.kwargs["env"] == expected, "Unexpected Codex child environment")
+            self.assertTrue(os.environ == parent_environment, "Codex launch changed the parent environment")
+
         async def virtual_thread_scope():
             from tempfile import TemporaryDirectory
             from story_writing_agents.advisory_native_read import _codex_app_server as native_server
-            process = mock.Mock(returncode=None, wait=mock.AsyncMock(return_value=0))
-            transport = mock.Mock()
+            transport = mock.Mock(get_returncode=mock.Mock(return_value=None), _wait=mock.AsyncMock(return_value=0))
             connection = mock.Mock(
                 open=mock.AsyncMock(return_value=_CODEX_THREAD), rebind=mock.AsyncMock(),
                 turn=mock.AsyncMock(return_value={"message": "Consider a motivation."}),
@@ -1622,12 +1749,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     "instructions": "Use authorized sources.", "output_schema": {"type": "object"},
                     "timeout_seconds": 30}
             with (
+                mock.patch.dict(os.environ, inherited_environment),
                 mock.patch.object(native_server, "_validate_launch", return_value=args["executable"]),
                 mock.patch.object(native_server, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
-                mock.patch.object(native_server, "_launch_thread_process", new=mock.AsyncMock(return_value=(process, transport))) as launch,
+                mock.patch.object(asyncio.get_running_loop(), "subprocess_exec",
+                                  new=mock.AsyncMock(return_value=(transport, mock.Mock()))) as launch,
                 mock.patch.object(native_server, "_AppServer", return_value=connection),
                 mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
             ):
+                parent_environment = os.environ.copy()
                 try:
                     for content in (old_draft, new_draft):
                         current = NativeReadInvocation.capture_virtual(
@@ -1639,6 +1769,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertNotIn("motivation.", prompt)
                         self.assertIn(hashlib.sha256(content).hexdigest(), prompt)
                     launch.assert_awaited_once()
+                    assert_launch_environment(launch, parent_environment)
                     connection.open.assert_awaited_once()
                     connection.rebind.assert_awaited_once()
                     self.assertEqual([call.kwargs["reused_thread"] for call in connection.turn.await_args_list], [False, True])
@@ -1805,17 +1936,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     process.stdin.is_closing.return_value = False
                     acknowledgement = {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}}
                     if inner:
-                        incoming = [json.dumps(acknowledgement).encode() + b"\n", json.dumps({
-                            "method": "item/completed", "params": {
-                                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
-                                "item": {"type": "agentMessage", "id": "strict-answer", "text": raw.decode()},
-                            },
-                        }).encode() + b"\n", json.dumps({
-                            "method": "turn/completed", "params": {
-                                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
-                                "turn": {"id": _CODEX_TURN, "status": "completed"},
-                            },
-                        }).encode() + b"\n"]
+                        incoming = self._codex_final_answer_frames(raw.decode())
                     else:
                         incoming = [json.dumps(acknowledgement).encode()[:-1] + b',"untrusted":' + raw + b'}\n']
                     process.stdout.readline = mock.AsyncMock(side_effect=incoming)
@@ -1851,6 +1972,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(sent["params"]["outputSchema"], schema)
 
         asyncio.run(strict_raw_responses())
+        asyncio.run(self._exercise_codex_advice_schema())
 
         async def submission_boundaries():
             cases = (
@@ -1994,10 +2116,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 listener.__aenter__.return_value = ("http://fixture", "fixture-token")
                 listener.__aexit__.side_effect = close_listener
                 with (
+                    mock.patch.dict(os.environ, inherited_environment),
                     mock.patch.object(native, "_validate_launch", return_value=Path("/fixture/codex")),
                     mock.patch.object(native, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
                     mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
-                    mock.patch.object(native, "_launch", new=mock.AsyncMock(return_value=process)),
+                    mock.patch.object(asyncio, "create_subprocess_exec",
+                                      new=mock.AsyncMock(return_value=process)) as launch,
                     mock.patch.object(native, "_AppServer", return_value=connection),
                     mock.patch.object(thread, "_open_turn", return_value=(connection, _CODEX_THREAD)),
                     mock.patch.object(thread, "_require_open"),
@@ -2005,6 +2129,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         side_effect=TimeoutError("Fixture cleanup timeout") if failure in ("cleanup", "deadline cleanup", "cancel cleanup") else None)) as stop,
                     mock.patch.object(asyncio, "timeout", side_effect=deadline),
                 ):
+                    parent_environment = os.environ.copy()
                     entry = retained.run if continued else adapter.run_once
                     try:
                         return await entry(invocation, executable=Path("/fixture/codex"), model=None,
@@ -2013,6 +2138,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     finally:
                         listener.__aexit__.assert_awaited_once()
                         if not continued:
+                            launch.assert_awaited_once()
+                            assert_launch_environment(launch, parent_environment)
                             stop.assert_awaited_once_with(process)
 
             for continued in (False, True):
