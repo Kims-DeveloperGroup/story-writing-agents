@@ -26,7 +26,6 @@ _MAX_STREAM_BYTES = 8 * _MAX_RPC_BYTES
 _MAX_EVENTS = 4096
 _PROMPT_ID = 8
 _QUIET_UPDATES = frozenset({"available_commands_update", "usage_update", "session_info_update"})
-_ACTIVE_UPDATES = frozenset({"tool_call", "tool_call_update", "agent_message_chunk"})
 _EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max", "minimal"})
 
 
@@ -49,7 +48,6 @@ class _AcpClient:
         self._received_events = 0
         self.session_id: str | None = None
         self._profile: dict[str, str] = {}
-        self._turn_active = False
 
     async def request(
         self, request_id: int, method: str, params: dict[str, object], *,
@@ -102,19 +100,17 @@ class _AcpClient:
         if type(kind) is not str:
             raise AntigravityAcpError("protocol", "AGY sent a malformed ACP update")
         if kind == "config_option_update":
-            if self._turn_active:
+            if witness is not None:
                 self._require_profile(update)
             return
         if kind == "current_mode_update":
-            if self._turn_active and update.get("currentModeId") != "plan":
+            if witness is not None and update.get("currentModeId") != "plan":
                 raise AntigravityAcpError("configuration", "AGY changed ACP review mode")
             return
         if kind in _QUIET_UPDATES:
             return
         if witness is None:
             raise AntigravityAcpError("protocol", "AGY sent turn evidence before submission")
-        if kind in _ACTIVE_UPDATES:
-            self._turn_active = True
         witness.consume_update(update)
 
     async def _send(

@@ -49,17 +49,18 @@ def _profile(root: Path, cwd: Path, home: Path, executable: Path) -> str:
     # bundle for TLS. The agent has no command tool or access to another home.
     system_reads = (
         "/System/Library", "/usr/lib", "/private/var/db/dyld",
-        "/private/var/db/timezone", "/Library/Keychains",
+        "/private/var/db/timezone",
     )
     system_files = (
         "/", "/Users", "/private", "/private/tmp", "/var", "/usr", "/bin",
         "/dev/null", "/dev/random", "/dev/urandom", "/etc/localtime",
         "/private/etc/passwd", "/private/etc/group", "/private/etc/shells", "/private/etc/hosts",
-        _SYSTEM_CERTS, _SYSTEM_CERTS.resolve(strict=True), home, home / "Library",
+        _SYSTEM_CERTS, _SYSTEM_CERTS.resolve(strict=True), "/Library/Keychains/System.keychain",
+        home, home / "Library", keychains, keychains / "login.keychain-db",
         executable, _KEYCHAIN_CLIENT,
     )
     reads = " ".join([
-        *(_filter("subpath", path) for path in (root, keychains, *system_reads)),
+        *(_filter("subpath", path) for path in (root, *system_reads)),
         *(_filter("literal", path) for path in system_files),
     ])
     executable_filters = " ".join(_filter("literal", path) for path in (executable, _KEYCHAIN_CLIENT))

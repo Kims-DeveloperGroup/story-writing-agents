@@ -1163,8 +1163,9 @@ class WritingEditor:
                 break
             turn = turns[int(selected)]
             reads, cited = self._recorded_sources(turn)
+            label = "검토 · 같은 ACP 턴에서 확인" if _recorded_acp_evidence(turn) else "에이전트 응답"
             advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
-                                      tuple(reads), tuple(cited), "에이전트 응답")
+                                      tuple(reads), tuple(cited), label)
             self._retain_execution(advice, turn.response_metadata)
             if self._read_advice(view, advice):
                 return True

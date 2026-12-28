@@ -2105,6 +2105,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 self.assertNotIn("gamma", prompt["params"]["prompt"][0]["text"])
                 if fault == "timeout":
                     await asyncio.Event().wait()
+                if fault == "profile_drift":
+                    changed = [
+                        {**option, "currentValue": "high"} if option["id"] == "thought_level" else option
+                        for option in options
+                    ]
+                    yield {"method": "session/update", "params": {
+                        "sessionId": _AGY_CONVERSATION,
+                        "update": {"sessionUpdate": "config_option_update", "configOptions": changed},
+                    }}
                 if fault == "foreign_session":
                     yield {"method": "session/update", "params": {
                         "sessionId": "foreign-session", "update": {"sessionUpdate": "usage_update"},
@@ -2178,13 +2187,16 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()
                 else:
-                    with self.assertRaises(expected, msg=fault):
+                    with self.assertRaises(expected, msg=fault) as raised:
                         await run()
+                    if fault == "profile_drift":
+                        self.assertEqual(raised.exception.code, "configuration")
+                        self.assertFalse(any("result" in message for message in sent))
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
             self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
 
-        for fault in (None, "configuration", "foreign_session", "uncorrelated_prompt", "timeout"):
+        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt", "timeout"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 
