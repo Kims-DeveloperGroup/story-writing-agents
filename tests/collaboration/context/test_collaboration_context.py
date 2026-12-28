@@ -952,6 +952,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from unittest.mock import patch
         from tests.helpers import workspace_git_identity
         from story_writing_agents import WritingSession, initialize_writing_workspace
+        from story_writing_agents._plot_persona import PLOT_PERSONA_INSTRUCTIONS
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
@@ -991,8 +992,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             async def aclose(self):
                 self.abort()
 
-            async def run(inner, invocation, *, user_request, on_submit, model, timeout_seconds, effort=None, observer=None, **_):
+            async def run(inner, invocation, *, user_request, on_submit, model, timeout_seconds, instructions, effort=None, observer=None, **_):
                 self.assertFalse(inner._virtual_sources_only)
+                self.assertEqual(instructions.count(PLOT_PERSONA_INSTRUCTIONS), 1)
                 inner.is_open = True
                 request = json.loads(user_request)
                 question = request.get("question")
@@ -2195,6 +2197,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from unittest.mock import patch
 
         from story_writing_agents import writing_commands as commands
+        from story_writing_agents._plot_persona import PLOT_PERSONA_INSTRUCTIONS
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult, NativeReadReceipt
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, PLOT_ARCHITECT
         from story_writing_agents.errors import AdvisoryResponseTimeout
@@ -2210,9 +2213,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             while not gate.is_set():
                 await asyncio.sleep(0.01)
 
-        async def fake_provider(invocation, *, user_request, timeout_seconds, observer=None, on_submit=None, **_):
+        async def fake_provider(invocation, *, user_request, instructions, timeout_seconds, observer=None, on_submit=None, **_):
             request = json.loads(user_request)
             question = request.get("question")
+            if question in {"First independent question", "Named independent question"}:
+                self.assertEqual(instructions.count(PLOT_PERSONA_INSTRUCTIONS), 1)
+            if question == "Other specialist" or request["purpose"] == "workflow_advice":
+                self.assertNotIn(PLOT_PERSONA_INSTRUCTIONS, instructions)
             if question == "First independent question":
                 entered.set()
                 await wait_gate(accept)
@@ -2535,6 +2542,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from unittest.mock import patch
 
         from story_writing_agents import writing_commands as commands
+        from story_writing_agents._plot_persona import PLOT_PERSONA_INSTRUCTIONS
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.agents import PLOT_ARCHITECT
         from story_writing_agents.errors import AdvisoryResponseTimeout
@@ -2614,9 +2622,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         plot_started, plot_release = Event(), Event()
         snapshot_plot = [False]
 
-        async def native_turn(invocation, *, user_request, output_schema, model, effort, timeout_seconds, observer=None, whole_review=False, **_):
+        async def native_turn(invocation, *, user_request, output_schema, model, effort, instructions, timeout_seconds, observer=None, whole_review=False, **_):
             payload = json.loads(user_request)
             self.assertEqual(whole_review, payload["purpose"] == "review")
+            self.assertEqual(instructions.count(PLOT_PERSONA_INSTRUCTIONS), 1)
             native_requests.append((invocation, payload, output_schema))
             plot_timeouts.append(timeout_seconds)
             plot_profiles.append((model, effort))
@@ -7699,6 +7708,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         review_instructions = _plot.plot_instructions(_plot.OutlinePhase.REVIEW)
         self.assertIn("Never resolve a previously open writing issue", review_instructions)
         self.assertIn("An open decision task may resolve from an explicitly verified author decision", review_instructions)
+        from story_writing_agents._plot_persona import PLOT_PERSONA_INSTRUCTIONS
+
+        speaking_phases = {_plot.OutlinePhase.GUIDE, _plot.OutlinePhase.REVIEW, _plot.OutlinePhase.EDIT}
+        for phase in _plot.OutlinePhase:
+            self.assertEqual(_plot.plot_instructions(phase).count(PLOT_PERSONA_INSTRUCTIONS), int(phase in speaking_phases))
+        self.assertEqual(_plot.plot_session_instructions().count(PLOT_PERSONA_INSTRUCTIONS), 1)
         legacy_todo = {key: value for key, value in encoded["review"]["todos"][0].items()
                        if key not in ("withdrawn", "policy_version", "decision_history")}
         legacy_evaluation = {key: value for key, value in encoded["review"]["evaluation"].items() if key != "rule_version"}

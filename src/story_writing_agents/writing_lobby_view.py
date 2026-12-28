@@ -999,8 +999,8 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     if frame.height < 12 or frame.width < 34:
         frame.text(2, 1, "창 크기 조절 또는 Esc", "warning")
         return
-    frame.text(1, 1, "에이전트 설정은", "muted")
-    frame.text(2, 1, "Story 종료까지 적용됩니다.", "muted")
+    frame.text(1, 1, "제공자, 모델, 추론 수준은", "muted")
+    frame.text(2, 1, "워크스페이스에 저장됩니다.", "muted")
     frame.button(3, 1, "에이전트 설정", "agents", edge=frame.width - 1)
     frame.text(4, 1, "응답 언어", "muted")
     frame.button(4, 16, settings.language, "language", edge=frame.width - 1)

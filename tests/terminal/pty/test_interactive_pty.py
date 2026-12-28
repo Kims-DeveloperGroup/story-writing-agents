@@ -2805,7 +2805,7 @@ raise SystemExit(main())
         process.resize(38, 12)
         name_wait, name_select, name_click, name_rows = self._v3_pty_controls(process, columns=38, height=12)
         name_wait("Tab/방향키 · Enter · Esc", after=name_resize_mark)
-        name_click("[설정]", "[에이전트 설정]")
+        self.assertIn("워크스페이스에 저장됩니다.", name_click("[설정]", "[에이전트 설정]"))
 
         def timeout_row(seconds, screen):
             return next((row for row in screen() if _cell_text("제한 시간") in row
