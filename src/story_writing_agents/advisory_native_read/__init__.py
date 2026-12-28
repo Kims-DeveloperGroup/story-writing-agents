@@ -11,6 +11,8 @@ from ._snapshot import (
 )
 
 __all__ = [
+    "AntigravityAcpAdviceResult",
+    "AntigravityAcpError",
     "AntigravityNativeReadStream",
     "CodexNativeAdviceResult",
     "CodexNativeAdviceThread",
@@ -25,12 +27,21 @@ __all__ = [
     "NativeReadSourceReader",
     "NativeVirtualSnapshot",
     "MAX_VIRTUAL_SOURCE_COUNT",
+    "run_antigravity_acp_advice",
     "run_codex_native_advice",
 ]
 
 
 def __getattr__(name: str) -> object:
     """Keep existing vendor exports without loading unrelated implementations."""
+    if name in ("AntigravityAcpAdviceResult", "AntigravityAcpError", "run_antigravity_acp_advice"):
+        from ._antigravity_acp import AntigravityAcpAdviceResult, AntigravityAcpError, run_antigravity_acp_advice
+
+        return {
+            "AntigravityAcpAdviceResult": AntigravityAcpAdviceResult,
+            "AntigravityAcpError": AntigravityAcpError,
+            "run_antigravity_acp_advice": run_antigravity_acp_advice,
+        }[name]
     if name == "AntigravityNativeReadStream":
         from ._antigravity import AntigravityNativeReadStream
 

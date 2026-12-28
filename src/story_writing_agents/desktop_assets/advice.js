@@ -1239,7 +1239,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function receiptView(receipt) {
     const sha = shortRevision(receipt.source_sha256 || receipt.selected_sha256);
-    return detail(nameOf(receipt.path), receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "저장 버전 " + sha);
+    const revision = receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "저장 버전 " + sha;
+    const evidence = receipt.evidence === "acp_same_turn" ? " · 같은 ACP 턴에서 확인" : "";
+    return detail(nameOf(receipt.path), revision + evidence);
   }
 
   function answer(item, back, historyOnly = false) {
@@ -1254,6 +1256,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     function cited() {
       const items = [];
       if (chosen) {
+        if (chosen.evidence === "acp_same_turn") items.push(detail("근거", "같은 ACP 턴에서 확인"));
         items.push(detail("문서", nameOf(chosen.path)),
           detail("저장 버전", shortRevision(chosen.source_sha256 || chosen.selected_sha256)),
           detail("선택한 범위", rangeLabel(chosen.line_range)), note("인용 범위는 이 저장 버전에 해당합니다."));

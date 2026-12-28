@@ -1163,8 +1163,9 @@ class WritingEditor:
                 break
             turn = turns[int(selected)]
             reads, cited = self._recorded_sources(turn)
+            label = "검토 · 같은 ACP 턴에서 확인" if _recorded_acp_evidence(turn) else "에이전트 응답"
             advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
-                                      tuple(reads), tuple(cited), "에이전트 응답")
+                                      tuple(reads), tuple(cited), label)
             self._retain_execution(advice, turn.response_metadata)
             if self._read_advice(view, advice):
                 return True
@@ -1362,6 +1363,8 @@ class WritingEditor:
                         )
             lines.append(str(turn.advice.get("text", "")))
             reads, citations = self._recorded_sources(turn)
+            if _recorded_acp_evidence(turn):
+                lines.append("같은 ACP 턴에서 확인")
             lines.extend(_advice_evidence_lines(reads, citations))
             entries.extend(("\n".join(lines), turn.response_metadata or ResponseMetadata(), ""))
         if pending is not None:
@@ -1661,7 +1664,8 @@ class WritingEditor:
             text = recorded.advice.get("text")
             if isinstance(text, str) and recorded.request.get("purpose") == expected.value and outcome.result.message == text:
                 reads, cited = self._recorded_sources(recorded)
-                answer = self._api.Advice(text, specialist, tuple(reads), tuple(cited), "에이전트 응답")
+                label = "검토 · 같은 ACP 턴에서 확인" if _recorded_acp_evidence(recorded) else "에이전트 응답"
+                answer = self._api.Advice(text, specialist, tuple(reads), tuple(cited), label)
                 return self._retain_execution(answer, recorded.response_metadata)
         if (
             status is not CommandStatus.COMPLETED or not isinstance(advice, AdviceMessage)
@@ -1670,6 +1674,8 @@ class WritingEditor:
         ):
             return None
         kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "에이전트"
+        if any(receipt.evidence == "acp_same_turn" for receipt in advice.read_sources):
+            kind += " · 같은 ACP 턴에서 확인"
         if advice.previous_revision:
             kind += " · 이전 저장본"
         answer = self._api.Advice(
@@ -1764,6 +1770,13 @@ def _warning_text(warning: WritingWarning) -> str:
     if warning.related_path:
         parts.append(warning.related_path)
     return " · ".join(parts)
+
+
+def _recorded_acp_evidence(turn: AdvisoryHistoryTurn) -> bool:
+    sources = turn.advice.get("read_sources")
+    return isinstance(sources, list) and any(
+        isinstance(item, dict) and item.get("evidence") == "acp_same_turn" for item in sources
+    )
 
 
 def _advice_text(advice: Advice) -> str:

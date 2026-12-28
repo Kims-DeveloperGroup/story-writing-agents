@@ -72,7 +72,10 @@ class ResponseObservations:
         elif kind == "turn_started":
             self._submit = True
             self._turn = _token(content.get("turn_id"), 160)
-        elif kind == "thread_configuration" and content.get("source") in ("thread/start", "thread/settings/updated"):
+        elif kind == "thread_configuration" and (
+            content.get("source") in ("thread/start", "thread/settings/updated")
+            or (content.get("source") == "session/set_config_option" and content.get("model_provider") == "antigravity")
+        ):
             model = _token(content.get("model"), 160)
             if model is not None:
                 self._model = model

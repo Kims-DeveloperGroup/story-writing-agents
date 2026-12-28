@@ -60,10 +60,12 @@ def _capture(request: OutlineRequest, observer: _Observer | None) -> NativeReadI
 
 
 def _current_delivery(
-    invocation: NativeReadInvocation, result: AdvisoryProviderResult,
+    invocation: NativeReadInvocation, result: AdvisoryProviderResult, *, evidence: str = "model_delivery",
 ) -> tuple[OutlineDeliveredRange, ...]:
     delivered = []
     for receipt in result.receipts:
+        if receipt.evidence != evidence:
+            raise OutlineUnavailable("Plot returned evidence for a different delivery boundary.")
         span = receipt.line_range
         versions = {proof.source_sha256 for proof in invocation.source_proofs
                     if proof.source.reference.path == receipt.path}
@@ -491,7 +493,8 @@ class PlotConversation:
                     invocation, executable=executable, model=model, effort=effort,
                     timeout_seconds=timeout_seconds, instructions=_session_instructions(),
                     user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                    output_schema=schema, observer=observe, whole_review=_uses_review_response_budget(payload),
+                    output_schema=schema, observer=observe, whole_review=payload["purpose"] == OutlinePhase.REVIEW,
+                    review_response_budget=_uses_review_response_budget(payload),
                 )
             result = await turn
             current = _current_delivery(invocation, result)
@@ -590,7 +593,7 @@ async def run_plot_outline(
 ) -> OutlineProviderResult:
     """Use the configured Plot profile and the current immutable request sources only."""
     adapter = resolve_advisory_provider(provider)
-    if adapter is None or adapter.provider_id != provider or executable is None:
+    if adapter is None or adapter.provider_id != provider or not adapter.supports_plot or executable is None:
         if conversation is not None:
             conversation.invalidate()
         if adapter is not None and adapter.provider_id == provider:
@@ -608,13 +611,13 @@ async def run_plot_outline(
     payload = {**request.payload, "purpose": request.phase}
     if language is not None:
         payload["response_language"] = language
-    if conversation is not None and scope:
+    if conversation is not None and scope and adapter.supports_retained_plot:
         return await conversation.run(
             invocation, payload, request.output_schema, scope=scope,
             executable=executable, model=model, effort=effort, language=language,
             timeout_seconds=timeout_seconds, observer=observer, manifest=_source_manifest(request), provider=adapter,
         )
-    # A caller outside a session with no stable work identity uses a fresh turn.
+    # A fresh turn cannot inherit another provider or work identity.
     if conversation is not None:
         conversation.invalidate()
     payload["source_changes"] = _source_changes((), _source_manifest(request))
@@ -622,6 +625,7 @@ async def run_plot_outline(
         invocation, executable=executable, model=model, effort=effort,
         timeout_seconds=timeout_seconds, instructions=plot_instructions(request.phase),
         user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        output_schema=request.output_schema, observer=observer, whole_review=_uses_review_response_budget(payload),
+        output_schema=request.output_schema, observer=observer, whole_review=request.phase == OutlinePhase.REVIEW,
+        review_response_budget=_uses_review_response_budget(payload),
     )
-    return OutlineProviderResult(result.response, _current_delivery(invocation, result))
+    return OutlineProviderResult(result.response, _current_delivery(invocation, result, evidence=adapter.plot_evidence))
