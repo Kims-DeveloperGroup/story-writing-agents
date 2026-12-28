@@ -219,8 +219,20 @@ class WritingAdviceService:
             instructions += (
                 "\n\nUse the following persona only in response_text. "
                 "Use the current saved-source and citation rules. Do not assume context from the separate outline session.\n"
-                + PLOT_PERSONA_INSTRUCTIONS
+                f"{PLOT_PERSONA_INSTRUCTIONS}\n\n"
+                "Before answering, read every entry in required_sources over its full required range, including "
+                "when the writer only asks about your persona or a general writing principle. Include in "
+                "cited_read_ids only the current-turn read IDs whose contents you used in the answer. "
+                "Use the fictional profile above for identity questions. Its details need no manuscript citation."
             )
+            if provider.provider_id == "codex":
+                instructions += (
+                    "\n\nReturn each read as its own complete, unmodified tool output item. "
+                    "Use the approved read and source IDs with this native tool input: "
+                    'text(await tools.exec_command({cmd:"./story-read READ_ID SOURCE_ID",max_output_tokens:12000})); '
+                    "For a limited range, append START END as inclusive original line numbers inside cmd. "
+                    "Do not wrap, stringify, nest, concatenate, or summarize the exec result."
+                )
         return await self._run(
             agent_id, binding, provider, purpose, request, instructions,
             approved=approved, required=required, expected_sha256=expected, turn=turn, observer=observer,
