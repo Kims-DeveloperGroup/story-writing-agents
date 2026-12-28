@@ -77,23 +77,36 @@ def catalog_executable_stamp(executable: LocalPathIdentity) -> tuple[int, int, i
         return None
 
 
+def _antigravity_authorization_is_current(expected: str) -> bool:
+    from .advisory_native_read.antigravity_capabilities import current_antigravity_authorization_generation
+
+    return current_antigravity_authorization_generation() == expected
+
+
+def antigravity_observation_scope(discovery: ProviderCatalogDiscovery | None) -> ProviderObservationScope | None:
+    """Attach executable proof and a live authorization check to an AGY observation."""
+    if (discovery is None or not discovery.ready or discovery.provider != "antigravity"
+            or discovery.executable_identity is None or discovery.executable_stamp is None
+            or discovery.executable_digest is None or discovery.authorization_generation is None):
+        return None
+    path, device, inode = discovery.executable_identity
+    return ProviderObservationScope(
+        "antigravity", path, device, inode, discovery.authorization_generation,
+        discovery.executable_stamp, _antigravity_authorization_is_current,
+    )
+
+
 def current_antigravity_scope(
     discovery: ProviderCatalogDiscovery | None, executable: LocalPathIdentity | None,
 ) -> ProviderObservationScope | None:
     """Requalify an AGY observation against the current executable and local login marker."""
-    if (discovery is None or not discovery.ready or discovery.provider != "antigravity"
-            or executable is None or discovery.executable_identity != (
-                executable.path, executable.device, executable.inode,
-            ) or discovery.executable_stamp is None or discovery.executable_digest is None
-            or discovery.authorization_generation is None
-            or catalog_executable_stamp(executable) != discovery.executable_stamp):
+    scope = antigravity_observation_scope(discovery)
+    if (scope is None or executable is None or not executable.current()
+            or (executable.path, executable.device, executable.inode) != (
+                scope.executable, scope.device, scope.inode,
+            )):
         return None
-    from .advisory_native_read.antigravity_capabilities import current_antigravity_authorization_generation
-
-    if current_antigravity_authorization_generation() != discovery.authorization_generation:
-        return None
-    return ProviderObservationScope("antigravity", executable.path, executable.device, executable.inode,
-                                    discovery.authorization_generation)
+    return scope if scope.is_current(executable.path) else None
 
 
 @contextmanager
@@ -225,7 +238,7 @@ class WritingAdviceCatalog:
         from .advisory_native_read.antigravity_capabilities import (
             AntigravityAcpConfiguration, observe_antigravity_capabilities,
         )
-        from .advisory_provider import AdvisoryProviderUnavailable
+        from .advisory_provider import AdvisoryProviderAuthenticationRequired, AdvisoryProviderUnavailable
 
         try:
             executable = find_story_antigravity(root)
@@ -266,6 +279,8 @@ class WritingAdviceCatalog:
             return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)
         except TimeoutError:
             return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.TIMED_OUT)
+        except AdvisoryProviderAuthenticationRequired:
+            return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.AUTHENTICATION_REQUIRED)
         except (OSError, RuntimeError, ValueError, AdvisoryProviderUnavailable):
             return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.FAILED)
 

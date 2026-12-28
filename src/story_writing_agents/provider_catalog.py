@@ -40,6 +40,7 @@ class ProviderCatalogState(StrEnum):
 
     READY = "ready"
     UNAVAILABLE = "unavailable"
+    AUTHENTICATION_REQUIRED = "authentication_required"
     TIMED_OUT = "timed_out"
     COMMAND_FAILED = "command_failed"
     MALFORMED = "malformed"

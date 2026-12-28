@@ -17,7 +17,9 @@ from .writing_advice_availability import (
     AvailabilityDecision, AvailabilityEvidence, AvailabilitySource, AvailabilityState, ProviderObservationScope,
     decide_availability,
 )
-from .writing_advice_catalog import catalog_executable_digest, confirmed_antigravity_catalogs, current_antigravity_scope
+from .writing_advice_catalog import (
+    antigravity_observation_scope, catalog_executable_digest, confirmed_antigravity_catalogs, current_antigravity_scope,
+)
 from .writing_advice_preferences import (
     PreferenceCommitState, PreferenceSnapshot, PreferenceUpdateTicket, load_preferences_for_refresh,
     load_preferences_snapshot,
@@ -64,20 +66,15 @@ class AdviceSettings:
 
     def for_catalog(self, discovery: ProviderCatalogDiscovery | None) -> AdviceSettings:
         """Attach positive scoped observations without modifying confirmed selections."""
-        if (discovery is None or not discovery.ready or discovery.provider != "antigravity"
-                or discovery.catalog is None or discovery.executable_identity is None
-                or discovery.authorization_generation is None or discovery.executable_stamp is None):
+        scope = antigravity_observation_scope(discovery)
+        if scope is None or discovery is None or discovery.catalog is None:
             return self
-        path, device, inode = discovery.executable_identity
-        scope = ProviderObservationScope("antigravity", path, device, inode, discovery.authorization_generation)
         models = {model.identity for model in discovery.catalog.models}
         retained = tuple(
             item for item in self._evidence if item.scope == scope and item.effort is not None
             and item.state is AvailabilityState.SUPPORTED and item.model in models
             and item.model != discovery.effort_model
         )
-        unavailable = tuple(item for item in self._evidence if item.scope == scope
-                            and item.state is AvailabilityState.UNAVAILABLE)
         model_rows = tuple(AvailabilityEvidence(scope, model.identity, None, AvailabilityState.SUPPORTED,
                                                 AvailabilitySource.CATALOG_PRESENCE)
                            for model in discovery.catalog.models)
@@ -87,7 +84,11 @@ class AdviceSettings:
             for model in discovery.catalog.models if model.identity == discovery.effort_model
             for effort in model.efforts
         )
-        return self.with_availability(scope, (*retained, *model_rows, *effort_rows, *unavailable))
+        observed = {(item.model, item.effort) for item in (*model_rows, *effort_rows)}
+        unavailable = tuple(item for item in self._evidence if item.scope == scope
+                            and item.state is AvailabilityState.UNAVAILABLE
+                            and (item.model, item.effort) not in observed)
+        return self.with_availability(scope, (*retained, *unavailable, *model_rows, *effort_rows))
 
     def refreshed_for_workspace(self, root: Path) -> AdviceSettings | None:
         """Read a complete current snapshot, retaining transient launch options."""

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 
@@ -32,6 +33,8 @@ class ProviderObservationScope:
     device: int
     inode: int
     authorization_generation: str
+    executable_stamp: tuple[int, int, int, int] | None = None
+    authorization_is_current: Callable[[str], bool] | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.provider not in {"codex", "antigravity"}:
@@ -49,9 +52,17 @@ class ProviderObservationScope:
         try:
             path = executable.resolve(strict=True)
             status = path.stat()
-            return path == self.executable and (status.st_dev, status.st_ino) == (self.device, self.inode)
+            stamp = status.st_mode, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+            return (path == self.executable and (status.st_dev, status.st_ino) == (self.device, self.inode)
+                    and (self.executable_stamp is None or stamp == self.executable_stamp))
         except (OSError, RuntimeError, ValueError):
             return False
+
+    def is_current(self, executable: Path | None) -> bool:
+        """Recheck the executable and, when available, the provider's authorization."""
+        return (self.matches_executable(executable)
+                and (self.authorization_is_current is None
+                     or self.authorization_is_current(self.authorization_generation)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +144,7 @@ class AvailabilityDecision:
         if not self.exact_choice_safe:
             return True
         return (self.state is AvailabilityState.UNAVAILABLE and self.scope is not None
-                and self.scope.provider == profile.provider and self.scope.matches_executable(executable))
+                and self.scope.provider == profile.provider and self.scope.is_current(executable))
 
 
 def decide_availability(

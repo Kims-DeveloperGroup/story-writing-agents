@@ -3291,6 +3291,10 @@ class CliTests(unittest.TestCase):
             intact = AdviceSettings(None).for_workspace(isolated)
             self.assertEqual(intact.timeout_seconds, 137)
             from story_writing_agents.advisory_native_read import antigravity_capabilities as capabilities
+            from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+            from story_writing_agents.writing_advice_availability import (
+                AvailabilityEvidence, AvailabilitySource, AvailabilityState, decide_availability,
+            )
 
             agy_binary = Path(temporary) / "agy-fixture"
             agy_binary.write_bytes(b"fixture AGY executable")
@@ -3312,7 +3316,7 @@ class CliTests(unittest.TestCase):
                 mock.patch.object(capabilities, "current_antigravity_authorization_generation",
                                   return_value=observed.authorization_generation) as generation,
                 mock.patch.object(capabilities, "observe_antigravity_capabilities",
-                                  side_effect=(observed, omitted)) as observe,
+                                  side_effect=(observed, omitted, AdvisoryProviderAuthenticationRequired("Sign in"))) as observe,
                 contextlib.closing(desktop._DesktopLobby(isolated, None)) as lobby,
             ):
                 observe.assert_not_awaited()
@@ -3328,7 +3332,21 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((offered["state"], offered["availability"]), ("ready", "supported"))
                 self.assertEqual([model["efforts"] for model in offered["models"]],
                                  [[{"identity": "max", "label": "Max"}], []])
+                discovery = read_agy()
+                scope = advice_catalog.current_antigravity_scope(discovery, agy_identity)
+                self.assertIsNotNone(scope)
+                profile = intact.profiles(isolated)[CHARACTER_CUSTODIAN]
+                rejection = AvailabilityEvidence(scope, profile.model, profile.effort,
+                                                 AvailabilityState.UNAVAILABLE, AvailabilitySource.PROVIDER_REJECTION)
+                decision = decide_availability(profile, scope, (rejection,))
+                self.assertTrue(decision.blocks(profile, agy_identity.path))
+                recovered = intact.with_availability(scope, (rejection,)).for_catalog(discovery)
+                self.assertIs(recovered.availability_for(
+                    {CHARACTER_CUSTODIAN: profile}, current_scopes={"antigravity": scope},
+                    executables={"antigravity": agy_identity.path},
+                )[CHARACTER_CUSTODIAN].state, AvailabilityState.SUPPORTED)
                 generation.return_value = omitted.authorization_generation
+                self.assertFalse(decision.blocks(profile, agy_identity.path))
                 stale = request(lobby)
                 self.assertEqual(stale["agents"], initial["agents"])
                 stale_catalog = stale["catalogsByAgent"][CHARACTER_CUSTODIAN]
@@ -3341,8 +3359,14 @@ class CliTests(unittest.TestCase):
                 refreshed_catalog = refreshed["catalogsByAgent"][CHARACTER_CUSTODIAN]
                 self.assertEqual((refreshed_catalog["state"], refreshed_catalog["availability"]), ("ready", "unknown"))
                 self.assertEqual([model["identity"] for model in refreshed_catalog["models"]], [alternative.identity])
-                self.assertEqual([call.args for call in observe.await_args_list], [(agy_identity.path,)] * 2)
-                self.assertEqual([call.kwargs["selected_model"] for call in observe.await_args_list], ["other-A"] * 2)
+                generation.return_value = None
+                request(lobby, recheck=True)
+                self.assertIs(await_snapshot(read_agy).state, ProviderCatalogState.AUTHENTICATION_REQUIRED)
+                signed_out = request(lobby)
+                self.assertEqual(signed_out["agents"], initial["agents"])
+                self.assertEqual(signed_out["catalogsByAgent"][CHARACTER_CUSTODIAN]["state"], "authentication_required")
+                self.assertEqual([call.args for call in observe.await_args_list], [(agy_identity.path,)] * 3)
+                self.assertEqual([call.kwargs["selected_model"] for call in observe.await_args_list], ["other-A"] * 3)
                 self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 10 for call in observe.await_args_list))
                 self.assertEqual(current.read_bytes(), confirmed_bytes)
 
