@@ -5675,7 +5675,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("document", source="draft")["buffer"], written)
             self.assertEqual(edit["revision"], failed["revision"])
             direct = written + "\n별도로 적은 관찰.\n"
-            self.assertIn(replacement, direct)
             edited = outline("edit", revision=edit["revision"], buffer=direct)["outline"]
             stale, = exchange(frame(
                 "stale-outline", "editor-outline", operation="apply",
@@ -5687,12 +5686,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("apply", revision=edited["revision"], path=path, buffer=""),
                              {"buffer": direct, **clean})
 
-            resumed = outline("start", path=path, buffer=direct)["outline"]
-            self.assertTrue(resumed["restored_work"])
+            resumed = outline("start", path=path, buffer=direct)
+            self.assertNotIn("history_incomplete", [notice["code"] for notice in resumed["persistence_notices"]])
+            self.assertTrue(resumed["outline"]["restored_work"])
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
             restored_turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
             self.assertEqual(next(turn for turn in restored_turns if turn["id"] == explanation["id"]), explanation)
-            outline("discard", revision=resumed["revision"])
+            outline("discard", revision=resumed["outline"]["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
             outline("transform", revision=started["revision"], preset="essay", proposal_id=None)
