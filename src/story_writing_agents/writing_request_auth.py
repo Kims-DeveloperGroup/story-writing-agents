@@ -16,13 +16,16 @@ _current: ContextVar[RequestAuthentication | None] = ContextVar("request_authent
 class RequestAuthentication:
     """Wait for one explicit login decision on the owning request's event loop."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, run_external: Callable[[Callable[[], Awaitable[None]]], Awaitable[None]] | None = None,
+    ) -> None:
         self._guard = Lock()
         self._provider: str | None = None
         self._status: str | None = None
         self._decision: asyncio.Future[None] | None = None
         self._code: asyncio.Future[str] | None = None
         self._cancelled = False
+        self._run_external = run_external
 
     @contextmanager
     def observe(self) -> Iterator[None]:
@@ -135,6 +138,15 @@ def request_authentication_cancelled() -> bool:
     """Report the owning request's synchronous cancellation marker."""
     request = _current.get()
     return request is not None and request.cancelled
+
+
+async def run_request_authentication_work(start: Callable[[], Awaitable[None]]) -> None:
+    """Use the owning request's nonblocking login worker when one is supplied."""
+    request = _current.get()
+    if request is not None and request._run_external is not None:
+        await request._run_external(start)
+    else:
+        await start()
 
 
 def _complete_code(decision: asyncio.Future[str], code: str) -> None:

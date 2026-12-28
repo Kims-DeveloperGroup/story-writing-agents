@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from asyncio import CancelledError
-from collections.abc import Awaitable, Callable, Mapping
-from contextlib import ExitStack, nullcontext
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
@@ -38,6 +39,7 @@ from .writing_response_metadata import ResponseMetadata
 from .writing_request_progress import without_request_acceptance
 from .writing_request_auth import (
     open_login_browser, request_authentication_cancelled, request_browser_authentication, request_browser_code,
+    run_request_authentication_work,
 )
 from .writing_commands import (
     AdvisoryClaim,
@@ -58,6 +60,17 @@ from .writing_commands import (
 RunWritingAdvice = Callable[[Awaitable[AdviceMessage], str], Awaitable[AdviceMessage]]
 ResumeAdviceGuard = Callable[[str, AdviceProviderBinding], None]
 _DISCOVER_ANTIGRAVITY = object()
+_request_resume_guard: ContextVar[ResumeAdviceGuard | None] = ContextVar("advice_resume_guard", default=None)
+
+
+@contextmanager
+def observe_advice_resume_guard(guard: ResumeAdviceGuard) -> Iterator[None]:
+    """Bind a file command's resume guard to its own asynchronous task."""
+    token = _request_resume_guard.set(guard)
+    try:
+        yield
+    finally:
+        _request_resume_guard.reset(token)
 
 
 class _AdviceResumeStale(AdviceStale):
@@ -385,18 +398,19 @@ class WritingAdvisoryHost:
     ) -> AdviceMessage:
         """Resume only this claimed request after an explicit pre-submit login."""
         binding = self._trace_profiles.get(agent)
+        resume_guard = self._resume_guard or _request_resume_guard.get()
         resuming = False
         initial_submit_checked = False
 
         def require_current() -> None:
             if request_authentication_cancelled():
                 raise CancelledError
-            if binding is None or self._resume_guard is None:
+            if binding is None or resume_guard is None:
                 raise _AdviceResumeStale("현재 요청의 로그인 상태를 확인할 수 없습니다.")
             if attempted() or not self._commands.claimed_advisory_current(job):
                 raise _AdviceResumeStale("로그인 중 요청이나 저장 상태가 변경되었습니다. 다시 요청하세요.")
             try:
-                self._resume_guard(agent, binding)
+                resume_guard(agent, binding)
             except AdviceStale as failure:
                 raise _AdviceResumeStale(str(failure)) from None
             if request_authentication_cancelled():
@@ -415,7 +429,7 @@ class WritingAdvisoryHost:
                 initial_submit_checked = True
 
         guarded_submit = (before_submit if binding is not None and binding.provider == "antigravity"
-                          and self._resume_guard is not None else None)
+                          and resume_guard is not None else None)
         try:
             return await invoke(None, guarded_submit)
         except AdvisoryProviderAuthenticationRequired as error:
@@ -426,7 +440,7 @@ class WritingAdvisoryHost:
                     or (job.pending_id is not None and proof)):
                 raise AdviceUnavailable("요청 전송 상태를 확인할 수 없어 자동 재개하지 않았습니다. 이력을 확인하세요.",
                                         provider="antigravity") from None
-            if binding.executable is None or self._resume_guard is None:
+            if binding.executable is None or resume_guard is None:
                 raise AdviceUnavailable("AGY 로그인이 필요합니다. 현재 요청을 다시 확인하세요.",
                                         provider="antigravity") from None
             adapter = resolve_advisory_provider(binding.provider)
@@ -437,8 +451,10 @@ class WritingAdvisoryHost:
 
             async def start_login() -> None:
                 require_current()
-                await adapter.browser_login(
-                    binding.executable, open_browser=open_login_browser, request_code=request_browser_code,
+                await run_request_authentication_work(
+                    lambda: adapter.browser_login(
+                        binding.executable, open_browser=open_login_browser, request_code=request_browser_code,
+                    ),
                 )
 
             try:
@@ -481,7 +497,7 @@ class WritingAdvisoryHost:
             tracked_agent = LEAD_ORCHESTRATOR if job.pending_id is not None else arguments.agent_id
             profile = self._trace_profiles.get(tracked_agent)
             options, submitted = _tracked_observer_options(
-                recording, enabled=self._resume_guard is not None and profile is not None
+                recording, enabled=(self._resume_guard or _request_resume_guard.get()) is not None and profile is not None
                 and profile.provider == "antigravity",
             )
             if job.pending_id is not None:
@@ -618,7 +634,7 @@ class WritingAdvisoryHost:
                         require_active()
                         recording = start_recording(history[-1].request_id if history else None)
                         options, observed_submission = _tracked_observer_options(
-                            recording, enabled=self._resume_guard is not None and acp,
+                            recording, enabled=(self._resume_guard or _request_resume_guard.get()) is not None and acp,
                         )
                         return await self._invoke_with_authentication(
                             job, arguments.agent_id,

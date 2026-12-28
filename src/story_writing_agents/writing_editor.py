@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib import import_module
@@ -24,6 +25,7 @@ from .interactive_terminal import (
 from .writing_advice import AdviceMessage, AdvicePurpose
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_advisory_host import AdvisoryCommandOutcome
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
 from .writing_artifacts import (
     MAX_REFERENCE_COUNT,
     MAX_VIEWER_UTF8_BYTES,
@@ -112,6 +114,22 @@ class WritingEditorCommands(Protocol):
     def submit(self, arguments: WritingArguments) -> CommandResult | AdvisoryCommandOutcome: ...
 
     def decide(self, decision: CommandDecision) -> CommandResult | AdvisoryCommandOutcome: ...
+
+
+@runtime_checkable
+class WritingEditorFileCommands(Protocol):
+    """Optional presentation for a file command's request-bound sign-in."""
+
+    def file_command_route(self) -> tuple[bool, int]: ...
+
+    def submit_file_command(
+        self, arguments: WritingArguments, generation: int,
+        present: Callable[[WritingCommandRequests, WritingCommandRequestSnapshot], AdvisoryCommandOutcome],
+    ) -> AdvisoryCommandOutcome: ...
+
+    def submit_file_command_without_authentication(
+        self, arguments: WritingArguments, generation: int,
+    ) -> AdvisoryCommandOutcome: ...
 
 
 @runtime_checkable
@@ -302,6 +320,8 @@ class WritingEditor:
     ) -> None:
         self._api = import_module("terminal_markdown_editor")
         self._commands = commands
+        self._file_commands = commands if isinstance(commands, WritingEditorFileCommands) else None
+        self._file_context: tuple[tuple[bool, int], WritingEditorView] | None = None
         self._workspace = workspace
         self._conversations = conversations
         self._outline = commands if isinstance(commands, WritingEditorOutline) else None
@@ -815,7 +835,8 @@ class WritingEditor:
                 self._dispatch(view, self._api.ChangeMode(AuthoringTarget.GLOBAL_OUTLINE.value))
 
         try:
-            reply = self._submit(command)
+            with self._file_presentation(view):
+                reply = self._submit(command)
         except KeyboardInterrupt:
             warning = self._drain_history_warning(clear=True)
             self._notice(_with_warning("작업이 중단되었습니다. 현재 편집 초안을 유지했습니다.", warning))
@@ -1431,8 +1452,37 @@ class WritingEditor:
         elif isinstance(event, (self._api.Ask, self._api.Review)):
             detail = dict(_SPECIALIST_LABELS).get(event.specialist, "")
             waiting = ("응답 대기 중", detail)
-        reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
+        if isinstance(event, (self._api.ChangeMode, self._api.Save)):
+            try:
+                with self._file_presentation(view) as antigravity:
+                    reply = (view.wait(*waiting, lambda: self._guarded_reply(event))
+                             if waiting and not antigravity else self._guarded_reply(event))
+            except KeyboardInterrupt:
+                warning = self._drain_history_warning(clear=True)
+                reply = self._api.EditorReply(
+                    self._api.ReplyStatus.CANCELLED, _with_warning("작업 중단. 편집 내용을 유지했습니다.", warning),
+                )
+            except Exception:
+                warning = self._drain_history_warning()
+                reply = self._api.EditorReply(
+                    self._api.ReplyStatus.FAILED, _with_warning("호스트 작업 실패. 편집 내용을 유지했습니다.", warning),
+                )
+        else:
+            reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
         self._deliver(view, reply, lambda result: self._receive(event, result), waiting=waiting)
+
+    @contextmanager
+    def _file_presentation(self, view: WritingEditorView) -> Iterator[bool]:
+        previous = self._file_context
+        try:
+            if self._file_commands is None:
+                yield False
+            else:
+                route = self._file_commands.file_command_route()
+                self._file_context = route, view
+                yield route[0]
+        finally:
+            self._file_context = previous
 
     def _deliver(
         self, view: WritingEditorView, reply: EditorReply, receive: Callable[[EditorReply], None],
@@ -1571,7 +1621,18 @@ class WritingEditor:
         return references
 
     def _submit(self, arguments: _EditorCommand) -> EditorReply:
-        return self._project(arguments, self._commands.submit(arguments))
+        context = self._file_context
+        if context is not None and self._file_commands is not None and isinstance(arguments, (
+            OpenDocument, SaveDocument, CreateManuscript, RenameManuscript, DeleteManuscript,
+        )):
+            (antigravity, generation), view = context
+            outcome = (self._file_commands.submit_file_command(arguments, generation, view.file_command)
+                       if antigravity else self._file_commands.submit_file_command_without_authentication(
+                           arguments, generation,
+                       ))
+        else:
+            outcome = self._commands.submit(arguments)
+        return self._project(arguments, outcome)
 
     def _decide(self, pending_id: str, ignore: bool) -> EditorReply:
         if self._pending is None or self._pending[0] != pending_id:

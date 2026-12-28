@@ -34,6 +34,8 @@ from .workspace.session_resources import require_ready_session_resources
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
 from .writing_advice_catalog import WritingAdviceCatalog
+from .writing_command_requests import WritingCommandRequests
+from .writing_command_terminal import run_file_command
 from .writing_archive import archive_markdown_paths, prepare_archive_copy, read_archive_markdown
 from .writing_archive_terminal import run_archive_terminal
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
@@ -120,7 +122,17 @@ def _submit(
     ui: _Terminal, session: WritingSession, runner: Runner, command: WritingArguments, *,
     theme: MenuTheme,
 ):
-    outcome = runner.run(session.submit(command, run_advice=ui.run_advice))
+    antigravity, generation = session.file_command_route()
+    if antigravity:
+        requests = WritingCommandRequests(runner)
+        snapshot = requests.start(lambda: session.submit(
+            command, interactive_authentication=True, expected_advice_generation=generation,
+        ))
+        outcome = run_file_command(ui.terminal, theme, requests, snapshot)
+    else:
+        outcome = runner.run(session.submit(
+            command, run_advice=ui.run_advice, expected_advice_generation=generation,
+        ))
     pending = outcome.result.pending_id
     if pending is None:
         return outcome

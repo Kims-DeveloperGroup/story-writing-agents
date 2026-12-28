@@ -32,6 +32,9 @@ from .writing_editor_advice_panel import (
     ready_advice, request_fingerprint, waiting_advice,
 )
 from .writing_advice_requests import AdviceRequestSnapshot
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
+from .writing_command_terminal import run_file_command, run_file_command_on_host
+from .writing_advisory_host import AdvisoryCommandOutcome
 from .writing_editor_advice_view import InlineAdvice
 from .writing_response_metadata import ResponseMetadata
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
@@ -873,6 +876,13 @@ class _EditorChrome:
         self._reset_pointer()
         self._advice_hits.clear()
         return run_writing_wait_on_host(self._host, self._theme, title, detail, operation, retained=self._retained)
+
+    def file_command(
+        self, requests: WritingCommandRequests, snapshot: WritingCommandRequestSnapshot,
+    ) -> AdvisoryCommandOutcome:
+        self._reset_pointer()
+        self._advice_hits.clear()
+        return run_file_command_on_host(self._host, self._theme, requests, snapshot)
 
     def read_event(self) -> str | None:
         event = self._host.read_event()
@@ -1857,6 +1867,14 @@ class WritingEditorView:
         return run_writing_wait(
             self._terminal_session, self._theme, title, detail, operation, retained=self._retained,
         )
+
+    def file_command(
+        self, requests: WritingCommandRequests, snapshot: WritingCommandRequestSnapshot,
+    ) -> AdvisoryCommandOutcome:
+        """Present one file request on the current borrow, including initial open."""
+        if self._inline_chrome is not None:
+            return self._inline_chrome.file_command(requests, snapshot)
+        return run_file_command(self._terminal_session, self._theme, requests, snapshot)
 
     def new_conversation(
         self, specialists: tuple[tuple[str, str], ...], selected: str | None,
