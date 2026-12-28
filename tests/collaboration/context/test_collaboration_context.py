@@ -2644,7 +2644,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.advisory_native_read import NativeReadRequest
         from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor
         from story_writing_agents.structured_output_validation import diagnose_value
-        from story_writing_agents.writing_outline import OutlineError, OutlineHelp, OutlinePreset
+        from story_writing_agents.writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineStale
         from story_writing_agents.writing_outline import _help, transport
         from story_writing_agents.writing_outline._assembly import source_units
         from story_writing_agents.writing_outline._plot import edit_request
@@ -3057,9 +3057,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 pending_host = asyncio.create_task(asyncio.to_thread(lambda: asyncio.run(invoke_host())))
                 try:
                     self.assertTrue(await asyncio.to_thread(host_ready.wait, 5))
+                    self.assertEqual(host.view().text, draft)
                     await asyncio.wait_for(asyncio.to_thread(stopped.close), 5)
                     self.assertTrue(stopped._closed)
-                    self.assertEqual(host.view().text, draft)
+                    with self.assertRaises(OutlineStale):
+                        host.view()
                 finally:
                     host_release.set()
                 with self.assertRaises(OutlineError):
@@ -3076,6 +3078,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             import os
             locked_session = WritingSession.create(session.root, "locked-admission", codex_executable=Path(sys.executable))
             locked_help = locked_session.open_outline_help(text)
+            self.assertEqual(locked_help.view().text, text)
             original_record = locked_help._record_call
             real_flock = fcntl.flock
             admission_waiting = Event()
@@ -3128,9 +3131,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     await asyncio.wait_for(pending_close, 5)
                     self.assertTrue(locked_session._closed)
                     self.assertEqual(len(calls), calls_before_lock)
-                    self.assertEqual(locked_help.view().text, text)
+                    with self.assertRaises(OutlineStale):
+                        locked_help.view()
                 finally:
                     await asyncio.wait_for(asyncio.to_thread(locked_session.close), 5)
+
+            with WritingSession(session.root, "locked-admission", codex_executable=Path(sys.executable)) as reopened:
+                recovered = reopened.open_outline_help(text)
+                self.assertEqual(recovered.view().text, text)
 
     async def _observe_plot_lease(self, conversation, entered, label):
         async with conversation.host_turn():
