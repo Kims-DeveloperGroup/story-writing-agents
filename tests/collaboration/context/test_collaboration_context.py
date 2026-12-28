@@ -2496,9 +2496,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             from story_writing_agents import writing_advisory_host, writing_session
             from story_writing_agents.writing_advisory_host import AdvisoryCommandOutcome, WritingAdvisoryHost
+            from story_writing_agents.writing_codex_path import LocalPathIdentity
             queued, release_launch = Event(), Event()
-            discovered = [worktree / "fixture-agy-old"]
-            first_executable, next_executable = discovered[0], worktree / "fixture-agy-new"
+            first_executable, next_executable = root.parent / "fixture-agy-old", root.parent / "fixture-agy-new"
+            for executable in (first_executable, next_executable):
+                executable.write_bytes(b"controlled AGY identity")
+                executable.chmod(0o700)
+            discovered = [LocalPathIdentity.capture(first_executable, directory=False)]
             observed_executables = []
             build_host = session._advice_requests._host
             profiles, availability = dict(session._profiles), dict(session._availability)
@@ -2518,12 +2522,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 session.update_advice_settings({**profiles, PLOT_ARCHITECT: agy}, None, availability={})
                 rescan.reset_mock()
                 try:
-                    with (patch.object(writing_session, "_antigravity_path", side_effect=lambda _: discovered[0]),
+                    with (patch.object(writing_session, "find_story_antigravity", side_effect=lambda _: discovered[0]),
                           patch.object(session._advice_requests, "_host", side_effect=hold_first_host),
                           patch.object(WritingAdvisoryHost, "submit", observe_queued_binding)):
                         pending = start("Queued AGY executable")
                         self.assertTrue(await asyncio.to_thread(queued.wait, 5))
-                        discovered[0] = next_executable
+                        discovered[0] = LocalPathIdentity.capture(next_executable, directory=False)
                         release_launch.set()
                         await observe(pending, "completed")
                         await observe(start("Changed AGY executable"), "completed")
