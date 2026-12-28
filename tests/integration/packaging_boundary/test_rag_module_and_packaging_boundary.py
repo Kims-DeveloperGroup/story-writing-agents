@@ -2602,7 +2602,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_advice_preferences': (
                 ('errors', 'workspace.initialization', 'workspace.root_contracts', 'workspace.root_filesystem'),
-                ('writing_cli_settings',),
+                ('writing_cli_settings', 'writing_cli_terminal', 'writing_desktop', 'writing_session'),
             ),
             'writing_recent_workspaces': (
                 ('writing_cli_appearance',), ('writing_cli_terminal', 'writing_desktop'),
