@@ -57,12 +57,13 @@ class CodexAdvisoryThread:
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
+        review_response_budget: bool = False,
     ) -> CodexNativeAdviceResult:
         return await self._thread.run(
             invocation, executable=executable, user_request=user_request,
             instructions=_instructions(invocation, instructions), output_schema=output_schema,
             model=model, timeout_seconds=timeout_seconds, on_submit=on_submit,
-            effort=effort, observer=observer, whole_review=whole_review,
+            effort=effort, observer=observer, whole_review=whole_review or review_response_budget,
         )
 
     def abort(self) -> None:
@@ -77,6 +78,9 @@ class CodexAdvisoryProvider:
 
     provider_id = "codex"
     display_name = "Codex"
+    supports_plot = True
+    supports_retained_plot = True
+    plot_evidence = "model_delivery"
 
     async def run_once(
         self,
@@ -92,12 +96,14 @@ class CodexAdvisoryProvider:
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
+        review_response_budget: bool = False,
+        required_source_ids: tuple[str, ...] = (),
     ) -> CodexNativeAdviceResult:
         return await run_codex_native_advice(
             invocation, executable=executable, user_request=user_request,
             instructions=_instructions(invocation, instructions), output_schema=output_schema,
             model=model, timeout_seconds=timeout_seconds, on_submit=on_submit, effort=effort,
-            observer=observer, whole_review=whole_review,
+            observer=observer, whole_review=whole_review or review_response_budget,
         )
 
     def open_thread(self, *, virtual_sources_only: bool = False) -> CodexAdvisoryThread:

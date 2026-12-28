@@ -1109,6 +1109,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(reported["마지막으로 보고된 스레드 모델"], "reported-model (thread/start)")
                 self.assertEqual(reported["마지막으로 보고된 스레드 추론 수준"], "low (thread/start)")
                 self.assertEqual(reported["로컬 소요 시간(호출)"], "2.500 s")
+                configuration = next(event for event in reported_record.events if event.kind == "thread_configuration")
+                acp_configuration = replace(configuration, content={
+                    "source": "session/set_config_option", "model_provider": "antigravity",
+                    "model": "gemini-4-hydrogen", "effort": "low",
+                })
+                acp_record = replace(reported_record, events=(acp_configuration,))
+                acp_rows = {row["label"]: row["value"] for row in detail_payload(acp_record)["execution_metadata"]}
+                self.assertEqual(acp_rows["마지막으로 보고된 스레드 모델"], "gemini-4-hydrogen (session/set_config_option)")
+                self.assertEqual(acp_rows["마지막으로 보고된 스레드 추론 수준"], "low (session/set_config_option)")
                 default_record = first.read_history(explicit_entries[1].record_id)
                 self.assertEqual((default_record.entry.model, default_record.entry.effort), (None, None))
                 defaults = {row["label"]: row["value"] for row in detail_payload(default_record)["execution_metadata"]}
@@ -2425,6 +2434,48 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 session.update_advice_settings(original_profiles, None, availability={})
             finally:
                 (worktree / outline_path).write_text(complete_outline, encoding="utf-8")
+
+            from story_writing_agents import writing_advisory_host, writing_session
+            from story_writing_agents.writing_advisory_host import AdvisoryCommandOutcome, WritingAdvisoryHost
+            queued, release_launch = Event(), Event()
+            discovered = [worktree / "fixture-agy-old"]
+            first_executable, next_executable = discovered[0], worktree / "fixture-agy-new"
+            observed_executables = []
+            build_host = session._advice_requests._host
+            profiles, availability = dict(session._profiles), dict(session._availability)
+            agy = replace(profiles[PLOT_ARCHITECT], provider="antigravity", model="gemini-4-hydrogen", effort="low")
+
+            def hold_first_host(request):
+                if request.arguments.question == "Queued AGY executable":
+                    queued.set()
+                    self.assertTrue(release_launch.wait(5))
+                return build_host(request)
+
+            async def observe_queued_binding(host, arguments):
+                observed_executables.append(host._service._bindings[arguments.agent_id].executable)
+                return AdvisoryCommandOutcome(commands.CommandResult(commands.CommandStatus.COMPLETED))
+
+            with patch.object(writing_advisory_host, "find_story_antigravity", return_value=None) as rescan:
+                session.update_advice_settings({**profiles, PLOT_ARCHITECT: agy}, None, availability={})
+                rescan.reset_mock()
+                try:
+                    with (patch.object(writing_session, "_antigravity_path", side_effect=lambda _: discovered[0]),
+                          patch.object(session._advice_requests, "_host", side_effect=hold_first_host),
+                          patch.object(WritingAdvisoryHost, "submit", observe_queued_binding)):
+                        pending = start("Queued AGY executable")
+                        self.assertTrue(await asyncio.to_thread(queued.wait, 5))
+                        discovered[0] = next_executable
+                        release_launch.set()
+                        await observe(pending, "completed")
+                        await observe(start("Changed AGY executable"), "completed")
+                        discovered[0] = None
+                        await observe(start("Missing AGY executable"), "completed")
+                    self.assertEqual(observed_executables, [first_executable, next_executable, None])
+                    rescan.assert_not_called()
+                finally:
+                    release_launch.set()
+                    session.update_advice_settings(profiles, None, availability=availability)
+
             cleanup_conversation = session.create_advisory_conversation(PLOT_ARCHITECT, "Cleanup owner lifetime")
             cleanup_request = start("Cleanup owner lifetime", conversation_id=cleanup_conversation.conversation_id)
             self.assertEqual((await observe(cleanup_request, "completed")).state, "completed")
@@ -3289,6 +3340,107 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         provider_patch.stop()
         self.assertFalse(responses)
 
+        from unittest.mock import AsyncMock
+        from story_writing_agents import writing_session
+        from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+        from story_writing_agents.writing_advice_availability import AvailabilityDecision, AvailabilityState, ProviderObservationScope
+        from story_writing_agents.writing_advice_preferences import PreferenceUpdateTicket
+
+        initial_profiles, languages = session._profiles, session._languages
+        initial_availability = session._availability
+        agy_profile = replace(initial_profiles[PLOT_ARCHITECT], provider="antigravity",
+                              model="gemini-4-hydrogen", effort="low")
+        profiles = {**initial_profiles, PLOT_ARCHITECT: agy_profile}
+        executable = session._explicit_codex_executable.resolve()
+        identity = executable.stat()
+        scope = ProviderObservationScope("antigravity", executable, identity.st_dev, identity.st_ino, "fixture-login")
+        ticket = PreferenceUpdateTicket()
+        attachment = session.open_outline_help(unsaved)
+        auth_reference = ArtifactReference(commands.AuthoringTarget.NARRATIVE_RULES.value)
+        saved_path = worktree / auth_reference.path
+        saved_bytes = saved_path.read_bytes()
+        view = attachment.view()
+        attachment.replace_reference_selections(view.revision, view.state_revision, (auth_reference,))
+        auth = AsyncMock()
+        adapter = SimpleNamespace(browser_login=AsyncMock())
+        needs_auth = AdvisoryProviderAuthenticationRequired("Fixture pre-submit sign-in")
+
+        async def submit_fixture(turn, **options):
+            if plot.await_count == 1:
+                raise needs_auth
+            self.assertEqual((options["provider"], options["model"], options["effort"]),
+                             ("antigravity", "gemini-4-hydrogen", "low"))
+            todo_ids = turn.output_schema["properties"]["todo_dispositions"]["properties"]
+            return plot_fixture_result(turn, guide({
+                "intent": judgment(None), "experience": judgment("미저장 관찰입니다."), "reflection": judgment(None),
+            }, todo_dispositions={item: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                                  for item in todo_ids}))
+
+        def change_unrelated_role():
+            other = replace(profiles[CHARACTER_CUSTODIAN], model="gpt-fixture-unrelated")
+            session.update_advice_settings({**profiles, CHARACTER_CUSTODIAN: other}, languages)
+
+        def change_plot_and_restore():
+            changed = replace(agy_profile, model="gemini-fixture-other")
+            session.update_advice_settings({**profiles, PLOT_ARCHITECT: changed}, languages)
+            session.update_advice_settings(profiles, languages)
+
+        def withdraw_availability():
+            unavailable = AvailabilityDecision(session._profiles[PLOT_ARCHITECT], scope, AvailabilityState.UNAVAILABLE)
+            session.update_advice_settings(profiles, languages, availability={PLOT_ARCHITECT: unavailable})
+
+        def require_settings_recheck():
+            session.update_advice_settings(profiles, languages, ticket=ticket)
+
+        def set_auth_change(change):
+            def finish_login(*_):
+                change()
+                return True
+
+            auth.reset_mock()
+            auth.side_effect = finish_login
+            plot.reset_mock()
+            return attachment.view()
+
+        try:
+            session.update_advice_settings(profiles, languages, availability={})
+            with (patch.object(writing_session, "_plot_executable", return_value=executable),
+                  patch.object(writing_session, "resolve_advisory_provider", return_value=adapter),
+                  patch.object(writing_session, "request_browser_authentication", auth),
+                  patch.object(writing_session, "run_plot_outline", side_effect=submit_fixture) as plot):
+                view = set_auth_change(change_unrelated_role)
+                await attachment.reevaluate(view.revision, view.state_revision)
+                first, retried = [call.args[0] for call in plot.await_args_list]
+                self.assertIs(first, retried)
+                self.assertEqual([item.path for item in first.references if item.writer_selected],
+                                 ["saved/" + auth_reference.path])
+                auth.assert_awaited_once()
+
+                for change in (change_plot_and_restore, withdraw_availability, require_settings_recheck):
+                    session.update_advice_settings(profiles, languages, availability={})
+                    view = set_auth_change(change)
+                    with self.assertRaises(OutlineUnavailable):
+                        await attachment.reevaluate(view.revision, view.state_revision)
+                    auth.assert_awaited_once()
+                    plot.assert_awaited_once()
+                    self.assertEqual(attachment.view().text, view.text)
+                ticket.settle()
+
+                def change_saved_reference():
+                    saved_path.write_bytes(saved_bytes + b"\nNew saved reference revision.\n")
+                view = set_auth_change(change_saved_reference)
+                with self.assertRaisesRegex(OutlineUnavailable, "로그인 중 개요나 설정이 변경"):
+                    await attachment.reevaluate(view.revision, view.state_revision)
+                auth.assert_awaited_once()
+                plot.assert_awaited_once()
+                self.assertEqual(attachment.view().text, view.text)
+        finally:
+            if ticket.pending:
+                ticket.settle()
+            saved_path.write_bytes(saved_bytes)
+            attachment.discard(attachment.view().revision)
+            session.update_advice_settings(initial_profiles, languages, availability=initial_availability)
+
     async def _exercise_plot_host_rejection_recovery(self, guide, judgment, session) -> None:
         """A host rejection retires the actual port/native process and delivery ledger."""
         import asyncio
@@ -3802,8 +3954,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
     async def _exercise_webkit_item_review(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
 
-        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint
+        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, transport
 
         text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                 "## 주제 및 기획 의도\n\nListen carefully.\n\n"
@@ -3828,6 +3983,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         helper.enable_item_review()
         view = helper.open_preview(helper.view().revision)
         view = await helper.reevaluate(view.revision, view.state_revision)
+        whole_review_request = calls[-1]
         whole_digest = view.evaluated_sha256
         initial_revisions = {item.assessment.section: item.reviewed_revision for item in view.review.scope_reviews}
         todo = next(item for item in view.todos if item.scope == "overall")
@@ -3845,6 +4001,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             },
         ))
         view = await helper.start_todo(view.revision, view.state_revision, todo.id)
+        guide_request = calls[-1]
         proposal_id = view.proposed_edit.id
         context_before_review = view.working_context
         self.assertEqual(tuple(idea.text for idea in context_before_review.ideas), (idea_text,))
@@ -3884,6 +4041,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         responses.append(adopted)
         view = helper.apply_edit(view.revision, proposal_id, state_revision=view.state_revision, item_review=True)
         view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
+        fresh = SimpleNamespace(provider_id="antigravity", supports_plot=True, supports_retained_plot=False,
+                                plot_evidence="acp_same_turn", run_once=AsyncMock(
+                                    return_value=SimpleNamespace(response={}, receipts=())))
+        with patch.object(transport, "resolve_advisory_provider", return_value=fresh):
+            for request, expected in ((whole_review_request, (True, True)), (guide_request, (False, False)),
+                                      (calls[-1], (False, True))):
+                await transport.run_plot_outline(
+                    request, provider="antigravity", executable=Path("fixture-agy"), model="gemini-4-hydrogen",
+                    effort="low", language=None, timeout_seconds=30,
+                )
+                flags = fresh.run_once.await_args.kwargs
+                self.assertEqual((flags["whole_review"], flags["review_response_budget"]), expected)
         self.assertEqual(view.text.count(proposed_line), 1)
         self.assertEqual(view.working_context, context_before_review)
         first_result = view.review.item_review_results[-1].id

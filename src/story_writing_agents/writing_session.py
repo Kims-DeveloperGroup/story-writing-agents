@@ -14,7 +14,9 @@ from threading import RLock
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from .agents import PLOT_ARCHITECT, ROSTER
+from .advisory_provider import AdvisoryProviderAuthenticationRequired, BrowserAuthenticationProvider
+from .advisory_provider_selection import resolve_advisory_provider
+from .agents import LEAD_ORCHESTRATOR, PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
 from .errors import StoryWritingAgentsError, WorkspaceFormatError, WorkspaceSecurityError
 from .git.selected_story_commits import SelectedCommitPathSummary, SelectedCommitPreview, SelectedCommitResult
@@ -64,13 +66,14 @@ from .writing_commands import (
     WritingArguments,
     WritingWarningAcknowledgements,
 )
-from .writing_codex_path import find_story_codex
+from .writing_codex_path import find_story_antigravity, find_story_codex
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
 from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
 from .writing_history import HistoryDetail, HistoryPage, HistoryRecording, HistoryWarning, WritingHistoryStore
+from .writing_request_auth import open_login_browser, request_browser_authentication, request_browser_code
 from .writing_response_metadata import ResponseMetadata
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import (
@@ -89,6 +92,7 @@ _RefreshProfiles = (
     | tuple[Mapping[str, AgentExecutionProfile], Mapping[str, AvailabilityDecision]]
 )
 _SETTINGS_RECHECK = "에이전트 설정을 다시 확인한 뒤 요청을 진행하세요."
+_PLOT_SELECTION_UNAVAILABLE = "선택한 모델 또는 추론 수준을 사용할 수 없습니다. 설정에서 변경하거나 다시 확인하세요."
 
 
 async def _blocked_advice(_operation: Awaitable[AdviceMessage], _agent: str) -> AdviceMessage:
@@ -102,6 +106,7 @@ class _PlotExecutionSnapshot:
     language: str | None
     timeout_seconds: float
     availability: AvailabilityDecision | None
+    settings_revision: int
     recheck_required: bool = False
 
 
@@ -135,6 +140,7 @@ class WritingSession:
         self._refresh_profiles = refresh_profiles
         self._availability = _matching_availability(self._profiles, availability)
         self._settings_ticket = settings_ticket
+        self._plot_settings_revision = 0
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
         self._advisory_history = self._open_advisory_history()
         self._history = self._open_history()
@@ -321,11 +327,10 @@ class WritingSession:
                     self._refresh_advice_profiles()
                 profiles = self._profiles
                 profile = profiles[PLOT_ARCHITECT]
-                executable = (_codex_path(explicit_executable, profiles, root)
-                              if profile.provider == "codex" else None)
+                executable = _plot_executable(profile.provider, explicit_executable, profiles, root)
                 captured = _PlotExecutionSnapshot(
                     profile, executable, self._languages.get(PLOT_ARCHITECT), self._timeout_seconds,
-                    self._availability.get(PLOT_ARCHITECT), recheck_required,
+                    self._availability.get(PLOT_ARCHITECT), self._plot_settings_revision, recheck_required,
                 )
 
             @contextmanager
@@ -398,7 +403,8 @@ class WritingSession:
                         recording, persistence, binding, pin, profile=profile,
                         executable=execution.executable, language=execution.language,
                         timeout_seconds=execution.timeout_seconds, current_session=current_session,
-                        availability=execution.availability, recheck_required=execution.recheck_required,
+                        availability=execution.availability, settings_revision=execution.settings_revision,
+                        recheck_required=execution.recheck_required,
                     )
                     require_current(call)
                 token = current_call.set(call)
@@ -418,21 +424,92 @@ class WritingSession:
             if call.recheck_required:
                 raise OutlineUnavailable(_SETTINGS_RECHECK)
             if call.availability is not None and call.availability.blocks(call.profile, call.executable):
-                raise OutlineUnavailable("선택한 모델 또는 추론 수준을 사용할 수 없습니다. 설정에서 변경하거나 다시 확인하세요.")
+                raise OutlineUnavailable(_PLOT_SELECTION_UNAVAILABLE)
             work_id = request.writer_task.get("work_id")
             scope = (group_id, work_id, call.generation_provenance()) if type(work_id) is str and work_id else ()
-            response = await run_plot_outline(
-                request,
-                provider=call.profile.provider,
-                executable=call.executable,
-                model=call.profile.model,
-                effort=call.profile.effort,
-                language=call.language,
-                timeout_seconds=call.timeout_seconds,
-                conversation=self._plot_conversation,
-                scope=scope,
-                **({"observer": observer} if observer is not None else {}),
-            )
+
+            async def run() -> OutlineProviderResult:
+                return await run_plot_outline(
+                    request,
+                    provider=call.profile.provider,
+                    executable=call.executable,
+                    model=call.profile.model,
+                    effort=call.profile.effort,
+                    language=call.language,
+                    timeout_seconds=call.timeout_seconds,
+                    conversation=self._plot_conversation,
+                    scope=scope,
+                    **({"observer": observer} if observer is not None else {}),
+                )
+
+            try:
+                response = await run()
+            except AdvisoryProviderAuthenticationRequired as error:
+                adapter = resolve_advisory_provider(call.profile.provider)
+                executable = call.executable
+                outline = self._outline_help
+                if not isinstance(adapter, BrowserAuthenticationProvider) or executable is None or outline is None:
+                    raise OutlineUnavailable(str(error)) from None
+                view = outline.view()
+                expected = (view.revision, view.state_revision, view.draft_sha256)
+                try:
+                    resumed = await request_browser_authentication(
+                        call.profile.provider,
+                        lambda: adapter.browser_login(
+                            executable, open_browser=open_login_browser, request_code=request_browser_code,
+                        ),
+                    )
+                except (OSError, RuntimeError) as failure:
+                    messages = {
+                        "google_denied": "Google 인증이 취소되거나 거절되었습니다.",
+                        "token_exchange": "Google 승인으로 AGY 자격을 발급받지 못했습니다.",
+                        "credential_write": "AGY가 비공개 로그인 자격을 저장하지 못했습니다.",
+                        "account_access": "Google 계정의 AGY 이용 권한을 확인하지 못했습니다.",
+                        "invalid_callback": "브라우저에서 유효한 인증 결과가 돌아오지 않았습니다.",
+                        "network": "Google 인증 서버에 연결하지 못했습니다.",
+                        "restricted_operation": "격리된 로그인 프로세스가 인증 작업을 완료하지 못했습니다.",
+                        "additional_interaction": "Google 로그인에 추가 확인이 필요합니다.",
+                        "browser_open": "Google 로그인 페이지를 열지 못했습니다.",
+                        "missing_credential": "Google 인증 뒤 AGY 자격 파일이 만들어지지 않았습니다.",
+                        "local_storage": "AGY의 비공개 로그인 저장소를 사용할 수 없습니다.",
+                        "timeout": "Google 로그인 대기 시간이 끝났습니다.",
+                    }
+                    code = getattr(failure, "code", "")
+                    code = code if type(code) is str and code in messages else "native_exit"
+                    call.observe("outcome", {"status": "failed", "stage": "provider_authentication", "reason": code})
+                    notice = messages.get(code, "Google 로그인을 완료하지 못했습니다.")
+                    raise OutlineUnavailable(notice + " 기존 개요를 보존했습니다.") from None
+                if not resumed:
+                    raise OutlineUnavailable(str(error)) from None
+                require_current(call)
+                view = outline.view()
+                if (view.revision, view.state_revision, view.draft_sha256) != expected or any(
+                    (metadata := outline.reference_source_metadata(source.path.removeprefix("saved/"))) is None
+                    or metadata[0] != source.sha256
+                    for source in request.references if source.writer_selected
+                ):
+                    raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")
+                with current_session():
+                    if self._settings_recheck_required():
+                        raise OutlineUnavailable(_SETTINGS_RECHECK)
+                    self._refresh_advice_profiles()
+                    current_profile = self._profiles[PLOT_ARCHITECT]
+                    unchanged = (
+                        self._plot_settings_revision == call.settings_revision
+                        and current_profile == call.profile
+                        and self._languages.get(PLOT_ARCHITECT) == call.language
+                        and self._timeout_seconds == call.timeout_seconds
+                        and _plot_executable(current_profile.provider, explicit_executable, self._profiles, root) == executable
+                    )
+                    if not unchanged:
+                        raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")
+                    current_availability = self._availability.get(PLOT_ARCHITECT)
+                    if current_availability is not None and current_availability.blocks(current_profile, executable):
+                        raise OutlineUnavailable(_PLOT_SELECTION_UNAVAILABLE)
+                try:
+                    response = await run()
+                except AdvisoryProviderAuthenticationRequired as retry_error:
+                    raise OutlineUnavailable(str(retry_error)) from None
             require_current(call)
             return response
 
@@ -609,17 +686,24 @@ class WritingSession:
             profiles, languages = dict(self._profiles), dict(self._languages)
             availability = dict(self._availability)
             timeout = self._timeout_seconds
-            executable = _codex_path(self._explicit_codex_executable, profiles, self.root)
+            providers = {profiles[agent].provider for agent in (arguments.agent_id, LEAD_ORCHESTRATOR)}
+            codex_executable = (
+                _codex_path(self._explicit_codex_executable, profiles, self.root) if "codex" in providers else None
+            )
+            executables = {
+                "codex": codex_executable,
+                "antigravity": _antigravity_path(self.root) if "antigravity" in providers else None,
+            }
 
             def open_host() -> WritingAdvisoryHost:
                 return WritingAdvisoryHost.open_session(
-                    binding.transfer_to_current_thread(), profiles, codex_executable=executable,
+                    binding.transfer_to_current_thread(), profiles, codex_executable=codex_executable,
                     language_by_agent=languages, timeout_seconds=timeout, history=history, trace_history=trace,
-                    availability=availability, acknowledgements=acknowledgements,
+                    availability=availability, provider_executables=executables, acknowledgements=acknowledgements,
                 )
 
             return self._advice_requests.start(
-                arguments, document_path, conversation, (profiles, languages, timeout, executable, availability), open_host,
+                arguments, document_path, conversation, (profiles, languages, timeout, executables, availability), open_host,
             )
 
     def poll_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
@@ -857,6 +941,12 @@ class WritingSession:
                     persist()
                 self._require_open()
                 previous = self._commands
+                if (
+                    resolved[PLOT_ARCHITECT] != self._profiles[PLOT_ARCHITECT]
+                    or languages.get(PLOT_ARCHITECT) != self._languages.get(PLOT_ARCHITECT)
+                    or timeout != self._timeout_seconds
+                ):
+                    self._plot_settings_revision += 1
                 self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
                 self._availability = decisions
                 self._refresh_profiles = refresh_profiles
@@ -1067,6 +1157,7 @@ class _OutlineCallRecording:
         profile: AgentExecutionProfile, executable: Path | None, language: str | None, timeout_seconds: float,
         current_session: Callable[[], AbstractContextManager[None]],
         availability: AvailabilityDecision | None = None,
+        settings_revision: int = 0,
         recheck_required: bool = False,
     ) -> None:
         self._recording, self._persistence = recording, persistence
@@ -1074,6 +1165,7 @@ class _OutlineCallRecording:
         self._current_session = current_session
         self.profile, self.executable = profile, executable
         self.availability = availability
+        self.settings_revision = settings_revision
         self.recheck_required = recheck_required
         self.language, self.timeout_seconds = language, timeout_seconds
 
@@ -1226,4 +1318,19 @@ def _codex_path(
     if explicit is not None:
         return explicit
     executable = find_story_codex(root) if any(profile.provider == "codex" for profile in profiles.values()) else None
+    return None if executable is None or not executable.current() else executable.path
+
+
+def _plot_executable(
+    provider: str, explicit_codex: Path | None, profiles: Mapping[str, AgentExecutionProfile], root: Path,
+) -> Path | None:
+    if provider == "codex":
+        return _codex_path(explicit_codex, profiles, root)
+    if provider == "antigravity":
+        return _antigravity_path(root)
+    return None
+
+
+def _antigravity_path(root: Path) -> Path | None:
+    executable = find_story_antigravity(root)
     return None if executable is None or not executable.current() else executable.path

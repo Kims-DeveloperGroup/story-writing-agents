@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from threading import RLock
 from types import TracebackType
+from typing import Literal
 from uuid import uuid4
 
 from ..writing_artifacts.references import (
@@ -97,6 +98,7 @@ class NativeReadReceipt:
     requested_range: ArtifactLineRange | None = None
     next_line: int | None = None
     limit_reason: str | None = None
+    evidence: Literal["model_delivery", "acp_same_turn"] = "model_delivery"
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +218,7 @@ class NativeReadInvocation:
         self._served: dict[str, _ServedRead] = {}
         self._completed_reads: dict[str, NativeReadReceipt] = {}
         self._delivered: dict[str, NativeReadReceipt] = {}
+        self._same_turn_reads: dict[str, NativeReadReceipt] = {}
         self._rejected: set[str] = set()
         self._receipts: tuple[NativeReadReceipt, ...] = ()
         self._active = False
@@ -239,9 +242,9 @@ class NativeReadInvocation:
     ) -> None:
         with self._lock:
             if exc_type is None and self._native_success:
+                qualified = self._delivered | self._same_turn_reads
                 self._receipts = tuple(
-                    self._delivered[read_id] for read_id in self._served
-                    if read_id in self._delivered
+                    qualified[read_id] for read_id in self._served if read_id in qualified
                 )
             self._closed = True
             self._active = False
@@ -249,6 +252,7 @@ class NativeReadInvocation:
             self._served.clear()
             self._completed_reads.clear()
             self._delivered.clear()
+            self._same_turn_reads.clear()
 
     @property
     def call_id(self) -> str:
@@ -282,6 +286,14 @@ class NativeReadInvocation:
             if not self._closed:
                 raise RuntimeError("native read evidence is still provisional")
             return self._receipts
+
+    def _approved_virtual_captures(self) -> tuple[CapturedNativeSource, ...]:
+        """Give the local ACP adapter only the frozen, admitted Plot bytes."""
+        with self._lock:
+            self._require_active()
+            if not self._virtual:
+                raise ValueError("only a Plot invocation has virtual captures")
+            return tuple(self._sources.values())
 
     def serve(self, request: NativeReadRequest) -> str:
         """Return snapshotted bytes to the trusted helper, with a call-bound frame."""
@@ -531,6 +543,27 @@ class NativeReadInvocation:
             self._delivered[read_id] = completed
             return completed
 
+    def _qualify_acp_same_turn(
+        self, request: NativeReadRequest, execution_id: str,
+    ) -> NativeReadReceipt | None:
+        """Qualify an exact completion after its ACP prompt and response both finish."""
+        with self._lock:
+            self._require_active()
+            read_id = request.read_id
+            receipt = self._completed_reads.get(read_id)
+            if (
+                self._native_finished
+                or receipt is None
+                or self._served[read_id].request != request
+                or receipt.execution_id != execution_id
+                or read_id in self._delivered
+                or read_id in self._same_turn_reads
+            ):
+                return None
+            qualified = replace(receipt, evidence="acp_same_turn")
+            self._same_turn_reads[read_id] = qualified
+            return qualified
+
     def _has_provisional_delivery(self, receipt: NativeReadReceipt) -> bool:
         with self._lock:
             return self._delivered.get(receipt.read_id) == receipt
@@ -539,6 +572,7 @@ class NativeReadInvocation:
         self._rejected.add(read_id)
         self._completed_reads.pop(read_id, None)
         self._delivered.pop(read_id, None)
+        self._same_turn_reads.pop(read_id, None)
 
     def _bind_stream(self) -> None:
         with self._lock:

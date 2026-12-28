@@ -18,6 +18,7 @@ from .provider_adapter import AgentExecutionProfile
 from .workspace.session_artifact_binding import SessionArtifactBinding
 from .writing_advice_availability import AvailabilityDecision
 from .writing_advice import (
+    AdviceFailure,
     AdviceMessage,
     AdviceProviderBinding,
     AdvicePurpose,
@@ -30,6 +31,7 @@ from .writing_advice import (
 from .writing_advisory_continuation import WritingAdvisoryContinuation, WritingAdvisoryTurn
 from .writing_advisory_history import AdvisoryConversationStore, AdvisoryHistoryError, AdvisoryHistoryTurn, AdvisoryPendingTurn
 from .writing_artifacts.references import ArtifactContentSnapshot, ArtifactLineRange
+from .writing_codex_path import find_story_antigravity
 from .writing_document_host import open_session_writing_documents
 from .writing_history import HistoryDisposition, HistoryRecording, HistoryWarning, WritingHistoryStore
 from .writing_response_metadata import ResponseMetadata
@@ -127,6 +129,7 @@ class WritingAdvisoryHost:
         language_by_agent: Mapping[str, str],
         timeout_seconds: float,
         availability: Mapping[str, AvailabilityDecision] | None = None,
+        provider_executables: Mapping[str, Path | None] | None = None,
         on_opened: Callable[[str, DocumentRevision], None] | None = None,
         on_saved: Callable[[str, DocumentRevision], str | None] | None = None,
         history: AdvisoryConversationStore | None = None,
@@ -135,10 +138,17 @@ class WritingAdvisoryHost:
     ) -> WritingAdvisoryHost:
         """Use the workspace's resolved provider choices for explicit advice."""
         available = availability or {}
+        if provider_executables is None:
+            agy = (
+                find_story_antigravity(binding.resources.identity.main_root)
+                if any(profile.provider == "antigravity" for profile in profiles.values())
+                else None
+            )
+            provider_executables = {"codex": codex_executable, "antigravity": agy.path if agy and agy.current() else None}
         bindings = {
             agent_id: AdviceProviderBinding(
                 provider=profile.provider,
-                executable=codex_executable if profile.provider == "codex" else None,
+                executable=provider_executables.get(profile.provider),
                 model=profile.model,
                 timeout_seconds=timeout_seconds,
                 language=language_by_agent.get(agent_id),
@@ -360,14 +370,21 @@ class WritingAdvisoryHost:
                     ))
             except AdviceUnavailable as error:
                 record_error = type(error).__name__
-                provider = "Antigravity" if error.provider == "antigravity" else "The selected provider"
-                outcome = self._fail(job, f"{provider} cannot verify delivery of the required sources.")
+                message = (
+                    str(error) if error.provider == "antigravity"
+                    else "The selected provider cannot verify delivery of the required sources."
+                )
+                outcome = self._fail(job, message)
             except AdviceStale as error:
                 record_error = type(error).__name__
                 outcome = AdvisoryCommandOutcome(self._commands.finish_advisory(job, stale=True))
             except AdviceSourceFailure as error:
                 record_error = type(error).__name__
-                outcome = self._fail(job, "The advice request could not be completed with verified sources.")
+                message = (
+                    "Antigravity requested a read outside the approved scope." if error.denied
+                    else "The advice request could not be completed with verified sources."
+                )
+                outcome = self._fail(job, message)
             except Exception as error:
                 record_error = type(error).__name__
                 outcome = self._fail(job, "The advice request could not be completed.")
@@ -490,6 +507,8 @@ class WritingAdvisoryHost:
                         response_metadata=previous.response_metadata,
                     )
                 history = self._history.history(request.conversation_id)
+                profile = self._trace_profiles.get(arguments.agent_id)
+                acp = profile is not None and profile.provider == "antigravity"
                 prior = next((turn for turn in history if turn.request_id == request.prior_review_id), None)
                 if request.prior_review_id is not None and (
                     prior is None or prior.request.get("purpose") != AdvicePurpose.SPECIALIST_REVIEW.value
@@ -539,6 +558,10 @@ class WritingAdvisoryHost:
                         raise
                     except AdviceSourceFailure:
                         if submitted:
+                            claim.mark_failed()
+                        raise
+                    except AdviceFailure:
+                        if submitted and acp:
                             claim.mark_failed()
                         raise
                     finally:
@@ -625,6 +648,7 @@ def _advisory_response(advice: AdviceMessage) -> dict[str, object]:
             {
                 "path": read.path, "line_range": _line_span(read.line_range), "sha256": read.source_sha256,
                 "cited": read in advice.cited_sources,
+                **({"evidence": "acp_same_turn"} if read.evidence == "acp_same_turn" else {}),
             }
             for read in advice.read_sources
         ],

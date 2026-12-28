@@ -11,4 +11,8 @@ def resolve_advisory_provider(provider_id: str) -> AdvisoryProvider | None:
         from .advisory_native_read.codex import CodexAdvisoryProvider
 
         return CodexAdvisoryProvider()
+    if provider_id == "antigravity":
+        from .advisory_native_read.antigravity import AntigravityAcpAdvisoryProvider
+
+        return AntigravityAcpAdvisoryProvider()
     return None

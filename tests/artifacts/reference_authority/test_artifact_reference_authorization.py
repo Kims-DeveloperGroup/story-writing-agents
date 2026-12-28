@@ -1266,6 +1266,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             execution_id=f"{_AGY_CONVERSATION}:{_AGY_STEP}",
         )
         self.assertEqual(agy_native.receipts, (expected_agy_receipt,))
+        self._exercise_acp_same_turn(
+            ArtifactReference(_MANUSCRIPT_PATH, selected_range), expected_agy_receipt,
+        )
+        asyncio.run(self._exercise_acp_transport(ArtifactReference(_MANUSCRIPT_PATH, selected_range)))
 
         # The Plot bridge uses a host-provided revision of the unsaved draft,
         # with a logical path and range rather than repository file authority.
@@ -2148,6 +2152,275 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         with mock.patch(boundary) as api, self.assertRaises(AdviceUnavailable):
             asyncio.run(disabled.advise(review))
         api.assert_not_called()
+
+    def _exercise_acp_same_turn(self, target: ArtifactReference, expected_receipt: NativeReadReceipt) -> None:
+        from tempfile import TemporaryDirectory
+
+        from story_writing_agents.advisory_native_read._antigravity_acp_witness import (
+            AntigravityAcpError,
+            AntigravityAcpWitness,
+            stage_approved_reads,
+        )
+
+        def exercise(invocation, cwd, required, fault=None, citation_ids=None):
+            invocation._bind_stream()
+            reads = stage_approved_reads(invocation, cwd, required)
+            witness = AntigravityAcpWitness(invocation, _AGY_CONVERSATION, 8, reads, None)
+            response = {
+                "response_text": "Consider pacing.",
+                "cited_read_ids": [reads[0].request.read_id] if citation_ids is None else citation_ids,
+            }
+            answer = {
+                "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
+                "content": {"type": "text", "text": json.dumps(response)},
+            }
+            if fault in ("premature", "spanning_response"):
+                witness.consume_update(answer)
+            for ordinal, read in enumerate(reads):
+                if not read.required:
+                    continue
+                call = {
+                    "sessionUpdate": "tool_call", "toolCallId": f"call-{ordinal}",
+                    "status": "in_progress", "name": "read_file", "kind": "read",
+                    "rawInput": {"Path": str(read.path)},
+                }
+                if fault == "foreign_path":
+                    call["rawInput"] = {"Path": str(cwd / "unapproved.txt")}
+                if fault == "extra_input":
+                    call["rawInput"]["StartLine"] = 2
+                witness.consume_update(call)
+                options = [
+                    {"kind": "allow_always", "optionId": "always"},
+                    {"kind": "allow_once", "optionId": "once"},
+                ]
+                permission = {"toolCall": {**call, "status": "pending"}, "options": options}
+                if fault == "unbound_permission":
+                    permission["toolCall"]["toolCallId"] = "foreign-call"
+                if fault != "unapproved":
+                    self.assertEqual(witness.permission(permission), {
+                        "outcome": {"outcome": "selected", "optionId": "once"},
+                    })
+                output = "Showing lines 1-1 of 1\n1: " + read.path.read_text().removesuffix("\n")
+                update = {**call, "sessionUpdate": "tool_call_update", "status": "completed",
+                          "rawOutput": output}
+                if fault == "truncated":
+                    update["rawOutput"] = output[:-1]
+                if fault == "extra_output":
+                    update["rawOutput"] = output + "\n"
+                if fault == "foreign_completion":
+                    update["toolCallId"] = "foreign-call"
+                witness.consume_update(update)
+            if fault != "premature":
+                witness.consume_update(answer)
+            if fault == "second_response":
+                witness.consume_update({**answer, "messageId": "step-4"})
+            result = witness.complete({"stopReason": "cancelled" if fault == "cancelled" else "end_turn"})
+            witness.qualify_reads()
+            invocation._record_native_outcome(success=True)
+            return json.loads(result)
+
+        for fault in (
+            None, "foreign_path", "extra_input", "unbound_permission", "unapproved",
+            "truncated", "extra_output", "foreign_completion", "premature", "spanning_response",
+            "second_response", "cancelled",
+        ):
+            with TemporaryDirectory() as folder:
+                invocation = NativeReadInvocation.capture(self.repository, (target,), max_output_utf8_bytes=1024)
+                if fault is None:
+                    with invocation:
+                        self.assertEqual(
+                            exercise(invocation, Path(folder), (target,)),
+                            {"response_text": "Consider pacing.", "cited_read_ids": ["r01"]},
+                        )
+                    self.assertEqual(invocation.receipts, (
+                        replace(expected_receipt, call_id=invocation.call_id, execution_id="call-0",
+                                evidence="acp_same_turn"),
+                    ))
+                else:
+                    with self.assertRaises(AntigravityAcpError, msg=fault), invocation:
+                        exercise(invocation, Path(folder), (target,), fault)
+                    self.assertEqual(invocation.receipts, (), fault)
+
+        from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.writing_advice import (
+            AdviceProviderBinding, AdviceSourceFailure, AdviceUnavailable, WritingAdviceService,
+        )
+        from story_writing_agents.writing_commands import ReviewDocument
+
+        required_role_source = ArtifactReference("core_documents/narrative_rules.md")
+        optional_source = ArtifactReference(_CORE_PATH)
+        (self.root / required_role_source.path).write_bytes(b"Private pacing fixture\n")
+        service = WritingAdviceService(self.repository, bindings={
+            EXECUTION_SPECIALIST: AdviceProviderBinding(
+                "antigravity", Path("/fixture/agy"), model="gemini-4-hydrogen", effort="low",
+            ),
+        })
+        review = ReviewDocument(
+            EXECUTION_SPECIALIST, target, expected_receipt.source_sha256, (optional_source,),
+        )
+
+        async def deliver(invocation, *, user_request, required_sources, **options):
+            self.assertNotIn("Private pacing fixture", user_request)
+            self.assertNotIn("gamma", user_request)
+            self.assertEqual((options["model"], options["effort"]), ("gemini-4-hydrogen", "low"))
+            self.assertEqual(required_sources, (target, required_role_source))
+            self.assertFalse(options["output_schema"]["additionalProperties"])
+            self.assertEqual(options["output_schema"]["properties"]["response_text"]["maxLength"], 2000)
+            with TemporaryDirectory() as folder, invocation:
+                selected = [invocation.read_ids[index] for index in cited_indexes]
+                response = exercise(invocation, Path(folder), required_sources, citation_ids=selected)
+            return CodexNativeAdviceResult(response, invocation.receipts)
+
+        boundary = "story_writing_agents.advisory_native_read.antigravity.run_antigravity_acp_advice"
+        cited_indexes = (1, 1)
+        with mock.patch(boundary, side_effect=deliver) as api:
+            result = asyncio.run(service.advise(review))
+            self.assertEqual(result.response_text, "Consider pacing.")
+            self.assertEqual(tuple(read.path for read in result.cited_sources), (required_role_source.path,))
+            self.assertEqual({read.evidence for read in result.read_sources}, {"acp_same_turn"})
+            self.assertEqual(tuple(read.path for read in result.read_sources), (target.path, required_role_source.path))
+            for cited_indexes in ((), (2,)):
+                with self.assertRaises(AdviceSourceFailure):
+                    asyncio.run(service.advise(review))
+            with self.assertRaises(AdviceUnavailable):
+                asyncio.run(service.advise(ReviewDocument(
+                    EXECUTION_SPECIALIST, ArtifactReference(target.path), expected_receipt.source_sha256,
+                )))
+            self.assertEqual(api.await_count, 3)
+
+    async def _exercise_acp_transport(self, target: ArtifactReference) -> None:
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+
+        from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
+        from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpError
+        from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
+
+        async def exercise(cwd, fault):
+            invocation = NativeReadInvocation.capture(
+                self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
+            )
+            schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
+            process = mock.Mock(returncode=None)
+            process.stdin.is_closing.return_value = False
+            process.stdin.drain = mock.AsyncMock()
+            process.wait = mock.AsyncMock()
+            sent = []
+            submissions = []
+            choices = {"mode": "plan", "model": "gemini-4-hydrogen", "thought_level": "low"}
+            options = [
+                {"id": key, "currentValue": value, "options": [{"value": value}]}
+                for key, value in choices.items()
+            ]
+            opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
+            if fault == "configuration":
+                options[1]["options"] = [{"value": "gemini-4-neon"}]
+            async def replies():
+                yield {"id": 1, "result": {"protocolVersion": 1}}
+                yield {"id": 2, "result": opened}
+                prompt = sent[-1]
+                self.assertEqual(prompt["method"], "session/prompt")
+                self.assertEqual(prompt["params"]["sessionId"], _AGY_CONVERSATION)
+                self.assertEqual(submissions, [True])
+                self.assertNotIn("gamma", prompt["params"]["prompt"][0]["text"])
+                if fault == "timeout":
+                    await asyncio.Event().wait()
+                if fault == "profile_drift":
+                    changed = [
+                        {**option, "currentValue": "high"} if option["id"] == "thought_level" else option
+                        for option in options
+                    ]
+                    yield {"method": "session/update", "params": {
+                        "sessionId": _AGY_CONVERSATION,
+                        "update": {"sessionUpdate": "config_option_update", "configOptions": changed},
+                    }}
+                if fault == "foreign_session":
+                    yield {"method": "session/update", "params": {
+                        "sessionId": "foreign-session", "update": {"sessionUpdate": "usage_update"},
+                    }}
+                if fault == "uncorrelated_prompt":
+                    yield {"id": 7, "result": {"stopReason": "end_turn"}}
+                frame = cwd / "r01.txt"
+                tool = {"toolCallId": "call-0", "name": "read_file", "rawInput": {"Path": str(frame)}}
+                yield {"method": "session/update", "params": {
+                    "sessionId": _AGY_CONVERSATION,
+                    "update": {**tool, "sessionUpdate": "tool_call", "status": "in_progress"},
+                }}
+                yield {"method": "session/request_permission", "id": "approve-once", "params": {
+                    "sessionId": _AGY_CONVERSATION, "toolCall": {**tool, "status": "pending"},
+                    "options": [{"kind": "allow_once", "optionId": "once"}],
+                }}
+                self.assertEqual(sent[-1], {
+                    "jsonrpc": "2.0", "id": "approve-once",
+                    "result": {"outcome": {"outcome": "selected", "optionId": "once"}},
+                })
+                yield {"method": "session/update", "params": {
+                    "sessionId": _AGY_CONVERSATION,
+                    "update": {**tool, "sessionUpdate": "tool_call_update", "status": "completed",
+                               "rawOutput": "Showing lines 1-1 of 1\n1: " + frame.read_text().removesuffix("\n")},
+                }}
+                yield {"method": "session/update", "params": {
+                    "sessionId": _AGY_CONVERSATION, "update": {
+                        "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
+                        "content": {"type": "text", "text": json.dumps({
+                            "response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem],
+                        })},
+                    },
+                }}
+                yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
+
+            events = replies()
+
+            async def readline():
+                event = await anext(events, None)
+                return b"" if event is None else (json.dumps({"jsonrpc": "2.0", **event}).encode("utf-8") + b"\n")
+
+            async def wait():
+                process.returncode = 0
+                return 0
+
+            def on_write(raw):
+                sent.append(json.loads(raw))
+
+            process.wait.side_effect = wait
+            process.stdin.write.side_effect = on_write
+            process.stdout.readline = mock.AsyncMock(side_effect=readline)
+            executable = Path("/fixture/agy")
+            launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={})
+            owner = "story_writing_agents.advisory_native_read._antigravity_acp"
+            expected = AdvisoryResponseTimeout if fault == "timeout" else AntigravityAcpError
+            with mock.patch(owner + ".prepare_acp_launch", return_value=nullcontext(launch)), mock.patch(
+                owner + ".asyncio.create_subprocess_exec", new=mock.AsyncMock(return_value=process),
+            ), mock.patch(owner + ".stop_process", new_callable=mock.AsyncMock) as stop:
+                def run():
+                    return run_antigravity_acp_advice(
+                        invocation, executable=executable, model=choices["model"], effort=choices["thought_level"],
+                        timeout_seconds=0.01 if fault == "timeout" else 5, instructions="Review the excerpt.",
+                        user_request="{}", output_schema=schema, required_sources=(target,),
+                        on_submit=lambda: submissions.append(True),
+                    )
+
+                if fault is None:
+                    result = await run()
+                    self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
+                    receipt, = result.receipts
+                    self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
+                    stop.assert_not_awaited()
+                else:
+                    with self.assertRaises(expected, msg=fault) as raised:
+                        await run()
+                    if fault == "profile_drift":
+                        self.assertEqual(raised.exception.code, "configuration")
+                        self.assertFalse(any("result" in message for message in sent))
+                    stop.assert_awaited_once_with(process)
+                    self.assertEqual(invocation.receipts, (), fault)
+            self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
+
+        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt", "timeout"):
+            with TemporaryDirectory() as folder:
+                await exercise(Path(folder), fault)
 
     def _exercise_virtual_paging(self) -> None:
         from story_writing_agents.advisory_native_read import NativeVirtualSnapshot

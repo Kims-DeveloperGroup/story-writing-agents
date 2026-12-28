@@ -1027,6 +1027,132 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
                 await adapter.invoke(binding, invocation)
             self.assertIsNone(getattr(caught.exception, 'response_diagnostic', None))
 
+        await self._check_plot_read_witness()
+
+    async def _check_plot_read_witness(self) -> None:
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeVirtualSnapshot
+        from story_writing_agents.advisory_native_read import _antigravity_acp as acp
+        from story_writing_agents.advisory_native_read._antigravity_acp import AcpPrompt, _submit_turn
+        from story_writing_agents.advisory_native_read._antigravity_acp_plot import _PlotReads
+        from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpWitness, AntigravityAcpError
+        from story_writing_agents.writing_artifacts import ArtifactLineRange
+
+        def update(kind):
+            return {"method": "session/update", "params": {"update": {"sessionUpdate": kind}}}
+
+        process = SimpleNamespace(stdin=object(), stdout=object())
+        message = update("agent_message_chunk")
+        with mock.patch.multiple(acp, _MAX_EVENTS=1, MAX_REVIEW_CHUNKS=2):
+            extended = acp._AcpClient(process, review_response_budget=True)
+            extended._count_event(message)
+            extended._count_event(message)
+            with self.assertRaisesRegex(AntigravityAcpError, "event stream exceeded"):
+                extended._count_event(message)
+            for event in (update("tool_call"), update("agent_thought_chunk"), {"id": 1, "result": {}}):
+                extended = acp._AcpClient(process, review_response_budget=True)
+                extended._count_event({"id": 2, "result": {}})
+                with self.assertRaisesRegex(AntigravityAcpError, "event stream exceeded"):
+                    extended._count_event(event)
+
+        content = "다섯\n여섯\n일곱\n여덟\n".encode()
+        unapproved = b"one\ntwo\nthree\nfour\n"
+        longer_pages = (b"a" * 5300 + b"\n") * 2
+        invocation = NativeReadInvocation.capture_virtual(
+            (NativeVirtualSnapshot("outline/draft", unapproved + content + longer_pages, 5, 10),),
+            max_output_utf8_bytes=8192,
+        )
+        with tempfile.TemporaryDirectory() as directory, invocation:
+            reads = _PlotReads(invocation, Path(directory))
+            manifest, = reads.manifest
+            path = manifest["read_path"]
+            self.assertEqual(manifest["original_start_line"], 5)
+            self.assertEqual(manifest["file_line_count"], 6)
+            self.assertEqual(Path(path).read_bytes(), content + longer_pages)
+            arguments = {"Path": path, "StartLine": 1, "EndLine": 4}
+            for bad in ({**arguments, "EndLine": 7}, {**arguments, "StartLine": 0},
+                        {**arguments, "Path": str(Path(directory) / "foreign.txt")}):
+                with self.assertRaises(AntigravityAcpError):
+                    reads.resolve(bad)
+            observed = []
+            witness = AntigravityAcpWitness(
+                invocation, "current-session", 17, (), lambda kind, data: observed.append((kind, data)),
+                resolve_read=reads.resolve, on_read_failure=reads.allow_failed_read_retry,
+            )
+            oversized = {"toolCallId": "over-limit", "name": "read_file",
+                         "rawInput": {**arguments, "EndLine": 6}}
+            witness.consume_update({"sessionUpdate": "tool_call", **oversized})
+            options = [{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]
+            self.assertEqual(witness.permission({"toolCall": oversized, "options": options}),
+                             {"outcome": {"outcome": "selected", "optionId": "deny"}})
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "over-limit",
+                                    "status": "failed"})
+            witness.consume_update({"sessionUpdate": "tool_call", "toolCallId": "read-1",
+                                    "name": "read_file", "rawInput": arguments})
+            execution = witness._tools["read-1"].read
+            self.assertEqual(execution.request.line_range, ArtifactLineRange(5, 8))
+            self.assertIn(execution.request.read_id, invocation.read_ids)
+            with self.assertRaises(AntigravityAcpError):
+                witness.permission({"toolCall": {"toolCallId": "foreign"}, "options": []})
+            witness.permission({"toolCall": {"toolCallId": "read-1", "name": "read_file", "rawInput": arguments},
+                                "options": [{"optionId": "once", "kind": "allow_once"}]})
+            with self.assertRaises(AntigravityAcpError):
+                execution.verified_frame(execution.output + "OUTSIDE")
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-1",
+                                    "status": "completed", "rawOutput": execution.output})
+            self.assertFalse(any(kind == "source_read" for kind, _ in observed))
+            with self.assertRaises(RuntimeError):
+                _ = invocation.receipts
+
+            failed = {"toolCallId": "read-failed", "name": "read_file",
+                      "rawInput": {**arguments, "StartLine": 6, "EndLine": 6}}
+            witness.consume_update({"sessionUpdate": "tool_call", **failed})
+            witness.permission({"toolCall": failed, "options": options})
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-failed",
+                                    "status": "failed"})
+            retry = {**failed, "toolCallId": "read-retry"}
+            witness.consume_update({"sessionUpdate": "tool_call", **retry})
+            witness.permission({"toolCall": retry, "options": options})
+            retry_read = witness._tools["read-retry"].read
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-retry",
+                                    "status": "completed", "rawOutput": retry_read.output})
+            with self.assertRaisesRegex(AntigravityAcpError, "repeated a Plot range"):
+                witness.consume_update({"sessionUpdate": "tool_call", **retry, "toolCallId": "repeat-retry"})
+            late = {"toolCallId": "read-late", "name": "read_file",
+                    "rawInput": {**arguments, "StartLine": 5, "EndLine": 5}}
+            witness.consume_update({"sessionUpdate": "tool_call", **late})
+            witness.permission({"toolCall": late, "options": options})
+            answer = {"evaluation": {"coverage": "insufficient"}}
+            chunk = {"sessionUpdate": "agent_message_chunk", "messageId": "answer-1",
+                     "content": {"type": "text", "text": json.dumps(answer)}}
+            witness.consume_update(chunk)
+            with self.assertRaisesRegex(AntigravityAcpError, "complete Plot response"):
+                witness.consume_update({**chunk, "messageId": "answer-2"})
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-late",
+                                    "status": "completed", "rawOutput": witness._tools["read-late"].read.output})
+            with self.assertRaises(AntigravityAcpError):
+                witness.complete({"stopReason": "cancelled"})
+            with self.assertRaisesRegex(AntigravityAcpError, "before completing an approved Plot read"):
+                witness.require_completed_plot_reads()
+            client = SimpleNamespace(session_id="current-session", request=mock.AsyncMock(return_value={"stopReason": "end_turn"}))
+            evaluation = {"type": "object", "required": ["coverage"], "additionalProperties": False,
+                          "properties": {"coverage": {"type": "string", "enum": ["insufficient"]}}}
+            schema = {"type": "object", "required": ["evaluation"], "additionalProperties": False,
+                      "properties": {"evaluation": evaluation}}
+            self.assertEqual(await _submit_turn(
+                client, invocation, AcpPrompt("", [], witness), model="gemini-4-hydrogen", effort="low",
+                instructions="", user_request="", request_label="Plot request", output_schema=schema,
+                observer=None, on_submit=None, require_citations=False, whole_review=True,
+            ), answer)
+            invocation._record_native_outcome(success=True)
+        receipt, retried_receipt = invocation.receipts
+        self.assertEqual(receipt.line_range, ArtifactLineRange(5, 8))
+        self.assertEqual(receipt.read_id, execution.request.read_id)
+        self.assertEqual(receipt.selected_utf8_bytes, len(content))
+        self.assertEqual(receipt.selected_sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual(receipt.evidence, "acp_same_turn")
+        self.assertEqual(retried_receipt.line_range, ArtifactLineRange(10, 10))
+        self.assertEqual(retried_receipt.read_id, retry_read.request.read_id)
+
 
 if __name__ == "__main__":
     unittest.main()
