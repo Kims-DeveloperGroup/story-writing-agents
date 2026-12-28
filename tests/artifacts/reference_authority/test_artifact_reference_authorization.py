@@ -2307,10 +2307,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(api.await_count, 3)
 
     async def _exercise_acp_transport(self, target: ArtifactReference) -> None:
+        from contextlib import asynccontextmanager, nullcontext
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
         from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
+        from story_writing_agents.advisory_native_read._antigravity_acp import _AcpClient
         from story_writing_agents.advisory_native_read.antigravity_capabilities import observe_antigravity_capabilities
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpError
         from story_writing_agents.errors import AdvisoryResponseTimeout
@@ -2318,7 +2320,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         async def exercise(cwd, fault):
             observing = fault is not None and fault.startswith("observe-")
-            if not observing:
+            checking_suffix = fault in ("model-suffix", "model-suffix-conflict")
+            if not observing and not checking_suffix:
                 invocation = NativeReadInvocation.capture(
                     self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
                 )
@@ -2336,7 +2339,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 for key, value in choices.items()
             ]
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
-            configure_defaults = fault in ("default-profile", "default-effort", "configuration-effort")
+            configure_defaults = checking_suffix or fault in ("default-profile", "default-effort", "configuration-effort")
             rejected_profile = fault in ("configuration", "configuration-effort")
             if fault == "configuration":
                 options[1].update(currentValue="gemini-4-neon", options=[{"value": "gemini-4-neon"}])
@@ -2369,6 +2372,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         chosen = {**neon, "currentValue": choices["model"]}
                         high = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
                         yield {"id": 4, "result": {"configOptions": [plan, chosen, high]}}
+                        if fault == "model-suffix":
+                            yield {"id": 5, "result": {"configOptions": [plan, chosen, {**high, "currentValue": "low"}]}}
                 else:
                     yield {"id": 2, "result": opened}
                 prompt = sent[-1]
@@ -2447,6 +2452,21 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.wait.side_effect = wait
             process.stdin.write.side_effect = on_write
             process.stdout.readline = mock.AsyncMock(side_effect=readline)
+            if checking_suffix:
+                client = _AcpClient(process)
+                model = choices["model"] + "-low"
+                expected = [("mode", "plan")]
+                if fault == "model-suffix-conflict":
+                    with self.assertRaisesRegex(AntigravityAcpError, "model and effort settings disagree") as raised:
+                        await client.configure(cwd, model, "high")
+                    self.assertEqual(raised.exception.code, "configuration")
+                else:
+                    self.assertEqual(await client.configure(cwd, model, None), (choices["model"], "low"))
+                    expected += [("model", choices["model"]), ("thought_level", "low")]
+                self.assertEqual([request["method"] for request in sent],
+                                 ["initialize", "session/new", *(["session/set_config_option"] * len(expected))])
+                self.assertEqual([(item["params"]["configId"], item["params"]["value"]) for item in sent[2:]], expected)
+                return
             executable = Path("/fixture/agy")
             launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={},
                                      authorization_generation="a" * 64)
@@ -2458,7 +2478,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 if on_authorization_generation is not None:
                     on_authorization_generation(launch.authorization_generation)
 
+            @asynccontextmanager
+            async def prepare_request(_executable):
+                yield launch
+
             with mock.patch(owner + ".prepare_acp_launch", side_effect=prepare), mock.patch(
+                owner + ".prepare_requested_acp_launch", side_effect=prepare_request,
+            ), mock.patch(
+                owner + ".catalog_probe", return_value=nullcontext(SimpleNamespace(request_waiting=lambda: False)),
+            ), mock.patch(
                 owner + ".asyncio.create_subprocess_exec", new=mock.AsyncMock(return_value=process),
             ), mock.patch(owner + ".stop_process", new_callable=mock.AsyncMock) as stop:
                 if observing:
@@ -2549,7 +2577,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
                       "response_before_reading", "timeout", "default-profile", "default-effort", "configuration-effort",
-                      "observe-options", "observe-omission", "observe-timeout"):
+                      "observe-options", "observe-omission", "observe-timeout", "model-suffix", "model-suffix-conflict"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 

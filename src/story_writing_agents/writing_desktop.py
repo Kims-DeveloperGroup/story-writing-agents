@@ -187,9 +187,6 @@ class _DesktopLobby:
         discovery = self._catalog.snapshot()
         settings = settings.for_catalog(discovery)
         profiles = settings.profiles(root)
-        for profile in profiles.values():
-            if profile.provider == "antigravity":
-                self._catalog.antigravity_snapshot(root, profile.model)
         owner = WritingSession.create if create else WritingSession
         return owner(
             root, name,
@@ -415,7 +412,10 @@ class _DesktopLobby:
             )
             for agent in agents if agent["provider"] == "antigravity"
         }
-        _, availability = self._advice.execution_with_catalogs(root, tuple(observations.values()))
+        _, availability, qualified = self._advice.execution_with_qualified_catalogs(
+            root, tuple(observations.values()),
+        )
+        observations = dict(zip(observations, qualified, strict=True))
 
         def catalog_models(value: ProviderCatalog | None) -> list[dict[str, object]]:
             models = value.models if value is not None else ()

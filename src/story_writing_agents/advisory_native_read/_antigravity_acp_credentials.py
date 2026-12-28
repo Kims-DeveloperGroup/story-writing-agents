@@ -21,6 +21,18 @@ class AntigravityCredentialError(OSError):
     """Story cannot safely use the private AGY login."""
 
 
+class AntigravityCredentialBusy(AntigravityCredentialError):
+    """The exclusive credential lease is already held."""
+
+
+class AntigravityIntentBusy(AntigravityCredentialError):
+    """A catalog is briefly checking for a higher-priority request."""
+
+
+class AntigravityCatalogBusy(AntigravityCredentialError):
+    """A catalog cannot start while another catalog or request is active."""
+
+
 def _directory(name: str, parent: int, *, private: bool) -> int:
     try:
         os.mkdir(name, mode=0o700, dir_fd=parent)
@@ -33,6 +45,113 @@ def _directory(name: str, parent: int, *, private: bool) -> int:
         os.close(descriptor)
         raise AntigravityCredentialError("AGY login storage permissions are unsafe.")
     return descriptor
+
+
+@contextmanager
+def _control_file(name: str) -> Iterator[int]:
+    """Open a content-free lock in the same private namespace as the credential."""
+    if sys.platform != "darwin":
+        raise AntigravityCredentialError("Keychain-free AGY login is unavailable on this platform.")
+    home = Path.home().resolve(strict=True)
+    descriptors = [os.open(home, _DIRECTORY_FLAGS)]
+    try:
+        parts = (".local", "state", "story-writing-agents", "agy-oauth")
+        for position, part in enumerate(parts):
+            descriptors.append(_directory(part, descriptors[-1], private=position >= 2))
+        if _identity(home.joinpath(*parts).lstat()) != _identity(os.fstat(descriptors[-1])):
+            raise AntigravityCredentialError("AGY coordination storage changed during use.")
+        descriptor = os.open(name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                             0o600, dir_fd=descriptors[-1])
+        descriptors.append(descriptor)
+        metadata = os.fstat(descriptor)
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
+                or metadata.st_mode & 0o077 or metadata.st_nlink != 1
+                or _identity(metadata) != _identity(os.stat(name, dir_fd=descriptors[-2], follow_symlinks=False))):
+            raise AntigravityCredentialError("AGY coordination lock permissions are unsafe.")
+        yield descriptor
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogProbe:
+    """Observe request intent while a catalog owns its marker."""
+
+    intent: int
+
+    def request_waiting(self) -> bool:
+        import fcntl
+
+        try:
+            fcntl.flock(self.intent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(self.intent, fcntl.LOCK_UN)
+        return False
+
+
+@contextmanager
+def catalog_probe() -> Iterator[CatalogProbe]:
+    """Mark an owned metadata probe before acquiring the exclusive OAuth lease."""
+    import fcntl
+
+    with _control_file(".catalog.lock") as marker, _control_file(".request-intent.lock") as intent:
+        try:
+            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AntigravityCatalogBusy("Another AGY catalog is active.") from None
+        probe = CatalogProbe(intent)
+        if probe.request_waiting():
+            raise AntigravityCatalogBusy("An AGY request is active.")
+        yield probe
+
+
+def catalog_probe_running() -> bool:
+    """Check only the content-free marker, never the OAuth file."""
+    import fcntl
+
+    with _control_file(".catalog.lock") as marker:
+        try:
+            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+
+
+@contextmanager
+def request_owner() -> Iterator[None]:
+    """Reject another real request immediately, independently of catalog priority."""
+    import fcntl
+
+    with _control_file(".request-owner.lock") as owner:
+        try:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AntigravityCredentialBusy("AGY login storage is in use. Retry after the current request.") from None
+        yield
+
+
+@contextmanager
+def request_intent() -> Iterator[None]:
+    """Acquire intent without losing evidence of a concurrently ending probe."""
+    import fcntl
+
+    with _control_file(".catalog.lock") as marker, _control_file(".request-intent.lock") as intent:
+        try:
+            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            marker_owned = True
+        except BlockingIOError:
+            marker_owned = False
+        try:
+            fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if marker_owned:
+                raise AntigravityCredentialError("AGY coordination lock is unexpectedly in use.") from None
+            raise AntigravityIntentBusy("AGY catalog coordination is in progress.") from None
+        if marker_owned:
+            fcntl.flock(marker, fcntl.LOCK_UN)
+        yield
 
 
 def _credential_metadata(parent: int, *, links: int) -> os.stat_result | None:
@@ -162,7 +281,7 @@ def credential_lease() -> Iterator[CredentialLease]:
             # Never block an event loop that might own the AGY child using this lease.
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise AntigravityCredentialError("AGY login storage is in use. Retry after the current request.") from None
+            raise AntigravityCredentialBusy("AGY login storage is in use. Retry after the current request.") from None
         lease = CredentialLease(home.joinpath(*names), descriptors[-2])
         lease.check_directory()
         yield lease
@@ -174,7 +293,7 @@ def credential_lease() -> Iterator[CredentialLease]:
 def antigravity_authorization_generation() -> str | None:
     """Observe the current local generation without opening credential content."""
     try:
-        with credential_lease() as lease:
+        with catalog_probe(), credential_lease() as lease:
             return lease.authorization_generation()
     except (OSError, RuntimeError, ValueError):
         return None

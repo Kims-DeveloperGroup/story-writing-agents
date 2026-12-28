@@ -2,22 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TypeVar
 
-from ._antigravity_acp_credentials import CredentialLease, credential_lease
+from ._antigravity_acp_credentials import (
+    AntigravityCredentialError, AntigravityIntentBusy, CredentialLease,
+    catalog_probe_running, credential_lease, request_intent, request_owner,
+)
 
 
 _SANDBOX = Path("/usr/bin/sandbox-exec")
 _KEYCHAIN_CLIENT = Path("/usr/bin/security")
 _SYSTEM_CERTS = Path("/private/etc/ssl/cert.pem")
 _AGENT = "story-approved-line-review"
+_CATALOG_PREEMPT_WAIT_SECONDS = 12.0
+_CATALOG_POLL_SECONDS = 0.05
+_Launch = TypeVar("_Launch")
 _AGENT_DEFINITION = """---
 name: story-approved-line-review
 description: Read approved Story snapshots and review a saved line range.
@@ -188,3 +196,42 @@ def prepare_acp_launch(
                             on_authorization_generation(credentials.authorization_generation())
             finally:
                 os.close(descriptor)
+
+
+@asynccontextmanager
+async def _requested_launch(factory: Callable[[], AbstractContextManager[_Launch]]) -> AsyncIterator[_Launch]:
+    """Give an owned metadata probe time to relinquish the exclusive OAuth lease."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _CATALOG_PREEMPT_WAIT_SECONDS
+    with ExitStack() as stack:
+        stack.enter_context(request_owner())
+        while True:
+            try:
+                stack.enter_context(request_intent())
+                break
+            except AntigravityIntentBusy:
+                if loop.time() >= deadline:
+                    raise
+                await asyncio.sleep(_CATALOG_POLL_SECONDS)
+        while catalog_probe_running():
+            if loop.time() >= deadline:
+                raise AntigravityCredentialError("AGY catalog did not release its login lease.") from None
+            await asyncio.sleep(_CATALOG_POLL_SECONDS)
+        # All wait/retry above is tied to the catalog marker. The exclusive
+        # credential lease itself is attempted once, preserving real conflicts.
+        launch = stack.enter_context(factory())
+        yield launch
+
+
+@asynccontextmanager
+async def prepare_requested_acp_launch(executable: Path) -> AsyncIterator[_AcpLaunch]:
+    """Prepare one real ACP request without allowing a metadata probe to block it."""
+    async with _requested_launch(lambda: prepare_acp_launch(executable)) as launch:
+        yield launch
+
+
+@asynccontextmanager
+async def prepare_requested_browser_login(executable: Path) -> AsyncIterator[BrowserLoginLaunch]:
+    """Give an explicitly requested native login the same local priority."""
+    async with _requested_launch(lambda: prepare_browser_login(executable)) as launch:
+        yield launch

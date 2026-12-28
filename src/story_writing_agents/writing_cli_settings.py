@@ -11,7 +11,7 @@ from .writing_ui_text import role_label
 from .config import ConfigManager
 from .provider_adapter import AgentExecutionProfile, ExecutionValueSource
 from .provider_auth import ProviderAuthService
-from .provider_catalog import ProviderCatalog, ProviderCatalogDiscovery
+from .provider_catalog import ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState
 from .workspace.writing_workspace import require_writing_workspace
 from .writing_advice_availability import (
     AvailabilityDecision, AvailabilityEvidence, AvailabilitySource, AvailabilityState, ProviderObservationScope,
@@ -142,27 +142,53 @@ class AdviceSettings:
         self, root: Path, discoveries: tuple[ProviderCatalogDiscovery | None, ...],
     ) -> tuple[dict[str, AgentExecutionProfile], dict[str, AvailabilityDecision]]:
         """Resolve choices and only currently qualified catalog evidence together."""
+        profiles, decisions, _ = self.execution_with_qualified_catalogs(root, discoveries)
+        return profiles, decisions
+
+    def execution_with_qualified_catalogs(
+        self, root: Path, discoveries: tuple[ProviderCatalogDiscovery | None, ...],
+    ) -> tuple[dict[str, AgentExecutionProfile], dict[str, AvailabilityDecision],
+               tuple[ProviderCatalogDiscovery | None, ...]]:
+        """Return the same scoped observations used for admission and presentation."""
         settings = self
         scopes: dict[str, ProviderObservationScope] = {}
         executables: dict[str, Path] = {}
         if not any(discovery is not None and discovery.provider == "antigravity" and discovery.ready
                    for discovery in discoveries):
             profiles = self.profiles(root)
-            return profiles, self.availability_for(profiles)
+            return profiles, self.availability_for(profiles), discoveries
         executable = _selected_executable(root, "antigravity")
+        qualified: list[ProviderCatalogDiscovery | None] = []
+        accepted: list[tuple[int, ProviderCatalogDiscovery, ProviderObservationScope]] = []
         for discovery in discoveries:
             scope = current_antigravity_scope(discovery, executable)
             if scope is not None:
                 settings = settings.for_catalog(discovery)
                 scopes[scope.provider] = scope
                 executables[scope.provider] = scope.executable
+                qualified.append(discovery)
+                assert discovery is not None
+                accepted.append((len(qualified) - 1, discovery, scope))
+            elif discovery is not None and discovery.provider == "antigravity" and discovery.ready:
+                qualified.append(ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE))
+            else:
+                qualified.append(discovery)
+        if accepted:
+            current = scopes["antigravity"]
+            fresh = _selected_executable(root, "antigravity") if len(accepted) > 1 else executable
+            if len(accepted) > 1 and current_antigravity_scope(accepted[-1][1], fresh) != current:
+                settings, scopes, executables = self, {}, {}
+                current = None
+            for index, _, scope in accepted:
+                if scope != current:
+                    qualified[index] = ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)
         profiles = settings.profiles(root)
         decisions = settings.availability_for(profiles, current_scopes=scopes, executables=executables)
         for agent, profile in profiles.items():
             if (profile.provider == "antigravity" and (profile.model is None or profile.effort is None)
                     and decisions[agent].state is AvailabilityState.SUPPORTED):
                 decisions[agent] = replace(decisions[agent], state=AvailabilityState.UNKNOWN)
-        return profiles, decisions
+        return profiles, decisions, tuple(qualified)
 
     def save(self, root: Path, *, ticket: PreferenceUpdateTicket | None = None) -> AdviceSettings:
         """Publish confirmed selections and return a new revision-qualified snapshot."""

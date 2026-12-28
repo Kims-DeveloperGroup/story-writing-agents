@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ._antigravity_acp import AntigravityAcpConfiguration, inspect_antigravity_configuration
 from ._antigravity_acp_credentials import (
-    AntigravityCredentialError, antigravity_authorization_generation, credential_lease,
+    AntigravityCredentialError, antigravity_authorization_generation, catalog_probe, credential_lease,
 )
 
 __all__ = (
@@ -32,7 +32,7 @@ def current_antigravity_authorization_generation() -> str | None:
 @contextmanager
 def hold_antigravity_authorization_generation(expected: str) -> Iterator[None]:
     """Hold the existing credential lock while a scoped selection is committed."""
-    with credential_lease() as lease:
+    with catalog_probe(), credential_lease() as lease:
         if lease.authorization_generation() != expected:
             raise AntigravityCredentialError("AGY login scope changed before selection was committed.")
         yield

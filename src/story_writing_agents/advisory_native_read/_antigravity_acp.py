@@ -17,7 +17,8 @@ from ..provider_catalog import (
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ..writing_artifacts.references import ArtifactReference
-from ._antigravity_acp_launch import prepare_acp_launch
+from ._antigravity_acp_credentials import AntigravityCatalogBusy, CatalogProbe, catalog_probe
+from ._antigravity_acp_launch import prepare_acp_launch, prepare_requested_acp_launch
 from ._antigravity_acp_witness import (
     AntigravityAcpError, AntigravityAcpWitness, _identifier, stage_approved_reads,
 )
@@ -195,7 +196,7 @@ class _AcpClient:
                 model, suffix = suffix_model, candidate
         options = await self._select(4, options, "model", model)
         if effort is None:
-            effort = _current_choice(options, "thought_level")
+            effort = suffix if suffix is not None else _current_choice(options, "thought_level")
         if suffix is not None and suffix != effort:
             raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
         options = await self._select(5, options, "thought_level", effort)
@@ -299,7 +300,7 @@ def _current_choice(response: dict[str, object], key: str) -> str:
 
 
 async def _stop_catalog_process(process: asyncio.subprocess.Process) -> None:
-    """Keep the credential lease until the bounded stop attempt has settled."""
+    """Keep the credential lease until the owned native process has actually exited."""
     task = asyncio.create_task(stop_process(process))
     interrupted: asyncio.CancelledError | None = None
     while not task.done():
@@ -307,11 +308,76 @@ async def _stop_catalog_process(process: asyncio.subprocess.Process) -> None:
             await asyncio.shield(task)
         except asyncio.CancelledError as error:
             interrupted = error
-    await task
-    if process.returncode is None:
-        raise AntigravityAcpError("protocol", "AGY catalog process did not stop")
+        except Exception:
+            break
+    failure = (AntigravityAcpError("protocol", "AGY catalog stop was canceled")
+               if task.cancelled() else task.exception())
+    # Failed termination cannot release a lease while the child may use it.
+    # Other requests still abandon their own wait after the bounded deadline.
+    while process.returncode is None:
+        waiting = asyncio.create_task(process.wait())
+        while not waiting.done():
+            try:
+                await asyncio.shield(waiting)
+            except asyncio.CancelledError as error:
+                interrupted = error
+            except Exception:
+                break
+        try:
+            waiting.result()
+        except asyncio.CancelledError as error:
+            interrupted = error
+        except Exception:
+            pass
+        if process.returncode is None:
+            try:
+                await asyncio.sleep(0.05)
+            except asyncio.CancelledError as error:
+                interrupted = error
     if interrupted is not None:
         raise interrupted
+    if failure is not None:
+        raise failure
+
+
+async def _start_catalog_process(
+    command: tuple[str, ...], cwd: Path, environment: dict[str, str],
+) -> asyncio.subprocess.Process:
+    """Settle a canceled spawn before releasing its credential lease."""
+    task = asyncio.ensure_future(asyncio.create_subprocess_exec(
+        *command, cwd=cwd, env=environment,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
+    ))
+    interrupted: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as error:
+            interrupted = error
+        except Exception:
+            break
+    try:
+        process = task.result()
+    except Exception:
+        if interrupted is not None:
+            raise interrupted from None
+        raise
+    if interrupted is not None:
+        await _stop_catalog_process(process)
+        raise interrupted
+    return process
+
+
+async def _yield_catalog_to_request(probe: CatalogProbe, owner: asyncio.Task[object]) -> None:
+    """Cancel only the metadata operation when a real request takes priority."""
+    try:
+        while not probe.request_waiting():
+            await asyncio.sleep(0.05)
+    except Exception:
+        owner.cancel()
+        raise
+    owner.cancel()
 
 
 async def inspect_antigravity_configuration(
@@ -320,12 +386,15 @@ async def inspect_antigravity_configuration(
     """Inspect ACP configuration without submitting a prompt or loading Story sources."""
     generations: list[str | None] = []
     async with asyncio.timeout(timeout_seconds):
-        with prepare_acp_launch(executable, on_authorization_generation=generations.append) as launch:
-            process = await asyncio.create_subprocess_exec(
-                *launch.command, cwd=launch.cwd, env=launch.environment,
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
-            )
+        with catalog_probe() as probe, prepare_acp_launch(
+            executable, on_authorization_generation=generations.append,
+        ) as launch:
+            if probe.request_waiting():
+                raise AntigravityCatalogBusy("An AGY request is active.")
+            process = await _start_catalog_process(launch.command, launch.cwd, launch.environment)
+            owner = asyncio.current_task()
+            assert owner is not None
+            watcher = asyncio.create_task(_yield_catalog_to_request(probe, owner))
             try:
                 client = _AcpClient(process)
                 options = await client.open_session(launch.cwd)
@@ -351,8 +420,15 @@ async def inspect_antigravity_configuration(
                                   efforts if identity == effort_model else ())
                     for identity, label in models
                 ))
+            except asyncio.CancelledError:
+                if watcher.done() and not watcher.cancelled() and (failure := watcher.exception()) is not None:
+                    raise failure
+                raise
             finally:
+                watcher.cancel()
                 await _stop_catalog_process(process)
+            if probe.request_waiting():
+                raise AntigravityCatalogBusy("An AGY request is active.")
         generation = generations[0] if generations else None
         if generation is None:
             raise AntigravityAcpError("configuration", "AGY login scope is unavailable")
@@ -427,34 +503,35 @@ async def run_acp_turn(
     deadline = asyncio.timeout(timeout_seconds)
     stage = "setup"
     try:
-        with invocation, prepare_acp_launch(executable) as launch:
-            invocation._bind_stream()
+        with invocation:
             async with deadline:
-                process = await asyncio.create_subprocess_exec(
-                    *launch.command, cwd=launch.cwd, env=launch.environment,
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
-                )
-                try:
-                    client = _AcpClient(process, review_response_budget=whole_review or review_response_budget)
-                    model, effort = await client.configure(launch.cwd, model, effort)
-                    assert client.session_id is not None
-                    stage = "prepare"
-                    plan = prepare_prompt(launch.cwd, client.session_id, _PROMPT_ID)
-                    stage = "turn"
-                    response = await _submit_turn(
-                        client, invocation, plan, model=model, effort=effort, instructions=instructions,
-                        user_request=user_request, request_label=request_label, output_schema=output_schema,
-                        observer=observer, on_submit=on_submit, require_citations=require_citations,
-                        whole_review=whole_review,
+                async with prepare_requested_acp_launch(executable) as launch:
+                    invocation._bind_stream()
+                    process = await asyncio.create_subprocess_exec(
+                        *launch.command, cwd=launch.cwd, env=launch.environment,
+                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
                     )
-                    assert process.stdin is not None
-                    process.stdin.close()
-                    if await process.wait() != 0:
-                        raise AntigravityAcpError("protocol", "AGY ACP process did not exit normally")
-                finally:
-                    if process.returncode is None:
-                        await stop_process(process)
+                    try:
+                        client = _AcpClient(process, review_response_budget=whole_review or review_response_budget)
+                        model, effort = await client.configure(launch.cwd, model, effort)
+                        assert client.session_id is not None
+                        stage = "prepare"
+                        plan = prepare_prompt(launch.cwd, client.session_id, _PROMPT_ID)
+                        stage = "turn"
+                        response = await _submit_turn(
+                            client, invocation, plan, model=model, effort=effort, instructions=instructions,
+                            user_request=user_request, request_label=request_label, output_schema=output_schema,
+                            observer=observer, on_submit=on_submit, require_citations=require_citations,
+                            whole_review=whole_review,
+                        )
+                        assert process.stdin is not None
+                        process.stdin.close()
+                        if await process.wait() != 0:
+                            raise AntigravityAcpError("protocol", "AGY ACP process did not exit normally")
+                    finally:
+                        if process.returncode is None:
+                            await stop_process(process)
             if deadline.expired():
                 raise AdvisoryResponseTimeout(timeout_seconds)
             invocation._record_native_outcome(success=True)

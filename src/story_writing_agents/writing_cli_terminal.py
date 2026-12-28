@@ -356,9 +356,6 @@ class _WritingMenu:
         discovery = self.catalog.snapshot()
         settings = self.settings.for_catalog(discovery)
         profiles = settings.profiles(self.root)
-        for profile in profiles.values():
-            if profile.provider == "antigravity":
-                self.catalog.antigravity_snapshot(self.root, profile.model)
         opening = WritingSession.create if create else WritingSession
         update = self._settings_updates.get(self.root)
         session = opening(

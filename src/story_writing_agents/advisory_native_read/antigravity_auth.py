@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from ..provider_process import stop_process
-from ._antigravity_acp_launch import AntigravityLoginFileMissing, prepare_browser_login
+from ._antigravity_acp_launch import AntigravityLoginFileMissing, prepare_requested_browser_login
 
 
 _LOGIN_TIMEOUT_SECONDS = 300.0
@@ -112,7 +112,7 @@ async def run_antigravity_browser_login(
 ) -> None:
     """Resume after the native login command accepts the one-time Google code."""
     try:
-        with prepare_browser_login(executable) as login:
+        async with prepare_requested_browser_login(executable) as login:
             launch = login.process
             async with asyncio.timeout(_LOGIN_TIMEOUT_SECONDS):
                 process = await asyncio.create_subprocess_exec(
