@@ -2498,7 +2498,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             from story_writing_agents.writing_advisory_host import AdvisoryCommandOutcome, WritingAdvisoryHost
             from story_writing_agents.writing_codex_path import LocalPathIdentity
             queued, release_launch = Event(), Event()
-            first_executable, next_executable = root.parent / "fixture-agy-old", root.parent / "fixture-agy-new"
+            fixture_directory = session.root.parent
+            first_executable = fixture_directory / "fixture-agy-old"
+            next_executable = fixture_directory / "fixture-agy-new"
             for executable in (first_executable, next_executable):
                 executable.write_bytes(b"controlled AGY identity")
                 executable.chmod(0o700)
