@@ -2329,14 +2329,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.wait = mock.AsyncMock()
             sent = []
             submissions = []
+            observer = mock.Mock()
             choices = {"mode": "plan", "model": "gemini-4-hydrogen", "thought_level": "low"}
             options = [
                 {"id": key, "currentValue": value, "options": [{"value": value}]}
                 for key, value in choices.items()
             ]
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
+            configure_defaults = fault in ("default-profile", "default-effort", "configuration-effort")
+            rejected_profile = fault in ("configuration", "configuration-effort")
             if fault == "configuration":
-                options[1]["options"] = [{"value": "gemini-4-neon"}]
+                options[1].update(currentValue="gemini-4-neon", options=[{"value": "gemini-4-neon"}])
             async def replies():
                 yield {"id": 1, "result": {"protocolVersion": 1}}
                 if fault == "observe-timeout":
@@ -2354,7 +2357,20 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         levels = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
                         yield {"id": 4, "result": {"configOptions": [plan, {**selected, "currentValue": choices["model"]}, levels]}}
                     return
-                yield {"id": 2, "result": opened}
+                if configure_defaults:
+                    plan, model, effort = options
+                    fast = {**plan, "currentValue": "fast", "options": [*plan["options"], {"value": "fast"}]}
+                    neon = {**model, "currentValue": "gemini-4-neon",
+                            "options": [*model["options"], {"value": "gemini-4-neon"}]}
+                    medium = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
+                    yield {"id": 2, "result": {**opened, "configOptions": [fast, model, effort]}}
+                    yield {"id": 3, "result": {"configOptions": [plan, neon, medium]}}
+                    if fault != "default-profile":
+                        chosen = {**neon, "currentValue": choices["model"]}
+                        high = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
+                        yield {"id": 4, "result": {"configOptions": [plan, chosen, high]}}
+                else:
+                    yield {"id": 2, "result": opened}
                 prompt = sent[-1]
                 self.assertEqual(prompt["method"], "session/prompt")
                 self.assertEqual(prompt["params"]["sessionId"], _AGY_CONVERSATION)
@@ -2485,22 +2501,36 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     return
 
                 def run():
+                    model = None if fault == "default-profile" else choices["model"]
+                    effort = ("medium" if fault == "configuration-effort" else None if configure_defaults
+                              else choices["thought_level"])
                     return run_antigravity_acp_advice(
-                        invocation, executable=executable, model=choices["model"], effort=choices["thought_level"],
+                        invocation, executable=executable, model=model, effort=effort,
                         timeout_seconds=0.01 if fault == "timeout" else 5, instructions="Review the excerpt.",
                         user_request="{}", output_schema=schema, required_sources=(target,),
-                        on_submit=lambda: submissions.append(True),
+                        on_submit=lambda: submissions.append(True), observer=observer,
                     )
 
-                if fault is None:
+                if fault in (None, "default-profile", "default-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()
+                    profile, = (call.args[1] for call in observer.call_args_list
+                                if call.args[0] == "thread_configuration")
+                    self.assertEqual(profile["source"], "session/set_config_option" if configure_defaults else "session/new")
+                    if configure_defaults:
+                        expected_profile = (("gemini-4-neon", "medium") if fault == "default-profile"
+                                            else (choices["model"], "high"))
+                        self.assertEqual((profile["model"], profile["effort"]), expected_profile)
                 else:
                     with self.assertRaises(expected, msg=fault) as raised:
                         await run()
+                    if rejected_profile:
+                        self.assertEqual(raised.exception.code, "configuration")
+                        self.assertNotIn("session/prompt", [request.get("method") for request in sent])
+                        self.assertEqual(tuple(cwd.iterdir()), ())
                     if fault == "profile_drift":
                         self.assertEqual(raised.exception.code, "configuration")
                         self.assertFalse(any("result" in message for message in sent))
@@ -2508,10 +2538,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(raised.exception.code, "response")
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
-            self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
+            if configure_defaults:
+                selected = [(request["params"]["configId"], request["params"]["value"]) for request in sent
+                            if request.get("method") == "session/set_config_option"]
+                expected_selections = [("mode", "plan")]
+                if fault != "default-profile":
+                    expected_selections.append(("model", choices["model"]))
+                self.assertEqual(selected, expected_selections)
+            self.assertEqual(submissions, [] if rejected_profile else [True], fault)
 
         for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
-                      "response_before_reading", "timeout",
+                      "response_before_reading", "timeout", "default-profile", "default-effort", "configuration-effort",
                       "observe-options", "observe-omission", "observe-timeout"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)

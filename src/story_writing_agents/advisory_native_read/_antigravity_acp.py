@@ -74,6 +74,12 @@ class _AcpClient:
         self._review_response_budget = review_response_budget
         self.session_id: str | None = None
         self._profile: dict[str, str] = {}
+        self._configuration_source: str | None = None
+
+    @property
+    def configuration_source(self) -> str | None:
+        """Identify the ACP response that last confirmed this session's options."""
+        return self._configuration_source
 
     async def request(
         self, request_id: int, method: str, params: dict[str, object], *,
@@ -172,17 +178,26 @@ class _AcpClient:
             raise AntigravityAcpError("configuration", "AGY must support ACP version 1")
         opened = await self.request(2, "session/new", {"cwd": str(cwd), "mcpServers": []})
         self.session_id = _identifier(opened.get("sessionId"))
+        self._configuration_source = "session/new"
         return await self._select(3, opened, "mode", "plan")
 
-    async def configure(self, cwd: Path, model: str, effort: str) -> tuple[str, str]:
+    async def configure(self, cwd: Path, model: str | None, effort: str | None) -> tuple[str, str]:
         options = await self.open_session(cwd)
         models = _choice_values(_option(options, "model"))
-        suffix_model, separator, suffix = model.rpartition("-")
-        if model not in models and separator and suffix in _EFFORTS and suffix_model in models:
-            if suffix != effort:
-                raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
-            model = suffix_model
+        suffix = None
+        if model is None:
+            model = _current_choice(options, "model")
+        else:
+            suffix_model, separator, candidate = model.rpartition("-")
+            if model not in models and separator and candidate in _EFFORTS and suffix_model in models:
+                if effort is not None and candidate != effort:
+                    raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
+                model, suffix = suffix_model, candidate
         options = await self._select(4, options, "model", model)
+        if effort is None:
+            effort = _current_choice(options, "thought_level")
+        if suffix is not None and suffix != effort:
+            raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
         options = await self._select(5, options, "thought_level", effort)
         self._profile = {"mode": "plan", "model": model, "thought_level": effort}
         self._require_profile(options)
@@ -198,6 +213,7 @@ class _AcpClient:
             options = await self.request(request_id, "session/set_config_option", {
                 "sessionId": self.session_id, "configId": key, "value": value,
             })
+            self._configuration_source = "session/set_config_option"
         if _option(options, key).get("currentValue") != value:
             raise AntigravityAcpError("configuration", f"AGY did not confirm the requested {key}")
         return options
@@ -262,6 +278,24 @@ def _catalog_choices(option: dict[str, object], maximum: int) -> tuple[tuple[str
     if len({identity for identity, _ in choices}) != len(choices):
         raise AntigravityAcpError("configuration", "AGY returned ambiguous option identities")
     return tuple(choices)
+
+
+def _current_choice(response: dict[str, object], key: str) -> str:
+    """Admit an unspecified choice only from this session's current offered value."""
+    option = _option(response, key)
+    current = option.get("currentValue")
+    maximum = CATALOG_MAX_MODELS if key == "model" else CATALOG_MAX_EFFORTS_PER_MODEL
+    choices = _catalog_choices(option, maximum)
+    if type(current) is not str or current not in {identity for identity, _ in choices}:
+        raise AntigravityAcpError("configuration", f"AGY did not confirm a current {key}")
+    try:
+        if key == "model":
+            ProviderModel(current, current, None, None, ())
+        else:
+            ProviderEffort(current, current)
+    except (TypeError, ValueError, UnicodeEncodeError):
+        raise AntigravityAcpError("configuration", f"AGY reported an invalid current {key}") from None
+    return current
 
 
 async def _stop_catalog_process(process: asyncio.subprocess.Process) -> None:
@@ -385,8 +419,9 @@ async def run_acp_turn(
     review_response_budget: bool = False,
 ) -> AntigravityAcpAdviceResult:
     """Own ACP configuration, one submitted turn, process shutdown and evidence publication."""
-    if type(model) is not str or not model or type(effort) is not str or not effort:
-        raise AntigravityAcpError("configuration", "AGY requires an explicit model and effort")
+    if ((model is not None and (type(model) is not str or not model))
+            or (effort is not None and (type(effort) is not str or not effort))):
+        raise AntigravityAcpError("configuration", "AGY requires valid model and effort settings")
     if type(timeout_seconds) not in (float, int) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("invalid AGY advisory deadline")
     deadline = asyncio.timeout(timeout_seconds)
@@ -464,8 +499,10 @@ async def _submit_turn(
         "prompt_rpc_id": _PROMPT_ID, "call_id": invocation.call_id,
         "provider": "antigravity", "model": model, "effort": effort, "evidence": "acp_same_turn",
     }
+    if client.configuration_source is None:
+        raise AntigravityAcpError("configuration", "AGY did not confirm a session configuration")
     observe_exchange(observer, "thread_configuration", {
-        **fields, "source": "session/set_config_option", "model_provider": "antigravity",
+        **fields, "source": client.configuration_source, "model_provider": "antigravity",
     })
 
     def submitted() -> None:
