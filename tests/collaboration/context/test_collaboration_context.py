@@ -2557,7 +2557,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
         from story_writing_agents.writing_outline import (
-            OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
+            OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineSelectionUnavailable, OutlineStale,
+            OutlineUnavailable,
         )
 
         calls = []
@@ -3437,8 +3438,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 for change in (change_plot_and_restore, withdraw_availability, require_settings_recheck):
                     session.update_advice_settings(profiles, languages, availability={})
                     view = set_auth_change(change)
-                    with self.assertRaises(OutlineUnavailable):
+                    selection_blocked = change is withdraw_availability
+                    expected_failure = OutlineSelectionUnavailable if selection_blocked else OutlineUnavailable
+                    with self.assertRaises(expected_failure) as refused:
                         await attachment.reevaluate(view.revision, view.state_revision)
+                    self.assertIs(type(refused.exception), expected_failure)
+                    if selection_blocked:
+                        self.assertIsNone(refused.exception.choice)
                     auth.assert_awaited_once()
                     plot.assert_awaited_once()
                     self.assertEqual(attachment.view().text, view.text)

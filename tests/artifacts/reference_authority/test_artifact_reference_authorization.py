@@ -2343,11 +2343,23 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             ]
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
             configure_defaults = checking_suffix or without_effort or fault in (
-                "default-profile", "default-effort", "configuration-effort",
+                "default-profile", "default-effort", "configuration-effort", "malformed-model-ack",
             )
-            rejected_profile = missing_effort_rejected or fault in ("configuration", "configuration-effort")
-            if fault == "configuration":
+            rejected_profile = {
+                "configuration": "model_unavailable",
+                "configuration-effort": "effort_unavailable",
+                "no-effort-explicit": "effort_unavailable",
+                "no-effort-suffix": "effort_unavailable",
+                "malformed-effort": "configuration",
+                "partial-model": "configuration",
+                "malformed-model-ack": "configuration",
+            }.get(fault)
+            if fault in ("configuration", "partial-model"):
                 options[1].update(currentValue="gemini-4-neon", options=[{"value": "gemini-4-neon"}])
+            if fault == "partial-model":
+                opened["_meta"] = {"hasMore": True}
+            if fault == "malformed-effort":
+                options[-1]["currentValue"] = "high"
             async def replies():
                 yield {"id": 1, "result": {"protocolVersion": 1}}
                 if fault == "observe-timeout":
@@ -2378,10 +2390,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     neon = {**model, "currentValue": "gemini-4-neon",
                             "options": [*model["options"], {"value": "gemini-4-neon"}]}
                     medium = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
-                    yield {"id": 2, "result": {**opened, "configOptions": [fast, model, effort]}}
+                    initial_model = neon if fault == "malformed-model-ack" else model
+                    yield {"id": 2, "result": {**opened, "configOptions": [fast, initial_model, effort]}}
                     yield {"id": 3, "result": {"configOptions": [plan, neon, medium]}}
                     if fault != "default-profile":
                         chosen = {**neon, "currentValue": choices["model"]}
+                        if fault == "malformed-model-ack":
+                            chosen["options"] = [{"value": neon["currentValue"]}]
                         high = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
                         chosen_options = [plan, chosen] if without_effort else [plan, chosen, high]
                         yield {"id": 4, "result": {"configOptions": chosen_options}}
@@ -2396,14 +2411,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 self.assertNotIn("gamma", prompt["params"]["prompt"][0]["text"])
                 if fault == "timeout":
                     await asyncio.Event().wait()
-                if fault == "profile_drift":
-                    changed = [
-                        {**option, "currentValue": "high"} if option["id"] == "thought_level" else option
+                if fault in (None, "profile_drift"):
+                    reported = [
+                        {**option, "currentValue": "high"}
+                        if fault == "profile_drift" and option["id"] == "thought_level" else option
                         for option in options
                     ]
                     yield {"method": "session/update", "params": {
                         "sessionId": _AGY_CONVERSATION,
-                        "update": {"sessionUpdate": "config_option_update", "configOptions": changed},
+                        "update": {"sessionUpdate": "config_option_update", "configOptions": reported},
                     }}
                 if fault == "foreign_session":
                     yield {"method": "session/update", "params": {
@@ -2587,7 +2603,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     with self.assertRaises(expected, msg=fault) as raised:
                         await run()
                     if rejected_profile:
-                        self.assertEqual(raised.exception.code, "configuration")
+                        self.assertEqual(raised.exception.code, rejected_profile)
                         self.assertNotIn("session/prompt", [request.get("method") for request in sent])
                         self.assertEqual(tuple(cwd.iterdir()), ())
                     if fault == "profile_drift":
@@ -2610,7 +2626,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                       "response_before_reading", "timeout", "default-profile", "default-effort", "configuration-effort",
                       "observe-options", "observe-no-effort", "observe-duplicate-effort", "observe-invalid-effort",
                       "observe-omission", "observe-timeout",
-                      "model-suffix", "model-suffix-conflict", "no-effort", "no-effort-explicit", "no-effort-suffix"):
+                      "model-suffix", "model-suffix-conflict", "no-effort", "no-effort-explicit", "no-effort-suffix",
+                      "malformed-effort", "partial-model", "malformed-model-ack"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 

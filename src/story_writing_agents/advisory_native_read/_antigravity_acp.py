@@ -194,10 +194,12 @@ class _AcpClient:
                 if effort is not None and candidate != effort:
                     raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
                 model, suffix = suffix_model, candidate
-        options = await self._select(4, options, "model", model)
+        options = await self._select(4, options, "model", model, choice="model")
         thought_level = _thought_level_option(options)
         if thought_level is None:
             if effort is not None or suffix is not None:
+                if _confirmed_session_selectors(options, "model", selected_model=model):
+                    raise AntigravityAcpError("effort_unavailable", "AGY does not offer the requested thought_level")
                 raise AntigravityAcpError("configuration", "AGY does not offer the requested thought_level")
             self._profile = {"mode": "plan", "model": model}
             self._require_profile(options)
@@ -206,16 +208,19 @@ class _AcpClient:
             effort = suffix if suffix is not None else thought_level[1]
         if suffix is not None and suffix != effort:
             raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
-        options = await self._select(5, options, "thought_level", effort)
+        options = await self._select(5, options, "thought_level", effort, choice="effort", selected_model=model)
         self._profile = {"mode": "plan", "model": model, "thought_level": effort}
         self._require_profile(options)
         return model, effort
 
     async def _select(
-        self, request_id: int, options: dict[str, object], key: str, value: str,
+        self, request_id: int, options: dict[str, object], key: str, value: str, *,
+        choice: str | None = None, selected_model: str | None = None,
     ) -> dict[str, object]:
         option = _option(options, key)
         if value not in _choice_values(option):
+            if choice is not None and _confirmed_session_selectors(options, key, selected_model=selected_model):
+                raise AntigravityAcpError(f"{choice}_unavailable", f"AGY does not offer the requested {key}")
             raise AntigravityAcpError("configuration", f"AGY does not offer the requested {key}")
         if option.get("currentValue") != value:
             options = await self.request(request_id, "session/set_config_option", {
@@ -229,7 +234,10 @@ class _AcpClient:
     def _require_profile(self, options: dict[str, object]) -> None:
         _thought_level_option(options)
         for key, expected in self._profile.items():
-            if _option(options, key).get("currentValue") != expected:
+            option = _option(options, key)
+            if key in ("mode", "model"):
+                _require_valid_session_selector(option, key)
+            if option.get("currentValue") != expected:
                 raise AntigravityAcpError("configuration", f"AGY changed the confirmed {key}")
 
 
@@ -287,6 +295,88 @@ def _catalog_choices(option: dict[str, object], maximum: int) -> tuple[tuple[str
     if len({identity for identity, _ in choices}) != len(choices):
         raise AntigravityAcpError("configuration", "AGY returned ambiguous option identities")
     return tuple(choices)
+
+
+def _require_valid_session_selector(
+    option: dict[str, object], selector: str, *, qualify_negative: bool = False,
+) -> None:
+    """Validate the reported current value and the selector that contains it."""
+    if "type" in option and option["type"] != "select":
+        raise AntigravityAcpError("configuration", f"AGY returned an invalid {selector} selector")
+    rows = option.get("options")
+    if type(rows) is not list or not rows or any(type(row) is not dict for row in rows):
+        raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} choices")
+    grouped = any("options" in row for row in rows)
+    if grouped:
+        if any(type(row.get("options")) is not list or "value" in row for row in rows):
+            raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} groups")
+        leaves = [leaf for row in rows for leaf in row["options"]]
+    else:
+        leaves = rows
+    if not leaves or any(type(leaf) is not dict or "value" not in leaf or "options" in leaf for leaf in leaves):
+        raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} choices")
+    maximum = CATALOG_MAX_EFFORTS_PER_MODEL if selector == "thought_level" else CATALOG_MAX_MODELS
+    choices = _catalog_choices(option, maximum)
+    if qualify_negative:
+        try:
+            for identity, label in choices:
+                if selector == "thought_level":
+                    ProviderEffort(identity, label)
+                else:
+                    ProviderModel(identity, label, None, None, ())
+        except (TypeError, ValueError, UnicodeEncodeError):
+            raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} choices") from None
+    if type(option.get("currentValue")) is not str or option["currentValue"] not in {
+        identity for identity, _ in choices
+    }:
+        raise AntigravityAcpError("configuration", f"AGY did not confirm a current {selector}")
+
+
+def _confirmed_session_selectors(
+    response: dict[str, object], key: str, *, selected_model: str | None = None,
+) -> bool:
+    """Qualify absence only within complete, unambiguous session selectors."""
+    options = response.get("configOptions")
+    if _indicates_partial(response) or type(options) is not list or len(options) > CATALOG_MAX_MODELS or any(
+        type(option) is not dict or type(option.get("id")) is not str or not option["id"] for option in options
+    ):
+        return False
+    identities = [option["id"] for option in options]
+    if len(set(identities)) != len(identities):
+        return False
+    try:
+        if _option(response, "mode").get("currentValue") != "plan":
+            return False
+        if selected_model is not None and _option(response, "model").get("currentValue") != selected_model:
+            return False
+        if key not in identities:
+            return False
+        for selector in identities:
+            option = _option(response, selector)
+            if _indicates_partial(option):
+                return False
+            _require_valid_session_selector(option, selector, qualify_negative=True)
+        return True
+    except (AntigravityAcpError, TypeError, ValueError, UnicodeEncodeError):
+        return False
+
+
+def _indicates_partial(value: dict[str, object]) -> bool:
+    """Treat explicit incomplete-page markers as insufficient negative evidence."""
+    metadata = value.get("_meta")
+    if metadata is not None and type(metadata) is not dict:
+        return True
+    for fields in (value, metadata or {}):
+        flags = ("partial", "isPartial", "hasMore", "has_more", "complete", "isComplete")
+        if any(key in fields and type(fields[key]) is not bool for key in flags):
+            return True
+        if any(fields.get(key) is True for key in ("partial", "isPartial", "hasMore", "has_more")):
+            return True
+        if any(fields.get(key) is False for key in ("complete", "isComplete")):
+            return True
+        if any(fields.get(key) not in (None, "") for key in ("nextCursor", "next_cursor", "nextPageToken")):
+            return True
+    return False
 
 
 def _thought_level_option(

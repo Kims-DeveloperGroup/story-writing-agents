@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import json
 
+from ..advisory_provider import AdvisoryProviderSelectionUnavailable
 from ..errors import AdvisoryResponseTimeout, AdvisoryReviewSchemaError
 from ..writing_response_metadata import ResponseMetadata
 from ..advisory_native_read import NativeVirtualSnapshot
@@ -76,6 +77,7 @@ from ._plot import (
     OutlineProvider,
     OutlineRequest,
     OutlinePhase,
+    OutlineSelectionUnavailable,
     OutlineStale,
     OutlineUnavailable,
     continuity_keys,
@@ -1037,6 +1039,9 @@ class OutlineHelp:
                             None if routing is None else routing["continuation_input"],
                         )
         except OutlineStale:
+            raise
+        except OutlineSelectionUnavailable as error:
+            self._record_evaluation_failure(revision, captured, str(error), action=action, selection_unavailable=True)
             raise
         except OutlineUnavailable as error:
             if not reevaluate or isinstance(error.__cause__, AdvisoryResponseTimeout):
@@ -2285,6 +2290,8 @@ class OutlineHelp:
                             response = await self._provider(request, observer=recording.observe)
                     except AdvisoryResponseTimeout:
                         raise
+                    except AdvisoryProviderSelectionUnavailable as error:
+                        raise OutlineSelectionUnavailable(str(error), choice=error.choice) from error
                     except (OSError, RuntimeError, ValueError) as error:
                         if isinstance(error, OutlineUnavailable):
                             raise
@@ -2351,6 +2358,7 @@ class OutlineHelp:
 
     def _record_evaluation_failure(
         self, revision: int, state: int | None, message: str, *, action: dict[str, object] | None,
+        selection_unavailable: bool = False,
     ) -> None:
         try:
             with self._commit_guard(), self._guard:
@@ -2359,7 +2367,8 @@ class OutlineHelp:
                     # author decision must not be overwritten by this failure.
                     self._notice = message
                     feedback = self._pending_feedback.get(action.get("proposal_id")) if action is not None and action.get("kind") == "applied" else None
-                    if feedback is not None and feedback.required_before == 1 and not self._work_paused:
+                    if (not selection_unavailable and feedback is not None
+                            and feedback.required_before == 1 and not self._work_paused):
                         self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
                     if self._evaluating and self._review is not None:
                         failed = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
@@ -2383,7 +2392,8 @@ class OutlineHelp:
             with self._commit_guard(), self._guard:
                 if not self._closed and revision == self._revision:
                     self._notice = (
-                        str(error) if isinstance(error.__cause__, AdvisoryResponseTimeout)
+                        str(error) if isinstance(error, OutlineSelectionUnavailable)
+                        or isinstance(error.__cause__, AdvisoryResponseTimeout)
                         else "Plot could not complete the request. You can continue editing."
                     )
         except OutlineUnavailable:

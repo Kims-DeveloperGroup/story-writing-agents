@@ -16,7 +16,7 @@ from .writing_commands import AuthoringTarget
 from .writing_history_presentation import plot_response_payload, warning_payload, warning_text
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlinePersistenceNotice,
-    OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
+    OutlinePreset, OutlineSelectionUnavailable, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_auth import RequestAuthentication
 from .writing_request_progress import RequestProgress
@@ -463,10 +463,14 @@ class DesktopOutline:
         self._job = None
         job.progress.close()
         error_text = None
+        selection_failed = False
         try:
             job.future.result()
         except (asyncio.CancelledError, CancelledError):
             error_text = "플롯 설계 요청이 중단되었습니다."
+        except OutlineSelectionUnavailable as error:
+            error_text = display_notice(str(error))
+            selection_failed = True
         except (OutlineError, OSError, RuntimeError) as error:
             error_text = display_notice(str(error))
         self._settled_request = {
@@ -479,7 +483,7 @@ class DesktopOutline:
             "responses": [plot_response_payload(phase, guidance) for phase, guidance in job.responses],
         }
         queued, self._queued_review = self._queued_review, None
-        if queued is not None and self._help is not None and not self._help.closed:
+        if queued is not None and not selection_failed and self._help is not None and not self._help.closed:
             action, attempt, execution_context = queued
             view = self._help.view()
             if view.evaluation_attempt == attempt and not view.work_paused:

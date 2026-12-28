@@ -4255,18 +4255,25 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.advisory_native_read import _antigravity_acp as acp
         from story_writing_agents.advisory_native_read import _antigravity_acp_credentials as credentials
         from story_writing_agents.advisory_native_read import _antigravity_acp_launch as launcher
+        from story_writing_agents.agents import EXECUTION_SPECIALIST
 
         root, home = temporary / "probe-handoff", temporary / "probe-home"
         initialize_writing_workspace(root)
         home.mkdir(mode=0o700)
         model, path = "gemini-4-hydrogen", "core_documents/global_outline.md"
-        (root / ".git" / "story-advice-settings-v2.json").write_text(json.dumps({
-            "version": 2, "agents": {PLOT_ARCHITECT: {"provider": "antigravity", "providers": {
+        preference = root / ".git" / "story-advice-settings-v2.json"
+        preference.write_text(json.dumps({"version": 2, "agents": {
+            PLOT_ARCHITECT: {"provider": "antigravity", "providers": {
                 "antigravity": {"model": model, "effort": "low", "effort_model": model},
-            }}},
-        }))
+            }},
+            EXECUTION_SPECIALIST: {"provider": "codex", "providers": {
+                "codex": {"model": "fixture-codex", "effort": "high", "effort_model": "fixture-codex"},
+            }},
+        }}))
+        stored = preference.read_bytes()
         probe_started, probe_stopped, release_probe = Event(), Event(), Event()
-        processes, prompts = [], []
+        processes, prompts, observed_faults = [], [], []
+        selection_fault = None
 
         def launch(directory, executable, _arguments):
             cwd = directory / "work"
@@ -4296,10 +4303,17 @@ class CliTests(unittest.TestCase):
                     probe_started.set()
                     while not release_probe.is_set():
                         await asyncio.sleep(0.01)
-                return {"sessionId": "handoff-fixture", "configOptions": [
+                if selection_fault is not None:
+                    observed_faults.append(selection_fault)
+                active_model = "gemini-4-neon" if selection_fault == "model" else model
+                active_effort = "high" if selection_fault == "effort" else "low"
+                options = [
                     {"id": key, "currentValue": value, "options": [{"value": value}]}
-                    for key, value in (("mode", "plan"), ("model", model), ("thought_level", "low"))
-                ]}
+                    for key, value in (("mode", "plan"), ("model", active_model), ("thought_level", active_effort))
+                ]
+                if selection_fault == "malformed":
+                    options[-1]["currentValue"] = "high"
+                return {"sessionId": "handoff-fixture", "configOptions": options}
             self.assertEqual(method, "session/prompt")
             self.assertTrue(probe_stopped.is_set())
             prompts.append(method)
@@ -4380,6 +4394,30 @@ class CliTests(unittest.TestCase):
                     self.assertNotEqual(settled["request_id"], blocked["request_id"])
                     self.assertEqual(settled["outcome"]["advice"]["response_text"], "Fixture review completed.")
                     self.assertEqual((len(processes), prompts), (2, ["session/prompt"]))
+                    self.assertEqual(lobby._session.load_document(path).text, outline)
+
+                    profiles = dict(lobby._session._profiles)
+                    plot = profiles[PLOT_ARCHITECT]
+                    self.assertEqual((plot.provider, plot.model, plot.effort), ("antigravity", model, "low"))
+                    settings_notice = "선택한 모델 또는 추론 수준을 사용할 수 없습니다"
+                    refused = []
+                    for selection_fault in ("model", "effort", "malformed"):
+                        failure = review()
+                        self.assertEqual(failure["state"], "failed", failure)
+                        refused.append(failure["request_id"])
+                        message = failure["outcome"]["message"]
+                        self.assertEqual(settings_notice in message, selection_fault != "malformed", failure)
+                        self.assertEqual(prompts, ["session/prompt"])
+                        self.assertEqual(lobby._session._profiles, profiles)
+                        self.assertEqual(preference.read_bytes(), stored)
+                    selection_fault = None
+                    recovered = review()
+                    self.assertEqual(recovered["state"], "completed", recovered)
+                    self.assertEqual(len(set((*refused, settled["request_id"], recovered["request_id"]))), 5)
+                    self.assertEqual(observed_faults, ["model", "effort", "malformed"])
+                    self.assertEqual(prompts, ["session/prompt"] * 2)
+                    self.assertEqual(lobby._session._profiles, profiles)
+                    self.assertEqual(preference.read_bytes(), stored)
                     self.assertEqual(lobby._session.load_document(path).text, outline)
                 finally:
                     release_probe.set()
@@ -5321,6 +5359,7 @@ class CliTests(unittest.TestCase):
         from threading import Event
         from time import monotonic, sleep
         from story_writing_agents import writing_history
+        from story_writing_agents.advisory_provider import AdvisoryProviderSelectionUnavailable
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_outline import inspect_outline
         from story_writing_agents.writing_outline._document import substantive_evidence
@@ -5405,6 +5444,7 @@ class CliTests(unittest.TestCase):
         )
         semantic_answer = "Fixture active proposal"
         natural_review = "Please reevaluate the whole outline now."
+        selection_question = "Fixture unavailable Plot model"
         reflection_route = "Switch to reflection now."
         reflection_topic = "Discuss how the walk changes the visitor's attitude."
         reflection_input = f"{reflection_route} {reflection_topic}"
@@ -5449,10 +5489,13 @@ class CliTests(unittest.TestCase):
                     raise RuntimeError("Fixture interruption after rejection")
                 if payload["author_input"] in (reference_topic, reference_pending):
                     reference_turns.append(turn)
-                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review, reference_pending):
+                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review, reference_pending,
+                                               selection_question):
                     ready.set()
                     while not release.is_set():
                         await asyncio.sleep(0.01)
+                if payload["author_input"] == selection_question:
+                    raise AdvisoryProviderSelectionUnavailable(choice="model")
                 if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):
                     reasoning_activity_observer()()
                     if observer is not None:
@@ -5955,6 +5998,29 @@ class CliTests(unittest.TestCase):
                 active = cancelled["outline"]
             finally:
                 release.set()
+            ready.clear()
+            release.clear()
+            phase_start = len(outline_phases)
+            rejected = outline("guide", **revisions(active), answer=selection_question, focus=None)
+            try:
+                self.assertTrue(ready.wait(5), "The Plot selection failure did not reach GUIDE.")
+                waiting = outline("view")
+                queued = outline("reevaluate", **revisions(waiting["outline"]))
+                self.assertEqual(queued["queued_review"], "reevaluate")
+            finally:
+                release.set()
+            active = settled(error="선택한 모델 또는 추론 수준을 사용할 수 없습니다")
+            stopped = outline("view")
+            self.assertIsNone(stopped["queued_review"])
+            self.assertFalse(stopped["settled_request"]["accepted"])
+            self.assertEqual(stopped["settled_request"]["request_id"], rejected["request_id"])
+            self.assertEqual(stopped["settled_request"]["responses"], [])
+            self.assertEqual(outline_phases[phase_start:], ["guide"])
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            retry = outline("reevaluate", **revisions(active))
+            self.assertNotEqual(retry["request_id"], rejected["request_id"])
+            active = settled()
+            self.assertEqual(outline_phases[phase_start:], ["guide", "review"])
             ready.clear()
             release.clear()
             phase_start = len(outline_phases)
