@@ -3265,7 +3265,7 @@ class CliTests(unittest.TestCase):
             self.assertIsNotNone(snapshot)
             return snapshot
 
-        def request(lobby, action="advice-settings", *, ok=True, **data):
+        def request(lobby, action="advice-settings", /, *, ok=True, **data):
             body = json.dumps({"id": action, "action": action, "data": data}).encode()
             reply = lobby.receive(body)
             self.assertEqual((reply["id"], reply["ok"]), (action, ok), reply)
