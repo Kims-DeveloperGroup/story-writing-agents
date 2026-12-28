@@ -941,6 +941,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.provider_catalog import (
             ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
         )
+        from story_writing_agents.writing_advisory_continuation import _fresh_input, _source_digest
+        from story_writing_agents.writing_advisory_history import AdvisoryHistoryTurn
         from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
@@ -948,6 +950,25 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.writing_session import resolve_writing_advice_profiles
 
         status = commands.CommandStatus
+        target = ["manuscript/part-01/pilot.md", [5, 8], "a" * 64]
+        outline = [outline_path, None, "b" * 64]
+        earlier = AdvisoryHistoryTurn("0" * 32, {"purpose": "specialist_review"}, {
+            "source_scope": _source_digest([target, outline]),
+            "source_permissions": [{"path": path, "line_range": span} for path, span, _ in (target, outline)],
+            "text": "Clarify the consequence of leaving the lantern lit.",
+        })
+        followup = {"question": "Explain your previous recommendation."}
+        reauthorized = [outline, target]
+        projected = _fresh_input(followup, (earlier,), None, reauthorized, _source_digest(reauthorized))
+        self.assertEqual(projected["historical_context"], [{
+            "purpose": "specialist_review", "question": None, "prior_advice": earlier.advice["text"],
+        }])
+        for current_sources in ([outline], [outline, [target[0], [5, 6], target[2]]],
+                                [outline, [target[0], target[1], "c" * 64]]):
+            self.assertEqual(
+                _fresh_input(followup, (earlier,), None, current_sources, _source_digest(current_sources)),
+                followup,
+            )
         observed = []
         conversation_timeouts = []
         preference_started, preference_release = asyncio.Event(), asyncio.Event()

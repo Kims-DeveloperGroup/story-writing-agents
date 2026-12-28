@@ -83,7 +83,7 @@ class WritingAdvisoryContinuation:
             [proof.source.reference.path, _span(proof.source.reference.line_range), proof.source_sha256]
             for proof in invocation.source_proofs
         ]
-        source_digest = sha256(_encode(sources).encode("utf-8")).hexdigest()
+        source_digest = _source_digest(sources)
         scope = (
             provider.provider_id,
             tuple(proof.source.reference for proof in invocation.source_proofs),
@@ -140,7 +140,7 @@ def project_fresh_advisory_input(
         [proof.source.reference.path, _span(proof.source.reference.line_range), proof.source_sha256]
         for proof in invocation.source_proofs
     ]
-    source_digest = sha256(_encode(sources).encode("utf-8")).hexdigest()
+    source_digest = _source_digest(sources)
     return _fresh_input(request, history, previous_review, sources, source_digest), source_digest
 
 
@@ -155,7 +155,7 @@ def _fresh_input(
         if remaining < 0:
             raise AdvisoryHistoryError("The selected earlier review exceeds the comparison limit.")
         request = {**request, "reassess_prior_review": prior}
-    context = _recovery_input(history, source_digest, previous_review, remaining)
+    context = _recovery_input(history, sources, source_digest, previous_review, remaining)
     if context:
         request = {**request, "historical_context": context}
     return request
@@ -167,13 +167,14 @@ def _span(span: ArtifactLineRange | None) -> list[int] | None:
 
 def _recovery_input(
     history: tuple[AdvisoryHistoryTurn, ...],
+    sources: list[list[object]],
     source_digest: str,
     previous_review: AdvisoryHistoryTurn | None,
     remaining: int,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for turn in reversed(history):
-        if turn is previous_review or turn.advice.get("source_scope") != source_digest:
+        if turn is previous_review or not _matches_source_scope(turn, sources, source_digest):
             continue
         text = turn.advice.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -189,6 +190,30 @@ def _recovery_input(
         items.append(item)
         remaining -= size
     return list(reversed(items))
+
+
+def _matches_source_scope(
+    turn: AdvisoryHistoryTurn, sources: list[list[object]], source_digest: str,
+) -> bool:
+    prior_digest = turn.advice.get("source_scope")
+    if prior_digest == source_digest:
+        return True
+    permissions = turn.advice.get("source_permissions")
+    if type(permissions) is not list or len(permissions) != len(sources):
+        return False
+    # Review places its target first. Ask places its required role documents first.
+    # Recreate the old digest in its own order using only currently approved proofs.
+    current = {(source[0], _encode(source[1])): source for source in sources}
+    ordered = []
+    for permission in permissions:
+        if (type(permission) is not dict or permission.keys() != {"path", "line_range"}
+                or type(permission["path"]) is not str):
+            return False
+        source = current.pop((permission["path"], _encode(permission["line_range"])), None)
+        if source is None:
+            return False
+        ordered.append(source)
+    return prior_digest == _source_digest(ordered)
 
 
 def _comparison_input(
@@ -222,3 +247,7 @@ def _comparison_input(
 
 def _encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _source_digest(sources: list[list[object]]) -> str:
+    return sha256(_encode(sources).encode("utf-8")).hexdigest()
